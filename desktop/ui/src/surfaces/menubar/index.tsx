@@ -9,11 +9,13 @@
 // name (EN, TA, AR) shows the one typing now and opens a list to pick from
 // (`keyboard_layout` events; Alt+Shift switches in the compositor).
 //
-// The Pikko menu is a Mac's apple menu: About this computer; Settings… and
-// App store (apps the host starts); Force quit an app… (a dialog of the
-// running apps, one confirmation, then the host stops that app's units);
-// Sleep, Restart…, Shut down…; Lock screen (Super L, the one shortcut that
-// is really bound) and Log out {name}… (an ellipsis: a question follows).
+// The Pikko menu is a Mac's apple menu: About this computer; Settings… (Ctrl ,)
+// and App store (apps the host starts); Force quit an app… (Ctrl Alt Esc: a
+// dialog of the running apps, one confirmation, then the host stops that
+// app's units); Sleep, Restart…, Shut down…; Lock screen (Super L) and Log
+// out {name}… (an ellipsis: a question follows). The keys shown are the ones
+// labwc's rc.xml binds; Ctrl Alt Esc has the host give the bar the keyboard
+// and send `force_quit_open`.
 //
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
@@ -58,8 +60,16 @@ type Popup =
   | { kind: "forcequit"; apps: QuitApp[] }
   /** The keyboard layout picker. */
   | { kind: "layouts" }
+  /** Which apps are using the camera or the microphone. */
+  | { kind: "privacy"; which: Capture }
   /** The host's refusal, in its own plain words. */
   | { kind: "notice"; text: string };
+
+/** What a privacy dot is about. */
+type Capture = "camera" | "microphone";
+const CAPTURES: readonly Capture[] = ["camera", "microphone"];
+const CAPTURE_NAME: Record<Capture, string> = { camera: "Camera", microphone: "Microphone" };
+const NO_PRIVACY: Record<Capture, string[]> = { camera: [], microphone: [] };
 
 const BAR_HEIGHT = 32;
 /** Tapping Super (labwc's rc.xml) gives the keyboard to the ask bar. */
@@ -70,8 +80,11 @@ const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
-/** The Pikko menu's one bound shortcut: Super+L locks (labwc's rc.xml). */
+/** The Pikko menu's bound shortcuts (labwc's rc.xml): Super+L locks, Ctrl+,
+ * opens Settings and Ctrl+Alt+Esc opens Force quit. */
 const LOCK_KEYS = { hint: "Super L", keys: "Meta+L" };
+const SETTINGS_KEYS = { hint: "Ctrl ,", keys: "Control+Comma" };
+const FORCE_QUIT_KEYS = { hint: "Ctrl Alt Esc", keys: "Control+Alt+Escape" };
 const LAYOUT_MENU_ID = "pikko-layout-menu";
 
 /** No layouts known (or only one): the bar shows no indicator. */
@@ -130,6 +143,8 @@ function MenuBar() {
   const groupRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [glassVersion, setGlassVersion] = useState(0);
   const [present, setPresent] = useState({ available: false, on: false });
+  /** The apps using the camera and the microphone now (the host reads PipeWire). */
+  const [privacy, setPrivacy] = useState(NO_PRIVACY);
   const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
   /** The host's Switch user item (null: hidden, fewer than two people). */
   const [switchLabel, setSwitchLabel] = useState<string | null>(null);
@@ -153,11 +168,15 @@ function MenuBar() {
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
       on("keyboard_layout", setLayouts),
+      on("privacy", (d) => setPrivacy({ camera: d.camera, microphone: d.microphone })),
       on("keyboard_focus", () => {
         engagedRef.current = true;
         setEngaged(true);
         markRef.current?.focus();
       }),
+      // Ctrl+Alt+Esc: the host has given the bar the keyboard (above), and the
+      // Force quit dialog opens, as if chosen from the menu.
+      on("force_quit_open", () => void forceQuitRef.current()),
       // The host took the keyboard back (Esc, seen there first; Super+M
       // again): an open menu goes too, so the Esc that follows finds
       // nothing to close and focus stays off the bar.
@@ -226,6 +245,14 @@ function MenuBar() {
     }
   }, [popup, engaged, viewHeight, leavingPopup !== null]);
 
+  // A privacy card goes with its dot when that use stops.
+  useEffect(() => {
+    if (popup?.kind === "privacy" && privacy[popup.which].length === 0) {
+      setPopup(null);
+      if (engagedRef.current) release();
+    }
+  }, [privacy, popup]);
+
   // A click anywhere else on the bar, Escape, or the surface losing focus
   // closes it. Set up as soon as it is drawn, so no key slips past.
   useLayoutEffect(() => {
@@ -235,7 +262,9 @@ function MenuBar() {
       // The app's menu names toggle their own menu (a click on the open one
       // closes it).
       const onName = t instanceof Element && t.closest(".appmenus") !== null;
-      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !onName) {
+      // A privacy dot toggles its own card, as the app menus' names do.
+      const onDot = t instanceof Element && t.closest(".privacy") !== null;
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !onName && !onDot) {
         setPopup(null);
       }
     };
@@ -362,6 +391,9 @@ function MenuBar() {
     }
     setPopup({ kind: "forcequit", apps: quitApps(r.ok) });
   };
+
+  const forceQuitRef = useRef(forceQuit);
+  forceQuitRef.current = forceQuit;
 
   /** The host's force quit on app `id`; the dialog closes either way, a
    * refusal in words. */
@@ -617,6 +649,23 @@ function MenuBar() {
           {bar.looking && (
             <span class="looking" data-part="looking" role="img" aria-label="Plutos is looking at your screen" title="Plutos is looking at your screen" />
           )}
+          {CAPTURES.map((which) =>
+            privacy[which].length > 0 ? (
+              <MenuButton
+                key={which}
+                class="privacy"
+                data-part={`privacy-${which}`}
+                data-capture={which}
+                aria-label={`${CAPTURE_NAME[which]} is in use by ${privacy[which].join(", ")}`}
+                title={`${CAPTURE_NAME[which]} is in use`}
+                aria-haspopup="dialog"
+                aria-expanded={popup?.kind === "privacy" && popup.which === which ? "true" : "false"}
+                onClick={() => setPopup(popup?.kind === "privacy" && popup.which === which ? null : { kind: "privacy", which })}
+              >
+                <span class="privacy-dot" aria-hidden="true" />
+              </MenuButton>
+            ) : null,
+          )}
           <Indicator state={indicator} />
           {layouts.names.length > 1 && (
             <MenuButton
@@ -660,7 +709,7 @@ function MenuBar() {
       {shown && (
         <div
           key={presence.opens}
-          class={shown.kind === "notice" || shown.kind === "layouts" ? "popup end" : "popup"}
+          class={shown.kind === "notice" || shown.kind === "layouts" || shown.kind === "privacy" ? "popup end" : "popup"}
           ref={popupRef}
           style={shown.kind === "appmenu" ? { left: `${shown.left}px` } : undefined}
         >
@@ -668,6 +717,8 @@ function MenuBar() {
             <p class="notice" role="alert">
               {shown.text}
             </p>
+          ) : shown.kind === "privacy" ? (
+            <PrivacyCard which={shown.which} apps={privacy[shown.which]} onClose={close} />
           ) : shown.kind === "layouts" ? (
             <Menu
               id={LAYOUT_MENU_ID}
@@ -706,9 +757,9 @@ function MenuBar() {
               onClose={closeMenu}
               items={[
                 { label: "About this computer", onSelect: () => void about() },
-                { label: "Settings\u2026", separatorBefore: true, onSelect: () => void openApp("settings") },
+                { label: "Settings\u2026", separatorBefore: true, ...SETTINGS_KEYS, onSelect: () => void openApp("settings") },
                 { label: "App store", onSelect: () => void openApp("app_store") },
-                { label: "Force quit an app\u2026", separatorBefore: true, onSelect: () => void forceQuit() },
+                { label: "Force quit an app\u2026", separatorBefore: true, ...FORCE_QUIT_KEYS, onSelect: () => void forceQuit() },
                 ...(present.available
                   ? [
                       present.on
@@ -765,6 +816,38 @@ function AboutCard({ name, version, leaving, onClose }: { name: string; version:
       <Logo size={40} wordmark play />
       <p class="about-name">{name}</p>
       <p class="about-version">{`Version ${version}`}</p>
+      <button type="button" class="about-done" ref={done} onClick={onClose}>
+        Done
+      </button>
+    </div>
+  );
+}
+
+/** Which apps are using the camera or the microphone: app names as text
+ * nodes. It goes by itself when the use stops (the dot goes, and the card
+ * with it). */
+function PrivacyCard({ which, apps, onClose }: { which: Capture; apps: string[]; onClose(): void }) {
+  const done = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => done.current?.focus(), []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  };
+  const label = CAPTURE_NAME[which];
+  return (
+    <div class="privacy-card" data-capture={which} role="dialog" aria-label={`${label} is in use`} onKeyDown={onKeyDown}>
+      <p class="privacy-title">
+        <span class="privacy-dot" aria-hidden="true" />
+        {`${label} is on`}
+      </p>
+      <p class="privacy-by">{apps.length === 1 ? "Being used by" : "Being used by these apps"}</p>
+      <ul class="privacy-apps" aria-label="Apps">
+        {apps.map((a) => (
+          <li dir="auto">{a}</li>
+        ))}
+      </ul>
       <button type="button" class="about-done" ref={done} onClick={onClose}>
         Done
       </button>

@@ -1,8 +1,8 @@
 // Office's start page: "What are you making?", the three new-file cards, the
-// Ask field, and the recent files with a filter by kind. It makes nothing
+// templates, the Ask field, and the recent files with a filter by kind. It makes nothing
 // itself: every choice is handed to the window, which opens a tab.
 import { useRef, useState } from "preact/hooks";
-import { KIND_COLOUR, KIND_NAME, KINDS, type Kind } from "./model";
+import { KIND_COLOUR, KIND_NAME, KINDS, TEMPLATES, type Kind, type TemplateId } from "./model";
 
 export interface RecentFile {
   token: string;
@@ -46,6 +46,7 @@ interface Props {
   /** The assistant is making a document from the Ask field. */
   making: string | null;
   onNew(kind: Kind): void;
+  onTemplate(id: TemplateId): void;
   onOpen(file: RecentFile): void;
   onPick(): void;
   onAsk(text: string): void;
@@ -92,6 +93,30 @@ export function Home(p: Props) {
             </button>
           ))}
         </div>
+      </section>
+      <section aria-label="From a template">
+        <h2 class="h2">From a template</h2>
+        <ul class="templates">
+          {TEMPLATES.map((t) => (
+            <li>
+              <button type="button" class="template" data-kind={t.kind} data-template={t.id} onClick={() => p.onTemplate(t.id)} aria-label={`New ${t.name.toLowerCase()}, from a template`}>
+                <span class="template-art" style={{ background: CARD[t.kind].wash }} aria-hidden="true">
+                  <svg width="30" height="26" viewBox="40 8 100 84">
+                    <rect x="40" y="8" width="100" height="84" rx="8" fill="#FFFFFF" />
+                    <path d={CARD[t.kind].lines} stroke={CARD[t.kind].ink} stroke-opacity="0.35" stroke-width="6" stroke-linecap="round" />
+                    <path d={CARD[t.kind].accent} fill={CARD[t.kind].ink} />
+                  </svg>
+                </span>
+                <span class="template-text">
+                  <span class="template-name">{t.name}</span>
+                  <span class="template-hint">
+                    {KIND_NAME[t.kind]}. {t.hint}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       </section>
       <form
         class="ask"

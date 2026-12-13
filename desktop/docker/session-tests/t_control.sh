@@ -213,4 +213,30 @@ reply="$(call menu_bar '{"call":"shell_open","args":{"target":"control_centre"}}
 panel_on() { shell_json '[x["output"] for x in s["surfaces"] if x["kind"] == "control_centre" and x["visible"]]'; }
 rig_wait '[ "$(panel_on)" = "['"'"'$MB_OUTPUT'"'"']" ]' 20 ||
   rig_assert_eq "$(panel_on)" "['$MB_OUTPUT']" "the button opens it on its menu bar's screen"
+# ------------------------------------------- the menu bar's privacy dots
+# The shell reads pw-dump (the stand-in, in PIKKO_TEST_AUDIO_BIN) every 2 s: a
+# running capture stream of an app is a microphone in use, a running video
+# stream a camera in use (the Plutos Camera app's is named "Camera"), and a
+# paused one, or one that only meters, is neither.
+privacy() { shell_json '(s["privacy"]["camera"], s["privacy"]["microphone"])'; }
+rig_wait '[ "$(privacy)" = "([], [])" ]' 10 ||
+  rig_assert_eq "$(privacy)" "([], [])" "no privacy dot while nothing captures"
+cat >"$RIG_OUT/pw-extra.json" <<'JSON'
+[
+ {"id": 90, "type": "PipeWire:Interface:Node",
+  "info": {"state": "running", "props": {"media.class": "Stream/Input/Audio", "application.name": "Meet"}}},
+ {"id": 91, "type": "PipeWire:Interface:Node",
+  "info": {"state": "running", "props": {"media.class": "Stream/Input/Video", "application.name": "pikko-camera"}}},
+ {"id": 92, "type": "PipeWire:Interface:Node",
+  "info": {"state": "idle", "props": {"media.class": "Stream/Input/Audio", "application.name": "Paused"}}},
+ {"id": 93, "type": "PipeWire:Interface:Node",
+  "info": {"state": "running", "props": {"media.class": "Stream/Input/Audio", "application.name": "Meter", "stream.monitor": "true"}}}
+]
+JSON
+WANT_DOTS="(['Camera'], ['Meet'])"
+rig_wait '[ "$(privacy)" = "$WANT_DOTS" ]' 15 ||
+  rig_assert_eq "$(privacy)" "$WANT_DOTS" "the camera and the microphone dots name their apps"
+rm -f "$RIG_OUT/pw-extra.json"
+rig_wait '[ "$(privacy)" = "([], [])" ]' 15 ||
+  rig_assert_eq "$(privacy)" "([], [])" "the dots go when the capture stops"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

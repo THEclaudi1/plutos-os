@@ -20,5 +20,23 @@ pub mod sheets;
 pub mod slides;
 
 pub use docs::{DocsModule, MakeStart, Waiter};
+use pikko_app_bridge::OfficeTemplate;
+use std::path::PathBuf;
+
+/// Where the package keeps the templates Office's Home offers.
+pub const TEMPLATES_DIR: &str = "/usr/share/pikko/templates";
+
+/// The file of a template: in [`TEMPLATES_DIR`], or in the folder named by
+/// `PIKKO_TEMPLATES_DIR` when the process was started with one (the test rig,
+/// which runs the build tree without installing it). A page never names a
+/// path: it names one of [`OfficeTemplate`]'s values.
+pub fn template_path(t: OfficeTemplate) -> PathBuf {
+    let dir = std::env::var_os("PIKKO_TEMPLATES_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(TEMPLATES_DIR));
+    dir.join(t.file_name())
+}
+
 pub use sheets::SheetsModule;
 pub use slides::{PresentingHold, SlidesModule};

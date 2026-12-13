@@ -3,4 +3,4 @@
 /**
  * The command bar's modes.
  */
-export type SearchMode = "all" | "clipboard" | "snippets" | "windows" | "ai_chat";
+export type SearchMode = "all" | "clipboard" | "snippets" | "windows";

@@ -263,6 +263,11 @@ impl AppBackend for SlidesApp {
                 self.blocking(move |m| m.open(win, &path, &roots)).await
             }
             AppCall::SlidesNew => self.module.new_deck(win),
+            AppCall::SlidesNewFromTemplate { template } => {
+                let path = pikko_office::template_path(template);
+                self.blocking(move |m| m.new_from_template(win, &path, template.title()))
+                    .await
+            }
             AppCall::SlidesSaveBegin { total } => self.module.save_begin(win, total),
             AppCall::SlidesSaveChunk { upload, seq, text } => {
                 self.module.save_chunk(win, upload, seq, &text)

@@ -61,8 +61,8 @@ function Office({ app }: { app: AppApi }) {
   const say = (text: string, bad = false) => setNotice({ text, bad });
 
   /** Opens a file, or a new one of `kind` (token null); shows the tab that has it already. */
-  const openTab = (kind: M.Kind, token: string | null, title: string) => {
-    const r = M.open(stRef.current, kind, token, title);
+  const openTab = (kind: M.Kind, token: string | null, title: string, template: M.TemplateId | null = null) => {
+    const r = M.open(stRef.current, kind, token, title, template);
     if (r.tab === null) {
       say(`${M.MAX_OPEN} files are open. Close one to open another.`, true);
       change((s) => M.show(s, "home"));
@@ -229,7 +229,9 @@ function Office({ app }: { app: AppApi }) {
       const body = m.body;
       switch (body.call) {
         case "app_ready":
-          reply({ state: null, launch: { open: t?.token ? [t.token] : [] } }, null);
+          // A new file from a template tells its editor which one; the editor
+          // asks the host for it (a name from a closed list, never a path).
+          reply({ state: null, launch: { open: t?.token ? [t.token] : [], template: t?.template ?? null } }, null);
           break;
         case "app_set_title": {
           const p = M.parseTitle(body.args.title);
@@ -392,6 +394,10 @@ function Office({ app }: { app: AppApi }) {
             notice={notice}
             making={making}
             onNew={(k) => openTab(k, null, "Untitled")}
+            onTemplate={(id) => {
+              const t = M.TEMPLATES.find((x) => x.id === id);
+              if (t) openTab(t.kind, null, t.name, t.id);
+            }}
             onOpen={(f) => openTab(f.kind, f.token, f.name)}
             onPick={onPick}
             onAsk={onAsk}
