@@ -141,31 +141,46 @@ fn kill_between_draft_and_commit_recovers_once() {
 }
 
 /// `cargo test --test drafts` does not build examples, so build the helper here (once) and
-/// locate it beside `deps/`. Honors CARGO_TARGET_DIR via the test exe's own location.
+/// ask cargo where it put it (`--message-format=json`), rather than guessing a path under
+/// `target/`: the layout of build outputs differs between cargo versions.
 fn example_bin(name: &str) -> std::path::PathBuf {
-    static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    let mut p = std::env::current_exe().unwrap();
-    p.pop(); // deps
-    let profile_dir = p.parent().unwrap().to_path_buf(); // debug or release
-    BUILT.get_or_init(|| {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let mut cmd = Command::new(cargo);
-        cmd.args(["build", "--example", name, "-p", "pikko-apps-core"])
-            .arg("--manifest-path")
-            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
-            .arg("--target-dir")
-            .arg(profile_dir.parent().unwrap());
-        if profile_dir.file_name().is_some_and(|n| n == "release") {
-            cmd.arg("--release");
-        }
-        let st = cmd.status().expect("run cargo build --example");
-        assert!(st.success(), "building example {name} failed");
-    });
-    let bin = profile_dir.join("examples").join(name);
-    assert!(
-        bin.exists(),
-        "example missing after build: {}",
-        bin.display()
-    );
-    bin
+    static BUILT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let mut p = std::env::current_exe().unwrap();
+            p.pop(); // deps
+            let profile_dir = p.parent().unwrap().to_path_buf(); // debug or release
+            let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+            let mut cmd = Command::new(cargo);
+            cmd.args(["build", "--example", name, "-p", "pikko-apps-core"])
+                .args(["--message-format=json-render-diagnostics"])
+                .arg("--manifest-path")
+                .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"))
+                .arg("--target-dir")
+                .arg(profile_dir.parent().unwrap())
+                .stdout(Stdio::piped());
+            if profile_dir.file_name().is_some_and(|n| n == "release") {
+                cmd.arg("--release");
+            }
+            let out = cmd.output().expect("run cargo build --example");
+            assert!(out.status.success(), "building example {name} failed");
+            let exe = String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+                .filter(|m| m["reason"] == "compiler-artifact" && m["target"]["name"] == name)
+                .filter(|m| {
+                    m["target"]["kind"]
+                        .as_array()
+                        .is_some_and(|k| k.iter().any(|k| k == "example"))
+                })
+                .find_map(|m| m["executable"].as_str().map(std::path::PathBuf::from))
+                .unwrap_or_else(|| panic!("cargo reported no executable for example {name}"));
+            assert!(
+                exe.exists(),
+                "example missing after build: {}",
+                exe.display()
+            );
+            exe
+        })
+        .clone()
 }
