@@ -37,6 +37,11 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("apps.revert", Tier::JustDoesIt),
     ("files.find", Tier::JustDoesIt),
     // Asks first.
+    // Agent mode's file tools. Deleting always asks; the others ask until the
+    // run grant lets a job's reversible changes run on their own.
+    ("files.write", Tier::AsksFirst),
+    ("files.move", Tier::AsksFirst),
+    ("files.delete", Tier::AsksFirst),
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),
     ("apps.install", Tier::AsksFirst),
@@ -94,6 +99,7 @@ fn must_ask(action: &str) -> bool {
         .any(|p| action.starts_with(p))
         && action != "apps.revert")
         || action == "network.disconnect"
+        || action == "files.delete"
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

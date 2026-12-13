@@ -888,11 +888,24 @@ impl Service {
                 );
             }
         };
+        // Every change this run makes (now, or when an approval is answered
+        // later) is written to the journal under this run.
+        let ctx = crate::journal::RunCtx {
+            run,
+            job: Some(id),
+            label: due.spec.name.clone(),
+        };
         let answer = tokio::time::timeout(
             RUN_TIMEOUT,
-            self.ask_scoped(&prompt, false, Some(&scope), &progress),
+            crate::journal::RUN.scope(
+                ctx,
+                self.ask_scoped(&prompt, false, Some(&scope), &progress),
+            ),
         )
         .await;
+        if let Some(j) = &self.journal {
+            j.end_run(run);
+        }
         match answer {
             Err(_) => {
                 let why = "It took too long, so I stopped it.";

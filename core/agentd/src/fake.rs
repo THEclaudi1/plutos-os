@@ -93,8 +93,30 @@ pub struct FakeLocal;
 #[async_trait]
 impl ChatClient for FakeLocal {
     async fn chat(&self, messages: &[Msg], _tools: &[Value]) -> Result<Reply, ModelError> {
+        if let Some(calls) = scripted_job_calls(messages) {
+            return Ok(calls);
+        }
         canned_suggestion(messages).ok_or(ModelError::Unreachable)
     }
+}
+
+/// Debug builds only: a standing job's run is answered with the tool calls in
+/// the JSON file `PIKKO_TEST_JOB_SCRIPT` names (an array of
+/// `{"tool": ..., "args": {...}}`), so a test can drive a real run.
+fn scripted_job_calls(messages: &[Msg]) -> Option<Reply> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    let path = std::env::var_os("PIKKO_TEST_JOB_SCRIPT")?;
+    let is_job = messages
+        .last()
+        .is_some_and(|m| m.content.starts_with("You are running a standing job"));
+    if !is_job {
+        return None;
+    }
+    let text = fs::read_to_string(path).ok()?;
+    let calls: Vec<pikko_agent::tool::ToolCall> = serde_json::from_str(&text).ok()?;
+    Some(Reply::ToolCalls(calls))
 }
 
 /// A pretend music player that always answers. Nothing is played.

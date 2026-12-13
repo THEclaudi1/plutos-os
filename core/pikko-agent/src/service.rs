@@ -96,6 +96,8 @@ pub struct Service {
     pub files_home: Option<PathBuf>,
     /// The standing jobs (see [`crate::standing`]).
     pub jobs: Arc<crate::standing::JobManager>,
+    /// The change journal, when agent mode is on (feature `agent_mode`).
+    pub journal: Option<Arc<crate::journal::Journal>>,
 }
 
 const NO_LOCAL_MODEL: &str = "I can't sort windows without the on-device model.";
@@ -300,7 +302,39 @@ impl Service {
             files_home: None,
             cap_path: None,
             jobs: crate::standing::JobManager::in_memory(),
+            journal: None,
         }
+    }
+
+    /// Turns agent mode on: changes the file tools make are kept in `journal`,
+    /// the review requests are answered, and `agent_mode` is listed as a
+    /// feature. Whenever a run's changes or review change, a `Review` job
+    /// event (counts only, never a file name) says so.
+    pub fn with_journal(mut self, journal: Arc<crate::journal::Journal>) -> Service {
+        let events = self.events.clone();
+        let weak = Arc::downgrade(&journal);
+        journal.on_change(Arc::new(move |run| {
+            let Some(j) = weak.upgrade() else { return };
+            let Some(meta) = j.meta(run) else { return };
+            let Some(job) = meta.job else { return };
+            let n = j.change_count(run);
+            events.publish(Response::JobEvent {
+                id: job,
+                run,
+                kind: crate::ipc::JobEventKind::Review,
+                text: if n == 1 {
+                    "1 change".into()
+                } else {
+                    format!("{n} changes")
+                },
+                lines: vec![],
+                step: None,
+                of: None,
+                approval: None,
+            });
+        }));
+        self.journal = Some(journal);
+        self
     }
 
     /// Keeps the standing jobs in `manager` (the one with a file and the
@@ -431,6 +465,9 @@ impl Service {
         .into();
         if self.group_model.is_some() && self.group_model_ok.load(Ordering::SeqCst) {
             f.push("local_model".into());
+        }
+        if self.journal.is_some() {
+            f.push("agent_mode".into());
         }
         f
     }
@@ -676,6 +713,138 @@ impl Service {
             Request::JobResume { id } => self.jobs.resume(id),
             Request::JobDelete { id } => self.jobs.delete(id),
             Request::JobRunNow { id } => self.jobs.run_now(id),
+            Request::ReviewOpen { run } => self.review_open(run).await,
+            Request::ReviewUndo {
+                run,
+                line,
+                confirm,
+                choice,
+            } => self.review_undo(run, line, confirm, choice).await,
+            Request::ReviewAccept { run } => self.review_accept(run).await,
+        }
+    }
+
+    /// The daily sweep of the journal: lets go of originals 30 days after
+    /// accept, closes reviews left 60 days as kept, and tells the thread once
+    /// at 14 days that a review is still waiting.
+    pub fn sweep_journal(&self) {
+        let Some(j) = &self.journal else { return };
+        let report = j.sweep();
+        for (run, job, n) in report.nudges {
+            let Some(job) = job else { continue };
+            let label = j.meta(run).map(|m| m.label).unwrap_or_default();
+            let what = if n == 1 {
+                "1 change".to_string()
+            } else {
+                format!("{n} changes")
+            };
+            self.events.publish(Response::JobEvent {
+                id: job,
+                run: uuid::Uuid::new_v4(),
+                kind: crate::ipc::JobEventKind::Result,
+                text: format!("You still haven't looked at {what} from {label}."),
+                lines: vec![],
+                step: None,
+                of: None,
+                approval: None,
+            });
+        }
+    }
+
+    fn no_agent_mode() -> Response {
+        Response::Error {
+            message: "Agent mode is off, so there is nothing to review.".into(),
+        }
+    }
+
+    /// The review of one run, as the card and the diff panels show it.
+    async fn review_open(&self, run: uuid::Uuid) -> Response {
+        let Some(j) = self.journal.clone() else {
+            return Self::no_agent_mode();
+        };
+        match tokio::task::spawn_blocking(move || j.review(run)).await {
+            Ok(Some(v)) => Response::ReviewState(v),
+            _ => Response::Error {
+                message: "I don't have that review any more.".into(),
+            },
+        }
+    }
+
+    async fn review_undo(
+        &self,
+        run: uuid::Uuid,
+        line: Option<uuid::Uuid>,
+        confirm: bool,
+        choice: Option<pikko_ipc::ConflictChoice>,
+    ) -> Response {
+        use crate::journal::JournalError;
+        use pikko_ipc::LineState;
+        let Some(j) = self.journal.clone() else {
+            return Self::no_agent_mode();
+        };
+        let work = tokio::task::spawn_blocking(move || -> Result<Response, JournalError> {
+            let mut notice = String::new();
+            match line {
+                Some(line) => {
+                    let also = j.undo_also(run, line)?;
+                    if also > 0 && !confirm {
+                        let v = j
+                            .review_with_ask(run, line, also)
+                            .ok_or(JournalError::Unknown)?;
+                        return Ok(Response::ReviewState(v));
+                    }
+                    let r = j.undo_line(run, line, true, choice)?;
+                    if r.line != LineState::Undone && !r.reason.is_empty() {
+                        notice = r.reason;
+                    }
+                }
+                None => {
+                    let results = j.undo_all(run)?;
+                    let failed = results
+                        .iter()
+                        .filter(|(_, r)| r.line != LineState::Undone)
+                        .count();
+                    notice = match (results.len() - failed, failed) {
+                        (0, 0) => "There was nothing to put back.".into(),
+                        (1, 0) => "Put back 1 change.".into(),
+                        (n, 0) => format!("Put back {n} changes."),
+                        (n, f) => format!("Put back {n}. {f} couldn't be put back."),
+                    };
+                }
+            }
+            let mut v = j.review(run).ok_or(JournalError::Unknown)?;
+            v.notice = notice;
+            Ok(Response::ReviewState(v))
+        })
+        .await;
+        match work {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => Response::Error {
+                message: e.to_string(),
+            },
+            Err(_) => Response::Error {
+                message: "The file work was interrupted.".into(),
+            },
+        }
+    }
+
+    async fn review_accept(&self, run: uuid::Uuid) -> Response {
+        let Some(j) = self.journal.clone() else {
+            return Self::no_agent_mode();
+        };
+        let work = tokio::task::spawn_blocking(move || {
+            j.accept(run)?;
+            j.review(run).ok_or(crate::journal::JournalError::Unknown)
+        })
+        .await;
+        match work {
+            Ok(Ok(v)) => Response::ReviewState(v),
+            Ok(Err(e)) => Response::Error {
+                message: e.to_string(),
+            },
+            Err(_) => Response::Error {
+                message: "The file work was interrupted.".into(),
+            },
         }
     }
 

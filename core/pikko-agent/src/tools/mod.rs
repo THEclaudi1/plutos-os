@@ -6,6 +6,7 @@ pub mod audio;
 pub mod display;
 pub mod docs;
 pub mod files;
+pub mod files_write;
 pub mod media;
 pub mod music;
 pub mod storage;
