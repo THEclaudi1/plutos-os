@@ -19,7 +19,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use gio::prelude::*;
 use pikko_app_bridge::{UpdateChannel, UpdateChannelReply};
 use serde_json::Value;
 
