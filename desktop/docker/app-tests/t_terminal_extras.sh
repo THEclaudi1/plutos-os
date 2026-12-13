@@ -71,6 +71,7 @@ rig_assert_eq "$(ex 'any(h["words"].startswith("false, in /tmp/shop, took ") and
   "a failed block's header says Failed, exit 1 in words"
 
 # Fold: select the printf block and Ctrl+Shift+H hides its output; again shows it.
+# shellcheck disable=SC2034 # read inside the eval of rig_wait
 pos="$(cmd_pos printf)"
 idx="$(integ '[n for n, b in enumerate(i["blocks"]) if b["command"].startswith("printf")][0]')"
 act select_block "$idx"
