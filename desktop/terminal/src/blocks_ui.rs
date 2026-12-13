@@ -491,7 +491,16 @@ impl Pane {
         }
         cr.set_font_size(ch * cw / m.x_advance());
         let Ok(fe) = cr.font_extents() else { return };
-        cr.set_source_rgba(fg.0, fg.1, fg.2, if hc { 0.85 } else { 0.5 });
+        // The cursor's cell is cleared and the cursor drawn as a thin bar at its left edge, so
+        // the first letter of the suggestion is not lost under a block cursor.
+        let (br, bg, bb) = self.marks.bg.get();
+        cr.set_source_rgb(br, bg, bb);
+        cr.rectangle(x, y, cw, ch);
+        let _ = cr.fill();
+        cr.set_source_rgb(fg.0, fg.1, fg.2);
+        cr.rectangle(x, y, 2.0, ch);
+        let _ = cr.fill();
+        cr.set_source_rgba(fg.0, fg.1, fg.2, if hc { 0.85 } else { 0.55 });
         cr.move_to(x, y + (ch - (fe.ascent() + fe.descent())) / 2.0 + fe.ascent());
         let _ = cr.show_text(&g.text);
     }
