@@ -391,6 +391,20 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(Event::KeyboardFocus).unwrap(),
         serde_json::json!({"event":"keyboard_focus"})
     );
+    // Ctrl+Alt+Esc: the menu bar opens its Force quit dialog.
+    assert_eq!(
+        serde_json::to_value(Event::ForceQuitOpen).unwrap(),
+        serde_json::json!({"event":"force_quit_open"})
+    );
+    // The privacy dots: app names only, both lists empty for no dot.
+    assert_eq!(
+        serde_json::to_value(Event::Privacy {
+            camera: vec!["Camera".into()],
+            microphone: vec![]
+        })
+        .unwrap(),
+        serde_json::json!({"event":"privacy","data":{"camera":["Camera"],"microphone":[]}})
+    );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
             placeholder: "Ask to change Firefox".into()
@@ -789,13 +803,6 @@ fn only_the_command_bar_searches() {
             },
         ),
         (
-            serde_json::json!({"call":"search_query","args":{"text":"","mode":"ai_chat"}}),
-            Call::SearchQuery {
-                text: String::new(),
-                mode: SearchMode::AiChat,
-            },
-        ),
-        (
             serde_json::json!({"call":"search_open","args":{"token":"r1"}}),
             Call::SearchOpen { token: "r1".into() },
         ),
@@ -878,7 +885,7 @@ fn only_the_command_bar_searches() {
     };
     assert_eq!(
         wire(SearchMode::inline(&Config::new())),
-        ["ai_chat", "all", "clipboard", "snippets", "windows"]
+        ["all", "clipboard", "snippets", "windows"]
     );
     assert_eq!(
         wire(ResultKind::inline(&Config::new())),

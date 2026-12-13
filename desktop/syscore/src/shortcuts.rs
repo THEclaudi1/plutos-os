@@ -27,6 +27,8 @@ pub enum ShortcutId {
     MagnifierOut,
     Screenshot,
     ScreenshotBar,
+    OpenSettings,
+    ForceQuit,
 }
 
 /// What a shortcut does: run one `pikko-shellctl` verb, or a labwc action.
@@ -37,7 +39,7 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutId {
-    pub const ALL: [ShortcutId; 21] = [
+    pub const ALL: [ShortcutId; 23] = [
         ShortcutId::CommandBar,
         ShortcutId::ControlCentre,
         ShortcutId::Notifications,
@@ -59,13 +61,15 @@ impl ShortcutId {
         ShortcutId::MagnifierOut,
         ShortcutId::Screenshot,
         ShortcutId::ScreenshotBar,
+        ShortcutId::OpenSettings,
+        ShortcutId::ForceQuit,
     ];
 
     /// Ids whose verb and `rc.xml` keybind exist today (ruling 23). Task 30
     /// added `Overview` (`toggle-overview`, Super+Tab); Task 32 added
     /// `ScreenshotBar` (`screenshot-bar`, Shift+Print), so every id is live.
     pub fn live() -> &'static [ShortcutId] {
-        const LIVE: [ShortcutId; 21] = [
+        const LIVE: [ShortcutId; 23] = [
             ShortcutId::CommandBar,
             ShortcutId::ControlCentre,
             ShortcutId::Notifications,
@@ -87,6 +91,8 @@ impl ShortcutId {
             ShortcutId::MagnifierOut,
             ShortcutId::Screenshot,
             ShortcutId::ScreenshotBar,
+            ShortcutId::OpenSettings,
+            ShortcutId::ForceQuit,
         ];
         &LIVE
     }
@@ -114,6 +120,8 @@ impl ShortcutId {
             Self::MagnifierOut => "Zoom out",
             Self::Screenshot => "Take a screenshot",
             Self::ScreenshotBar => "Open the screenshot bar",
+            Self::OpenSettings => "Open Settings",
+            Self::ForceQuit => "Force quit an app",
         }
     }
 
@@ -141,6 +149,8 @@ impl ShortcutId {
             Self::MagnifierOut => "W-minus",
             Self::Screenshot => "Print",
             Self::ScreenshotBar => "S-Print",
+            Self::OpenSettings => "C-comma",
+            Self::ForceQuit => "C-A-Escape",
         }
     }
 
@@ -168,6 +178,8 @@ impl ShortcutId {
             Self::MagnifierOut => Labwc("ZoomOut", None),
             Self::Screenshot => Shellctl("screenshot"),
             Self::ScreenshotBar => Shellctl("screenshot-bar"),
+            Self::OpenSettings => Shellctl("open-settings"),
+            Self::ForceQuit => Shellctl("force-quit"),
         }
     }
 }

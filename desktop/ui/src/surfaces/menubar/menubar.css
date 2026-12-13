@@ -281,7 +281,8 @@
 }
 .menu,
 .about,
-.forcequit {
+.forcequit,
+.privacy-card {
   box-sizing: border-box;
   border-radius: 14px;
   background: rgba(46, 43, 51, var(--tint-opacity));
@@ -414,6 +415,78 @@
 }
 .about-done:hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+/* Privacy dots: the camera is haze (10.3:1 on the bar), the microphone light
+ * rust (6.6:1), and they differ in shape as well as colour (a circle and a
+ * rounded square), so neither needs colour alone. Never hidden by reduced
+ * motion: they do not move. */
+.mb.privacy {
+  padding: 0 7px;
+}
+.privacy-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
+[data-capture="camera"] .privacy-dot {
+  border-radius: 50%;
+  background: var(--haze);
+  color: var(--haze);
+}
+[data-capture="microphone"] .privacy-dot {
+  border-radius: 2px;
+  background: var(--coral);
+  color: var(--coral);
+}
+.privacy-card {
+  width: 260px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.privacy-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-body);
+  line-height: 1.35;
+}
+.privacy-by {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: #D9CDC0;
+}
+.privacy-apps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.privacy-apps li {
+  overflow-wrap: anywhere;
+}
+.privacy-card .about-done {
+  align-self: flex-end;
 }
 
 /* Computer control is looking at the screen: a small dot, never hidden by

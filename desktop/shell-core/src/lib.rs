@@ -29,6 +29,7 @@ pub mod notify;
 pub mod osd;
 pub mod outputs;
 pub mod power;
+pub mod privacy;
 pub mod prompts;
 pub mod protected;
 pub mod recent;
