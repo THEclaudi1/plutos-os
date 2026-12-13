@@ -203,6 +203,8 @@ function Dock() {
    * while it was out of sight; it can't take focus before that). */
   const pendingFocus = useRef<"ask" | "app" | null>(null);
   const ownRef = useRef<Shown | null>(null);
+  /** Whether the last indicator said agentd is up (see the `indicator` event). */
+  const agentUpRef = useRef(false);
   ownRef.current = own;
   const queueRef = useRef<Shown[]>([]);
   queueRef.current = queue;
@@ -288,8 +290,14 @@ function Dock() {
       on("agent_card_pushed", (c) => setQueue((q) => [...q, make(c, "push")])),
       on("agent_card_queued", (c) => setQueue((q) => [...q, make(c, "chat")])),
       on("indicator", (d) => {
-        // agentd is back: the "isn't running" cards go by themselves.
-        if (d.state.kind === "off") return;
+        // agentd is back: the "isn't running" cards go by themselves. Only a
+        // change from off to up is "back": an ask that dies with agentd ends
+        // before the event stream says Down, so the indicator can step from
+        // Thinking to up just after the card showed, and that is not agentd
+        // returning.
+        const wasUp = agentUpRef.current;
+        agentUpRef.current = d.state.kind !== "off";
+        if (!agentUpRef.current || wasUp) return;
         if (ownRef.current && isStartCard(ownRef.current.card)) setOwn(null);
         setQueue((q) => q.filter((s) => !isStartCard(s.card)));
       }),
