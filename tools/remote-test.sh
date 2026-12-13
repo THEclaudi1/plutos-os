@@ -63,7 +63,7 @@ fi
 echo "Run: https://github.com/$REPO/actions/runs/$run_id"
 
 status=0
-gh run watch "$run_id" --repo "$REPO" --exit-status >/dev/null || status=$?
+gh run watch "$run_id" --repo "$REPO" --interval "${REMOTE_TEST_POLL:-60}" --exit-status >/dev/null || status=$?
 
 echo "--- last 200 lines of the run step"
 gh run view "$run_id" --repo "$REPO" --log 2>/dev/null | grep 'Run command' | tail -n 200 || true
