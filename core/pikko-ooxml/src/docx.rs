@@ -1010,7 +1010,7 @@ impl DocxFile {
         let width = find(p, "extent")
             .and_then(|e| e.attr("cx"))
             .and_then(|c| c.parse::<u64>().ok())
-            .map(|cx| ((cx * 100) / text_width))
+            .map(|cx| (cx * 100) / text_width)
             .map(|w| w.clamp(1, 100) as u8)
             .unwrap_or(100);
         Some((id, alt, width))
