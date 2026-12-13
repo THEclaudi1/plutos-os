@@ -76,12 +76,19 @@ enum OnOff {
 enum TierCmd {
     /// Confirm your settings after I found them damaged.
     Ok,
-    /// For example: pikko tiers set display.brightness asks_first
-    Set { action: String, tier: String },
+    /// For example: pikko tiers set display.brightness asks first
+    Set {
+        action: String,
+        #[arg(required = true, num_args = 1..)]
+        tier: Vec<String>,
+    },
 }
 
 fn parse_tier(s: &str) -> Option<Tier> {
-    serde_json::from_value(serde_json::Value::String(s.replace('-', "_"))).ok()
+    let words = s.replace(['-', '_'], " ");
+    [Tier::JustDoesIt, Tier::AsksFirst, Tier::Off]
+        .into_iter()
+        .find(|&tier| tier_words(tier).eq_ignore_ascii_case(&words))
 }
 
 fn tier_words(t: Tier) -> &'static str {
@@ -207,7 +214,7 @@ fn main() -> ExitCode {
         Cmd::Tiers { action: Some(TierCmd::Ok) } => Request::ClearSafeMode,
         Cmd::Updates { .. } => unreachable!("handled above"),
         Cmd::Tiers { action: Some(TierCmd::Set { action, tier }) } => {
-            let Some(tier) = parse_tier(&tier) else {
+            let Some(tier) = parse_tier(&tier.join(" ")) else {
                 eprintln!("Pick one of: just_does_it, asks_first, off.");
                 return ExitCode::from(1);
             };
@@ -225,7 +232,32 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::ago_at;
+    use super::{Tier, ago_at, parse_tier, tier_words};
+
+    #[test]
+    fn settable_tiers_accept_their_displayed_words_and_aliases() {
+        for tier in [Tier::JustDoesIt, Tier::AsksFirst, Tier::Off] {
+            assert_eq!(parse_tier(tier_words(tier)), Some(tier));
+        }
+        for (input, tier) in [
+            ("Just DOES it", Tier::JustDoesIt),
+            ("just_does_it", Tier::JustDoesIt),
+            ("just-does-it", Tier::JustDoesIt),
+            ("ASKS FIRST", Tier::AsksFirst),
+            ("asks_first", Tier::AsksFirst),
+            ("asks-first", Tier::AsksFirst),
+            ("Off", Tier::Off),
+        ] {
+            assert_eq!(parse_tier(input), Some(tier), "{input}");
+        }
+    }
+
+    #[test]
+    fn user_only_and_unknown_tiers_are_not_choices() {
+        for input in ["user_only", "user-only", tier_words(Tier::UserOnly), "ask"] {
+            assert_eq!(parse_tier(input), None, "{input}");
+        }
+    }
 
     #[test]
     fn history_age_formats_at_unit_boundaries() {

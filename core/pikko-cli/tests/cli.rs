@@ -114,13 +114,28 @@ fn tiers_can_be_listed_and_changed_but_not_user_only() {
     let (code, out) = pikko(&d.socket, &["tiers"]);
     assert_eq!(code, 0);
     assert!(out.contains("storage.delete"));
-    let (code, _) = pikko(&d.socket, &["tiers", "set", "display.brightness", "asks_first"]);
+    let (code, _) = pikko(
+        &d.socket,
+        &["tiers", "set", "display.brightness", "asks", "first"],
+    );
     assert_eq!(code, 0);
     // Brightness now needs approval.
     let (_, out) = pikko(&d.socket, &["ask", "brightness up"]);
     assert!(out.contains("Approval id:"), "{out}");
     let (code, _) = pikko(&d.socket, &["tiers", "set", "auth.password", "just_does_it"]);
     assert_ne!(code, 0);
+}
+
+#[test]
+fn user_only_is_rejected_before_contacting_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .arg("--socket")
+        .arg(dir.path().join("nope.sock"))
+        .args(["tiers", "set", "display.brightness", "user_only"])
+        .assert()
+        .code(1)
+        .stderr("Pick one of: just_does_it, asks_first, off.\n");
 }
 
 #[test]
