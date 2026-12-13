@@ -384,6 +384,9 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::Look { .. }
         | Request::Do { .. }
         | Request::Stop
+        | Request::Snapshot
+        | Request::QuestionDetails { .. }
+        | Request::OnBehalf { .. }
         | Request::Pending => false,
     }
 }
@@ -440,6 +443,12 @@ fn every_request() -> Vec<Request> {
         },
         Request::Stop,
         Request::Pending,
+        Request::Snapshot,
+        Request::QuestionDetails { id: Uuid::new_v4() },
+        Request::OnBehalf {
+            from: "Pixel 8".into(),
+            request: Box::new(Request::Status),
+        },
     ]
 }
 

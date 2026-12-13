@@ -256,6 +256,10 @@ fn show(resp: Response) -> u8 {
         | Response::MadeApps(_)
         | Response::Changed { .. }
         | Response::ApprovalSettled { .. }
+        | Response::Progress { .. }
+        | Response::Question { .. }
+        | Response::QuestionClosed { .. }
+        | Response::Snapshot { .. }
         | Response::Suggestion { .. }
         | Response::FileResults { .. }
         | Response::Prefs(_)
