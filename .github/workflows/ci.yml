@@ -563,6 +563,7 @@ jobs:
       - os-labwc
       - core-office
       - core-appsrc
+      - core-relay
       - desktop-firefox
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/integration-0.4.0' && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
     permissions:
