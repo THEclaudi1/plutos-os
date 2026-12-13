@@ -413,6 +413,12 @@ pub enum AppCall {
     },
     /// Docs: a new, blank, unsaved document (the same reply as `DocsOpen`).
     DocsNew,
+    /// Docs: a new, unsaved document that starts from one of the templates
+    /// shipped with Plutos (the same reply as `DocsOpen`; Save asks where to
+    /// keep it). A template that is not a document is refused.
+    DocsNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Docs: start sending the editor's `Document` JSON up in chunks (the
     /// bridge cap is 64 KB; a chunk is at most 48 KB). `total` is the exact
     /// byte length of the whole text. The reply is `{ upload }`. Over 5 MiB is
@@ -491,6 +497,12 @@ pub enum AppCall {
     },
     /// Sheets: a new, blank, unsaved workbook (the same reply as `SheetsOpen`).
     SheetsNew,
+    /// Sheets: a new, unsaved workbook that starts from one of the templates
+    /// shipped with Plutos (the same reply as `SheetsNew`). A template that
+    /// is not a workbook is refused.
+    SheetsNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Sheets: the workbook this window already holds, when the page started
     /// again after being hidden (`{ open: false }` when there is none).
     SheetsCurrent,
@@ -589,6 +601,12 @@ pub enum AppCall {
     },
     /// Slides: a new, blank, unsaved deck (the same reply as `SlidesOpen`).
     SlidesNew,
+    /// Slides: a new, unsaved deck that starts from one of the templates
+    /// shipped with Plutos (the same reply as `SlidesOpen`). A template that
+    /// is not a deck is refused.
+    SlidesNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Slides: start sending the editor's `Deck` JSON up in chunks (a chunk is
     /// at most 48 KB). `total` is the exact byte length of the whole text. The
     /// reply is `{ upload }`; over 5 MiB is refused in plain words.
@@ -1229,6 +1247,57 @@ pub enum SlideExportFormat {
     Pdf,
 }
 
+/// The templates Office's Home offers under "From a template". The page names
+/// one and nothing else: the files are Plutos's own, in the package, so no
+/// path ever comes from a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum OfficeTemplate {
+    /// A spreadsheet: a week of study blocks.
+    RevisionTimetable,
+    /// A document: aim, method, results, conclusion.
+    LabReport,
+    /// A document: introduction, arguments, conclusion.
+    Essay,
+    /// A spreadsheet: money in, money out, what is left.
+    Budget,
+    /// A slide deck: a short talk to the class.
+    ClassPresentation,
+}
+
+impl OfficeTemplate {
+    pub const ALL: [OfficeTemplate; 5] = [
+        OfficeTemplate::RevisionTimetable,
+        OfficeTemplate::LabReport,
+        OfficeTemplate::Essay,
+        OfficeTemplate::Budget,
+        OfficeTemplate::ClassPresentation,
+    ];
+
+    /// The template's file name in the package's templates folder.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            OfficeTemplate::RevisionTimetable => "revision-timetable.pikkosheet",
+            OfficeTemplate::LabReport => "lab-report.pikkodoc",
+            OfficeTemplate::Essay => "essay.pikkodoc",
+            OfficeTemplate::Budget => "budget.pikkosheet",
+            OfficeTemplate::ClassPresentation => "class-presentation.pikkoslides",
+        }
+    }
+
+    /// What the new file is called until it is saved.
+    pub fn title(self) -> &'static str {
+        match self {
+            OfficeTemplate::RevisionTimetable => "Revision timetable",
+            OfficeTemplate::LabReport => "Lab report",
+            OfficeTemplate::Essay => "Essay",
+            OfficeTemplate::Budget => "Budget",
+            OfficeTemplate::ClassPresentation => "Class presentation",
+        }
+    }
+}
+
 /// The steps of the OnlyOffice hand-off. The page names a step and nothing
 /// else; the module picks the file, the programs and their arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -1834,6 +1903,7 @@ impl AppCall {
             | AppCall::StoreMadeRemove { .. } => AppNs::Store,
             AppCall::DocsOpen { .. }
             | AppCall::DocsNew
+            | AppCall::DocsNewFromTemplate { .. }
             | AppCall::DocsSaveBegin { .. }
             | AppCall::DocsSaveChunk { .. }
             | AppCall::DocsSaveEnd { .. }
@@ -1852,6 +1922,7 @@ impl AppCall {
             | AppCall::DocsMakeFromPrompt { .. } => AppNs::Docs,
             AppCall::SheetsOpen { .. }
             | AppCall::SheetsNew
+            | AppCall::SheetsNewFromTemplate { .. }
             | AppCall::SheetsCurrent
             | AppCall::SheetsSetCell { .. }
             | AppCall::SheetsSetFormat { .. }
@@ -1871,6 +1942,7 @@ impl AppCall {
             | AppCall::SheetsChartAdd { .. } => AppNs::Sheets,
             AppCall::SlidesOpen { .. }
             | AppCall::SlidesNew
+            | AppCall::SlidesNewFromTemplate { .. }
             | AppCall::SlidesSaveBegin { .. }
             | AppCall::SlidesSaveChunk { .. }
             | AppCall::SlidesSaveEnd { .. }

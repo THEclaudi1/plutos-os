@@ -97,6 +97,11 @@ impl AppBackend for SheetsApp {
                 self.blocking(move |m| m.open(win, &path, &roots)).await
             }
             AppCall::SheetsNew => self.module.new_book(win),
+            AppCall::SheetsNewFromTemplate { template } => {
+                let path = pikko_office::template_path(template);
+                self.blocking(move |m| m.new_from_template(win, &path, template.title()))
+                    .await
+            }
             AppCall::SheetsCurrent => self.module.current(win),
             // The engine works in memory, but a big apply or a sheet of
             // thousands of formulas takes a moment, so these run on the

@@ -293,6 +293,22 @@ impl SlidesModule {
         })
     }
 
+    /// A new, unsaved deck that starts as a copy of a template from the
+    /// package (`path` is the package's own file, never a page's). It has no
+    /// file behind it, so Save asks where to keep it.
+    pub fn new_from_template(&self, win: u32, path: &Path, title: &str) -> Result<Value, String> {
+        let c = crate::docs::read_template(path, Kind::Deck)?;
+        let Body::Deck(deck) = c.body else {
+            return Err("That template isn't a slide deck.".to_owned());
+        };
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            s.assets = c.assets;
+            Self::hand_over(s, &deck, title, false)
+        })
+    }
+
     /// Opens a file the person chose. `path` came from a token the host
     /// resolved; it is checked against `roots` again here. A PowerPoint or
     /// other Office file is not imported: the reply says so (`handoff`).

@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
@@ -335,10 +336,11 @@ function Slides({ app }: { app: AppApi }) {
   useEffect(() => {
     void (async () => {
       try {
-        const launch = app.launch as { open?: string[] } | null;
+        const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
         const token = launch?.open?.[0];
         if (token) await openToken(token);
-        else await show((await appCall({ call: "slides_new" })) as OpenReply);
+        else if (launch?.template) await show((await appCall({ call: "slides_new_from_template", args: { template: launch.template } })) as OpenReply);
+          else await show((await appCall({ call: "slides_new" })) as OpenReply);
       } catch (e) {
         setNotice({ text: words(e), bad: true });
       }

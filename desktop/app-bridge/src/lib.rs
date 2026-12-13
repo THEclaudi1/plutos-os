@@ -51,10 +51,11 @@ pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, CamMode, ConvCategory, ConvertCall, ConvertState, EvalMode,
     ExportFormat, FileResultView, GroupingView, HandoffStep, HistoryRow, HwCall, MixName, NoteRow,
-    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, PasteMode, PhotoCrop,
-    PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat, SETTINGS_PAGES, ScanEnhance,
-    SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat,
-    UnitGroup, UnitView, ViewerChunk, ViewerInfoReply, ViewerPdfInfoReply, allowed,
+    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, OfficeTemplate,
+    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat,
+    SETTINGS_PAGES, ScanEnhance, SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat,
+    SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk, ViewerInfoReply,
+    ViewerPdfInfoReply, allowed,
 };
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
