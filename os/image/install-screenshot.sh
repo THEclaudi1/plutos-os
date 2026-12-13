@@ -8,6 +8,9 @@
 # SCREEN (WxH of the guest screen for clicks, default 1280x800) and PLAN: space-separated steps
 # run in order after the menu choice, each "SECONDS:ACTION" where SECONDS is the wait before
 # it and ACTION is a key name (ret, tab, spc, alt-n, ...) or click@X,Y.
+# GRUB_APPEND: extra kernel words typed into the chosen entry's command line (GRUB's "e" editor), for
+# example "console=ttyS0,115200 systemd.journald.forward_to_console=1", so the serial log
+# ($OUT/qemu/serial-install.log) carries the live session's journal.
 # KVM is used when QEMU_ALLOW_KVM=1 and /dev/kvm exists; otherwise TCG (slow).
 set -euo pipefail
 [ "${OS_ROLE:-}" = run ] || { echo "install-screenshot: run role only" >&2; exit 1; }
@@ -33,6 +36,22 @@ keys() { # alt-n -> alt + n held together
   for k in $1; do json="$json{\"type\":\"qcode\",\"data\":\"$k\"},"; done
   _qmp "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[${json%,}]}}" >/dev/null
 }
+typetext() { # TEXT: types it key by key
+  local i c q
+  for ((i = 0; i < ${#1}; i++)); do
+    c="${1:i:1}"
+    case "$c" in
+      " ") q='{"type":"qcode","data":"spc"}' ;;
+      ".") q='{"type":"qcode","data":"dot"}' ;;
+      "=") q='{"type":"qcode","data":"equal"}' ;;
+      ",") q='{"type":"qcode","data":"comma"}' ;;
+      "-") q='{"type":"qcode","data":"minus"}' ;;
+      "_") q='{"type":"qcode","data":"shift"},{"type":"qcode","data":"minus"}' ;;
+      *) q="{\"type\":\"qcode\",\"data\":\"$c\"}" ;;
+    esac
+    _qmp "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[$q]}}" >/dev/null
+  done
+}
 t0="$(date +%s)"
 shot() { # NAME
   qemu_screenshot "$OUT/shot-$(printf '%05d' $(($(date +%s) - t0)))-$1.png" || echo "install-screenshot: no screenshot for $1" >&2
@@ -49,7 +68,19 @@ shot menu
 key down
 sleep 1
 shot menu-install-selected
-key ret
+if [ -n "${GRUB_APPEND:-}" ]; then
+  key e
+  sleep 2
+  shot edit-open
+  key down
+  keys ctrl-e
+  typetext " $GRUB_APPEND"
+  sleep 1
+  shot edit-typed
+  keys ctrl-x
+else
+  key ret
+fi
 echo "install-screenshot: chose entry 2 (Install Plutos OS) at $(($(date +%s) - t0)) s"
 
 t1="$(date +%s)"
