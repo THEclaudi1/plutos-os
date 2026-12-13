@@ -5,7 +5,7 @@
 //! that drop-in aside (see [`apt_set`]).
 //!
 //! Mac: agentd asks GitHub for the latest release now and then and, when it is
-//! newer, runs `brew upgrade pikkoos/tap/pikko`. The daemon then restarts
+//! newer, runs `brew upgrade pikkoos/tap/pikko` (the tap installed Macs have). The daemon then restarts
 //! itself when idle (see [`crate::selfrestart`]).
 
 use std::cmp::Ordering;
@@ -22,7 +22,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 pub const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/pikkoos/pikko-os/releases/latest";
+    "https://api.github.com/repos/plutos-operating-system/plutos-os/releases/latest";
 pub const FIRST_CHECK_AFTER: Duration = Duration::from_secs(10 * 60);
 pub const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
 pub const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -31,6 +31,9 @@ pub const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for output pipes after the program ended or was killed.
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 const BREW_PLACES: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
+// Installed Macs tapped the formula as pikkoos/tap before the organisation was
+// renamed; brew only upgrades it under the tap it came from. Moving them to the
+// new tap is a separate step.
 const FORMULA: &str = "pikkoos/tap/pikko";
 
 // ------------------------------------------------------------ versions

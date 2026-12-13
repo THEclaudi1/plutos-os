@@ -82,7 +82,7 @@ fn the_schedule_matches_the_design() {
     assert_eq!(BREW_TIMEOUT, Duration::from_secs(15 * 60));
     assert_eq!(
         LATEST_RELEASE_URL,
-        "https://api.github.com/repos/pikkoos/pikko-os/releases/latest"
+        "https://api.github.com/repos/plutos-operating-system/plutos-os/releases/latest"
     );
 }
 
@@ -232,14 +232,19 @@ fn every_outcome_reads_as_plain_words() {
 async fn the_latest_tag_is_read_without_identifiers() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/repos/pikkoos/pikko-os/releases/latest"))
+        .and(path(
+            "/repos/plutos-operating-system/plutos-os/releases/latest",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "tag_name": "v0.2.1", "name": "Pikko v0.2.1"
         })))
         .expect(1)
         .mount(&server)
         .await;
-    let url = format!("{}/repos/pikkoos/pikko-os/releases/latest", server.uri());
+    let url = format!(
+        "{}/repos/plutos-operating-system/plutos-os/releases/latest",
+        server.uri()
+    );
     let src = GithubLatest::new(url, "0.2.0").unwrap();
     assert_eq!(src.latest_tag().await, Ok("v0.2.1".to_string()));
 

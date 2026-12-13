@@ -3,7 +3,7 @@
 # Usage: tools/remote-test.sh [--ref REF] [--label TEXT] -- COMMAND...
 set -euo pipefail
 
-REPO="pikkoos/pikko-os"
+REPO="plutos-operating-system/plutos-os"
 WORKFLOW="remote-test.yml"
 ref=""
 label=""

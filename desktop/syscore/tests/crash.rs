@@ -185,7 +185,9 @@ fn report_url_under_6000_chars_with_huge_trace() {
         host: "pikko".into(),
     };
     let url = report_url(&c, "GIMP & Co", "0.1.0", "0.1.0-os", &ctx);
-    assert!(url.starts_with("https://github.com/pikkoos/pikko-os/issues/new?title="));
+    assert!(
+        url.starts_with("https://github.com/plutos-operating-system/plutos-os/issues/new?title=")
+    );
     assert!(url.chars().count() <= 6000);
     assert!(url.contains("&body="));
     assert!(url.is_ascii());
