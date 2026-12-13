@@ -2,7 +2,12 @@ name: CI
 on:
   push:
     branches: [main]
+  # Draft pull requests run the quick checks only (Rust and UI tests, lint,
+  # packaging scripts); the long builds and the session, image and package
+  # tests run once the pull request is marked ready, on every push after that,
+  # and on main. The runners are shared, so drafts no longer queue them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # Mondays: only the labwc-upstream job runs (the others skip on schedule).
   schedule:
     - cron: '17 6 * * 1'
@@ -38,7 +43,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test-macos:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: macos-15
     defaults:
       run:
@@ -57,7 +62,7 @@ jobs:
   # The pikko .deb (agentd, pikko and pikko-input-helper) for each
   # architecture, installed and checked in a clean Ubuntu 26.04.
   core-package:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
@@ -185,7 +190,7 @@ jobs:
           if-no-files-found: ignore
 
   desktop-session:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
@@ -280,7 +285,7 @@ jobs:
   # The pikko-desktop .deb for each architecture. In SP1 it is a CI artifact
   # only (not in the apt pool or release.yml); testers install it from here.
   desktop-package:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
@@ -324,6 +329,7 @@ jobs:
   # artifact only, as pikko-desktop's is in SP1; the test image's /debs holds
   # all four.
   desktop-apps-package:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
@@ -365,7 +371,7 @@ jobs:
   # (the binary the rig runs), then every cc-test runs on it, which includes
   # SP1's whole session suite and the 40 MB compositor check.
   os-labwc:
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     strategy:
       fail-fast: false
       matrix:
@@ -478,6 +484,7 @@ jobs:
   # the checks (LibreOffice, poppler, the OOXML validator) run in the office
   # image with no network.
   core-office:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -510,6 +517,7 @@ jobs:
   # a fake PackageKit and a real libflatpak on a local file:// repo. Prints
   # APPSRC TEST OK.
   core-appsrc:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -521,6 +529,7 @@ jobs:
   # The Firefox add-ons, policy and native-messaging host against a real
   # Firefox (Task 17's image).
   desktop-firefox:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
