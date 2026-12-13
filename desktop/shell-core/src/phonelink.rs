@@ -68,7 +68,11 @@ impl LinkClient {
                     Ok(v)
                 } else {
                     let why = plain_text(v["error"].as_str().unwrap_or(""), 200);
-                    Err(if why.is_empty() { NOT_RUNNING.to_string() } else { why })
+                    Err(if why.is_empty() {
+                        NOT_RUNNING.to_string()
+                    } else {
+                        why
+                    })
                 }
             }
             _ => Err(NOT_RUNNING.to_string()),
@@ -139,7 +143,11 @@ impl PhoneConfig {
 
     /// The relay's address (`wss://...`), if one is set and looks right.
     pub fn relay(&self) -> Option<String> {
-        self.address("link-relay", &["wss://"], &["ws://localhost", "ws://127.0.0.1"])
+        self.address(
+            "link-relay",
+            &["wss://"],
+            &["ws://localhost", "ws://127.0.0.1"],
+        )
     }
 
     /// The phone page's address (`https://...`), if one is set and looks right.

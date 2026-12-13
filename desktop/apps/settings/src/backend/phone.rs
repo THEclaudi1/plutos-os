@@ -130,7 +130,8 @@ impl Phone {
     /// Allow, for the code on screen. A different code (another phone took
     /// its place) allows nothing.
     pub async fn allow(&self, link: &dyn LinkPort, code: &str) -> Result<Value, String> {
-        self.relay(link, json!({"cmd": "pair_allow", "code": code})).await
+        self.relay(link, json!({"cmd": "pair_allow", "code": code}))
+            .await
     }
 
     pub async fn deny(&self, link: &dyn LinkPort) -> Result<Value, String> {
@@ -164,7 +165,11 @@ fn phone_view(p: &Value) -> Option<PhoneView> {
     let name = plain_text(p["name"].as_str().unwrap_or(""), MAX_PHONE_NAME);
     Some(PhoneView {
         id: id.to_string(),
-        name: if name.is_empty() { "A phone".into() } else { name },
+        name: if name.is_empty() {
+            "A phone".into()
+        } else {
+            name
+        },
         // Anything unknown is the narrower level.
         level: match p["level"].as_str() {
             Some("view_and_approve") => PhoneLevel::ViewAndApprove,
@@ -178,7 +183,9 @@ fn phone_view(p: &Value) -> Option<PhoneView> {
 fn pairing_of(p: &Value) -> PhonePairing {
     let secs = |v: &Value| v["expires_in"].as_u64().unwrap_or(0).min(3600) as u32;
     match p["state"].as_str() {
-        Some("waiting") => PhonePairing::Waiting { expires_in: secs(p) },
+        Some("waiting") => PhonePairing::Waiting {
+            expires_in: secs(p),
+        },
         Some("request") => {
             let code = p["code"].as_str().unwrap_or("");
             if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -186,7 +193,11 @@ fn pairing_of(p: &Value) -> PhonePairing {
             }
             let name = plain_text(p["name"].as_str().unwrap_or(""), MAX_PHONE_NAME);
             PhonePairing::Request {
-                name: if name.is_empty() { "A phone".into() } else { name },
+                name: if name.is_empty() {
+                    "A phone".into()
+                } else {
+                    name
+                },
                 code: code.to_string(),
                 expires_in: secs(p),
             }
@@ -214,7 +225,11 @@ mod tests {
             self.replies.borrow_mut().insert(cmd, r);
         }
         fn cmds(&self) -> Vec<String> {
-            self.seen.borrow().iter().map(|v| v["cmd"].as_str().unwrap().to_string()).collect()
+            self.seen
+                .borrow()
+                .iter()
+                .map(|v| v["cmd"].as_str().unwrap().to_string())
+                .collect()
         }
     }
 
@@ -234,7 +249,10 @@ mod tests {
     }
 
     fn dir(name: &str, relay: bool, pwa: bool, on: bool) -> PhoneConfig {
-        let d = std::env::temp_dir().join(format!("pikko-settings-phone-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!(
+            "pikko-settings-phone-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         if relay {
@@ -251,12 +269,18 @@ mod tests {
     }
 
     fn run<T>(f: impl std::future::Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     fn ok(extra: Value) -> Result<Value, String> {
         let mut v = json!({"ok": true});
-        v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        v.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         Ok(v)
     }
 
@@ -288,7 +312,14 @@ mod tests {
         let cfg = dir("switch", true, true, false);
         let p = Phone::new(cfg.clone());
         let v = run(p.info(&link)).unwrap();
-        assert_eq!((v["available"].clone(), v["on"].clone(), v["running"].clone()), (json!(true), json!(false), json!(false)));
+        assert_eq!(
+            (
+                v["available"].clone(),
+                v["on"].clone(),
+                v["running"].clone()
+            ),
+            (json!(true), json!(false), json!(false))
+        );
         assert!(link.cmds().is_empty(), "off asks nothing");
         let v = run(p.set_on(&link, true)).unwrap();
         assert_eq!(v["on"], true);
@@ -313,7 +344,11 @@ mod tests {
         let p = Phone::new(dir("list", true, true, true));
         let v = run(p.info(&link)).unwrap();
         assert_eq!(v["running"], true);
-        assert_eq!(v["phones"].as_array().unwrap().len(), 2, "the bad id is dropped");
+        assert_eq!(
+            v["phones"].as_array().unwrap().len(),
+            2,
+            "the bad id is dropped"
+        );
         assert_eq!(v["phones"][0]["name"], "Pixel 8");
         assert_eq!(v["phones"][0]["level"], "view_and_approve");
         assert_eq!(v["phones"][0]["connected"], true);
@@ -326,19 +361,34 @@ mod tests {
     fn the_allow_prompt_carries_the_name_and_the_code() {
         let link = Fake::default();
         link.say("phones", ok(json!({"phones": []})));
-        link.say("pair_status", ok(json!({"state": "request", "name": "Pixel 8", "code": "4821", "expires_in": 118})));
+        link.say(
+            "pair_status",
+            ok(json!({"state": "request", "name": "Pixel 8", "code": "4821", "expires_in": 118})),
+        );
         let p = Phone::new(dir("req", true, true, true));
         let v = run(p.info(&link)).unwrap();
-        assert_eq!(v["pairing"], json!({"state": "request", "name": "Pixel 8", "code": "4821", "expires_in": 118}));
+        assert_eq!(
+            v["pairing"],
+            json!({"state": "request", "name": "Pixel 8", "code": "4821", "expires_in": 118})
+        );
         // A code that isn't four digits is not shown.
-        link.say("pair_status", ok(json!({"state": "request", "name": "X", "code": "<b>", "expires_in": 1})));
-        assert_eq!(run(p.info(&link)).unwrap()["pairing"], json!({"state": "idle"}));
+        link.say(
+            "pair_status",
+            ok(json!({"state": "request", "name": "X", "code": "<b>", "expires_in": 1})),
+        );
+        assert_eq!(
+            run(p.info(&link)).unwrap()["pairing"],
+            json!({"state": "idle"})
+        );
     }
 
     #[test]
     fn pairing_makes_a_qr_for_the_phone_page_with_the_secret_after_the_hash() {
         let link = Fake::default();
-        link.say("pair_start", ok(json!({"room": "r", "fragment": "v=1&r=aa&s=bb", "expires_in": 300})));
+        link.say(
+            "pair_start",
+            ok(json!({"room": "r", "fragment": "v=1&r=aa&s=bb", "expires_in": 300})),
+        );
         let p = Phone::new(dir("qr", true, true, true));
         let v = run(p.pair_start(&link)).unwrap();
         assert_eq!(v["link"], "https://phone.example.test/#v=1&r=aa&s=bb");
@@ -354,7 +404,10 @@ mod tests {
         let off = Phone::new(dir("qroff", true, true, false));
         assert_eq!(run(off.pair_start(&link)).unwrap_err(), TURN_ON_FIRST);
         assert!(link.cmds().is_empty());
-        link.say("pair_start", Err("I couldn't reach the relay, so I can't pair a phone right now.".into()));
+        link.say(
+            "pair_start",
+            Err("I couldn't reach the relay, so I can't pair a phone right now.".into()),
+        );
         let on = Phone::new(dir("qron", true, true, true));
         assert_eq!(
             run(on.pair_start(&link)).unwrap_err(),
@@ -365,7 +418,13 @@ mod tests {
     #[test]
     fn allow_deny_remove_and_remove_all_go_to_the_service_then_list_again() {
         let link = Fake::default();
-        for c in ["pair_allow", "pair_deny", "remove", "remove_all", "pair_cancel"] {
+        for c in [
+            "pair_allow",
+            "pair_deny",
+            "remove",
+            "remove_all",
+            "pair_cancel",
+        ] {
             link.say(c, ok(json!({})));
         }
         link.say("phones", ok(json!({"phones": []})));
@@ -387,9 +446,15 @@ mod tests {
     #[test]
     fn a_refused_allow_shows_the_services_words() {
         let link = Fake::default();
-        link.say("pair_allow", Err("That isn't the code on screen now.".into()));
+        link.say(
+            "pair_allow",
+            Err("That isn't the code on screen now.".into()),
+        );
         let p = Phone::new(dir("wrong", true, true, true));
-        assert_eq!(run(p.allow(&link, "0000")).unwrap_err(), "That isn't the code on screen now.");
+        assert_eq!(
+            run(p.allow(&link, "0000")).unwrap_err(),
+            "That isn't the code on screen now."
+        );
     }
 
     #[test]

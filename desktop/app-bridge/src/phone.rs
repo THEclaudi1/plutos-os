@@ -37,7 +37,9 @@ pub struct PhoneView {
 pub enum PhonePairing {
     Idle,
     /// The QR is up and nobody has used it.
-    Waiting { expires_in: u32 },
+    Waiting {
+        expires_in: u32,
+    },
     /// A phone shook hands: show its name and this code, wait for Allow.
     Request {
         name: String,

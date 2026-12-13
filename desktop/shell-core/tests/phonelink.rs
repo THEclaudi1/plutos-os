@@ -49,7 +49,10 @@ async fn a_command_goes_out_as_one_line_and_the_reply_comes_back() {
 async fn a_refusal_is_the_services_own_words() {
     let d = scratch("refuse");
     let sock = d.join("link.sock");
-    let _srv = serve(sock.clone(), vec![r#"{"ok":false,"error":"No such phone."}"#]);
+    let _srv = serve(
+        sock.clone(),
+        vec![r#"{"ok":false,"error":"No such phone."}"#],
+    );
     let err = LinkClient::new(&sock)
         .call(json!({"cmd": "remove", "id": "x"}))
         .await
@@ -72,14 +75,20 @@ async fn a_reply_that_is_not_json_is_not_believed() {
     let d = scratch("junk");
     let sock = d.join("link.sock");
     let _srv = serve(sock.clone(), vec!["not json at all"]);
-    let err = LinkClient::new(&sock).call(json!({"cmd": "phones"})).await.unwrap_err();
+    let err = LinkClient::new(&sock)
+        .call(json!({"cmd": "phones"}))
+        .await
+        .unwrap_err();
     assert_eq!(err, NOT_RUNNING);
 }
 
 #[test]
 fn the_control_socket_is_beside_agentds() {
     let c = LinkClient::beside(std::path::Path::new("/run/user/1000/pikko/agentd.sock"));
-    assert_eq!(c.socket(), std::path::Path::new("/run/user/1000/pikko/link.sock"));
+    assert_eq!(
+        c.socket(),
+        std::path::Path::new("/run/user/1000/pikko/link.sock")
+    );
 }
 
 #[test]
@@ -113,11 +122,25 @@ fn nothing_is_available_until_a_relay_and_a_phone_page_are_set() {
 fn odd_addresses_are_not_used() {
     let d = scratch("odd");
     let c = PhoneConfig::new(d.clone());
-    for bad in ["", "   ", "relay.example.test", "http://relay.example.test", "wss://a b", "wss://x#y", "ftp://x"] {
+    for bad in [
+        "",
+        "   ",
+        "relay.example.test",
+        "http://relay.example.test",
+        "wss://a b",
+        "wss://x#y",
+        "ftp://x",
+    ] {
         std::fs::write(d.join("link-relay"), bad).unwrap();
         assert_eq!(c.relay(), None, "{bad:?}");
     }
-    for bad in ["", "ftp://x", "https://a b", "https://x#frag", "javascript:alert(1)"] {
+    for bad in [
+        "",
+        "ftp://x",
+        "https://a b",
+        "https://x#frag",
+        "javascript:alert(1)",
+    ] {
         std::fs::write(d.join("link-pwa"), bad).unwrap();
         assert_eq!(c.pwa(), None, "{bad:?}");
     }
@@ -140,7 +163,8 @@ fn the_qr_link_keeps_the_secret_after_the_hash() {
 
 #[test]
 fn connected_names_are_read_and_cleaned() {
-    let r = json!({"ok": true, "connected": ["Pixel 8", "Aman\u{202e}'s phone\n", ""], "paired": 3});
+    let r =
+        json!({"ok": true, "connected": ["Pixel 8", "Aman\u{202e}'s phone\n", ""], "paired": 3});
     assert_eq!(connected_from(&r), vec!["Pixel 8", "Aman's phone"]);
     assert!(connected_from(&json!({"ok": true})).is_empty());
     assert!(connected_from(&json!({"connected": "Pixel"})).is_empty());
@@ -151,8 +175,15 @@ fn connected_names_are_read_and_cleaned() {
 #[test]
 fn the_watch_speaks_only_when_who_is_connected_changes() {
     let mut w = PhoneWatch::new();
-    assert_eq!(w.update(vec![]), None, "nothing at the start is not a change");
-    assert_eq!(w.update(vec!["Pixel 8".into()]), Some(vec!["Pixel 8".to_string()]));
+    assert_eq!(
+        w.update(vec![]),
+        None,
+        "nothing at the start is not a change"
+    );
+    assert_eq!(
+        w.update(vec!["Pixel 8".into()]),
+        Some(vec!["Pixel 8".to_string()])
+    );
     assert_eq!(w.update(vec!["Pixel 8".into()]), None);
     assert_eq!(w.update(vec![]), Some(vec![]));
     assert_eq!(w.update(vec![]), None);
@@ -167,7 +198,10 @@ fn the_qr_is_a_square_of_zeros_and_ones_that_holds_the_link() {
     );
     let rows = qr_rows(&link).unwrap();
     assert!(rows.len() >= 21 && rows.len() <= 85, "{}", rows.len());
-    assert!(rows.iter().all(|r| r.len() == rows.len() && r.bytes().all(|b| b == b'0' || b == b'1')));
+    assert!(
+        rows.iter()
+            .all(|r| r.len() == rows.len() && r.bytes().all(|b| b == b'0' || b == b'1'))
+    );
     // The three finder squares: the top-left corner starts with seven dark squares.
     assert!(rows[0].starts_with("1111111"));
     // Too long for any code: no QR, not a crash.

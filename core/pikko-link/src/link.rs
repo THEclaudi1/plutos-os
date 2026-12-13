@@ -380,7 +380,9 @@ impl Link {
         ws: Ws,
         cancel: &mut watch::Receiver<bool>,
     ) -> bool {
-        let done = self.phone_connection_inner(phone_id, room, ws, cancel).await;
+        let done = self
+            .phone_connection_inner(phone_id, room, ws, cancel)
+            .await;
         lock(&self.inner.connected).remove(phone_id);
         done
     }

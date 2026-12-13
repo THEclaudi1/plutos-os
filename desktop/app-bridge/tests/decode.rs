@@ -763,7 +763,10 @@ fn the_phone_calls_belong_to_settings_alone() {
         call("phone_pair_cancel", "null"),
         call("phone_allow", r#"{"code":"4821"}"#),
         call("phone_deny", "null"),
-        call("phone_remove", r#"{"id":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}"#),
+        call(
+            "phone_remove",
+            r#"{"id":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}"#,
+        ),
         call("phone_remove_all", "null"),
     ] {
         let env = decode(AppId::Settings, &raw)

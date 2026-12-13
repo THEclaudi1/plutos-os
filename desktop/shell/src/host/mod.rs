@@ -2961,7 +2961,8 @@ impl Host {
                 let Some(h) = host.upgrade() else { return };
                 let job = h.assistant.borrow().as_ref().map(|a| {
                     let link = LinkClient::beside(a.client.socket());
-                    a.runtime.spawn(async move { link.call(serde_json::json!({"cmd": "status"})).await })
+                    a.runtime
+                        .spawn(async move { link.call(serde_json::json!({"cmd": "status"})).await })
                 });
                 drop(h);
                 let names = match job {
