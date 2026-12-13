@@ -172,7 +172,7 @@ test("an ask goes to the assistant and files come back as cards that open", asyn
   });
   await expect(page.getByText("Working on this computer…")).toHaveCount(0);
   await expect(page.getByText("Physics notes.docx")).toBeVisible();
-  clearCalls(page);
+  await clearCalls(page);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect.poll(async () => (await calls(page)).map((c) => c.call)).toContain("home_side_panel");
   expect(await calls(page)).toEqual([
