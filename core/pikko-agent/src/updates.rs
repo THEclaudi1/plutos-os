@@ -5,7 +5,7 @@
 //! that drop-in aside (see [`apt_set`]).
 //!
 //! Mac: agentd asks GitHub for the latest release now and then and, when it is
-//! newer, runs `brew upgrade pikkoos/tap/pikko` (the tap installed Macs have). The daemon then restarts
+//! newer, runs `brew upgrade pikko` (from whichever tap it was installed). The daemon then restarts
 //! itself when idle (see [`crate::selfrestart`]).
 
 use std::cmp::Ordering;
@@ -31,10 +31,10 @@ pub const LIST_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long to wait for output pipes after the program ended or was killed.
 const PIPE_GRACE: Duration = Duration::from_secs(2);
 const BREW_PLACES: [&str; 2] = ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"];
-// Installed Macs tapped the formula as pikkoos/tap before the organisation was
-// renamed; brew only upgrades it under the tap it came from. Moving them to the
-// new tap is a separate step.
-const FORMULA: &str = "pikkoos/tap/pikko";
+// The bare name: brew upgrades an installed formula from whichever tap it came
+// from, so Macs that tapped pikkoos/tap (before the organisation rename) and
+// Macs on plutos-operating-system/plutos both upgrade.
+const FORMULA: &str = "pikko";
 
 // ------------------------------------------------------------ versions
 

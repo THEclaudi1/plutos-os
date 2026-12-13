@@ -299,10 +299,7 @@ async fn a_slow_server_times_out() {
 fn the_upgrade_command_is_fixed() {
     let inv = brew_upgrade(PathBuf::from("/opt/homebrew/bin/brew"));
     assert_eq!(inv.program, PathBuf::from("/opt/homebrew/bin/brew"));
-    assert_eq!(
-        inv.args,
-        vec!["upgrade".to_string(), "pikkoos/tap/pikko".to_string()]
-    );
+    assert_eq!(inv.args, vec!["upgrade".to_string(), "pikko".to_string()]);
     assert_eq!(
         inv.set_env,
         vec![
