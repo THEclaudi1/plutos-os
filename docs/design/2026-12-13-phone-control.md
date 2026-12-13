@@ -5,6 +5,8 @@ Builds on: `2026-11-27-pikko-os-design.md` (7.10 computer control, 5.2 tiers and
 
 The product is being renamed Plutos OS. This doc says Plutos in prose. Crate, socket and path names (`pikko-agent`, `agentd`) are unchanged until the rename lands.
 
+**Decision (2026-12-13): Option B.** The founder picked the end-to-end encrypted relay. The MVP is the slice in section 7: a PWA first, at the view-and-approve level. The other questions in section 9 stay open; until they are answered, work follows the suggestions there. The relay is not deployed until the founder says yes to a named server.
+
 ## 1. What this is for
 
 A student has a Plutos computer: a real PC, or a $3 cloud VM with no screen and no keyboard. They want to use it from their phone:
@@ -100,7 +102,7 @@ What differs is the path in the middle, and what the phone app is.
 - **Work.** About 9 to 11 person-weeks: link service 3, native Android and iOS app 5 to 6, pairing UI 1, security review 1.
 - **Why not.** It does **not** work for cloud VMs, which is the "$3 cloud computer" headline, and not on campus Wi-Fi that isolates devices (many do). It also needs two native apps and app-store review on day one.
 
-### Option B: End-to-end encrypted relay run by Pikko  (recommended)
+### Option B: End-to-end encrypted relay run by Pikko  (picked)
 
 ```
  phone app --wss--> [ Pikko relay ] <--wss-- link service on the computer
