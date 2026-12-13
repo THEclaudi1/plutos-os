@@ -10,7 +10,8 @@
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS build
 ENV DEBIAN_FRONTEND=noninteractive
 # deb-src and the labwc build dependencies are for pikko-labwc (SP2), which is
-# Ubuntu's labwc source package rebuilt.
+# Ubuntu's labwc source package rebuilt, with Ubuntu's wlroots source (plus
+# os/pikko-labwc/wlroots-patches) built into it, so wlroots' build deps too.
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
@@ -20,7 +21,7 @@ RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.s
       libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libvte-2.91-gtk4-dev libflatpak-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libheif-dev \
       libpam0g-dev libclang-dev libgcr-3-dev \
       nodejs npm \
- && apt-get build-dep -y labwc \
+ && apt-get build-dep -y labwc wlroots \
  && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs -o /tmp/rustup.sh \
       && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
