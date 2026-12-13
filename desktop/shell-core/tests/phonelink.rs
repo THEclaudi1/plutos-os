@@ -157,3 +157,19 @@ fn the_watch_speaks_only_when_who_is_connected_changes() {
     assert_eq!(w.update(vec![]), Some(vec![]));
     assert_eq!(w.update(vec![]), None);
 }
+
+#[test]
+fn the_qr_is_a_square_of_zeros_and_ones_that_holds_the_link() {
+    use pikko_shell_core::phonelink::qr_rows;
+    let link = qr_link(
+        "https://phone.example.test",
+        "v=1&r=00112233445566778899aabbccddeeff&k=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff&s=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff&u=wss%3A%2F%2Frelay.example.test",
+    );
+    let rows = qr_rows(&link).unwrap();
+    assert!(rows.len() >= 21 && rows.len() <= 85, "{}", rows.len());
+    assert!(rows.iter().all(|r| r.len() == rows.len() && r.bytes().all(|b| b == b'0' || b == b'1')));
+    // The three finder squares: the top-left corner starts with seven dark squares.
+    assert!(rows[0].starts_with("1111111"));
+    // Too long for any code: no QR, not a crash.
+    assert!(qr_rows(&"x".repeat(5000)).is_none());
+}

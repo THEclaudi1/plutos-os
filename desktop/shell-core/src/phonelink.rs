@@ -216,3 +216,21 @@ impl PhoneWatch {
         Some(now)
     }
 }
+
+/// The QR for `link` as rows of `0` (light) and `1` (dark), one character per
+/// square and no quiet zone (the page adds that). `None` when it cannot fit.
+pub fn qr_rows(link: &str) -> Option<Vec<String>> {
+    use qrcode::{Color, EcLevel, QrCode};
+    let code = QrCode::with_error_correction_level(link.as_bytes(), EcLevel::M).ok()?;
+    let w = code.width();
+    Some(
+        code.to_colors()
+            .chunks(w)
+            .map(|row| {
+                row.iter()
+                    .map(|c| if *c == Color::Dark { '1' } else { '0' })
+                    .collect()
+            })
+            .collect(),
+    )
+}

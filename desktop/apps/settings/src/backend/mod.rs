@@ -14,6 +14,7 @@ pub mod input;
 pub mod language;
 pub mod net;
 pub mod net_sys;
+pub mod phone;
 pub mod notifications;
 pub mod power;
 pub mod power_sys;
