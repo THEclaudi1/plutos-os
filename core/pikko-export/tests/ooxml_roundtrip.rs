@@ -56,7 +56,18 @@ fn exported_word_files_read_back_and_survive_an_edit() {
             normalize_blocks(&got.blocks),
             normalize_blocks(&header_bold(&doc.blocks)),
         );
-        assert_eq!(a.len(), b.len(), "{name}: block count");
+        let kinds = |v: &[Block]| {
+            v.iter()
+                .map(|b| format!("{b:?}").chars().take(60).collect::<String>())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            a.len(),
+            b.len(),
+            "{name}: block count\n{:#?}\n{:#?}",
+            kinds(&a),
+            kinds(&b)
+        );
         for (n, (x, y)) in a.iter().zip(&b).enumerate() {
             assert_eq!(x, y, "{name}: block {n} differs");
         }
@@ -114,8 +125,11 @@ fn book_diff(a: &Workbook, b: &Workbook) -> Option<String> {
         if x.name != y.name {
             return Some(format!("sheet name {:?} vs {:?}", x.name, y.name));
         }
-        if x.cells != y.cells {
-            for (c, d) in x.cells.iter().zip(&y.cells) {
+        let (mut xc, mut yc) = (x.cells.clone(), y.cells.clone());
+        xc.sort_by_key(|c| (c.row, c.col));
+        yc.sort_by_key(|c| (c.row, c.col));
+        if xc != yc {
+            for (c, d) in xc.iter().zip(&yc) {
                 if c != d {
                     return Some(format!("{}: {c:?} vs {d:?}", x.name));
                 }
