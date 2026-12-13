@@ -163,12 +163,6 @@ rig_wait '[ "$(integ "len([b for b in i[\"blocks\"] if b[\"command\"] == \"echo 
 rig_assert_eq "$(term_json 's["commands_run"]')" "$((before + 1))" "a saved command ran once"
 rig_assert_eq "$(act delete_saved Hello)" ok "delete"
 rig_assert_eq "$(ex '[s["name"] for s in x["saved"]]')" "['Say alpha', 'Unit tests']" "it is gone from the list"
-rig_assert_eq "$(act save "$(printf 'Wipe\trm -rf /')")" ok "a dangerous one can be saved"
-before="$(term_json 's["commands_run"]')"
-act run_saved Wipe
-rig_wait '[ "$(term_json "s[\"bar\"] is not None")" = True ]' 10 || { term_state; exit 1; }
-rig_assert_eq "$(term_json 's["commands_run"]')" "$before" "the dangerous saved command did not run"
-rig_assert_eq "$(act delete_saved Wipe)" ok "delete the dangerous one"
 rig_key ctrl+shift+l
 rig_wait '[ "$(ex "x[\"saved_open\"]")" = False ]' 10 || { term_call Extras; exit 1; }
 
@@ -198,5 +192,12 @@ rig_wait '[ "$(ex "len(x[\"tabs\"])")" = 2 ]' 15 || { term_call Extras; exit 1; 
 act close_tab
 rig_wait '[ "$(ex "len(x[\"tabs\"])")" = 1 ]' 15 || { term_call Extras; exit 1; }
 rig_assert_eq "$(term_json 's["panes"]')" 1 "one pane is left"
+
+# --- A dangerous saved command waits behind the bar (last: the bar stays up)
+rig_assert_eq "$(act save "$(printf 'Wipe\trm -rf /')")" ok "a dangerous one can be saved"
+act run_saved Wipe
+rig_wait '[ "$(term_json "s[\"bar\"] is not None")" = True ]' 10 || { term_state; exit 1; }
+rig_assert_eq "$(integ 'len([b for b in i["blocks"] if b["command"] == "rm -rf /"])')" 0 "the dangerous saved command did not run"
+rig_assert_eq "$(act delete_saved Wipe)" ok "delete the dangerous one"
 
 echo "terminal extras ok"

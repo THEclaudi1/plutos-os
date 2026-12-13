@@ -20,7 +20,7 @@ use vte4::prelude::*;
 
 use crate::pane::Pane;
 
-pub const GUTTER_WIDTH: i32 = 112;
+pub const GUTTER_WIDTH: i32 = 124;
 /// A Command or Done row is read at the next screen change, or this long after.
 const QUICK: Duration = Duration::from_millis(15);
 /// A Prompt row is read once the screen has been quiet this long, so a
@@ -110,12 +110,16 @@ impl MarkState {
         // The layer draws marks here and in the terminal's own area; the terminal does not move.
         let spacer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         spacer.set_width_request(GUTTER_WIDTH);
+        spacer.set_hexpand(false);
         spacer.set_visible(false);
         let toolbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let toolbar_name = gtk4::Label::new(None);
         let header_fixed = gtk4::Fixed::new();
-        header_fixed.set_hexpand(true);
+        // Exactly the gutter wide: a wider one would push the terminal to the right of where
+        // the layer draws (the layer assumes the terminal starts at GUTTER_WIDTH).
+        header_fixed.set_hexpand(false);
         header_fixed.set_vexpand(true);
+        header_fixed.set_size_request(GUTTER_WIDTH, -1);
         spacer.append(&header_fixed);
 
         let note = gtk4::Label::new(None);

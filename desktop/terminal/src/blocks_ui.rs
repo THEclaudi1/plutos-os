@@ -367,7 +367,7 @@ impl Pane {
             let row_y = y0;
             cr.set_font_size((ch * 0.72).max(8.0));
             if let Status::Failed(code) = status {
-                let x = 70.0;
+                let x = 80.0;
                 cr.set_source_rgb(RED.0, RED.1, RED.2);
                 cr.arc(x + 4.0, row_y + ch / 2.0, 3.5, 0.0, std::f64::consts::TAU);
                 let _ = cr.fill();
