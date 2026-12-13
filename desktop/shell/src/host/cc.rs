@@ -167,7 +167,21 @@ impl Host {
         let view = self.cc.borrow().view().clone();
         self.unnamed.borrow_mut().retain(|m| current.contains(m));
         if !view.bar {
-            self.close_all(Surface::ComputerControlBar);
+            // The pill goes back up the way it came (exit, then close).
+            let bars: Vec<gtk4::Window> = self
+                .open
+                .borrow()
+                .iter()
+                .filter(|o| o.surface == Surface::ComputerControlBar)
+                .map(|o| o.window.clone())
+                .collect();
+            for w in bars {
+                // Shown again within the exit: it stays.
+                let host = Rc::downgrade(self);
+                self.close_with_exit_unless(&w, move || {
+                    host.upgrade().is_some_and(|h| h.cc.borrow().view().bar)
+                });
+            }
             return;
         }
         let gone: Vec<gtk4::Window> = self
