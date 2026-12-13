@@ -315,6 +315,17 @@ test("offline, no assistant running, and no assistant connected are said plainly
   expect((await calls(page)).some((c) => c.call === "agent_start_assistant")).toBe(true);
 });
 
+test("the live session offers Install Plutos OS and an installed one does not", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT, { event: "home_install", data: { available: true } }]);
+  await expect(page.getByRole("button", { name: "Install Plutos OS" })).toBeVisible();
+  await expect(page).toHaveScreenshot("home-install.png");
+  await clearCalls(page);
+  await page.getByRole("button", { name: "Install Plutos OS" }).click();
+  expect(await calls(page)).toContainEqual({ call: "apps_launch", args: { desktop_id: "pikko-install.desktop" } });
+  await emit(page, { event: "home_install", data: { available: false } });
+  await expect(page.getByRole("button", { name: "Install Plutos OS" })).toHaveCount(0);
+});
+
 test("Ctrl Space opens the command bar and / goes to the composer", async ({ page }) => {
   await mount(page, "home", [ASSISTANT]);
   await page.keyboard.press("Control+Space");
