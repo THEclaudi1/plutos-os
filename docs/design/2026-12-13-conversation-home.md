@@ -167,7 +167,7 @@ The rail's "Open a file or app" button and the keybinding open the existing comm
   2. Approvals waiting (the executor's pending count), with a line to scroll to each.
   3. Jobs that failed since the last brief, in plain words.
   4. The next deadline, **if a calendar is connected**. No calendar exists in this build, so the line is "Your calendar isn't connected, so I can't see deadlines yet." That is shown once; if the person dismisses it ("Don't mention again") it is not repeated.
-  5. Nothing at all to say: "Nothing is waiting and no jobs are running. Have a good day."
+  5. Nothing at all to say: "Nothing is waiting and no jobs are running. Have a good day." Otherwise the brief starts "Here is where things are." and lists the lines above (the first brief of all appends the calendar line).
 - **Never invented:** no line exists unless a fact backs it. Tests check that an empty system produces exactly the "nothing" sentence.
 - **Off:** paused, the brief does not run; the thread has no greeting card; the rail tile reads "Off". The home still greets in the heading ("Good morning" by the clock) because that is a clock, not data.
 
@@ -204,11 +204,13 @@ The screens reuse the shell's first-run steps (table above); the in-thread setup
 ## 11. Test plan
 
 - **Rust, agentd** (`core/pikko-agent/tests/standing.rs`): schedule maths (daily, weekly, DST-free fixed offset, due rule and catch-up window); create / list / pause / resume / delete; caps (20 jobs, 2 at once, 24 runs a day, 5 minute gap); persistence round trip and a corrupt file; run through a fake model: result event, question event with the executor's approval id, failure words, scope refusal; brief content from facts and the exact empty sentence; pause turns the brief off.
-- **Compat** (`core/pikko-ipc/tests/compat.rs`): the new requests and responses round trip; every old request and response still serialises byte-identical; an old client's lines still parse; new fields are skipped when empty; protocol number is 4.
-- **Rust, shell-core** (`home_thread.rs`): thread envelope checks, size and item caps, path to token and back, unknown token, corrupt file.
+- **Compat** (`core/pikko-ipc/tests/compat.rs`): the new requests and responses round trip; every old request and response still serialises byte-identical; an old client's lines still parse; new fields are skipped when empty; the protocol number stays 3 and the feature `standing_jobs` is listed in `Status`.
+- **Rust, shell-core** (`desktop/shell-core/src/home.rs`): thread envelope checks, size and item caps, path to token and back, unknown token, corrupt file.
 - **Bridge** (`desktop/bridge/tests/decode.rs`): the new `home` surface and its namespace are allowed only where listed; every new call decodes; generated TypeScript is current.
 - **Playwright WebKit** (`desktop/ui/tests/home.spec.ts`) with goldens: the home surface (empty, brief with cards, many jobs, offline, no assistant), and each card type (message, brief, file, approval, progress, new job, notice); behaviour tests (send, approve sends one `agent_approve`, decline, Start job sends one `home_job_create`, file Open sends one `home_open_file`, thread save debounce); keyboard-only run; axe; reduced motion; exits use `usePresence`.
 - **Rig / session** (`desktop/docker/session-tests/t_home.sh`): starts the session with test hooks, checks the `home` surface is visible on the main output and the `dock` surface is not; calls `home_thread_save` / `home_thread_load` through the shell; creates, lists and deletes a job against the real agentd; an approval raised by a job run is shown on the home page and answered once.
+- **Drafting a job:** the New job card is drafted from the person's words by a local rule (`draftFrom` in `desktop/ui/src/surfaces/home/model.ts`: "every Sunday evening ...", "keep my Downloads tidy"), not by the model. The person reads the card and changes it before anything starts. Having the model draft the card is left.
+- **Opened-card layout (result of the check):** built with layer-shell. The home switches in place between the Bottom layer, all anchors, no reserved zone, and the Top layer, anchored top/bottom/left, 380 px reserved. Whether labwc places a new window in the room left is checked on the rig (`t_home.sh` takes screenshots of both shapes); the panel goes back to full width when the last app window closes.
 - **Old tests:** which existing ones change and why is listed in the PR (the dock's own tests are not changed, because the dock is still built and started by their test hook).
 - **Run on the remote runner** (`tools/remote-test.sh`), logs read, not the workflow's green tick.
 
