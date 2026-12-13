@@ -12,6 +12,10 @@ mod native;
 mod protect;
 mod services;
 mod surfaces;
+// Shared with pikko-shellctl and pikko-safe (they include it by path); the
+// home's Terminal button starts it too.
+#[allow(dead_code)]
+mod terminal;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod watchdog;
@@ -74,14 +78,19 @@ fn main() -> glib::ExitCode {
         // PIKKO_TEST_NO_DOCK=1 without the dock, PIKKO_TEST_NO_DISPLAYS=1
         // leaves their layout alone (no profiles, no first-plug card).
         #[cfg(feature = "test-hooks")]
-        let (wallpapers, menubars, docks, displays) = (
+        let (wallpapers, menubars, docks, displays, homes) = (
             std::env::var("PIKKO_TEST_NO_WALLPAPER").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_MENUBAR").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_DOCK").as_deref() != Ok("1"),
             std::env::var("PIKKO_TEST_NO_DISPLAYS").as_deref() != Ok("1"),
+            // PIKKO_TEST_NO_HOME=1 leaves the conversation home out (the
+            // old dock path, which the dock's session tests use).
+            std::env::var("PIKKO_TEST_NO_HOME").as_deref() != Ok("1"),
         );
+        // The conversation home is the session's desktop. The dock and the
+        // desktop icons stay in the code but are not started with it.
         #[cfg(not(feature = "test-hooks"))]
-        let (wallpapers, menubars, docks, displays) = (true, true, true, true);
+        let (wallpapers, menubars, docks, displays, homes) = (true, true, false, true, true);
         // GNOME's accessibility settings, before any surface opens.
         shell.start_a11y();
         services::nm_agent::start();
@@ -120,7 +129,7 @@ fn main() -> glib::ExitCode {
         shell.start_app_menus();
         shell.start_control_state();
         shell.arrange_screens(displays);
-        shell.watch_outputs(wallpapers, menubars, docks);
+        shell.watch_outputs(wallpapers, menubars, docks, homes);
         // First-run (R18): its overlay on every screen until the steps
         // are over, then the tour's chip.
         shell.start_first_run();

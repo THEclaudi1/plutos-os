@@ -243,6 +243,15 @@
   letter-spacing: 0.04em;
 }
 
+.jobs {
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  color: var(--haze);
+  white-space: nowrap;
+}
+
 .clock {
   font-family: var(--font-ui);
   font-size: var(--fs-footnote);

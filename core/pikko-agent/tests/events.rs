@@ -144,7 +144,8 @@ async fn status_reports_protocol_2_and_no_key() {
                 "spend".into(),
                 "window_groups".into(),
                 "suggest".into(),
-                "file_results".into()
+                "file_results".into(),
+                "standing_jobs".into()
             ],
             cap_usd_per_month: None,
         }

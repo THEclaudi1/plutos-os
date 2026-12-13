@@ -311,6 +311,16 @@ impl Host {
         Err(words)
     }
 
+    /// The tour is on (the steps are over, the chip is not yet gone).
+    pub(super) fn first_run_tour_on(&self) -> bool {
+        self.first_run_phase() == Some(FirstRunPhase::Tour)
+    }
+
+    /// The home replaces the dock's tour chip: showing it ends the tour.
+    pub(super) fn first_run_tour_over(&self) {
+        self.first_run_update(FirstRunState::tour_done);
+    }
+
     fn first_run_phase(&self) -> Option<FirstRunPhase> {
         self.first_run.borrow().state.as_ref().map(|s| s.phase)
     }

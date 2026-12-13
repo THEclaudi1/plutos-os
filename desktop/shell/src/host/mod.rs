@@ -58,6 +58,7 @@ pub mod bin;
 mod cc;
 mod first_run;
 mod hidden;
+mod home;
 pub mod native;
 mod overview;
 mod power;
@@ -77,6 +78,7 @@ use crate::services::{
     sound, status, switchuser, sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
+use crate::surfaces::home as home_surface;
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
 use crate::surfaces::{banners, cmdbar, dialog, osd};
@@ -194,6 +196,17 @@ pub struct Host {
     /// in `dock_agent` (both are given to the page once it is ready).
     dock_page: RefCell<Option<gtk4::Window>>,
     dock_backlog: RefCell<Vec<Event>>,
+    /// The conversation home replaces the dock and the desktop icons
+    /// (set by `watch_outputs`).
+    homes_on: Cell<bool>,
+    /// The files the home's cards show, by the tokens the page has.
+    home_tokens: RefCell<pikko_shell_core::home::FileTokens>,
+    /// The standing jobs as agentd last listed them.
+    home_jobs: RefCell<Vec<pikko_bridge::HomeJob>>,
+    /// The home is a side panel next to an app opened from a card.
+    home_panel: Cell<bool>,
+    /// An app window has been seen since the panel went on.
+    home_panel_saw_window: Cell<bool>,
     /// The web process's deaths (every page is loaded again; two close
     /// together exit the shell).
     web_deaths: RefCell<WebDeaths>,
@@ -386,6 +399,11 @@ impl Host {
             dock_engaged: Cell::new(false),
             dock_page: RefCell::new(None),
             dock_backlog: RefCell::new(Vec::new()),
+            homes_on: Cell::new(false),
+            home_tokens: RefCell::new(pikko_shell_core::home::FileTokens::default()),
+            home_jobs: RefCell::new(Vec::new()),
+            home_panel: Cell::new(false),
+            home_panel_saw_window: Cell::new(false),
             web_deaths: RefCell::new(WebDeaths::default()),
             menubar_engaged: RefCell::new(None),
             clock_settings: RefCell::new(None),
@@ -1458,7 +1476,14 @@ impl Host {
     /// Keeps a wallpaper (`wallpapers`) and a menu bar (`menubars`) on
     /// every screen, and the dock (`docks`) on the main one: attaches them
     /// to the screens there are now, then follows plugging and unplugging.
-    pub fn watch_outputs(self: &Rc<Self>, wallpapers: bool, menubars: bool, docks: bool) {
+    pub fn watch_outputs(
+        self: &Rc<Self>,
+        wallpapers: bool,
+        menubars: bool,
+        docks: bool,
+        homes: bool,
+    ) {
+        self.homes_on.set(homes);
         self.wallpapers_on.set(wallpapers);
         self.menubars_on.set(menubars);
         self.docks_on.set(docks);
@@ -1470,7 +1495,10 @@ impl Host {
         }
         if wallpapers {
             self.watch_wallpaper_choice();
-            self.watch_desktop_icons();
+            // The home is the desktop: no icons under it.
+            if !homes {
+                self.watch_desktop_icons();
+            }
         }
         let Some(display) = gdk::Display::default() else {
             return;
@@ -1493,13 +1521,18 @@ impl Host {
         // Wallpapers first: a menu bar's glass is cut from its screen's.
         if self.wallpapers_on.get() {
             self.sync_wallpapers(&current);
-            self.sync_icons(&current);
+            if !self.homes_on.get() {
+                self.sync_icons(&current);
+            }
         }
         if self.menubars_on.get() {
             self.sync_menubars(&current);
         }
-        if self.docks_on.get() {
+        if self.docks_on.get() && !self.homes_on.get() {
             self.sync_dock(&current);
+        }
+        if self.homes_on.get() {
+            self.sync_home(&current);
         }
         self.sync_main_screen_surfaces(&current);
         self.cc_sync_bars(&current);
@@ -1613,6 +1646,57 @@ impl Host {
             glib::Propagation::Proceed
         });
         // A dock page that dies gives the keyboard back too (`web_died`).
+    }
+
+    /// The conversation home on the main display (the dock's place): one
+    /// window, kept while it is on the main display and made again where
+    /// the main display went.
+    fn sync_home(self: &Rc<Self>, current: &[gdk::Monitor]) {
+        let main = self.main_of(current);
+        let main = main.as_ref();
+        let homes: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::Home)
+            .map(|o| o.window.clone())
+            .collect();
+        let mut kept = false;
+        for w in homes {
+            let here = layer::layer_monitor(&w);
+            if !kept && main.is_some() && here.as_ref() == main {
+                kept = true;
+            } else {
+                w.close();
+            }
+        }
+        let Some(monitor) = main else { return };
+        if kept {
+            return;
+        }
+        let geometry = monitor.geometry();
+        let query = monitor
+            .connector()
+            .map(|c| menubar::query(&c))
+            .unwrap_or_default();
+        let window = self.open_web(
+            Surface::Home,
+            &home_surface::spec(monitor),
+            (geometry.width().max(1), geometry.height().max(1)),
+            &query,
+        );
+        if self.home_panel.get() {
+            home_surface::set_panel(&window, true);
+        }
+        let host = Rc::downgrade(self);
+        window.connect_close_request(move |w| {
+            if let Some(host) = host.upgrade()
+                && host.dock_page.borrow().as_ref() == Some(w)
+            {
+                host.dock_page.take();
+            }
+            glib::Propagation::Proceed
+        });
     }
 
     /// The shell arranges the screens (wlr-output-management): remembered
@@ -2509,6 +2593,9 @@ impl Host {
                 }
                 // Once each time a network turns out to want a sign-in.
                 let now = host.menubar.borrow().network();
+                if now != before {
+                    host.home_network_changed();
+                }
                 if now == NetworkKind::Portal && before != NetworkKind::Portal {
                     host.portal_notice();
                 }
@@ -2589,6 +2676,7 @@ impl Host {
             self.app_menu_changed();
         }
         self.dock_changed();
+        self.home_windows_changed();
     }
 
     /// Sends the dock its apps again, if they changed.
@@ -2824,6 +2912,7 @@ impl Host {
             move |s| {
                 if let Some(host) = host2.upgrade() {
                     host.on_agent_signal(&s);
+                    host.home_signal(&s);
                 }
             },
         );
@@ -4546,14 +4635,16 @@ const NO_CLIPBOARD: &str = "Plutos can't see the clipboard right now.";
 fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
     match call {
         Call::AgentApprove { .. } | Call::AgentDecline { .. } => {
-            (surface != Surface::Dock).then_some(NOT_ON_DOCK)
+            (!matches!(surface, Surface::Dock | Surface::Home)).then_some(NOT_ON_DOCK)
         }
         Call::AgentUndo { .. } => (!matches!(
             surface,
-            Surface::Dock | Surface::CommandBar | Surface::Overview
+            Surface::Dock | Surface::Home | Surface::CommandBar | Surface::Overview
         ))
         .then_some(NOT_FROM_HERE),
-        Call::AgentStartAssistant => (surface != Surface::Dock).then_some(NOT_FROM_HERE),
+        Call::AgentStartAssistant => {
+            (!matches!(surface, Surface::Dock | Surface::Home)).then_some(NOT_FROM_HERE)
+        }
         _ => None,
     }
 }
@@ -4571,8 +4662,12 @@ async fn handle(
                 host.emit_to_window(w, &host.a11y.get().event());
             }
             match (&host, &window, surface) {
-                (Some(host), Some(w), Surface::MenuBar) => host.menubar_ready(w),
+                (Some(host), Some(w), Surface::MenuBar) => {
+                    host.menubar_ready(w);
+                    host.home_menubar_count(w);
+                }
                 (Some(host), Some(w), Surface::Dock) => host.dock_ready(w),
+                (Some(host), Some(w), Surface::Home) => host.home_ready(w),
                 (
                     Some(host),
                     Some(_),
@@ -4686,6 +4781,20 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.dock_ask(text).await;
             Ok(json!(true))
+        }
+        // The conversation home's own calls (only its page may make them:
+        // the bridge's table lets no other surface into the namespace).
+        c @ (Call::HomeThreadLoad
+        | Call::HomeThreadSave { .. }
+        | Call::HomeThreadClear
+        | Call::HomeAsk { .. }
+        | Call::HomeOpenFile { .. }
+        | Call::HomeJobs
+        | Call::HomeJobCreate { .. }
+        | Call::HomeJobAct { .. }
+        | Call::HomeSidePanel { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.home_call(c).await
         }
         // Approval cards are the dock's: only the dock answers them; Undo
         // and Start it come only from where a card shows those buttons.
@@ -5333,8 +5442,10 @@ mod tests {
         let approve = Call::AgentApprove { id: change };
         let decline = Call::AgentDecline { id: change };
         let start = Call::AgentStartAssistant;
+        // The conversation home shows the same cards, in the dock's place.
         for call in [&undo, &approve, &decline, &start] {
             assert_eq!(agent_card_refusal(Surface::Dock, call), None, "{call:?}");
+            assert_eq!(agent_card_refusal(Surface::Home, call), None, "{call:?}");
         }
         // Undo: the AI chat's own Done card has it too.
         assert_eq!(agent_card_refusal(Surface::CommandBar, &undo), None);

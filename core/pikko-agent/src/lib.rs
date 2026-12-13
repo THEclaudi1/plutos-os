@@ -17,6 +17,7 @@ pub mod secrets;
 pub mod selfrestart;
 pub mod service;
 pub mod spend_log;
+pub mod standing;
 pub mod summarise;
 pub mod text;
 pub mod tier;

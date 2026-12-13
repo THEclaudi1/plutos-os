@@ -19,6 +19,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::event::MediaAction;
+use crate::home::{HomeJobAct, HomeJobSpec, HomeOpenWith};
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -118,6 +119,45 @@ pub enum Call {
     },
     AgentTiers,
     AgentHistory,
+
+    /// The saved conversation, as JSON text (the reply). The host swaps each
+    /// file's path for a token it keeps; a thread that doesn't read starts
+    /// over.
+    HomeThreadLoad,
+    /// Saves the conversation: the page's JSON text, at most 512 KB. The host
+    /// checks its envelope and size, swaps the tokens back, and writes it.
+    HomeThreadSave {
+        json: String,
+    },
+    /// "Clear conversation": deletes the saved thread.
+    HomeThreadClear,
+    /// Asks the assistant from the composer. The answer comes as events
+    /// (`agent_card`, `home_files`), not as the reply.
+    HomeAsk {
+        text: String,
+    },
+    /// Opens a file card's file, by a token the host issued; anything else is
+    /// refused.
+    HomeOpenFile {
+        token: String,
+        with: HomeOpenWith,
+    },
+    /// The standing jobs, as `Event::HomeJobs` (also the reply).
+    HomeJobs,
+    /// "Start job": makes a standing job from the confirmed card.
+    HomeJobCreate {
+        job: HomeJobSpec,
+    },
+    /// Pause, resume, delete or run once a job in the rail.
+    HomeJobAct {
+        id: Uuid,
+        act: HomeJobAct,
+    },
+    /// Put the conversation back to full width (`on: false`) or at the side
+    /// of the app that was opened (`on: true`).
+    HomeSidePanel {
+        on: bool,
+    },
 
     /// Open (or focus) one of the shell's own things. `AskBar` from the menu
     /// bar's "Ask to change": the host names the front app in the ask bar's
@@ -725,6 +765,15 @@ impl Call {
             | Call::AgentSetDeviceOnly { .. }
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
+            Call::HomeThreadLoad
+            | Call::HomeThreadSave { .. }
+            | Call::HomeThreadClear
+            | Call::HomeAsk { .. }
+            | Call::HomeOpenFile { .. }
+            | Call::HomeJobs
+            | Call::HomeJobCreate { .. }
+            | Call::HomeJobAct { .. }
+            | Call::HomeSidePanel { .. } => Namespace::Home,
             Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
             Call::BackgroundMedia { .. }
             | Call::BackgroundTrayActivate { .. }

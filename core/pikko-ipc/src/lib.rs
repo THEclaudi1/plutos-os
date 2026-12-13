@@ -211,6 +211,136 @@ pub enum Request {
     Stop,
     /// List the questions still waiting for an answer.
     Pending,
+    /// Standing jobs (feature `standing_jobs`): make one from a confirmed
+    /// job card. An older agentd answers `Error` to these unknown types.
+    JobCreate {
+        job: JobSpec,
+    },
+    /// The standing jobs, as `Response::Jobs`.
+    JobList,
+    /// Stop a job's schedule (a running run finishes). The morning brief is
+    /// turned off this way.
+    JobPause {
+        id: Uuid,
+    },
+    JobResume {
+        id: Uuid,
+    },
+    /// Delete a job (the built-in morning brief can only be paused).
+    JobDelete {
+        id: Uuid,
+    },
+    /// Run a job once now, whatever its schedule says ("Try it once now").
+    JobRunNow {
+        id: Uuid,
+    },
+}
+
+/// What a standing job's run may touch. Each is a fixed set of tools in
+/// agentd; a tool outside the job's scopes is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Files,
+    Documents,
+    Apps,
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+/// When a standing job runs, in the person's local time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobSchedule {
+    /// Every day at `at` ("08:00", 24 hour clock).
+    Daily { at: String },
+    /// Every week on `day` at `at`.
+    Weekly { day: Weekday, at: String },
+    /// Only when asked ("Try it once now").
+    Manual,
+}
+
+/// A standing job as the person confirmed it on the job card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobSpec {
+    pub name: String,
+    /// What to do, in the person's own words.
+    pub what: String,
+    pub schedule: JobSchedule,
+    /// What the run may touch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks_at: Vec<Scope>,
+    /// What it does, in plain words (shown on the card).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub does: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks_first: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Idle,
+    Running,
+    /// A run is waiting for the person's OK.
+    Waiting,
+    Paused,
+}
+
+/// One standing job, as listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobView {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub spec: JobSpec,
+    /// `"brief"` for the built-in morning brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<String>,
+    pub state: JobState,
+    /// A running job's step and how many there are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
+    /// One line of plain words about what it is doing or did last.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runs_today: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobEventKind {
+    Started,
+    Progress,
+    Result,
+    /// The run needs the person: `approval` is the executor's approval id.
+    Question,
+    Failed,
+    /// The morning brief: `lines` are its bullets.
+    Brief,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -511,5 +641,27 @@ pub enum Response {
         result: Option<serde_json::Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change_id: Option<Uuid>,
+    },
+    /// The standing jobs (the reply to `JobList`, `JobCreate` and the other
+    /// job requests, and an event whenever any of them changes).
+    Jobs(Vec<JobView>),
+    /// Event: a standing job's run reports (see [`JobEventKind`]).
+    JobEvent {
+        id: Uuid,
+        /// One run's id: every event of a run carries it.
+        run: Uuid,
+        kind: JobEventKind,
+        text: String,
+        /// The brief's bullets, or a result's list; left out when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
+        /// With `Question`: the approval waiting, the same id as the
+        /// `NeedsApproval` event published with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<Uuid>,
     },
 }

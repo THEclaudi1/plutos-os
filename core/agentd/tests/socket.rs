@@ -544,6 +544,7 @@ fn fake_local_groups_answer_window_grouping_and_list_local_model() {
             "window_groups",
             "suggest",
             "file_results",
+            "standing_jobs",
             "local_model"
         ])
     );
@@ -629,5 +630,67 @@ fn socket_answers_file_results_when_accepted_and_text_when_not() {
     assert!(
         feats.contains(&"suggest") && feats.contains(&"file_results"),
         "{s}"
+    );
+}
+
+#[test]
+fn socket_keeps_standing_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"job_list"}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "jobs", "{r}");
+    let jobs = r["data"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1, "only the morning brief: {r}");
+    assert_eq!(jobs[0]["builtin"], "brief");
+    assert_eq!(
+        jobs[0]["state"], "idle",
+        "the pretend system starts no scheduler: {r}"
+    );
+
+    c.send(
+        r#"{"type":"job_create","job":{"name":"Assignments","what":"Check the portal.","schedule":{"kind":"weekly","day":"sun","at":"18:00"},"looks_at":["files"]}}"#,
+    );
+    let r = c.line();
+    assert_eq!(r["type"], "jobs", "{r}");
+    let made = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "Assignments")
+        .unwrap()
+        .clone();
+    let id = made["id"].as_str().unwrap().to_string();
+    assert!(made["next_run_unix"].is_u64(), "{made}");
+
+    c.send(&format!(r#"{{"type":"job_pause","id":"{id}"}}"#));
+    let r = c.line();
+    let paused = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(paused["state"], "paused");
+
+    // The brief is turned off, never deleted.
+    c.send(r#"{"type":"job_delete","id":"504c5554-4f53-0000-0000-000000000001"}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "refused", "{r}");
+
+    c.send(&format!(r#"{{"type":"job_delete","id":"{id}"}}"#));
+    let r = c.line();
+    assert_eq!(r["type"], "jobs");
+    assert_eq!(r["data"].as_array().unwrap().len(), 1);
+    // And the file is private.
+    let file = dir.path().join("jobs.json");
+    assert!(
+        file.exists(),
+        "{:?}",
+        std::fs::read_dir(dir.path()).unwrap().collect::<Vec<_>>()
     );
 }

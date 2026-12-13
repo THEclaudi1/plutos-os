@@ -129,6 +129,8 @@ function settle(p: Promise<unknown>): Promise<Outcome> {
 function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
+  /** Standing jobs: how many run, how many wait for the person. */
+  const [jobs, setJobs] = useState({ running: 0, waiting: 0 });
   const [popup, setPopup] = useState<Popup | null>(null);
   // The Pikko menu, the app menus, the keyboard layout picker and the About
   // card leave with an exit: they stay drawn (as `leaving`) for its length
@@ -164,6 +166,7 @@ function MenuBar() {
     const offs = [
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
+      on("jobs_running", (d) => setJobs(d)),
       on("app_menu", (d) => setAppMenus({ appId: d.app_id, groups: d.groups })),
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
@@ -665,6 +668,13 @@ function MenuBar() {
                 <span class="privacy-dot" aria-hidden="true" />
               </MenuButton>
             ) : null,
+          )}
+          {jobs.running + jobs.waiting > 0 && (
+            <span class="jobs" data-part="jobs" role="status">
+              {jobs.running > 0
+                ? `${jobs.running} ${jobs.running === 1 ? "job" : "jobs"} running`
+                : `${jobs.waiting} ${jobs.waiting === 1 ? "job needs" : "jobs need"} you`}
+            </span>
           )}
           <Indicator state={indicator} />
           {layouts.names.length > 1 && (

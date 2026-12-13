@@ -124,6 +124,10 @@ export async function mount(page: Page, surface: string, events: Event[] = [], o
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript({ content: initScript() });
   if (!opts.motion) await page.addInitScript({ content: NO_MOTION });
+  // Answers a page asks for as it starts (the home reads its thread first).
+  if (opts.replies) {
+    await page.addInitScript((r) => Object.assign(window.__mockBridge!.replies, r), opts.replies);
+  }
   await page.goto(`${base}/${surface}/index.html${opts.query ?? ""}`);
   await page.evaluate((replies) => {
     Object.assign(window.__mockBridge!.replies, replies);

@@ -287,6 +287,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         let lock = Arc::new(FileLock::new(base.join("fake-locked")));
         let mut service = Service::new(executor, chooser, lock)
             .with_made_apps(made)
+            .with_jobs(pikko_agent::standing::JobManager::open(
+                base.join("jobs.json"),
+                Arc::new(pikko_agent::standing::SystemClock),
+            ))
             .with_prefs_file(prefs_path)
             .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
         service.files_home = Some(home_for_files);
@@ -394,6 +398,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .filter(|h| !h.is_empty())
             .map(PathBuf::from),
         cap_path: Some(cap_path),
+        jobs: pikko_agent::standing::JobManager::open(
+            data.join("jobs.json"),
+            Arc::new(pikko_agent::standing::SystemClock),
+        ),
         ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
     }
     .with_prefs(prefs, Some(prefs_path))
@@ -666,6 +674,14 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(1);
         }
     };
+    // Standing jobs run on their clock. The pretend system (tests) starts
+    // no scheduler unless a test build is told to, so the event streams the
+    // tests count stay as they were.
+    let schedule_jobs = !args.fake_system
+        || (cfg!(feature = "test-hooks") && std::env::var("PIKKO_TEST_JOBS").as_deref() == Ok("1"));
+    if schedule_jobs {
+        pikko_agent::standing::spawn_scheduler(service.clone());
+    }
     // Mac: agentd keeps the Homebrew install up to date (Ubuntu uses
     // unattended-upgrades instead).
     let upgrading = Arc::new(AtomicBool::new(false));

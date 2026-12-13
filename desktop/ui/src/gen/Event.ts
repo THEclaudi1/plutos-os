@@ -10,6 +10,10 @@ import type { DockApp } from "./DockApp";
 import type { FirstPlugView } from "./FirstPlugView";
 import type { FirstRunView } from "./FirstRunView";
 import type { GreeterState } from "./GreeterState";
+import type { HomeAssistantMode } from "./HomeAssistantMode";
+import type { HomeFile } from "./HomeFile";
+import type { HomeJob } from "./HomeJob";
+import type { HomeJobEventKind } from "./HomeJobEventKind";
 import type { IndicatorView } from "./IndicatorView";
 import type { KeyboardLayoutView } from "./KeyboardLayoutView";
 import type { LockAuthState } from "./LockAuthState";
@@ -26,11 +30,25 @@ import type { SoundOutput } from "./SoundOutput";
 import type { SpaceTile } from "./SpaceTile";
 import type { TimelineEntry } from "./TimelineEntry";
 import type { WallpaperScreen } from "./WallpaperScreen";
+import type { Where } from "./Where";
 import type { WifiNet } from "./WifiNet";
 import type { WifiView } from "./WifiView";
 import type { WindowView } from "./WindowView";
 
-export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
+export type Event = { "event": "indicator", "data": { state: IndicatorView, } } | { "event": "agent_card", "data": AgentCard } | { "event": "home_jobs", "data": { jobs: Array<HomeJob>, } } | { "event": "home_job_event", "data": { id: string, run: string, kind: HomeJobEventKind, text: string, lines: Array<string>, step: number | null, of: number | null, approval: string | null, } } | { "event": "home_files", "data": { message: string, files: Array<HomeFile>, place: Where | null, } } | { "event": "home_assistant", "data": { mode: HomeAssistantMode, 
+/**
+ * The name the person gave the assistant.
+ */
+name: string, 
+/**
+ * The connected provider's name, made from the configured model id
+ * (empty when none is connected).
+ */
+provider: string, 
+/**
+ * The person's first name, for the greeting (empty when unknown).
+ */
+person: string, cloud_configured: boolean, online: boolean, } } | { "event": "home_layout", "data": { panel: boolean, } } | { "event": "jobs_running", "data": { running: number, waiting: number, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
 /**
  * Pikko is looking at the screen (computer control): the bar
  * shows a small dot labelled "Pikko is looking at your screen".
