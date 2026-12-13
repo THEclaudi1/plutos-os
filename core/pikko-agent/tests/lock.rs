@@ -384,7 +384,13 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::Look { .. }
         | Request::Do { .. }
         | Request::Stop
-        | Request::Pending => false,
+        | Request::Pending
+        | Request::JobCreate { .. }
+        | Request::JobList
+        | Request::JobPause { .. }
+        | Request::JobResume { .. }
+        | Request::JobDelete { .. }
+        | Request::JobRunNow { .. } => false,
     }
 }
 
@@ -440,6 +446,11 @@ fn every_request() -> Vec<Request> {
         },
         Request::Stop,
         Request::Pending,
+        Request::JobList,
+        Request::JobPause { id: Uuid::new_v4() },
+        Request::JobResume { id: Uuid::new_v4() },
+        Request::JobDelete { id: Uuid::new_v4() },
+        Request::JobRunNow { id: Uuid::new_v4() },
     ]
 }
 

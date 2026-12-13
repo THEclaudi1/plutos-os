@@ -256,6 +256,8 @@ fn show(resp: Response) -> u8 {
         | Response::MadeApps(_)
         | Response::Changed { .. }
         | Response::ApprovalSettled { .. }
+        | Response::Jobs(_)
+        | Response::JobEvent { .. }
         | Response::Suggestion { .. }
         | Response::FileResults { .. }
         | Response::Prefs(_)

@@ -57,6 +57,9 @@ const NO_SESSIONS: &str = "Working on the screen for you isn't ready yet.";
 
 const MAX_CALLS_PER_REPLY: usize = 5;
 
+/// A standing job tried something outside what it may touch.
+const OUT_OF_SCOPE: &str = "That isn't something this job may touch, so I didn't do it.";
+
 const SAFE_MODE_REASON: &str =
     "I found a problem with your settings, so I'm asking before everything until you check them.";
 
@@ -91,6 +94,8 @@ pub struct Service {
     /// The home folder the structured file results are read from (the same
     /// one `files.find` searches). Without it file searches answer in text.
     pub files_home: Option<PathBuf>,
+    /// The standing jobs (see [`crate::standing`]).
+    pub jobs: Arc<crate::standing::JobManager>,
 }
 
 const NO_LOCAL_MODEL: &str = "I can't sort windows without the on-device model.";
@@ -294,7 +299,15 @@ impl Service {
             made_apps: None,
             files_home: None,
             cap_path: None,
+            jobs: crate::standing::JobManager::in_memory(),
         }
+    }
+
+    /// Keeps the standing jobs in `manager` (the one with a file and the
+    /// real clock; see [`crate::standing::JobManager::open`]).
+    pub fn with_jobs(mut self, manager: Arc<crate::standing::JobManager>) -> Service {
+        self.jobs = manager;
+        self
     }
 
     /// Keeps the assistant's choices in `path`, starting from what is there
@@ -412,6 +425,7 @@ impl Service {
             "window_groups",
             "suggest",
             ACCEPT_FILE_RESULTS,
+            "standing_jobs",
         ]
         .map(String::from)
         .into();
@@ -656,6 +670,12 @@ impl Service {
                 None => Response::MadeApps(Vec::new()),
             },
             Request::SummarisePage { title, text } => self.summarise(&title, &text).await,
+            Request::JobCreate { job } => self.jobs.create(job),
+            Request::JobList => self.jobs.list_response(),
+            Request::JobPause { id } => self.jobs.pause(id),
+            Request::JobResume { id } => self.jobs.resume(id),
+            Request::JobDelete { id } => self.jobs.delete(id),
+            Request::JobRunNow { id } => self.jobs.run_now(id),
         }
     }
 
@@ -1015,9 +1035,35 @@ impl Service {
         structured: bool,
         progress: &(dyn Fn(Response) + Send + Sync),
     ) -> Response {
+        self.ask_scoped(text, structured, None, progress).await
+    }
+
+    /// [`ask`](Self::ask), for a standing job's run when `scope` is given:
+    /// only the tools whose names start with one of the scope's prefixes are
+    /// offered to the model, a call outside the scope is refused (a fixed
+    /// pattern too), and every call is submitted as untrusted-input, so
+    /// nothing that changes anything runs without the person's OK.
+    pub(crate) async fn ask_scoped(
+        &self,
+        text: &str,
+        structured: bool,
+        scope: Option<&[&str]>,
+        progress: &(dyn Fn(Response) + Send + Sync),
+    ) -> Response {
+        let in_scope = |tool: &str| scope.is_none_or(|s| s.iter().any(|p| tool.starts_with(p)));
         progress(Response::Working { place: None });
         let route = self.route_for(text, false);
         if let Route::Direct(call) = route {
+            if !in_scope(&call.tool) {
+                return Response::Refused {
+                    message: OUT_OF_SCOPE.into(),
+                    place: Some(Where::Device),
+                };
+            }
+            if scope.is_some() {
+                let resp = submit_response(self.executor.submit(call, true).await);
+                return placed(resp, Where::Device);
+            }
             // Fixed patterns: no model, and the action runs on this device.
             if call.tool == "files.find" {
                 return self
@@ -1037,7 +1083,15 @@ impl Service {
         let system = format!("{SYSTEM_PROMPT} {}", prefs::style_line(&self.prefs_now()));
         let msgs = [Msg::system(&system), Msg::user(text)];
         let spent_before = self.chooser.spend_snapshot().0;
-        let tools = self.executor.tool_schemas();
+        let tools: Vec<serde_json::Value> = self
+            .executor
+            .tool_schemas()
+            .into_iter()
+            .filter(|t| {
+                let name = t["function"]["name"].as_str().unwrap_or_default();
+                in_scope(&crate::tool::from_wire_name(name))
+            })
+            .collect();
         let routed = self.chat_marked(route, &msgs, &tools, progress).await;
         let (reply, used, notice) = match routed {
             Ok(r) => r,
@@ -1063,6 +1117,12 @@ impl Service {
             },
             // The screen was locked while the model worked: nothing it chose runs.
             Reply::ToolCalls(_) if self.lock.locked() => locked_refusal(),
+            Reply::ToolCalls(calls) if calls.iter().any(|c| !in_scope(&c.tool)) => {
+                Response::Refused {
+                    message: OUT_OF_SCOPE.into(),
+                    place: None,
+                }
+            }
             Reply::ToolCalls(mut calls)
                 if structured && calls.len() == 1 && calls[0].tool == "files.find" =>
             {
@@ -1070,8 +1130,12 @@ impl Service {
                 return self.find_response(call, place, &prefix, true).await;
             }
             Reply::ToolCalls(calls) => {
-                self.run_calls(calls, &prefix, has_untrusted_content(text))
-                    .await
+                self.run_calls(
+                    calls,
+                    &prefix,
+                    scope.is_some() || has_untrusted_content(text),
+                )
+                .await
             }
         };
         placed(resp, place)

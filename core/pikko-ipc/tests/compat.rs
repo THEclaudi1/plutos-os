@@ -895,3 +895,120 @@ fn where_spelled_where_on_looked() {
         }
     );
 }
+
+// ------------------------------------------------------------ standing jobs
+
+fn daily_spec() -> JobSpec {
+    JobSpec {
+        name: "Downloads tidy-up".into(),
+        what: "Tidy my Downloads.".into(),
+        schedule: JobSchedule::Daily { at: "20:00".into() },
+        looks_at: vec![Scope::Files, Scope::Storage],
+        does: "Finds old installers".into(),
+        asks_first: vec!["Deleting".into()],
+        never: vec!["Documents".into()],
+    }
+}
+
+#[test]
+fn job_requests_round_trip_and_are_additive() {
+    let id = Uuid::new_v4();
+    for r in [
+        Request::JobCreate { job: daily_spec() },
+        Request::JobList,
+        Request::JobPause { id },
+        Request::JobResume { id },
+        Request::JobDelete { id },
+        Request::JobRunNow { id },
+    ] {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+    assert_eq!(json(&Request::JobList), r#"{"type":"job_list"}"#);
+    // The wire shape the clients rely on.
+    assert_eq!(
+        json(&Request::JobCreate { job: daily_spec() }),
+        r#"{"type":"job_create","job":{"name":"Downloads tidy-up","what":"Tidy my Downloads.","schedule":{"kind":"daily","at":"20:00"},"looks_at":["files","storage"],"does":"Finds old installers","asks_first":["Deleting"],"never":["Documents"]}}"#
+    );
+    // A job needs only a name, words and a time.
+    let min: Request = serde_json::from_str(
+        r#"{"type":"job_create","job":{"name":"n","what":"w","schedule":{"kind":"weekly","day":"sun","at":"18:00"}}}"#,
+    )
+    .unwrap();
+    match min {
+        Request::JobCreate { job } => {
+            assert!(job.looks_at.is_empty() && job.does.is_empty() && job.never.is_empty());
+            assert_eq!(
+                job.schedule,
+                JobSchedule::Weekly {
+                    day: Weekday::Sun,
+                    at: "18:00".into()
+                }
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(json(&JobSchedule::Manual), r#"{"kind":"manual"}"#);
+    // 0.3.0 does not know them: an unknown request type is an error line.
+    assert!(serde_json::from_str::<v030::Request>(&json(&Request::JobList)).is_err());
+}
+
+#[test]
+fn job_replies_and_events_round_trip_with_defaults_left_out() {
+    let id = Uuid::new_v4();
+    let view = JobView {
+        id,
+        spec: daily_spec(),
+        builtin: None,
+        state: JobState::Running,
+        step: Some(2),
+        of: Some(3),
+        status: "Working on this computer".into(),
+        last_run_unix: None,
+        next_run_unix: Some(10),
+        runs_today: 0,
+    };
+    let list = Response::Jobs(vec![view.clone()]);
+    let text = json(&list);
+    assert!(
+        !text.contains("builtin")
+            && !text.contains("last_run_unix")
+            && !text.contains("runs_today"),
+        "{text}"
+    );
+    // The spec is flattened: a client reads `name` beside `state`.
+    assert!(
+        text.contains(r#""name":"Downloads tidy-up""#) && text.contains(r#""state":"running""#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), list);
+
+    let brief = Response::JobEvent {
+        id,
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Brief,
+        text: "t".into(),
+        lines: vec![],
+        step: None,
+        of: None,
+        approval: None,
+    };
+    let text = json(&brief);
+    assert!(
+        !text.contains("lines") && !text.contains("step") && !text.contains("approval"),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), brief);
+    let ask = Response::JobEvent {
+        id,
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Question,
+        text: "t".into(),
+        lines: vec!["a".into()],
+        step: Some(3),
+        of: Some(3),
+        approval: Some(Uuid::new_v4()),
+    };
+    assert_eq!(serde_json::from_str::<Response>(&json(&ask)).unwrap(), ask);
+    // A 0.3.0 reader reports an unknown event as an error, as it does for the others.
+    assert!(serde_json::from_str::<v030::Response>(&json(&ask)).is_err());
+}
