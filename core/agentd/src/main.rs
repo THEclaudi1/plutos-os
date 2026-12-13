@@ -221,6 +221,10 @@ fn bind_private(socket: &Path) -> std::io::Result<UnixListener> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
+    // Note the program file before the socket exists: anything that sees the
+    // socket may already be replacing the file (an upgrade, or the restart
+    // test), and a stamp taken after that would never see a change.
+    let mut exe_watch = ExeWatch::current();
     let args = Args::parse();
     let socket = match args.socket.clone().map(Ok).unwrap_or_else(default_socket) {
         Ok(s) => s,
@@ -255,7 +259,6 @@ async fn main() -> std::process::ExitCode {
         start_mac_updater(upgrading.clone());
     }
     let in_flight = Arc::new(AtomicUsize::new(0));
-    let mut exe_watch = ExeWatch::current();
     let check_ms: u64 = debug_env_or("PIKKO_RESTART_CHECK_MS", "")
         .parse()
         .unwrap_or(selfrestart::CHECK_EVERY.as_millis() as u64);
