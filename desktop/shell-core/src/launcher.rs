@@ -540,7 +540,7 @@ pub fn rank_files(query: &str, recent: &[PathBuf], found: &[PathBuf]) -> Vec<Pat
         })
         .collect();
     // Stable: equals keep the search's order (nearest first).
-    more.sort_by(|a, b| b.0.cmp(&a.0));
+    more.sort_by_key(|a| std::cmp::Reverse(a.0));
     for (_, p) in more {
         if !out.contains(p) {
             out.push(p.clone());
