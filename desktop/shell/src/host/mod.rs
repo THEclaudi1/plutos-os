@@ -4935,6 +4935,12 @@ async fn handle(
             let host = host.ok_or(NOT_OPEN)?;
             host.app_menu_activate(item)
         }
+        // Agent mode's "Stop all jobs" is the menu bar's too.
+        Call::ShellStopJobs if surface != Surface::MenuBar => Err(NOT_FROM_MENU_BAR.to_owned()),
+        Call::ShellStopJobs => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.stop_all_jobs().await
+        }
         // The background items (now playing, tray icons) are the menu bar's.
         Call::BackgroundMedia { .. }
         | Call::BackgroundTrayActivate { .. }

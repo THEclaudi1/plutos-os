@@ -48,7 +48,13 @@ provider: string,
 /**
  * The person's first name, for the greeting (empty when unknown).
  */
-person: string, cloud_configured: boolean, online: boolean, } } | { "event": "home_layout", "data": { panel: boolean, } } | { "event": "jobs_running", "data": { running: number, waiting: number, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
+person: string, cloud_configured: boolean, online: boolean, } } | { "event": "home_layout", "data": { panel: boolean, } } | { "event": "jobs_running", "data": { running: number, waiting: number, 
+/**
+ * Agent mode only: the menu bar's jobs item opens a menu with "Stop
+ * all jobs". Left out when agent mode is off, so the event is
+ * exactly what it was.
+ */
+stoppable?: boolean, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
 /**
  * Pikko is looking at the screen (computer control): the bar
  * shows a small dot labelled "Pikko is looking at your screen".

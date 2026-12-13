@@ -909,6 +909,7 @@ fn daily_spec() -> JobSpec {
         does: "Finds old installers".into(),
         asks_first: vec!["Deleting".into()],
         never: vec!["Documents".into()],
+        grant: None,
     }
 }
 
@@ -1239,4 +1240,66 @@ fn history_by_is_left_out_when_nobody_else_asked() {
     assert!(json(&h).contains(r#""by":"Pixel 8""#));
     // A 0.3.0 reader ignores the extra field.
     assert!(serde_json::from_str::<v030::HistoryItem>(&json(&h)).is_ok());
+}
+
+// ------------------------------------------------------------ agent mode, run grant
+
+#[test]
+fn a_job_without_a_grant_is_byte_identical_to_today() {
+    // `grant: None` leaves no trace on the wire, so every old job line is unchanged.
+    let text = json(&daily_spec());
+    assert!(!text.contains("grant"), "{text}");
+    assert_eq!(
+        text,
+        r#"{"name":"Downloads tidy-up","what":"Tidy my Downloads.","schedule":{"kind":"daily","at":"20:00"},"looks_at":["files","storage"],"does":"Finds old installers","asks_first":["Deleting"],"never":["Documents"]}"#
+    );
+    // And an old line reads back with no grant.
+    let back: JobSpec = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.grant, None);
+}
+
+#[test]
+fn a_job_grant_round_trips_and_an_old_client_ignores_it() {
+    let mut spec = daily_spec();
+    spec.grant = Some(Box::new(RunGrant {
+        folders: vec!["~/Documents/Physics".into()],
+        apps: vec!["files".into()],
+        expires_unix: Some(1_900_000_000),
+    }));
+    let text = json(&spec);
+    assert!(
+        text.ends_with(
+            r#","grant":{"folders":["~/Documents/Physics"],"apps":["files"],"expires_unix":1900000000}}"#
+        ),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<JobSpec>(&text).unwrap(), spec);
+    let empty = RunGrant {
+        folders: vec![],
+        apps: vec![],
+        expires_unix: None,
+    };
+    assert_eq!(json(&empty), "{}");
+}
+
+#[test]
+fn stop_all_round_trips_and_an_old_agentd_rejects_it() {
+    assert_eq!(json(&Request::StopAll), r#"{"type":"stop_all"}"#);
+    assert_eq!(
+        serde_json::from_str::<Request>(r#"{"type":"stop_all"}"#).unwrap(),
+        Request::StopAll
+    );
+    assert!(serde_json::from_str::<v030::Request>(r#"{"type":"stop_all"}"#).is_err());
+    let r = Response::AllStopped {
+        jobs: 3,
+        runs: 2,
+        approvals: 1,
+    };
+    let text = json(&r);
+    assert_eq!(
+        text,
+        r#"{"type":"all_stopped","data":{"jobs":3,"runs":2,"approvals":1}}"#
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
 }

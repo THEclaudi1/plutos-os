@@ -25,7 +25,7 @@ pub const MAX_FILE: u64 = 25 * 1024 * 1024;
 const MAX_FOLDER_ENTRIES: usize = 1000;
 
 /// Places no tool touches, as home-relative prefixes.
-const PROTECTED: &[&str] = &[
+pub const PROTECTED: &[&str] = &[
     ".ssh",
     ".gnupg",
     ".config/pikko",
@@ -277,6 +277,13 @@ impl Tool for FilesCreate {
     fn name(&self) -> &'static str {
         "files.create"
     }
+    fn grant_paths(&self, args: &Value) -> Option<Vec<String>> {
+        let mut v = vec![args.get("folder")?.as_str()?.to_string()];
+        if let Some(c) = args.get("copy_from").and_then(Value::as_str) {
+            v.push(c.to_string());
+        }
+        Some(v)
+    }
     fn action(&self) -> &'static str {
         "files.write"
     }
@@ -491,6 +498,14 @@ impl Tool for FilesMove {
     fn name(&self) -> &'static str {
         "files.move"
     }
+    fn grant_paths(&self, args: &Value) -> Option<Vec<String>> {
+        let mut v = Vec::new();
+        for m in args.get("moves")?.as_array()? {
+            v.push(m.get("from")?.as_str()?.to_string());
+            v.push(m.get("to_folder")?.as_str()?.to_string());
+        }
+        Some(v)
+    }
     fn action(&self) -> &'static str {
         "files.move"
     }
@@ -657,6 +672,9 @@ impl Tool for FilesRename {
     fn name(&self) -> &'static str {
         "files.rename"
     }
+    fn grant_paths(&self, args: &Value) -> Option<Vec<String>> {
+        Some(vec![args.get("file")?.as_str()?.to_string()])
+    }
     fn action(&self) -> &'static str {
         "files.move"
     }
@@ -737,6 +755,13 @@ impl FilesTrash {
 impl Tool for FilesTrash {
     fn name(&self) -> &'static str {
         "files.trash"
+    }
+    fn grant_paths(&self, args: &Value) -> Option<Vec<String>> {
+        args.get("paths")?
+            .as_array()?
+            .iter()
+            .map(|p| p.as_str().map(str::to_string))
+            .collect()
     }
     fn action(&self) -> &'static str {
         "files.delete"

@@ -641,3 +641,8 @@
   color: var(--ink);
   font-weight: var(--fw-semibold);
 }
+
+/* Agent mode: the jobs item as a button keeps the quiet look of the text. */
+.mb.jobs {
+  color: var(--haze);
+}

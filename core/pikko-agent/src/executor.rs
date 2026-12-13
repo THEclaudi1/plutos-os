@@ -415,6 +415,37 @@ impl Executor {
             let base = policy.tier_for(tool.action());
             raised.map_or(base, |r| stricter(base, policy.tier_for(r)))
         };
+        let policy_tier = tier;
+        // A run with a grant (agent mode): inside the grant, a change the
+        // journal can put back runs without asking, because the review is the
+        // answer. Everything else falls through to the asks below.
+        let granted = crate::grant::active();
+        let mut grant_facts = None;
+        if let Some(active) = &granted {
+            let raised_action = raised.unwrap_or(tool.action());
+            let place = match tool.grant_paths(&call.args) {
+                Some(paths) => active.place_of_all(&paths),
+                None => crate::grant::Place::Outside,
+            };
+            let facts = crate::grant::CallFacts {
+                action: tool.action(),
+                tier: policy_tier,
+                read_only: tool.read_only(),
+                irreversible: tool.irreversible(),
+                journaled: crate::undo::is_journal_action(tool.action())
+                    && self.undo.can_undo(tool.action()),
+                in_grant: place == crate::grant::Place::Inside,
+                app_allowed: active.allows_tool(&call.tool),
+                safe_mode: self.is_safe_mode(),
+                tainted,
+                never_target: place == crate::grant::Place::Never
+                    || crate::grant::never_action(raised_action),
+            };
+            if let crate::grant::Decision::Refuse(m) = crate::grant::run_or_ask(&facts) {
+                return Submit::Refused(m.into());
+            }
+            grant_facts = Some(facts);
+        }
         match tier {
             Tier::UserOnly => {
                 return Submit::Refused("That's something only you can do, so I won't.".into());
@@ -438,6 +469,23 @@ impl Executor {
                     outcome,
                     change_id: None,
                 },
+                Err(e) => Submit::Refused(e.to_string()),
+            };
+        }
+        if grant_facts
+            .as_ref()
+            .is_some_and(|f| crate::grant::run_or_ask(f) == crate::grant::Decision::Run)
+        {
+            let pending = Pending {
+                call,
+                raised,
+                plan,
+                created: self.now(),
+                run,
+                asked_by: crate::asker::current(),
+            };
+            return match self.run_approved(pending).await {
+                Ok((outcome, change_id)) => Submit::Done { outcome, change_id },
                 Err(e) => Submit::Refused(e.to_string()),
             };
         }
@@ -611,6 +659,39 @@ impl Executor {
                 }
             }
         }
+    }
+
+    /// Declines every approval a job is waiting on (all jobs when `job` is
+    /// `None`, else that job's) and returns how many. Questions the person
+    /// asked themselves stay.
+    pub fn decline_job_approvals(&self, job: Option<Uuid>) -> usize {
+        let ids: Vec<Uuid> = {
+            let mut pending = self.pending.lock().unwrap();
+            let ids: Vec<Uuid> = pending
+                .iter()
+                .filter(|(_, p)| {
+                    p.run
+                        .as_ref()
+                        .and_then(|r| r.job)
+                        .is_some_and(|j| job.is_none_or(|want| want == j))
+                })
+                .map(|(id, _)| *id)
+                .collect();
+            for id in &ids {
+                pending.remove(id);
+            }
+            ids
+        };
+        for id in &ids {
+            self.settled(
+                *id,
+                Settled::Declined,
+                "You stopped the job, so nothing was changed.".into(),
+                None,
+                None,
+            );
+        }
+        ids.len()
     }
 
     pub async fn decline(&self, id: Uuid) {

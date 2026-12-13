@@ -14,9 +14,10 @@ use uuid::Uuid;
 /// `question_closed` events, and `by` on history items (phone control).
 pub const PROTOCOL_VERSION: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
+    #[default]
     JustDoesIt,
     AsksFirst,
     Off,
@@ -280,6 +281,12 @@ pub enum Request {
     ReviewAccept {
         run: Uuid,
     },
+    /// Agent mode (feature `agent_mode`): stop every job at once. Pauses
+    /// every job's schedule, cancels every running run (each closes its
+    /// changes into a review), and declines every approval a job is waiting
+    /// on. Answered with `Response::AllStopped`. It undoes nothing. An older
+    /// agentd answers `Error`.
+    StopAll,
 }
 
 /// What the person chose for a change they edited after the run did.
@@ -447,6 +454,27 @@ pub struct JobSpec {
     pub asks_first: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never: Vec<String>,
+    /// Agent mode (feature `agent_mode`): what the job may change without
+    /// asking. With none, every change asks, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Box<RunGrant>>,
+}
+
+/// The run grant of a job (agent mode, design 7.1): reversible changes inside
+/// it run without asking, and the review card is the approval. It is fixed
+/// when the run starts; widening it takes a new job card.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RunGrant {
+    /// Folders the file tools may change (at most 8; each inside the home
+    /// folder, never the home folder itself).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// The kinds of work that may run without asking, such as `files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+    /// When the grant ends (unix seconds); none lasts as long as the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_unix: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -812,6 +840,13 @@ pub enum Response {
     Jobs(Vec<JobView>),
     /// A run's review (the reply to the `Review*` requests).
     ReviewState(ReviewView),
+    /// The reply to `StopAll`: how many jobs were paused, how many running
+    /// runs were stopped, and how many waiting approvals were declined.
+    AllStopped {
+        jobs: u32,
+        runs: u32,
+        approvals: u32,
+    },
     /// Event: a standing job's run reports (see [`JobEventKind`]).
     JobEvent {
         id: Uuid,

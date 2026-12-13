@@ -191,6 +191,10 @@ pub enum Call {
     ShellAppMenuActivate {
         item: String,
     },
+    /// Agent mode: "Stop all jobs" in the menu bar's jobs menu (menu bar
+    /// only). It names no job; agentd pauses every job, stops every run and
+    /// declines what jobs wait on, and the reply says how many.
+    ShellStopJobs,
 
     /// A button of the now-playing popover (menu bar only). The host acts
     /// on the player it chose for the bar; the call names no player.
@@ -797,7 +801,9 @@ impl Call {
             | Call::ReviewUndo { .. }
             | Call::ReviewAccept { .. }
             | Call::HomeSidePanel { .. } => Namespace::Home,
-            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
+            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } | Call::ShellStopJobs => {
+                Namespace::Shell
+            }
             Call::BackgroundMedia { .. }
             | Call::BackgroundTrayActivate { .. }
             | Call::BackgroundTrayMenu { .. }

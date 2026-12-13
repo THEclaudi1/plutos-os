@@ -374,7 +374,110 @@ fn agent_mode_is_off_by_default() {
     );
     let r = c.ask(json!({"type": "review_open", "run": "00000000-0000-0000-0000-000000000001"}));
     assert_eq!(r["type"], "error", "{r}");
+    // Stop all jobs is part of agent mode too.
+    let r = c.ask(json!({"type": "stop_all"}));
+    assert_eq!(r["type"], "error", "{r}");
     // The file tools are not offered at all.
     let r = c.ask(json!({"type": "invoke", "tool": "files.trash", "args": {"paths": ["/x"]}}));
     assert_ne!(r["type"], "needs_approval", "{r}");
+}
+
+/// Makes the tidy job with a grant over the two folders it works in.
+fn start_granted_run(rig: &Rig, sub: &mut Conn, c: &mut Conn) -> (String, String) {
+    sub.send(json!({"type": "subscribe"}));
+    assert_eq!(sub.line().unwrap()["type"], "status");
+    let r = c.ask(json!({"type": "job_create", "job": {
+        "name": "Tidy my Downloads", "what": "Put my PDFs in Documents/PDFs.",
+        "schedule": {"kind": "manual"}, "looks_at": ["files"],
+        "grant": {"folders": ["~/Downloads", "~/Documents/PDFs"], "apps": ["files"]}}}));
+    assert_eq!(r["type"], "jobs", "{r}");
+    let job = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "Tidy my Downloads")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        r["data"].to_string().contains("~/Documents/PDFs"),
+        "the grant is listed with the job: {r}"
+    );
+    c.ask(json!({"type": "job_run_now", "id": job}));
+    let started = sub.until_job_event("started");
+    let _ = rig;
+    (job, started["run"].as_str().unwrap().to_string())
+}
+
+#[test]
+fn a_job_with_a_grant_tidies_downloads_with_no_question_and_one_review() {
+    let rig = Rig::new();
+    let _d = rig.spawn(None);
+    rig.seed();
+    let (mut sub, mut c) = (rig.conn(), rig.conn());
+    let (_job, run) = start_granted_run(&rig, &mut sub, &mut c);
+    // No question: the loop ran the move, saw the result, and answered.
+    let result = sub.until_job_event("result");
+    assert_eq!(result["run"], run.as_str());
+    assert_eq!(
+        names(&rig.home().join("Documents/PDFs")),
+        ["a.pdf", "b.pdf", "c.pdf"]
+    );
+    let r = c.ask(json!({"type": "review_open", "run": run}));
+    assert_eq!(r["data"]["state"], "open", "{r}");
+    assert_eq!(r["data"]["lines"].as_array().unwrap().len(), 4);
+    // Undo all puts everything back.
+    let r = c.ask(json!({"type": "review_undo", "run": run}));
+    assert_eq!(r["data"]["state"], "all_undone", "{r}");
+    assert!(rig.home().join("Downloads/a.pdf").exists());
+}
+
+#[test]
+fn a_grant_that_does_not_cover_the_destination_still_asks() {
+    let rig = Rig::new();
+    let _d = rig.spawn(None);
+    rig.seed();
+    let (mut sub, mut c) = (rig.conn(), rig.conn());
+    sub.send(json!({"type": "subscribe"}));
+    sub.line().unwrap();
+    let r = c.ask(json!({"type": "job_create", "job": {
+        "name": "Tidy my Downloads", "what": "x",
+        "schedule": {"kind": "manual"}, "looks_at": ["files"],
+        "grant": {"folders": ["~/Downloads"], "apps": ["files"]}}}));
+    let job = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "Tidy my Downloads")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    c.ask(json!({"type": "job_run_now", "id": job}));
+    sub.until_job_event("question");
+    assert!(!rig.home().join("Documents/PDFs").exists());
+}
+
+#[test]
+fn stop_all_through_the_socket_pauses_the_jobs() {
+    let rig = Rig::new();
+    let _d = rig.spawn(None);
+    rig.seed();
+    let mut c = rig.conn();
+    c.ask(json!({"type": "job_create", "job": {
+        "name": "Tidy", "what": "x", "schedule": {"kind": "manual"}, "looks_at": ["files"]}}));
+    let r = c.ask(json!({"type": "stop_all"}));
+    assert_eq!(r["type"], "all_stopped", "{r}");
+    assert_eq!(r["data"]["jobs"], 2);
+    assert_eq!(r["data"]["runs"], 0);
+    let list = c.ask(json!({"type": "job_list"}));
+    assert!(
+        list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|j| j["state"] == "paused"),
+        "{list}"
+    );
 }

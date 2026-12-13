@@ -609,6 +609,11 @@ impl Journal {
         self
     }
 
+    /// The home folder this journal was opened for, if it was told.
+    pub fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
         self

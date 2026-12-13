@@ -586,6 +586,7 @@ mod tests {
                 does: String::new(),
                 asks_first: vec![],
                 never: vec![],
+                grant: None,
             },
             builtin: None,
             state,
