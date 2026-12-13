@@ -27,6 +27,15 @@ fn header_bold(blocks: &[Block]) -> Vec<Block> {
     out
 }
 
+fn runs_of(b: &mut Block) -> Vec<&mut pikko_doc::Run> {
+    match b {
+        Block::Heading { runs, .. } | Block::Paragraph { runs, .. } => runs.iter_mut().collect(),
+        Block::List { items, .. } => items.iter_mut().flatten().collect(),
+        Block::Table { rows, .. } => rows.iter_mut().flatten().flatten().collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn corpus(ext: &str) -> Vec<(String, Container)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fidelity/corpus");
     let mut out = Vec::new();
@@ -54,16 +63,18 @@ fn exported_word_files_read_back_and_survive_an_edit() {
         let (got, assets) = f.view().unwrap();
         // The exporter puts an empty paragraph between two tables (Word needs one); it is not
         // content, so empty paragraphs are left out on both sides.
-        // A heading's size comes from its style; the exporter also writes it on the run for
-        // some scripts, which reads back as an explicit size.
+        // The exporter writes an explicit size on runs in Indic scripts (and headings); read
+        // back that is an explicit size, which the model does not have. Size is left out for
+        // runs that are not plain ASCII, and for headings.
         let content = |v: Vec<Block>| -> Vec<Block> {
             v.into_iter()
                 .filter(|b| {
                     !matches!(b, Block::Paragraph { runs, .. } if runs.iter().all(|r| r.text.is_empty()))
                 })
                 .map(|mut b| {
-                    if let Block::Heading { runs, .. } = &mut b {
-                        for r in runs {
+                    let heading = matches!(b, Block::Heading { .. });
+                    for r in runs_of(&mut b) {
+                        if heading || !r.text.is_ascii() {
                             r.size_pt = None;
                         }
                     }
