@@ -2472,6 +2472,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "tokio",
  "toml",
  "zbus",
 ]
