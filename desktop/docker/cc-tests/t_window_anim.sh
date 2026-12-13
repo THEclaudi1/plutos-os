@@ -9,7 +9,7 @@
 #   a_client_that_dies_still_closes_with_an_animation
 #   minimising_a_window_animates
 #   three_hundred_open_close_cycles_leave_memory_and_files_flat
-# shellcheck disable=SC2016,SC2034
+# shellcheck disable=SC2016,SC2034,SC2154
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 cd "$(dirname "$0")/../../.."

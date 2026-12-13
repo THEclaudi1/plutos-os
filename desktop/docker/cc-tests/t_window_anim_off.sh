@@ -6,7 +6,7 @@
 #   setting_off_means_no_animation
 #   windows_still_map_and_close_with_it_off
 #   turning_it_on_with_a_reconfigure_animates
-# shellcheck disable=SC2016,SC2034
+# shellcheck disable=SC2016,SC2034,SC2154
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
