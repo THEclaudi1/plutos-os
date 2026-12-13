@@ -36,16 +36,38 @@ pub fn mtime_before_read(file: &Path) -> Option<u128> {
 pub struct Editors {
     locks: EditorLocks,
     owner: Owner,
+    /// Agent mode is on. Off, nothing is watched and nothing is written, so a window works as
+    /// it always did.
+    enabled: bool,
+}
+
+/// Agent mode is on by `PIKKO_AGENT_MODE=1` or a file named `agent_mode` in agentd's config
+/// folder (`config`), the rule agentd itself uses.
+pub fn agent_mode_on(config: &Path, var: Option<&str>) -> bool {
+    var == Some("1") || config.join("agent_mode").exists()
+}
+
+/// [`agent_mode_on`] for this process's environment.
+pub fn agent_mode_from_env() -> bool {
+    let config = match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        Some(d) => PathBuf::from(d).join("pikko"),
+        None => std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(".config/pikko"),
+    };
+    agent_mode_on(&config, std::env::var("PIKKO_AGENT_MODE").ok().as_deref())
 }
 
 impl Editors {
-    pub fn new(state_dir: &Path, pid: u32, pid_start: u64) -> Editors {
+    pub fn new(state_dir: &Path, pid: u32, pid_start: u64, enabled: bool) -> Editors {
         Editors {
             locks: EditorLocks::new(state_dir),
             owner: Owner {
                 pid,
                 start: pid_start,
             },
+            enabled,
         }
     }
 
@@ -66,6 +88,9 @@ impl Editors {
         mtime_before: Option<u128>,
         bytes: &[u8],
     ) -> Option<Watching> {
+        if !self.enabled {
+            return None;
+        }
         let w = Watching {
             file: file.to_path_buf(),
             stamp: Stamp::of_read(mtime_before?, bytes),
@@ -76,6 +101,9 @@ impl Editors {
 
     /// The window just wrote `bytes` to `file`: from here that is what it has.
     pub fn saved(&self, win: u32, file: &Path, bytes: &[u8]) -> Option<Watching> {
+        if !self.enabled {
+            return None;
+        }
         let w = Watching {
             file: file.to_path_buf(),
             stamp: Stamp::of_written(file, bytes).ok()?,

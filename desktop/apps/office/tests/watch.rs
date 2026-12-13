@@ -15,7 +15,7 @@ fn alive(_pid: u32, _start: u64) -> bool {
 fn setup() -> (tempfile::TempDir, Editors, EditorLocks) {
     let d = tempfile::tempdir().unwrap();
     let state = d.path().join("state");
-    let editors = Editors::new(&state, 4242, 7);
+    let editors = Editors::new(&state, 4242, 7, true);
     let locks = EditorLocks::new(&state);
     (d, editors, locks)
 }
@@ -146,4 +146,29 @@ fn a_file_that_cannot_be_read_is_simply_not_watched() {
     let missing = d.path().join("nope.pikkodoc");
     let before = pikko_office::watch::mtime_before_read(&missing);
     assert!(editors.opened(1, &missing, before, b"x").is_none());
+}
+
+#[test]
+fn with_agent_mode_off_nothing_is_watched_and_no_lock_is_written() {
+    let d = tempfile::tempdir().unwrap();
+    let state = d.path().join("state");
+    let editors = Editors::new(&state, 4242, 7, false);
+    let f = d.path().join("a.pikkodoc");
+    fs::write(&f, "one").unwrap();
+    let before = pikko_office::watch::mtime_before_read(&f);
+    assert!(editors.opened(1, &f, before, b"one").is_none());
+    assert!(editors.saved(1, &f, b"one").is_none());
+    assert!(!state.exists(), "no folder is made either");
+}
+
+#[test]
+fn agent_mode_is_on_by_the_variable_or_the_file_agentd_reads() {
+    let d = tempfile::tempdir().unwrap();
+    let cfg = d.path().join("pikko");
+    assert!(!pikko_office::watch::agent_mode_on(&cfg, None));
+    assert!(pikko_office::watch::agent_mode_on(&cfg, Some("1")));
+    assert!(!pikko_office::watch::agent_mode_on(&cfg, Some("0")));
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join("agent_mode"), "").unwrap();
+    assert!(pikko_office::watch::agent_mode_on(&cfg, None));
 }
