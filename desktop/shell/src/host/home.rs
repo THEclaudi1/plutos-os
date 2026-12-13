@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::glib;
-use gtk4::prelude::*;
 use pikko_bridge::{
     AgentCard, Call, Event, HomeAssistantMode, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
     HomeOpenWith, Surface,
@@ -34,8 +33,6 @@ use super::Host;
 use crate::services::apps;
 use crate::surfaces::home;
 
-/// The feature agentd lists when it keeps standing jobs.
-const JOBS_FEATURE: &str = "standing_jobs";
 const NO_ASSISTANT: &str = "Plutos's assistant isn't running.";
 const NO_JOBS: &str = "This version of the assistant doesn't keep jobs yet.";
 const NOT_A_FILE: &str = "That file isn't in the conversation any more.";
@@ -47,7 +44,7 @@ fn store() -> ThreadStore {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| glib::user_data_dir());
+        .unwrap_or_else(glib::user_data_dir);
     ThreadStore::new(base.join("pikko").join("home"))
 }
 
