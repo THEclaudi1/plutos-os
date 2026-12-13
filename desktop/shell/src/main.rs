@@ -12,6 +12,10 @@ mod native;
 mod protect;
 mod services;
 mod surfaces;
+// Shared with pikko-shellctl and pikko-safe (they include it by path); the
+// home's Terminal button starts it too.
+#[allow(dead_code)]
+mod terminal;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod watchdog;

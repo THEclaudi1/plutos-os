@@ -77,6 +77,7 @@ use crate::services::{
     sound, status, switchuser, sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
+use crate::surfaces::home as home_surface;
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
 use crate::surfaces::{banners, cmdbar, dialog, osd};
@@ -1638,12 +1639,12 @@ impl Host {
             .unwrap_or_default();
         let window = self.open_web(
             Surface::Home,
-            &home::spec(monitor),
+            &home_surface::spec(monitor),
             (geometry.width().max(1), geometry.height().max(1)),
             &query,
         );
         if self.home_panel.get() {
-            home::set_panel(&window, true);
+            home_surface::set_panel(&window, true);
         }
         let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {

@@ -20,7 +20,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gtk4::glib;
-use gtk4::prelude::*;
 use pikko_bridge::{
     AgentCard, Call, Event, HomeAssistantMode, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
     HomeOpenWith, Surface,
@@ -34,8 +33,6 @@ use super::Host;
 use crate::services::apps;
 use crate::surfaces::home;
 
-/// The feature agentd lists when it keeps standing jobs.
-const JOBS_FEATURE: &str = "standing_jobs";
 const NO_ASSISTANT: &str = "Plutos's assistant isn't running.";
 const NO_JOBS: &str = "This version of the assistant doesn't keep jobs yet.";
 const NOT_A_FILE: &str = "That file isn't in the conversation any more.";
@@ -47,8 +44,36 @@ fn store() -> ThreadStore {
     let base = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .unwrap_or_else(|| glib::user_data_dir());
+        .unwrap_or_else(glib::user_data_dir);
     ThreadStore::new(base.join("pikko").join("home"))
+}
+
+/// The person's first name for the greeting (the account's full name, its
+/// first word); empty when there is none.
+fn person_name() -> String {
+    let full = glib::real_name().to_string_lossy().into_owned();
+    let first = full.split_whitespace().next().unwrap_or("");
+    if first.is_empty() || first == "Unknown" {
+        return String::new();
+    }
+    clean_text(first)
+}
+
+/// The provider's name for "Your assistant: ...", made from the configured
+/// model id (`<provider>/<model>`): the model's first word, else the
+/// provider's. Nothing is named in the source; it is whatever is configured.
+fn provider_name(model: &str) -> String {
+    let (provider, name) = model.split_once('/').unwrap_or(("", model));
+    let word = name
+        .split(['-', '.', ':', '_'])
+        .next()
+        .filter(|w| !w.is_empty())
+        .unwrap_or(provider);
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(c) => clean_text(&(c.to_uppercase().collect::<String>() + chars.as_str())),
+        None => String::new(),
+    }
 }
 
 /// A job card as agentd takes it: the same JSON.
@@ -109,6 +134,8 @@ impl Host {
                 self.emit_home(&Event::HomeAssistant {
                     mode: HomeAssistantMode::Off,
                     name: String::new(),
+                    provider: String::new(),
+                    person: person_name(),
                     cloud_configured: false,
                     online: self.home_online(),
                 });
@@ -179,13 +206,18 @@ impl Host {
                 ),
                 _ => (HomeAssistantMode::Off, false),
             };
-            let name = match host.agent_request(Request::GetPrefs).await {
-                Ok(Response::Prefs(p)) => clean_text(&p.assistant_name),
-                _ => String::new(),
+            let (name, provider) = match host.agent_request(Request::GetPrefs).await {
+                Ok(Response::Prefs(p)) => (
+                    clean_text(&p.assistant_name),
+                    if cloud { provider_name(&p.cloud_model) } else { String::new() },
+                ),
+                _ => (String::new(), String::new()),
             };
             host.emit_home(&Event::HomeAssistant {
                 mode,
                 name,
+                provider,
+                person: person_name(),
                 cloud_configured: cloud,
                 online: host.home_online(),
             });
