@@ -12,7 +12,7 @@ packaging/pikko-os-image/zram-generator.conf etc/systemd/zram-generator.conf 644
 packaging/pikko-os-image/oomd.conf usr/lib/systemd/oomd.conf.d/50-pikko.conf 644
 packaging/pikko-os-image/pikko-live-ready.service usr/lib/systemd/system/pikko-live-ready.service 644
 /usr/lib/systemd/system/pikko-live-ready.service usr/lib/systemd/system/multi-user.target.wants/pikko-live-ready.service link
-../brand/pikko-app-icon.svg usr/share/icons/hicolor/scalable/apps/pikko.svg 644
+../brand/plutos-app-icon.svg usr/share/icons/hicolor/scalable/apps/pikko.svg 644
 packaging/pikko-os-image/README usr/share/doc/pikko-os-image/README 644
 ../core/packaging/copyright usr/share/doc/pikko-os-image/copyright 644
 ../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-os-image/THIRD-PARTY-NOTICES.txt 644

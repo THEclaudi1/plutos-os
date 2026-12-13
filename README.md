@@ -1,4 +1,4 @@
-<p><img src="brand/png/pikko-lockup-on-light.png" alt="Pikko" width="320"></p>
+<p><img src="brand/png/plutos-lockup-on-light.png" alt="Plutos" width="320"></p>
 
 # Pikko OS
 
