@@ -241,7 +241,7 @@ build_iso() {
   ISO_BUILT=1
 }
 
-NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/tap/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
+NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
 NOTES_PRE="Pre-release for testing: not in the apt repository or the Homebrew tap, and never installed automatically."
 
 ISO_BUILT=0

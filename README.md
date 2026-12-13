@@ -62,7 +62,7 @@ Removing Pikko (`sudo apt purge pikko`) never touches your files or settings.
 On a Mac, Pikko runs as an assistant beside macOS: volume, brightness, "free up space" with approval and undo, your own OpenRouter key kept in the Keychain. It does not replace macOS.
 
 ```sh
-brew install plutos-operating-system/tap/pikko
+brew install plutos-operating-system/plutos/pikko
 brew services start pikko        # starts now and at every login
 brew install brightness          # optional: lets Pikko change screen brightness
 pikko ask "free up space"
@@ -73,7 +73,7 @@ pikko ask "free up space"
 Pikko keeps itself up to date, so fixes reach you within hours to a day. It is on by default.
 
 - **Ubuntu:** Ubuntu's own `unattended-upgrades` installs Pikko updates along with its security fixes. Turn it off with `sudo pikko updates off` (and back on with `sudo pikko updates on`); you can still update by hand with `sudo apt upgrade`.
-- **Mac:** the assistant checks for a new release about every six hours and runs `brew upgrade plutos-operating-system/tap/pikko`. The check sends nothing about you or your computer. Turn it off with `pikko updates off`; update by hand with `brew upgrade pikko`.
+- **Mac:** the assistant checks for a new release about every six hours and runs `brew upgrade plutos-operating-system/plutos/pikko`. The check sends nothing about you or your computer. Turn it off with `pikko updates off`; update by hand with `brew upgrade pikko`.
 
 `pikko updates` shows whether it is on, the version you have and the last check. After an update the assistant restarts itself once it is idle, never in the middle of a request.
 
