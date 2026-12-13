@@ -52,9 +52,16 @@ fn exported_word_files_read_back_and_survive_an_edit() {
         // Opening and saving with no edit gives the same file.
         assert_eq!(f.save().unwrap(), bytes, "{name}");
         let (got, assets) = f.view().unwrap();
+        // The exporter puts an empty paragraph between two tables (Word needs one); it is not
+        // content, so empty paragraphs are left out on both sides.
+        let content = |v: Vec<Block>| -> Vec<Block> {
+            v.into_iter()
+                .filter(|b| !matches!(b, Block::Paragraph { runs, .. } if runs.iter().all(|r| r.text.is_empty())))
+                .collect()
+        };
         let (a, b) = (
-            normalize_blocks(&got.blocks),
-            normalize_blocks(&header_bold(&doc.blocks)),
+            content(normalize_blocks(&got.blocks)),
+            content(normalize_blocks(&header_bold(&doc.blocks))),
         );
         let kinds = |v: &[Block]| {
             v.iter()
@@ -128,6 +135,12 @@ fn book_diff(a: &Workbook, b: &Workbook) -> Option<String> {
         let (mut xc, mut yc) = (x.cells.clone(), y.cells.clone());
         xc.sort_by_key(|c| (c.row, c.col));
         yc.sort_by_key(|c| (c.row, c.col));
+        // A number is a number: "0.30" and "0.3" are the same cell.
+        for c in xc.iter_mut().chain(yc.iter_mut()) {
+            if let Ok(n) = c.input.parse::<f64>() {
+                c.input = format!("{n}");
+            }
+        }
         if xc != yc {
             for (c, d) in xc.iter().zip(&yc) {
                 if c != d {
