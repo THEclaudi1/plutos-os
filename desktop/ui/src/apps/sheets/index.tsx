@@ -179,7 +179,7 @@ function Sheets({ app }: { app: AppApi }) {
     setCharts([]);
     setAutosaveOff(null);
     setDraftAt(null);
-    setNotice(null);
+    setNotice(r.notice ? { text: r.notice, bad: false } : null);
     bump();
     // Fetch what is in view in the new workbook.
     view.current = { ...view.current };

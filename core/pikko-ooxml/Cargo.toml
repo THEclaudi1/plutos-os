@@ -1,0 +1,13 @@
+[package]
+name = "pikko-ooxml"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Open, edit and save Word (.docx) and Excel (.xlsx) files in their own format, keeping every part Pikko does not model untouched"
+
+[dependencies]
+pikko-doc = { path = "../pikko-doc" }
+pikko-calc = { path = "../pikko-calc" }
+quick-xml = "~0.38"
+zip = { version = "~2", default-features = false, features = ["deflate"] }

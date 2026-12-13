@@ -50,6 +50,8 @@ interface OpenReply {
   saved?: boolean;
   handoff?: string;
   message?: string;
+  /** Said once on opening: a Word file's read-only reason, or what stays in it untouched. */
+  notice?: string;
 }
 
 declare global {
@@ -171,7 +173,7 @@ function Docs({ app }: { app: AppApi }) {
       setName(cur.current.name);
       setAutosaveOff(false);
       setDraftAt(null);
-      setNotice(null);
+      setNotice(r.notice ? { text: r.notice, bad: false } : null);
       setAsk({ kind: "idle" });
       viewRef.current?.focus();
       return true;

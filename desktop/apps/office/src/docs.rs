@@ -37,6 +37,7 @@ use pikko_doc::{
     MAX_BODY_BYTES, MAX_UNPACKED_BYTES, Page, load, save, validate,
 };
 use pikko_ipc::{Request, Settled, Where};
+use pikko_ooxml::{DocxFile, OoxmlError};
 use pikko_shell_core::agent::AgentClient;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -73,10 +74,14 @@ pub(crate) const GENERIC: &str = "Something went wrong. Please try again.";
 const HANDOFF: &str =
     "Docs opens its own documents. Word and other Office files can be edited in OnlyOffice.";
 
+/// Word files Docs opens and saves back in their own format (macro and template files open to
+/// read only).
+pub(crate) const WORD_EXTENSIONS: &[&str] = &["docx", "docm", "dotx"];
+/// The most a Word file may weigh to be opened here.
+pub(crate) const MAX_OFFICE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Types that belong to the Office handoff, not to Docs.
-const OFFICE_EXTENSIONS: &[&str] = &[
-    "docx", "doc", "dotx", "odt", "rtf", "xlsx", "xls", "ods", "pptx", "ppt", "odp",
-];
+const OFFICE_EXTENSIONS: &[&str] = &["doc", "odt", "rtf", "xls", "ods", "pptx", "ppt", "odp"];
 
 static TMP_SEQ: AtomicU32 = AtomicU32::new(0);
 
@@ -89,7 +94,16 @@ struct Session {
     uploads: Assembler,
     /// The token and JSON of the body last handed to the page.
     body: Option<(String, Vec<u8>)>,
+    /// Set when the document was opened from a Word file: the file itself, kept as it was, and
+    /// the document as it read when it was opened or last saved. A save to the same format
+    /// changes only what differs from this; a save in Plutos format drops it.
+    origin: Option<Origin>,
     used: u64,
+}
+
+struct Origin {
+    file: DocxFile,
+    baseline: Document,
 }
 
 impl Session {
@@ -100,6 +114,7 @@ impl Session {
             assets: BTreeMap::new(),
             uploads: Assembler::new(),
             body: None,
+            origin: None,
             used,
         }
     }
@@ -439,6 +454,9 @@ impl DocsModule {
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
+        if WORD_EXTENSIONS.contains(&ext.as_str()) {
+            return self.open_word(win, &path);
+        }
         if OFFICE_EXTENSIONS.contains(&ext.as_str()) {
             return Ok(
                 json!({ "handoff": "onlyoffice", "message": HANDOFF, "name": file_name(&path) }),
@@ -446,7 +464,9 @@ impl DocsModule {
         }
         match ext.as_str() {
             EXTENSION => {}
-            "pikkosheet" => return Err("That's a spreadsheet. Open it in Sheets.".to_owned()),
+            "pikkosheet" | "xlsx" | "xlsm" | "xltx" => {
+                return Err("That's a spreadsheet. Open it in Sheets.".to_owned());
+            }
             "pikkoslides" => return Err("That's a slide deck. Open it in Slides.".to_owned()),
             _ => return Err("Docs can't open that kind of file.".to_owned()),
         }
@@ -472,6 +492,64 @@ impl DocsModule {
         })
     }
 
+    /// Opens a Word file: read into a Plutos document for the page, with the file itself kept
+    /// untouched behind it. A macro file or a template opens to read only.
+    fn open_word(&self, win: u32, path: &Path) -> Result<Value, String> {
+        let len = std::fs::metadata(path)
+            .map_err(|_| "That file isn't available any more.".to_owned())?
+            .len();
+        if len > MAX_OFFICE_FILE_BYTES {
+            return Err("That Word file is too big to open here.".to_owned());
+        }
+        let bytes = std::fs::read(path).map_err(|_| "I couldn't read that file.".to_owned())?;
+        let mut file = DocxFile::open(&bytes).map_err(|e| e.to_string())?;
+        let (doc, assets) = file.view().map_err(|e| e.to_string())?;
+        validate(&Container {
+            kind: Kind::Doc,
+            body: Body::Doc(doc.clone()),
+            assets: assets.clone(),
+        })
+        .map_err(|e| format!("This Word file can't be opened here: {e}"))?;
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(r) = file.read_only() {
+            notes.push(r.words().to_owned());
+        }
+        if let Ok(info) = file.info() {
+            let mut extra = Vec::new();
+            if !info.headers.is_empty() || !info.footers.is_empty() {
+                extra.push("headers and footers".to_owned());
+            }
+            if !info.comments.is_empty() {
+                extra.push(format!("{} comments", info.comments.len()));
+            }
+            if !extra.is_empty() {
+                notes.push(format!(
+                    "This file also has {}. They stay in the file as they are.",
+                    extra.join(" and ")
+                ));
+            }
+        }
+        let name = file_name(path);
+        let read_only = file.read_only().is_some();
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            s.assets = assets;
+            s.target = Some(path.to_path_buf());
+            s.origin = Some(Origin {
+                file,
+                baseline: doc.clone(),
+            });
+            let mut r = Self::hand_over(s, &doc, &name, true)?;
+            r["format"] = json!("docx");
+            r["read_only"] = json!(read_only);
+            if !notes.is_empty() {
+                r["notice"] = json!(notes.join(" "));
+            }
+            Ok(r)
+        })
+    }
+
     // ------------------------------------------------------------- uploads
 
     /// Opens an upload of exactly `total` bytes; `{ upload }`.
@@ -494,30 +572,65 @@ impl DocsModule {
         })
     }
 
-    /// The upload is whole: parse, validate and write the document's file.
+    /// The upload is whole: parse, validate and write the document's file. A document opened
+    /// from a Word file goes back into that file, changing only what was changed; Save As in
+    /// Plutos format writes a Plutos document and the Word file is left as it was.
     pub fn save_end(&self, win: u32, upload: u32, roots: &Roots) -> Result<Value, String> {
-        let (target, bytes) = self.with(win, |s| {
+        let (target, bytes, word) = self.with(win, |s| {
             let text = s.uploads.finish(UploadId(upload)).map_err(chunk_words)?;
             let doc: Document =
                 serde_json::from_str(&text).map_err(|_| NOT_UNDERSTOOD.to_owned())?;
-            let c = container_of(s, doc);
-            validate(&c).map_err(|e| e.to_string())?;
-            let bytes = save(&c).map_err(|e| e.to_string())?;
             let target = s
                 .pending
                 .clone()
                 .or_else(|| s.target.clone())
                 .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
-            Ok((target, bytes))
+            let target_ext = target
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if s.origin.is_some() && WORD_EXTENSIONS.contains(&target_ext.as_str()) {
+                let c = container_of(s, doc.clone());
+                validate(&c).map_err(|e| e.to_string())?;
+                let origin = s.origin.as_mut().ok_or_else(|| GENERIC.to_owned())?;
+                if let Some(r) = origin.file.read_only() {
+                    return Err(r.words().to_owned());
+                }
+                origin
+                    .file
+                    .apply_view(&origin.baseline, &doc)
+                    .map_err(|e| e.to_string())?;
+                let bytes = origin.file.save().map_err(|e: OoxmlError| e.to_string())?;
+                origin.baseline = origin.file.view().map_err(|e| e.to_string())?.0;
+                return Ok((target, bytes, true));
+            }
+            let c = container_of(s, doc);
+            validate(&c).map_err(|e| e.to_string())?;
+            let bytes = save(&c).map_err(|e| e.to_string())?;
+            Ok((target, bytes, false))
         })?;
-        // Checked again just before writing: inside the roots, a plain name,
-        // our own extension, and not a link or a folder.
-        let target = save_target(roots, &target, EXTENSION)?;
+        // Checked again just before writing: inside the roots, a plain name, the document's
+        // own extension, and not a link or a folder.
+        let ext = if word {
+            target
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("docx")
+                .to_ascii_lowercase()
+        } else {
+            EXTENSION.to_owned()
+        };
+        let target = save_target(roots, &target, &ext)?;
         write_atomic(&target, &bytes).map_err(|e| save_words(&e))?;
         let name = file_name(&target);
         self.with(win, |s| {
             s.target = Some(target);
             s.pending = None;
+            if !word {
+                // Saved in Plutos format: from here the document is a Plutos document.
+                s.origin = None;
+            }
             Ok(())
         })?;
         let _ = self.drafts.clear(&self.draft_key(win));

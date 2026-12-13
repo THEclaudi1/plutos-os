@@ -1,0 +1,153 @@
+//! The fidelity corpus (30 samples, `core/fidelity/corpus`) exported to Word and Excel by this
+//! crate, then opened, edited and saved by `pikko-ooxml`. The exporter's output is a realistic
+//! set of valid files, and what comes back must be what went in.
+
+use pikko_doc::{Block, Body, Container, Kind, Workbook, load};
+use pikko_export::{ExportOptions, Format, export};
+use pikko_ooxml::ops::normalize_blocks;
+use pikko_ooxml::{ColumnFill, DocOp, DocxFile, Part, Range, SheetOp, XlsxFile, apply_doc_ops};
+use std::path::PathBuf;
+
+const TODAY: i32 = 20_800;
+
+fn corpus(ext: &str) -> Vec<(String, Container)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fidelity/corpus");
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(&dir).expect("corpus") {
+        let p = e.expect("entry").path();
+        if p.extension().and_then(|x| x.to_str()) == Some(ext) {
+            let c = load(&std::fs::read(&p).expect("read")).expect("loads");
+            out.push((p.file_stem().unwrap().to_string_lossy().into_owned(), c));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(out.len(), 10, "ten {ext} samples");
+    out
+}
+
+#[test]
+fn exported_word_files_read_back_and_survive_an_edit() {
+    for (name, c) in corpus("pikkodoc") {
+        let Body::Doc(doc) = &c.body else { panic!() };
+        let bytes =
+            export(&c, Format::Docx, &ExportOptions { today_days: TODAY }).expect("exports");
+        let mut f = DocxFile::open(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        // Opening and saving with no edit gives the same file.
+        assert_eq!(f.save().unwrap(), bytes, "{name}");
+        let (got, assets) = f.view().unwrap();
+        assert_eq!(
+            normalize_blocks(&got.blocks),
+            normalize_blocks(&doc.blocks),
+            "{name}: what was exported is what is read"
+        );
+        assert_eq!(
+            assets.keys().collect::<Vec<_>>(),
+            c.assets.keys().collect::<Vec<_>>(),
+            "{name}: pictures"
+        );
+        // An edit to the first block with text changes it, and nothing else.
+        let Some(i) = doc.blocks.iter().position(|b| matches!(b, Block::Paragraph { runs, .. } | Block::Heading { runs, .. } if runs.iter().any(|r| r.text.chars().count() > 3))) else {
+            continue;
+        };
+        let ops = [
+            DocOp::InsertText {
+                block: i,
+                part: Part::Whole,
+                offset: 1,
+                text: "EDIT".into(),
+            },
+            DocOp::FormatRange {
+                range: Range {
+                    block: i,
+                    part: Part::Whole,
+                    start: 0,
+                    end: 3,
+                },
+                format: Default::default(),
+            },
+        ];
+        let mut want = got.clone();
+        let want_changes = apply_doc_ops(&mut want, &ops).unwrap();
+        let changes = f.apply_ops(&ops).unwrap();
+        assert_eq!(changes, want_changes, "{name}");
+        let edited = f.save().unwrap();
+        let mut again = DocxFile::open(&edited).unwrap();
+        assert_eq!(
+            again.view().unwrap().0.blocks,
+            normalize_blocks(&want.blocks),
+            "{name}"
+        );
+    }
+}
+
+fn same_book(a: &Workbook, b: &Workbook) -> bool {
+    pikko_ooxml::xlsx_same(
+        &Workbook {
+            sheets: a
+                .sheets
+                .iter()
+                .cloned()
+                .map(|mut s| {
+                    s.charts.clear();
+                    s
+                })
+                .collect(),
+            ..a.clone()
+        },
+        &Workbook {
+            sheets: b
+                .sheets
+                .iter()
+                .cloned()
+                .map(|mut s| {
+                    s.charts.clear();
+                    s
+                })
+                .collect(),
+            ..b.clone()
+        },
+    )
+}
+
+#[test]
+fn exported_excel_files_read_back_and_survive_an_edit() {
+    for (name, c) in corpus("pikkosheet") {
+        let Body::Sheet(wb) = &c.body else { panic!() };
+        assert_eq!(c.kind, Kind::Sheet);
+        let bytes =
+            export(&c, Format::Xlsx, &ExportOptions { today_days: TODAY }).expect("exports");
+        let mut f = XlsxFile::open(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(f.save().unwrap(), bytes, "{name}");
+        let got = f.view().unwrap();
+        assert!(
+            same_book(&got, wb),
+            "{name}: what was exported is what is read\n{got:#?}\n{wb:#?}"
+        );
+        // Edit: a new cell, a new column, a rename. Same on the Plutos workbook.
+        let first = wb.sheets[0].name.clone();
+        let ops = vec![
+            SheetOp::SetCells {
+                sheet: first.clone(),
+                cells: vec![("Z50".into(), "42".into())],
+            },
+            SheetOp::AddColumn {
+                sheet: first.clone(),
+                header: "Added".into(),
+                fill: ColumnFill::Values(vec!["1".into(), "2".into()]),
+            },
+            SheetOp::RenameSheet {
+                from: first.clone(),
+                to: "Renamed".into(),
+            },
+        ];
+        let mut want = got.clone();
+        let want_changes = pikko_ooxml::apply_sheet_ops(&mut want, &ops, TODAY).unwrap();
+        let changes = f.apply_ops(&ops, TODAY).unwrap();
+        assert_eq!(changes, want_changes, "{name}");
+        let mut again = XlsxFile::open(&f.save().unwrap()).unwrap();
+        assert!(
+            same_book(&again.view().unwrap(), &want),
+            "{name}: after the edit"
+        );
+    }
+}

@@ -39,6 +39,7 @@ use pikko_doc::{
     MAX_UNPACKED_BYTES, NumFmt, Series, Sheet, Workbook, load, save, validate, validate_cell_input,
 };
 use pikko_ipc::Request;
+use pikko_ooxml::XlsxFile;
 use pikko_shell_core::agent::AgentClient;
 use serde_json::{Value, json};
 
@@ -80,9 +81,13 @@ const HANDOFF: &str =
     "Sheets opens its own workbooks. Excel and other Office files can be edited in OnlyOffice.";
 const TOO_MANY_OPEN: &str = "Too many workbooks have unsaved changes. Save one and try again.";
 
+/// Excel files Sheets opens and saves back in their own format (macro and template files open
+/// to read only).
+pub(crate) const EXCEL_EXTENSIONS: &[&str] = &["xlsx", "xlsm", "xltx"];
+
 /// Types that belong to the Office handoff, not to Sheets.
 const OFFICE_EXTENSIONS: &[&str] = &[
-    "xlsx", "xls", "ods", "csv", "docx", "doc", "dotx", "odt", "rtf", "pptx", "ppt", "odp",
+    "xls", "ods", "csv", "doc", "odt", "rtf", "pptx", "ppt", "odp",
 ];
 
 fn fmt_of(f: SheetFormat) -> NumFmt {
@@ -138,7 +143,15 @@ struct Session {
     pending: Option<PathBuf>,
     /// Changed since the last save or open.
     dirty: bool,
+    /// Set when the workbook was opened from an Excel file: the file itself, kept as it was,
+    /// and the workbook as it read when it was opened or last saved.
+    origin: Option<Origin>,
     used: u64,
+}
+
+struct Origin {
+    file: XlsxFile,
+    baseline: Workbook,
 }
 
 fn today_days() -> i32 {
@@ -178,6 +191,7 @@ impl Session {
             target: None,
             pending: None,
             dirty: false,
+            origin: None,
             used: 0,
         }
     }
@@ -311,6 +325,7 @@ impl Session {
 
     fn display_name(&self) -> String {
         match &self.target {
+            Some(p) if self.origin.is_some() => file_name(p),
             Some(p) => stem(p),
             None => "Untitled".to_owned(),
         }
@@ -524,6 +539,9 @@ impl SheetsModule {
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase)
             .unwrap_or_default();
+        if EXCEL_EXTENSIONS.contains(&ext.as_str()) {
+            return self.open_excel(win, &path);
+        }
         if OFFICE_EXTENSIONS.contains(&ext.as_str()) {
             return Ok(
                 json!({ "handoff": "onlyoffice", "message": HANDOFF, "name": file_name(&path) }),
@@ -531,7 +549,9 @@ impl SheetsModule {
         }
         match ext.as_str() {
             EXTENSION => {}
-            "pikkodoc" => return Err("That's a document. Open it in Docs.".to_owned()),
+            "pikkodoc" | "docx" | "docm" | "dotx" => {
+                return Err("That's a document. Open it in Docs.".to_owned());
+            }
             "pikkoslides" => return Err("That's a slide deck. Open it in Slides.".to_owned()),
             _ => return Err("Sheets can't open that kind of file.".to_owned()),
         }
@@ -550,6 +570,63 @@ impl SheetsModule {
         let mut s = Session::from_workbook(&wb, &wb.title);
         s.target = Some(path);
         let info = s.info(&s.display_name(), true);
+        self.install(win, s)?;
+        let _ = self.drafts.clear(&self.draft_key(win));
+        Ok(info)
+    }
+
+    /// Opens an Excel file: read into a Plutos workbook for the page, with the file itself kept
+    /// untouched behind it. Formulas stay formulas. A macro file or a template opens to read only.
+    fn open_excel(&self, win: u32, path: &Path) -> Result<Value, String> {
+        let len = std::fs::metadata(path)
+            .map_err(|_| "That file isn't available any more.".to_owned())?
+            .len();
+        if len > crate::docs::MAX_OFFICE_FILE_BYTES {
+            return Err("That Excel file is too big to open here.".to_owned());
+        }
+        let bytes = std::fs::read(path).map_err(|_| "I couldn't read that file.".to_owned())?;
+        let mut file = XlsxFile::open(&bytes).map_err(|e| e.to_string())?;
+        let wb = file.view().map_err(|e| e.to_string())?;
+        let mut notes: Vec<String> = Vec::new();
+        if let Some(r) = file.read_only() {
+            notes.push(r.words().to_owned());
+        }
+        // Formulas Plutos cannot calculate stay in the file; they show as errors here.
+        let names: Vec<&str> = wb.sheets.iter().map(|s| s.name.as_str()).collect();
+        let unsupported = wb
+            .sheets
+            .iter()
+            .flat_map(|s| s.cells.iter())
+            .filter(|c| validate_cell_input(&c.input, &names).is_err())
+            .count();
+        if unsupported > 0 {
+            notes.push(format!(
+                "{unsupported} formulas use things Plutos can't calculate yet. They stay in the file as they are."
+            ));
+        }
+        if let Ok(info) = file.info() {
+            let mut extra: Vec<String> = Vec::new();
+            if !info.merges.is_empty() {
+                extra.push("merged cells".to_owned());
+            }
+            extra.extend(info.kept_untouched.iter().cloned());
+            if !extra.is_empty() {
+                notes.push(format!(
+                    "This file also has {}. They stay in the file as they are.",
+                    extra.join(", ")
+                ));
+            }
+        }
+        let read_only = file.read_only().is_some();
+        let mut s = Session::from_workbook(&wb, &wb.title);
+        s.target = Some(path.to_path_buf());
+        s.origin = Some(Origin { file, baseline: wb });
+        let mut info = s.info(&s.display_name(), true);
+        info["format"] = json!("xlsx");
+        info["read_only"] = json!(read_only);
+        if !notes.is_empty() {
+            info["notice"] = json!(notes.join(" "));
+        }
         self.install(win, s)?;
         let _ = self.drafts.clear(&self.draft_key(win));
         Ok(info)
@@ -873,31 +950,65 @@ impl SheetsModule {
         self.with(win, |s| Ok(s.pending.is_none() && s.target.is_none()))
     }
 
-    /// Writes the workbook: validated, a temporary file beside, renamed over.
+    /// Writes the workbook: validated, a temporary file beside, renamed over. A workbook opened
+    /// from an Excel file goes back into that file, changing only what was changed; Save As in
+    /// Plutos format writes a Plutos workbook and the Excel file is left as it was.
     pub fn save(&self, win: u32, roots: &Roots) -> Result<Value, String> {
-        let (target, bytes) = self.with(win, |s| {
+        let (target, bytes, excel) = self.with(win, |s| {
+            let target = s
+                .pending
+                .clone()
+                .or_else(|| s.target.clone())
+                .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
+            let target_ext = target
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+                .unwrap_or_default();
+            if s.origin.is_some() && EXCEL_EXTENSIONS.contains(&target_ext.as_str()) {
+                let now = s.workbook();
+                let origin = s.origin.as_mut().ok_or_else(|| GENERIC.to_owned())?;
+                if let Some(r) = origin.file.read_only() {
+                    return Err(r.words().to_owned());
+                }
+                origin
+                    .file
+                    .apply_view(&origin.baseline, &now, today_days())
+                    .map_err(|e| e.to_string())?;
+                let bytes = origin.file.save().map_err(|e| e.to_string())?;
+                origin.baseline = origin.file.view().map_err(|e| e.to_string())?;
+                return Ok((target, bytes, true));
+            }
             let c = s.container();
             validate(&c).map_err(|e| e.to_string())?;
             let bytes = save(&c).map_err(|e| e.to_string())?;
             if bytes.len() > MAX_BODY_BYTES * 4 {
                 return Err(TOO_BIG_TO_SAVE.to_owned());
             }
-            let target = s
-                .pending
-                .clone()
-                .or_else(|| s.target.clone())
-                .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
-            Ok((target, bytes))
+            Ok((target, bytes, false))
         })?;
         // Checked again just before writing: inside the roots, a plain name,
-        // our own extension, and not a link or a folder.
-        let target = save_target(roots, &target, EXTENSION)?;
+        // the workbook's own extension, and not a link or a folder.
+        let ext = if excel {
+            target
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("xlsx")
+                .to_ascii_lowercase()
+        } else {
+            EXTENSION.to_owned()
+        };
+        let target = save_target(roots, &target, &ext)?;
         write_atomic(&target, &bytes).map_err(|e| save_words(&e))?;
         let name = file_name(&target);
         self.with(win, |s| {
             s.target = Some(target);
             s.pending = None;
             s.dirty = false;
+            if !excel {
+                // Saved in Plutos format: from here the workbook is a Plutos workbook.
+                s.origin = None;
+            }
             Ok(())
         })?;
         let _ = self.drafts.clear(&self.draft_key(win));
