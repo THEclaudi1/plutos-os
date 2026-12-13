@@ -71,6 +71,11 @@ impl Editors {
         }
     }
 
+    /// Whether agent mode is on, so windows are watched.
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
     fn hold(&self, win: u32, w: &Watching, unsaved: bool) {
         // Best effort: a lock that cannot be written only means agentd cannot see the window,
         // and it then treats the file as one nobody has open.

@@ -208,6 +208,13 @@ impl AppBackend for DocsApp {
             AppCall::DocsDraftEnd { upload } => {
                 self.blocking(move |m| m.draft_end(win, upload)).await
             }
+            AppCall::DocsLook { unsaved } => {
+                self.blocking(move |m| m.look(win, unsaved, &roots)).await
+            }
+            AppCall::DocsKeepMine => self.module.keep_mine(win),
+            AppCall::DocsTakeTheirs => {
+                self.blocking(move |m| m.take_theirs(win, &roots)).await
+            }
             AppCall::DocsDraftClear => self.module.draft_clear(win),
             AppCall::DocsRecoverFind => self.blocking(move |m| Ok(m.recover_find(win))).await,
             AppCall::DocsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,

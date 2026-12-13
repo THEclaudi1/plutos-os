@@ -635,7 +635,8 @@ impl DocsModule {
             Ok((self.editors.look(win, w, unsaved), Some(w.file().to_path_buf())))
         })?;
         match outside {
-            (_, None) => Ok(json!({ "state": "off" })),
+            (_, None) if !self.editors.enabled() => Ok(json!({ "state": "off" })),
+            (_, None) => Ok(json!({ "state": "same" })),
             (Outside::Unchanged, _) => Ok(json!({ "state": "same" })),
             (Outside::Gone, _) => Ok(json!({ "state": "gone" })),
             (Outside::Ask, _) => Ok(json!({ "state": "ask" })),

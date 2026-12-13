@@ -453,6 +453,18 @@ pub enum AppCall {
     DocsRecoverTake,
     /// Docs: throw the kept text away (the person said so).
     DocsRecoverDrop,
+    /// Docs: the page's turn to check its file against the disk (on focus and every two
+    /// seconds while visible). `unsaved` is whether the page holds edits the file does not.
+    /// The reply's `state` is `off`, `same`, `reloaded` (with the document, as `DocsOpen`),
+    /// `ask` or `gone` (agent mode design 3.3).
+    DocsLook {
+        unsaved: bool,
+    },
+    /// Docs: the person chose to keep their edits over the file's change.
+    DocsKeepMine,
+    /// Docs: the person chose the file as it now is over their unsaved edits (the reply is
+    /// as `DocsOpen`).
+    DocsTakeTheirs,
     /// Docs: the native Save As dialog. The place chosen is kept by the host
     /// for the next `DocsSaveEnd`; the reply is `{ name }` or `{ cancelled }`.
     DocsSaveAs,
@@ -544,6 +556,15 @@ pub enum AppCall {
     SheetsPickOpen,
     /// Sheets: keep the unsaved workbook in this window's draft slot.
     SheetsAutosave,
+    /// Sheets: the page's turn to check its file against the disk (on focus and every two
+    /// seconds while visible). The reply's `state` is `off`, `same`, `reloaded` (with the
+    /// workbook, as `SheetsOpen`), `ask` or `gone` (agent mode design 3.3).
+    SheetsLook,
+    /// Sheets: the person chose to keep their edits over the file's change.
+    SheetsKeepMine,
+    /// Sheets: the person chose the file as it now is over their unsaved edits (the reply is
+    /// as `SheetsOpen`).
+    SheetsTakeTheirs,
     /// Sheets: was a workbook kept from an earlier run (`{ found }`)?
     SheetsRecoverFind,
     /// Sheets: open the kept workbook as a new, unsaved one.
@@ -1909,6 +1930,9 @@ impl AppCall {
             | AppCall::DocsSaveEnd { .. }
             | AppCall::DocsDraftEnd { .. }
             | AppCall::DocsDraftClear
+            | AppCall::DocsLook { .. }
+            | AppCall::DocsKeepMine
+            | AppCall::DocsTakeTheirs
             | AppCall::DocsRecoverFind
             | AppCall::DocsRecoverTake
             | AppCall::DocsRecoverDrop
@@ -1931,6 +1955,9 @@ impl AppCall {
             | AppCall::SheetsSaveAs
             | AppCall::SheetsPickOpen
             | AppCall::SheetsAutosave
+            | AppCall::SheetsLook
+            | AppCall::SheetsKeepMine
+            | AppCall::SheetsTakeTheirs
             | AppCall::SheetsRecoverFind
             | AppCall::SheetsRecoverTake
             | AppCall::SheetsRecoverDrop

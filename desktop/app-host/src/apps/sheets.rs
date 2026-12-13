@@ -180,6 +180,11 @@ impl AppBackend for SheetsApp {
                     }
                 }
             }
+            AppCall::SheetsLook => self.blocking(move |m| m.look(win, &roots)).await,
+            AppCall::SheetsKeepMine => self.module.keep_mine(win),
+            AppCall::SheetsTakeTheirs => {
+                self.blocking(move |m| m.take_theirs(win, &roots)).await
+            }
             AppCall::SheetsAutosave => self.blocking(move |m| m.autosave(win)).await,
             AppCall::SheetsRecoverFind => self.blocking(|m| Ok(m.recover_find())).await,
             AppCall::SheetsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,
