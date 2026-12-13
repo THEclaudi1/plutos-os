@@ -1,0 +1,777 @@
+// The conversation home (docs/design/2026-12-13-conversation-home.md): the
+// session's desktop. Left, the jobs the assistant keeps ("Working for
+// you"); centre, one thread with the assistant, which speaks first, and a
+// composer. Cards in the thread: brief, file, "Needs your OK", progress, a
+// new job, a notice. Nothing here names a path or a command: files are
+// tokens the host issued, jobs are ids agentd gave, and every string from
+// agentd or the model is shown as a text node.
+//
+// The thread is saved by the host (`home_thread_save`, debounced) and read
+// at the start (`home_thread_load`). Approvals are agentd's: Approve and
+// Not now are `agent_approve` / `agent_decline`, answered once per id.
+// Approval cards carry `data-pikko-protected`, so computer control never
+// touches them. While an app opened from a card is in front the page is a
+// side panel (`home_layout`): the thread only, in a column.
+import { render, type ComponentChildren } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import "../../lib/base.css";
+import "./home.css";
+import { call, on } from "../../lib/bridge";
+import { PROTECTED_ATTR } from "../../lib/protect";
+import { usePresence } from "../../lib/presence";
+import type { AgentCard } from "../../gen/AgentCard";
+import type { HomeAssistantMode } from "../../gen/HomeAssistantMode";
+import type { HomeJob } from "../../gen/HomeJob";
+import type { HomeJobSpec } from "../../gen/HomeJobSpec";
+import type { Where } from "../../gen/Where";
+import { Button } from "../../lib/components/Button";
+import { LogoMark } from "../../lib/components/Logo";
+import { WHERE_TAG } from "../../lib/components/Card";
+import {
+  EMPTY_THREAD,
+  EXAMPLES,
+  type Item,
+  draftFrom,
+  fileItem,
+  fileKind,
+  greeting,
+  itemFromCard,
+  newId,
+  parseThread,
+  railLine,
+  scheduleWords,
+  scopeWords,
+  sizeWords,
+  THREAD_VERSION,
+} from "./model";
+
+const SAVE_AFTER_MS = 400;
+/** A saved question agentd does not offer again by now is over. */
+const EXPIRE_AFTER_MS = 2500;
+const RAIL_SHOWN = 8;
+const COMPOSER_HINT = "Ask Plutos, give it a job, or drop a file";
+
+type Assistant = { mode: HomeAssistantMode; name: string; cloud: boolean; online: boolean };
+type Working = { place: Where | null } | null;
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+function asCard(v: unknown): AgentCard | null {
+  return v !== null && typeof v === "object" && typeof (v as { kind?: unknown }).kind === "string" ? (v as AgentCard) : null;
+}
+
+/** A thing that fades in and out (the "Thinking…" line, a banner). */
+function Fading({ show, class: cls, children }: { show: boolean; class?: string; children: ComponentChildren }) {
+  const { mounted, leaving } = usePresence(show);
+  if (!mounted) return null;
+  return <div class={`fading ${leaving ? "leaving" : ""} ${cls ?? ""}`}>{children}</div>;
+}
+
+function Home() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [damaged, setDamaged] = useState(false);
+  const [jobs, setJobs] = useState<HomeJob[]>([]);
+  const [counts, setCounts] = useState({ running: 0, waiting: 0 });
+  const [assistant, setAssistant] = useState<Assistant>({ mode: "device", name: "", cloud: false, online: true });
+  const [off, setOff] = useState(false);
+  const [working, setWorking] = useState<Working>(null);
+  const [panel, setPanel] = useState(false);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [selected, setSelected] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [clearArmed, setClearArmed] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+  const itemsRef = useRef<Item[]>([]);
+  itemsRef.current = items;
+  const jobsRef = useRef<HomeJob[]>([]);
+  jobsRef.current = jobs;
+  const seen = useRef(new Set<string>());
+  const approvalJob = useRef(new Map<string, string>());
+  const runWhenListed = useRef<string | null>(null);
+  const lastAsk = useRef<string | null>(null);
+  const loadedRef = useRef(false);
+
+  const add = (...more: Item[]) =>
+    setItems((cur) => {
+      let next = cur;
+      for (const m of more) {
+        next = next.some((i) => i.id === m.id) ? next.map((i) => (i.id === m.id ? m : i)) : [...next, m];
+      }
+      return next;
+    });
+  const patch = (id: string, f: (i: Item) => Item) => setItems((cur) => cur.map((i) => (i.id === id ? f(i) : i)));
+  const notice = (t: string, action?: "start_assistant" | "retry") => add({ id: newId("n"), at: nowSecs(), kind: "notice", text: t, action });
+  const jobName = (id: string) => jobsRef.current.find((j) => j.id === id)?.name ?? "A job";
+
+  // Host events, then the saved thread, then ready: the host replays the
+  // approvals still waiting once it has the page.
+  useEffect(() => {
+    const offs = [
+      on("agent_card", (c) => {
+        if (c.kind === "working") {
+          setWorking({ place: c.place });
+          return;
+        }
+        setWorking(null);
+        const it = itemFromCard(c);
+        if (it) {
+          if (it.kind === "approval") seen.current.add(it.approval);
+          add(it);
+        }
+      }),
+      on("agent_card_pushed", (c) => pushed(c)),
+      on("agent_card_queued", (c) => pushed(c)),
+      on("home_files", (d) => {
+        setWorking(null);
+        const more: Item[] = [];
+        if (d.message) more.push({ id: newId("a"), at: nowSecs(), kind: "assistant", text: d.message, place: d.place });
+        for (const f of d.files) more.push(fileItem(f));
+        add(...more);
+      }),
+      on("home_jobs", (d) => {
+        setJobs(d.jobs);
+        const want = runWhenListed.current;
+        const hit = want ? d.jobs.find((j) => j.name === want && j.state === "idle") : undefined;
+        if (hit) {
+          runWhenListed.current = null;
+          call({ call: "home_job_act", args: { id: hit.id, act: "run_now" } }).catch((e) => notice(message(e)));
+        }
+      }),
+      on("jobs_running", (d) => setCounts(d)),
+      on("home_job_event", (d) => jobEvent(d)),
+      on("home_assistant", (d) => setAssistant({ mode: d.mode, name: d.name, cloud: d.cloud_configured, online: d.online })),
+      on("home_layout", (d) => setPanel(d.panel)),
+      on("indicator", (d) => setOff(d.state.kind === "off")),
+    ];
+    (async () => {
+      try {
+        const r = (await call({ call: "home_thread_load" })) as { json: string; damaged: boolean };
+        const t = parseThread(r.json);
+        setDamaged(r.damaged);
+        // A question waiting when Plutos last stopped is over unless agentd
+        // offers it again (the host replays each one it still has).
+        setItems((cur) => [...t.items, ...cur]);
+        loadedRef.current = true;
+        setLoaded(true);
+        window.setTimeout(() => {
+          setItems((cur) =>
+            cur.map((i) =>
+              i.kind === "approval" && i.open && !seen.current.has(i.approval) ? { ...i, open: false, answer: "expired" } : i,
+            ),
+          );
+        }, EXPIRE_AFTER_MS);
+      } catch {
+        loadedRef.current = true;
+        setLoaded(true);
+      }
+      call({ call: "surface_ready" }).catch(() => undefined);
+    })();
+    return () => offs.forEach((o) => o());
+  }, []);
+
+  function pushed(c: AgentCard) {
+    const it = c.kind === "needs_approval" ? itemFromCard(c, approvalJob.current.get(c.id)) : itemFromCard(c);
+    if (!it) return;
+    if (it.kind === "approval") seen.current.add(it.approval);
+    add(it);
+  }
+
+  function jobEvent(d: {
+    id: string;
+    run: string;
+    kind: string;
+    text: string;
+    lines: string[];
+    step: number | null;
+    of: number | null;
+    approval: string | null;
+  }) {
+    const pid = `run-${d.run}`;
+    const name = jobName(d.id);
+    const at = nowSecs();
+    const finish = () =>
+      setItems((cur) => cur.map((i) => (i.id === pid && i.kind === "progress" ? { ...i, open: false } : i)));
+    switch (d.kind) {
+      case "started":
+      case "progress":
+        add({
+          id: pid,
+          at,
+          kind: "progress",
+          job: d.id,
+          run: d.run,
+          name,
+          step: d.step ?? 0,
+          of: d.of ?? 0,
+          lines: d.text ? [d.text] : [],
+          open: true,
+        });
+        break;
+      case "result":
+        finish();
+        add({ id: newId("a"), at, kind: "assistant", text: [name + ": " + d.text, ...d.lines].join("\n") });
+        break;
+      case "question":
+        finish();
+        if (d.approval) {
+          approvalJob.current.set(d.approval, name);
+          patch(`ap-${d.approval}`, (i) => (i.kind === "approval" ? { ...i, job: name } : i));
+        }
+        break;
+      case "failed":
+        finish();
+        add({ id: newId("n"), at, kind: "notice", text: `${name} didn't finish. ${d.text}` });
+        break;
+      case "brief":
+        add({
+          id: newId("b"),
+          at,
+          kind: "brief",
+          lines: d.lines.length ? d.lines : [d.text],
+          made: new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
+        });
+        break;
+    }
+  }
+
+  // Save the thread a moment after it changes.
+  useEffect(() => {
+    if (!loadedRef.current) return;
+    const t = window.setTimeout(() => {
+      const json = JSON.stringify({ v: THREAD_VERSION, items });
+      call({ call: "home_thread_save", args: { json } }).catch(() => undefined);
+    }, SAVE_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [items]);
+
+  // New things scroll into view.
+  useLayoutEffect(() => {
+    endRef.current?.scrollIntoView?.({ block: "end" });
+  }, [items.length, working]);
+
+  // Ctrl+Space is the command bar; "/" is the composer.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.ctrlKey && e.code === "Space") {
+        e.preventDefault();
+        call({ call: "shell_open", args: { target: "command_bar" } }).catch(() => undefined);
+      } else if (e.key === "/" && document.activeElement?.tagName !== "INPUT") {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const setBusyFor = (id: string, what: string | null) =>
+    setBusy((b) => {
+      const n = { ...b };
+      if (what === null) delete n[id];
+      else n[id] = what;
+      return n;
+    });
+
+  async function ask(t: string) {
+    lastAsk.current = t;
+    setWorking({ place: null });
+    try {
+      await call({ call: "home_ask", args: { text: t } });
+    } catch (e) {
+      setWorking(null);
+      notice(message(e), "retry");
+    }
+  }
+
+  function send(raw?: string) {
+    const t = (raw ?? text).trim();
+    if (!t) return;
+    setText("");
+    add({ id: newId("m"), at: nowSecs(), kind: "me", text: t });
+    const draft = draftFrom(t);
+    if (draft) {
+      add({ id: newId("j"), at: nowSecs(), kind: "job_draft", spec: draft, state: "draft", open: true });
+      return;
+    }
+    void ask(t);
+  }
+
+  async function approve(i: Extract<Item, { kind: "approval" }>) {
+    if (busy[i.id]) return;
+    setBusyFor(i.id, "approve");
+    try {
+      const card = asCard(await call({ call: "agent_approve", args: { id: i.approval } }));
+      patch(i.id, (x) => (x.kind === "approval" ? { ...x, open: false, answer: "approved" } : x));
+      const it = card && itemFromCard(card);
+      if (it) add(it);
+    } catch (e) {
+      patch(i.id, (x) => (x.kind === "approval" ? { ...x, open: false, answer: "expired" } : x));
+      notice(message(e));
+    }
+    setBusyFor(i.id, null);
+  }
+
+  async function decline(i: Extract<Item, { kind: "approval" }>) {
+    if (busy[i.id]) return;
+    setBusyFor(i.id, "decline");
+    patch(i.id, (x) => (x.kind === "approval" ? { ...x, open: false, answer: "declined" } : x));
+    await call({ call: "agent_decline", args: { id: i.approval } }).catch((e) => notice(message(e)));
+    setBusyFor(i.id, null);
+  }
+
+  async function undo(i: Extract<Item, { kind: "assistant" }>) {
+    if (!i.change_id || busy[i.id]) return;
+    setBusyFor(i.id, "undo");
+    try {
+      const card = asCard(await call({ call: "agent_undo", args: { change_id: i.change_id } }));
+      patch(i.id, (x) => (x.kind === "assistant" ? { ...x, undone: true } : x));
+      const it = card && itemFromCard(card);
+      if (it) add(it);
+    } catch (e) {
+      notice(message(e));
+    }
+    setBusyFor(i.id, null);
+  }
+
+  async function openFile(i: Extract<Item, { kind: "file" }>, how: "default" | "files" | "terminal") {
+    if (busy[i.id]) return;
+    setBusyFor(i.id, how);
+    try {
+      await call({ call: "home_open_file", args: { token: i.token, with: how } });
+      // The app opens beside the conversation.
+      await call({ call: "home_side_panel", args: { on: true } }).catch(() => undefined);
+    } catch (e) {
+      notice(message(e));
+    }
+    setBusyFor(i.id, null);
+  }
+
+  async function startJob(i: Extract<Item, { kind: "job_draft" }>, once: boolean) {
+    if (busy[i.id]) return;
+    setBusyFor(i.id, once ? "once" : "start");
+    const spec: HomeJobSpec = once ? { ...i.spec, schedule: { kind: "manual" } } : i.spec;
+    try {
+      await call({ call: "home_job_create", args: { job: spec } });
+      if (once) runWhenListed.current = spec.name;
+      patch(i.id, (x) => (x.kind === "job_draft" ? { ...x, state: "started", open: false } : x));
+      add({
+        id: newId("a"),
+        at: nowSecs(),
+        kind: "assistant",
+        text: once ? `Trying "${spec.name}" once now.` : `Started. "${spec.name}" runs ${scheduleWords(spec.schedule).toLowerCase()}.`,
+      });
+    } catch (e) {
+      notice(message(e));
+    }
+    setBusyFor(i.id, null);
+  }
+
+  function changeJob(i: Extract<Item, { kind: "job_draft" }>) {
+    patch(i.id, (x) => (x.kind === "job_draft" ? { ...x, state: "dropped", open: false } : x));
+    setText(i.spec.what.replace(/\.$/, ""));
+    inputRef.current?.focus();
+  }
+
+  async function act(id: string, a: "pause" | "resume" | "delete" | "run_now") {
+    try {
+      await call({ call: "home_job_act", args: { id, act: a } });
+      if (a === "delete") setSelected(null);
+    } catch (e) {
+      notice(message(e));
+    }
+  }
+
+  async function clearAll() {
+    if (!clearArmed) {
+      setClearArmed(true);
+      return;
+    }
+    setClearArmed(false);
+    await call({ call: "home_thread_clear" }).catch(() => undefined);
+    setItems([]);
+  }
+
+  const openCommandBar = () => void call({ call: "shell_open", args: { target: "command_bar" } }).catch(() => undefined);
+  const startAssistant = async () => {
+    try {
+      await call({ call: "agent_start_assistant" });
+    } catch (e) {
+      notice(message(e));
+    }
+  };
+  const drafts = items.filter((i): i is Extract<Item, { kind: "job_draft" }> => i.kind === "job_draft" && i.state === "draft");
+  const ordered = [...jobs].sort((a, b) => rank(a) - rank(b));
+  const railJobs = showAll ? ordered : ordered.slice(0, RAIL_SHOWN);
+  const who = assistant.name || "Plutos";
+  const where: string = assistant.mode === "cloud" ? "In the cloud" : assistant.mode === "device" ? "On this computer" : "Not running";
+  const heading = counts.running + counts.waiting;
+  const empty = loaded && items.length === 0;
+  const noAssistant = assistant.mode === "device" && !assistant.cloud;
+
+  return (
+    <div class={`home ${panel ? "panel" : ""}`} data-panel={panel ? "true" : "false"}>
+      {!panel && (
+        <aside class="rail" aria-label="Working for you">
+          <h2 class="rail-title">Working for you</h2>
+          <p class="rail-sub" role="status">
+            {heading > 0
+              ? `${counts.running + counts.waiting} ${counts.running + counts.waiting === 1 ? "job" : "jobs"} ${counts.running > 0 ? "running" : "waiting for you"}`
+              : "Nothing running"}
+          </p>
+          <ul class="jobs">
+            {railJobs.map((j) => (
+              <li key={j.id}>
+                <button
+                  type="button"
+                  class={`job ${j.state}`}
+                  data-state={j.state}
+                  aria-expanded={selected === j.id}
+                  onClick={() => setSelected(selected === j.id ? null : j.id)}
+                >
+                  <span class="dot" aria-hidden="true" />
+                  <span class="job-name" dir="auto">{j.name}</span>
+                  <span class="job-line" dir="auto">{railLine(j)}</span>
+                  {j.state === "running" && j.of !== null && j.of > 0 && (
+                    <progress class="bar" aria-hidden="true" value={j.step ?? 0} max={j.of} />
+                  )}
+                </button>
+                {selected === j.id && (
+                  <div class="job-actions" role="group" aria-label={`${j.name}`}>
+                    <Button onClick={() => void act(j.id, "run_now")}>Run now</Button>
+                    {j.state === "paused" ? (
+                      <Button onClick={() => void act(j.id, "resume")}>Resume</Button>
+                    ) : (
+                      <Button onClick={() => void act(j.id, "pause")}>{j.builtin ? "Turn off" : "Pause"}</Button>
+                    )}
+                    {!j.builtin && <Button onClick={() => void act(j.id, "delete")}>Delete</Button>}
+                  </div>
+                )}
+              </li>
+            ))}
+            {drafts.map((d) => (
+              <li key={d.id}>
+                <div class="job draft">
+                  <span class="dot" aria-hidden="true" />
+                  <span class="job-name" dir="auto">{d.spec.name}</span>
+                  <span class="job-line">Waiting for you to start it</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {ordered.length > RAIL_SHOWN && (
+            <button type="button" class="more" onClick={() => setShowAll(!showAll)}>
+              {showAll ? "Show fewer" : `Show ${ordered.length - RAIL_SHOWN} more`}
+            </button>
+          )}
+          <button
+            type="button"
+            class="add"
+            onClick={() => {
+              setText("Every morning, ");
+              inputRef.current?.focus();
+            }}
+          >
+            + Ask me to keep doing something
+          </button>
+          <button type="button" class="open-bar" onClick={openCommandBar}>
+            <span>Open a file or app</span>
+            <kbd>Ctrl Space</kbd>
+          </button>
+          {items.length > 0 && (
+            <button type="button" class="clear" onClick={() => void clearAll()} onBlur={() => setClearArmed(false)}>
+              {clearArmed ? "Really clear it?" : "Clear conversation"}
+            </button>
+          )}
+        </aside>
+      )}
+
+      <main class="thread-col">
+        <Fading show={!assistant.online && assistant.mode !== "off"} class="banner">
+          <p role="status">You're offline. Plutos can still work on this computer.</p>
+        </Fading>
+        <div class="thread" role="log" aria-label="Conversation" aria-live="polite" tabIndex={0}>
+          <header class="hello">
+            <h1>{greeting(new Date(), "")}</h1>
+            <p>{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
+          </header>
+          {damaged && <p class="note-line">The saved conversation couldn't be read, so this one starts fresh.</p>}
+          {off && (
+            <section class="card notice" aria-label="Notice">
+              <p>Plutos's assistant isn't running. Asks wait until it's back.</p>
+              <div class="actions">
+                <Button primary onClick={() => void startAssistant()}>Start it</Button>
+              </div>
+            </section>
+          )}
+          {!off && noAssistant && loaded && (
+            <section class="card notice" aria-label="Notice">
+              <p>No assistant is connected, so I can only work on this computer. Connect one in Settings to ask for more.</p>
+              <div class="actions">
+                <Button onClick={() => void call({ call: "shell_open", args: { target: "settings" } }).catch(() => undefined)}>
+                  Open Settings
+                </Button>
+              </div>
+            </section>
+          )}
+          {empty && (
+            <section class="first" aria-label="Where to start">
+              <p class="said">Hi. I can find files, tidy things up, and keep watch on jobs for you. What would you like?</p>
+              <div class="chips">
+                {EXAMPLES.map((e) => (
+                  <button type="button" class="chip" key={e} onClick={() => send(e)}>
+                    {e}
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+          {items.map((i) => (
+            <ThreadItem
+              key={i.id}
+              item={i}
+              busy={busy[i.id]}
+              onApprove={approve}
+              onDecline={decline}
+              onUndo={undo}
+              onOpen={openFile}
+              onStart={startJob}
+              onChange={changeJob}
+              onRetry={() => lastAsk.current && void ask(lastAsk.current)}
+              onStartAssistant={() => void startAssistant()}
+            />
+          ))}
+          <Fading show={working !== null} class="thinking">
+            <p role="status">
+              <span class={`orbit ${working?.place ?? "thinking"}`} aria-hidden="true">
+                <LogoMark size={18} thinking />
+              </span>
+              {working?.place === "device" ? "Working on this computer…" : working?.place === "cloud" ? "Working in the cloud…" : "Thinking…"}
+            </p>
+          </Fading>
+          <div ref={endRef} />
+        </div>
+
+        <form
+          class="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+        >
+          <button type="button" class="plus" aria-label="Open a file or app" onClick={openCommandBar}>
+            +
+          </button>
+          <input
+            ref={inputRef}
+            type="text"
+            value={text}
+            placeholder={COMPOSER_HINT}
+            aria-label={`Ask ${who}`}
+            maxLength={2000}
+            autoComplete="off"
+            onInput={(e) => setText((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") (e.target as HTMLInputElement).blur();
+            }}
+          />
+          <span class="who" data-part="who">
+            {who}
+            <span class="where">{where}</span>
+          </span>
+          <button type="button" class="mic" aria-label="Voice isn't ready yet" title="Voice isn't ready yet" aria-disabled="true">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="11" rx="3" />
+              <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+            </svg>
+          </button>
+          <button type="submit" class="send" aria-label="Send" aria-disabled={text.trim() ? undefined : "true"}>
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M5 12h14M13 6l6 6-6 6" />
+            </svg>
+          </button>
+        </form>
+      </main>
+    </div>
+  );
+}
+
+function rank(j: HomeJob): number {
+  return { waiting: 0, running: 1, idle: 2, paused: 3 }[j.state];
+}
+
+type ItemProps = {
+  item: Item;
+  busy: string | undefined;
+  onApprove(i: Extract<Item, { kind: "approval" }>): void;
+  onDecline(i: Extract<Item, { kind: "approval" }>): void;
+  onUndo(i: Extract<Item, { kind: "assistant" }>): void;
+  onOpen(i: Extract<Item, { kind: "file" }>, how: "default" | "files" | "terminal"): void;
+  onStart(i: Extract<Item, { kind: "job_draft" }>, once: boolean): void;
+  onChange(i: Extract<Item, { kind: "job_draft" }>): void;
+  onRetry(): void;
+  onStartAssistant(): void;
+};
+
+function WhereTag({ place }: { place: Where | null | undefined }) {
+  return place ? <span class={`where-tag ${place}`}>{WHERE_TAG[place]}</span> : null;
+}
+
+function ThreadItem(p: ItemProps) {
+  const i = p.item;
+  switch (i.kind) {
+    case "me":
+      return (
+        <div class="row me">
+          <p class="bubble" dir="auto">{i.text}</p>
+        </div>
+      );
+    case "assistant":
+      return (
+        <div class="row">
+          <p class="said" dir="auto">{i.text}</p>
+          {i.change_id && !i.undone && (
+            <div class="actions inline">
+              <Button busy={p.busy === "undo"} onClick={() => p.onUndo(i)}>Undo</Button>
+            </div>
+          )}
+          {i.undone && <p class="quiet">Put back.</p>}
+        </div>
+      );
+    case "brief":
+      return (
+        <section class="card brief" aria-label="Your brief">
+          <h2>Here's your day</h2>
+          <p class="quiet">Made at {i.made}</p>
+          <ul>
+            {i.lines.map((l, n) => (
+              <li key={n} dir="auto">{l}</li>
+            ))}
+          </ul>
+        </section>
+      );
+    case "file":
+      return (
+        <section class="card file" aria-label={`${fileKind(i.name)}: ${i.name}`}>
+          <span class={`file-icon ${fileKind(i.name).toLowerCase()}`} aria-hidden="true">{fileKind(i.name).slice(0, 1)}</span>
+          <div class="file-text">
+            <h2 dir="auto">{i.name}</h2>
+            <p class="quiet" dir="auto">
+              {[fileKind(i.name), i.folder, sizeWords(i.size_kb)].filter(Boolean).join(". ")}
+            </p>
+          </div>
+          <div class="actions inline">
+            <Button primary busy={p.busy === "default"} onClick={() => p.onOpen(i, "default")}>Open</Button>
+            <Button busy={p.busy === "files"} onClick={() => p.onOpen(i, "files")}>Show in Files</Button>
+            <Button busy={p.busy === "terminal"} onClick={() => p.onOpen(i, "terminal")}>Terminal</Button>
+          </div>
+        </section>
+      );
+    case "approval":
+      return <Approval {...p} i={i} />;
+    case "progress":
+      return (
+        <section class={`card progress ${i.open ? "" : "done"}`} aria-label={`${i.name} progress`}>
+          <h2 dir="auto">{i.name}</h2>
+          {i.of > 0 && (
+            <p class="quiet">
+              Step {Math.min(i.step, i.of)} of {i.of}
+            </p>
+          )}
+          {i.of > 0 && (
+            <progress class="bar" aria-hidden="true" value={i.step} max={i.of} />
+          )}
+          {i.lines.map((l, n) => (
+            <p key={n} class="step" dir="auto">{l}</p>
+          ))}
+          {!i.open && <p class="quiet">Finished.</p>}
+        </section>
+      );
+    case "job_draft":
+      return (
+        <section class={`card jobcard ${i.state}`} aria-label={`New job: ${i.spec.name}`}>
+          <h2 dir="auto">{i.spec.name}</h2>
+          <dl>
+            <dt>When</dt>
+            <dd>{scheduleWords(i.spec.schedule)}</dd>
+            <dt>Looks at</dt>
+            <dd>{i.spec.looks_at.map(scopeWords).join(", ") || "Nothing"}</dd>
+            <dt>Does</dt>
+            <dd dir="auto">{i.spec.does}</dd>
+            <dt>Asks you first</dt>
+            <dd dir="auto">{i.spec.asks_first.join(", ")}</dd>
+            <dt>Never</dt>
+            <dd dir="auto">{i.spec.never.join(", ")}</dd>
+          </dl>
+          {i.state === "draft" ? (
+            <div class="actions">
+              <Button primary busy={p.busy === "start"} onClick={() => p.onStart(i, false)}>Start job</Button>
+              <Button onClick={() => p.onChange(i)}>Change it</Button>
+              <Button busy={p.busy === "once"} onClick={() => p.onStart(i, true)}>Try it once now</Button>
+            </div>
+          ) : (
+            <p class="quiet">{i.state === "started" ? "Started." : "Changed. Edit it above and send it again."}</p>
+          )}
+        </section>
+      );
+    case "notice":
+      return (
+        <section class="card notice" aria-label="Notice">
+          <p dir="auto">{i.text}</p>
+          {i.action && (
+            <div class="actions">
+              <Button onClick={i.action === "retry" ? p.onRetry : p.onStartAssistant}>
+                {i.action === "retry" ? "Try again" : "Start it"}
+              </Button>
+            </div>
+          )}
+        </section>
+      );
+  }
+}
+
+function Approval(p: ItemProps & { i: Extract<Item, { kind: "approval" }> }) {
+  const { i } = p;
+  const [list, setList] = useState(false);
+  const answered = !i.open;
+  const words = i.answer === "approved" ? "Approved." : i.answer === "declined" ? "Not now. Nothing was changed." : "Expired when Plutos restarted. Ask again if you still want it.";
+  return (
+    <section
+      class={`card approval ${answered ? "answered" : ""}`}
+      aria-label={`Needs your OK: ${i.summary}`}
+      {...(i.open ? { [PROTECTED_ATTR]: "" } : {})}
+    >
+      <p class="eyebrow">
+        Needs your OK{i.job ? ` · ${i.job}` : ""} <WhereTag place={i.place} />
+      </p>
+      <h2 dir="auto">{i.summary}</h2>
+      {i.open && list && (
+        <ul class="details" tabIndex={0} aria-label="What changes">
+          {i.details.map((d, n) => (
+            <li key={n} dir="auto">{d}</li>
+          ))}
+          {i.not_run.length > 0 && <li class="quiet">Not run yet: {i.not_run.join(", ")}</li>}
+        </ul>
+      )}
+      {i.open ? (
+        <div class="actions">
+          <Button primary busy={p.busy === "approve"} onClick={() => p.onApprove(i)}>{i.approve_label}</Button>
+          {i.details.length > 0 && <Button onClick={() => setList(!list)}>{list ? "Hide the list" : "See the list"}</Button>}
+          <Button busy={p.busy === "decline"} onClick={() => p.onDecline(i)}>Not now</Button>
+        </div>
+      ) : (
+        <p class="quiet">{words}</p>
+      )}
+    </section>
+  );
+}
+
+const root = document.getElementById("root");
+if (root) render(<Home />, root);
+export { EMPTY_THREAD };

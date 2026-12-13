@@ -28,6 +28,7 @@ const TITLES = {
   firstrun: "Set up Pikko",
   greeter: "Sign in",
   history: "Notification history",
+  home: "Plutos",
   lock: "Lock screen",
   menubar: "Menu bar",
   shotbar: "Screenshot bar",

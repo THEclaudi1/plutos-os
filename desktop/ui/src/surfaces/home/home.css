@@ -1,0 +1,651 @@
+/* The conversation home (docs/design/2026-12-13-conversation-home.md; boards
+   Home and HomeFlows). The desktop: a rail of jobs on the left, one thread in
+   the middle, a composer under it. Over the wallpaper, so panels are a solid
+   ink tint (no blur). Type: Unbounded for headings, Inter for the rest. Only
+   opacity, scale, translate and rotate move, over the motion tokens. */
+
+:root {
+  --tint: rgba(46, 43, 51, var(--tint-opacity));
+  --line: rgba(255, 255, 255, 0.12);
+  --soft: #d9cdc0;
+  --rail-w: 280px;
+  --waiting: #c98e62;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+#root,
+.home {
+  height: 100%;
+}
+
+.home {
+  display: grid;
+  grid-template-columns: var(--rail-w) minmax(0, 1fr);
+  gap: 20px;
+  padding: 16px 20px 20px;
+  box-sizing: border-box;
+}
+
+.home.panel {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+}
+
+h1,
+h2 {
+  font-family: var(--font-heading);
+  font-weight: var(--fw-medium);
+  margin: 0;
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.quiet {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+}
+
+/* ------------------------------------------------------------ the rail */
+
+.rail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.rail-title {
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  padding: 0 6px;
+}
+
+.rail-sub {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+  padding: 0 6px 6px;
+}
+
+.jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.job {
+  display: grid;
+  grid-template-columns: 10px 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  width: 100%;
+  text-align: start;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+}
+
+.job:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.job .dot {
+  grid-row: 1 / span 2;
+  align-self: start;
+  margin-top: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--grey);
+}
+
+.job.running .dot {
+  background: var(--haze);
+  animation: dot-pulse var(--dur-loop) var(--ease-loop) infinite;
+}
+
+.job.waiting .dot {
+  background: var(--waiting);
+}
+
+@keyframes dot-pulse {
+  50% {
+    opacity: 0.35;
+    scale: 0.8;
+  }
+}
+
+[data-reduce-motion] .job.running .dot {
+  animation: none;
+}
+
+.job-name {
+  font-weight: var(--fw-medium);
+  overflow-wrap: anywhere;
+}
+
+.job-line {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  grid-column: 2;
+}
+
+.job.paused .job-name,
+.job.paused .job-line {
+  opacity: 0.7;
+}
+
+.job.draft {
+  border-style: dashed;
+  cursor: default;
+}
+
+.job-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 4px 2px;
+}
+
+.bar {
+  grid-column: 2;
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.bar::-webkit-progress-bar {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.bar::-webkit-progress-value {
+  background: var(--haze);
+  border-radius: 2px;
+}
+
+.add,
+.open-bar,
+.more,
+.clear {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  padding: 8px 10px;
+  text-align: start;
+  cursor: pointer;
+  color: var(--soft);
+}
+
+.add {
+  border: 1px dashed var(--line);
+  margin-top: 4px;
+}
+
+.add:hover,
+.open-bar:hover,
+.more:hover,
+.clear:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.open-bar {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+kbd {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  color: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+.clear {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+}
+
+/* ------------------------------------------------------------ the thread */
+
+.thread-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  gap: 12px;
+}
+
+.thread {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+}
+
+.thread .card {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.hello {
+  padding: 8px 4px 4px;
+}
+
+.hello h1 {
+  font-size: var(--fs-large-title);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
+}
+
+.hello p {
+  color: var(--soft);
+  margin-top: 4px;
+}
+
+.note-line {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  animation: m-lift-in var(--dur-base) var(--ease-enter) both;
+}
+
+.row.me {
+  align-items: flex-end;
+}
+
+.said {
+  max-width: var(--measure);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.bubble {
+  max-width: 80%;
+  padding: 8px 14px;
+  border-radius: 18px 18px 6px 18px;
+  background: var(--rust);
+  color: var(--heart-ice);
+  overflow-wrap: anywhere;
+}
+
+.card {
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: m-lift-in var(--dur-base) var(--ease-enter) both;
+}
+
+.card h2 {
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  overflow-wrap: anywhere;
+}
+
+.card.approval {
+  border-color: var(--waiting);
+}
+
+.card.approval.answered {
+  border-color: var(--line);
+  opacity: 0.8;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+}
+
+.where-tag {
+  margin-inline-start: 6px;
+  color: var(--soft);
+}
+
+.where-tag.device {
+  color: var(--haze);
+}
+
+.where-tag.cloud {
+  color: #e8b48c;
+}
+
+.details {
+  margin: 0;
+  padding: 0 0 0 18px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.card.brief ul {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.card.file {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.file-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-family: var(--font-heading);
+  background: var(--tile-blue);
+}
+
+.file-icon.spreadsheet {
+  background: var(--tile-green);
+}
+
+.file-icon.document {
+  background: var(--tile-blue);
+}
+
+.file-icon.slides {
+  background: var(--tile-orange);
+}
+
+.file-icon.pdf {
+  background: var(--tile-magenta);
+}
+
+.file-text {
+  flex: 1;
+  min-width: 160px;
+}
+
+.card.progress.done {
+  opacity: 0.75;
+}
+
+.step {
+  color: var(--soft);
+}
+
+.card.jobcard dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  margin: 0;
+}
+
+.card.jobcard dt {
+  color: var(--soft);
+}
+
+.card.jobcard dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.card.jobcard.started,
+.card.jobcard.dropped {
+  opacity: 0.75;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.actions.inline {
+  margin-top: 0;
+}
+
+.btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn.go {
+  background: var(--coral);
+  border-color: transparent;
+  color: var(--ink);
+  font-weight: var(--fw-semibold);
+}
+
+.btn.go:hover {
+  filter: brightness(1.08);
+}
+
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.chip {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.first {
+  animation: m-fade-in var(--dur-slow) var(--ease-standard) both;
+}
+
+.banner p {
+  text-align: center;
+  padding: 6px 12px;
+  border-radius: 12px;
+  background: var(--tint);
+  border: 1px solid var(--line);
+  color: var(--soft);
+}
+
+.fading {
+  animation: var(--anim-fade-in);
+}
+
+.fading.leaving {
+  animation: var(--anim-fade-out);
+}
+
+.thinking p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--soft);
+}
+
+.orbit {
+  display: inline-flex;
+}
+
+/* ------------------------------------------------------------ the composer */
+
+.composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--tint);
+  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.6);
+}
+
+.composer input {
+  flex: 1;
+  min-width: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 8px 6px;
+}
+
+.composer input:focus-visible {
+  outline: none;
+}
+
+.composer:focus-within {
+  border-color: var(--haze);
+}
+
+.composer input::placeholder {
+  color: var(--soft);
+}
+
+.plus,
+.mic,
+.send {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(255, 255, 255, 0.08);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: var(--fs-title);
+  line-height: 1;
+}
+
+.plus:hover,
+.send:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.mic[aria-disabled="true"],
+.send[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.send {
+  background: var(--coral);
+  color: var(--ink);
+}
+
+.send[aria-disabled="true"] {
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+}
+
+svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: var(--fs-footnote);
+  line-height: 1.15;
+  color: var(--soft);
+  padding: 0 4px;
+}
+
+.where {
+  color: var(--soft);
+  font-size: var(--fs-caption);
+}
+
+.home.panel .who .where {
+  display: none;
+}
