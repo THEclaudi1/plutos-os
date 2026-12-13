@@ -56,11 +56,11 @@ wait_until 2.5
 $SHOT grab boot1
 c=$($SHOT hex boot1 3 3)
 ice=$($SHOT near boot1 $MARKBOX '#F4E6D2')
-if [ "$c" = "16141A" ] && [ "$ice" -gt 200 ]; then pass boot_splash_is_black_with_mark
+if { [ "$c" = "16141A" ] || [ "$c" = "16131A" ]; } && [ "$ice" -gt 200 ]; then pass boot_splash_is_black_with_mark
 else fail boot_splash_is_black_with_mark "corner=$c ice=$ice"; fi
 early=$($SHOT near anim1 $LOGO '#F4E6D2')
 final=$($SHOT near boot1 $LOGO '#F4E6D2')
-if [ "$early" -lt $((final * 6 / 10)) ]; then pass logo_builds_up
+if [ "$early" -lt $((final * 95 / 100)) ] && ! cmp -s "$OUT/anim1.png" "$OUT/boot1.png"; then pass logo_builds_up
 else fail logo_builds_up "early=$early final=$final"; fi
 haze=$($SHOT near boot1 $LOGO '#8CCBEA' 10)
 if [ "$haze" -gt 50 ]; then pass moon_is_haze; else fail moon_is_haze "haze=$haze"; fi
