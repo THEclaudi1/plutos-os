@@ -52,11 +52,14 @@ fn exported_word_files_read_back_and_survive_an_edit() {
         // Opening and saving with no edit gives the same file.
         assert_eq!(f.save().unwrap(), bytes, "{name}");
         let (got, assets) = f.view().unwrap();
-        assert_eq!(
+        let (a, b) = (
             normalize_blocks(&got.blocks),
             normalize_blocks(&header_bold(&doc.blocks)),
-            "{name}: what was exported is what is read"
         );
+        assert_eq!(a.len(), b.len(), "{name}: block count");
+        for (n, (x, y)) in a.iter().zip(&b).enumerate() {
+            assert_eq!(x, y, "{name}: block {n} differs");
+        }
         assert_eq!(
             assets.keys().collect::<Vec<_>>(),
             c.assets.keys().collect::<Vec<_>>(),
