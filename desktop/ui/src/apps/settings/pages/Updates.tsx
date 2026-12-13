@@ -148,8 +148,9 @@ export function Updates() {
       )
       .finally(() => {
         setWorking(null);
-        // The list of waiting updates may have changed.
-        void send({ call: "updates_info" });
+        // The list of waiting updates may have changed. (Not through send(),
+        // which would clear the refusal just shown.)
+        appCall({ call: "updates_info" }).then((r) => setInfo(r as UpdatesReply), () => undefined);
       });
   };
 

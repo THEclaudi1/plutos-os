@@ -533,7 +533,7 @@ test("choosing Test builds is one call, and the page says what it did", async ({
 
 test("a dismissed password prompt leaves the channel as it was", async ({ page }) => {
   await openUpdates(page, { updates_set_channel: { err: "That was cancelled, so nothing was changed." } });
-  await channelBox(page).getByRole("radio", { name: /Test builds/ }).check({ force: true });
+  await channelBox(page).getByRole("radio", { name: /Test builds/ }).click({ force: true });
   await expect(page.getByRole("alert")).toHaveText("That was cancelled, so nothing was changed.");
   await expect(channelBox(page).getByRole("radio", { name: /Stable/ })).toBeChecked();
 });
@@ -569,6 +569,5 @@ test("no channel choice on a computer that doesn't get Plutos updates", async ({
 test("golden settings-updates-channel", async ({ page }) => {
   await openUpdates(page, { updates_channel_info: { ...TESTING, words: "" } });
   await expect(channelBox(page)).toContainText("0.4.0~test202612131200");
-  await page.locator(":focus").evaluate((el) => (el as HTMLElement).blur());
   await expect(page).toHaveScreenshot("settings-updates-channel.png");
 });
