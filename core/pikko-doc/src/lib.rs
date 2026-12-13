@@ -4,6 +4,7 @@
 pub mod container;
 pub mod deck;
 pub mod doc;
+pub mod editing;
 pub mod sheet;
 pub mod validate;
 
