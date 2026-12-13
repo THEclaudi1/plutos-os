@@ -194,7 +194,7 @@ export const EXAMPLES = ["Find my physics notes", "Every Sunday evening, check m
 export function greeting(d: Date, name: string): string {
   const h = d.getHours();
   const part = h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
-  return name ? `${part}, ${name}.` : `${part}.`;
+  return name ? `${part}, ${name}` : part;
 }
 
 export function sizeWords(kb: number | null): string {

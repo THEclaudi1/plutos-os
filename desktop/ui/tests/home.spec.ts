@@ -14,7 +14,7 @@ const RUN = "44444444-4444-4444-8444-444444444444";
 
 const ASSISTANT: Event = {
   event: "home_assistant",
-  data: { mode: "cloud", name: "Pikko", cloud_configured: true, online: true },
+  data: { mode: "cloud", name: "Plutos", provider: "Claude", person: "Asha", cloud_configured: true, online: true },
 };
 
 const job = (id: string, name: string, over: Partial<HomeJob> = {}): HomeJob => ({
@@ -81,6 +81,11 @@ const THREAD = {
   ],
 };
 
+/** Saturday 12 December, 8:04, so the greeting and the date are the same on every run. */
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(new Date(2026, 11, 12, 8, 4));
+});
+
 const seeded = (thread: unknown = THREAD) => ({ home_thread_load: { ok: { json: JSON.stringify(thread), damaged: false } } });
 
 async function saved(page: Page) {
@@ -92,12 +97,14 @@ async function saved(page: Page) {
 
 test("an empty home greets, offers things to try, and shows an empty rail", async ({ page }) => {
   await mount(page, "home", [ASSISTANT, { event: "home_jobs", data: { jobs: [] } }]);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(/Good (morning|afternoon|evening)/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Good morning, Asha");
+  await expect(page.locator(".hello p")).toContainText(/Saturday.*12|12.*Saturday/);
   await expect(page.getByPlaceholder("Ask Plutos, give it a job, or drop a file")).toBeVisible();
   await expect(page.getByText("Nothing running")).toBeVisible();
+  await expect(page.getByText("Your assistant: Claude")).toBeVisible();
   await expect(page.getByRole("button", { name: "Find my physics notes" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Voice isn't ready yet" })).toHaveAttribute("aria-disabled", "true");
-  await expect(page).toHaveScreenshot("home-empty.png", { mask: [page.locator(".hello")] });
+  await expect(page).toHaveScreenshot("home-empty.png");
 });
 
 test("a saved thread comes back with every card type", async ({ page }) => {
@@ -119,9 +126,10 @@ test("a saved thread comes back with every card type", async ({ page }) => {
   });
   await expect(page.getByText("Physics revision plan.xlsx")).toBeVisible();
   await expect(page.getByText("Here's your day")).toBeVisible();
+  await expect(page.getByText("Your brief, made at 8:00 AM.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Delete them" })).toBeVisible();
   await expect(page.getByText("2 jobs running", { exact: false })).toBeVisible();
-  await expect(page).toHaveScreenshot("home-thread.png", { mask: [page.locator(".hello")] });
+  await expect(page).toHaveScreenshot("home-thread.png");
 });
 
 test("the rail shows each job's state, a running job's progress, and a dashed draft", async ({ page }) => {
@@ -293,13 +301,14 @@ test("as a side panel only the conversation shows", async ({ page }) => {
   });
   await expect(page.getByLabel("Working for you")).toHaveCount(0);
   await expect(page.getByLabel("Conversation")).toBeVisible();
-  await expect(page).toHaveScreenshot("home-panel.png", { mask: [page.locator(".hello")] });
+  await expect(page).toHaveScreenshot("home-panel.png");
 });
 
 test("offline, no assistant running, and no assistant connected are said plainly", async ({ page }) => {
-  await mount(page, "home", [{ event: "home_assistant", data: { mode: "device", name: "", cloud_configured: false, online: false } }]);
+  await mount(page, "home", [{ event: "home_assistant", data: { mode: "device", name: "", provider: "", person: "", cloud_configured: false, online: false } }]);
   await expect(page.getByText("You're offline. Plutos can still work on this computer.")).toBeVisible();
   await expect(page.getByText(/No assistant is connected/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "No assistant connected" })).toBeVisible();
   await emit(page, { event: "indicator", data: { state: { kind: "off", place: null } } as never });
   await expect(page.getByText("Plutos's assistant isn't running.").first()).toBeVisible();
   await page.getByRole("button", { name: "Start it" }).click();

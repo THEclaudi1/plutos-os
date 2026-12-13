@@ -638,9 +638,15 @@ pub enum Event {
         mode: HomeAssistantMode,
         /// The name the person gave the assistant.
         name: String,
+        /// The connected provider's name, made from the configured model id
+        /// (empty when none is connected).
+        provider: String,
+        /// The person's first name, for the greeting (empty when unknown).
+        person: String,
         cloud_configured: bool,
         online: bool,
     },
+
     /// The conversation is full width (`panel: false`) or a side panel next
     /// to an app the person opened from a card.
     HomeLayout {

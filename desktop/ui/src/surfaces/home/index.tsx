@@ -51,7 +51,7 @@ const EXPIRE_AFTER_MS = 2500;
 const RAIL_SHOWN = 8;
 const COMPOSER_HINT = "Ask Plutos, give it a job, or drop a file";
 
-type Assistant = { mode: HomeAssistantMode; name: string; cloud: boolean; online: boolean };
+type Assistant = { mode: HomeAssistantMode; name: string; provider: string; person: string; cloud: boolean; online: boolean };
 type Working = { place: Where | null } | null;
 
 function message(e: unknown): string {
@@ -77,7 +77,7 @@ function Home() {
   const [damaged, setDamaged] = useState(false);
   const [jobs, setJobs] = useState<HomeJob[]>([]);
   const [counts, setCounts] = useState({ running: 0, waiting: 0 });
-  const [assistant, setAssistant] = useState<Assistant>({ mode: "device", name: "", cloud: false, online: true });
+  const [assistant, setAssistant] = useState<Assistant>({ mode: "device", name: "", provider: "", person: "", cloud: false, online: true });
   const [off, setOff] = useState(false);
   const [working, setWorking] = useState<Working>(null);
   const [panel, setPanel] = useState(false);
@@ -146,7 +146,7 @@ function Home() {
       }),
       on("jobs_running", (d) => setCounts(d)),
       on("home_job_event", (d) => jobEvent(d)),
-      on("home_assistant", (d) => setAssistant({ mode: d.mode, name: d.name, cloud: d.cloud_configured, online: d.online })),
+      on("home_assistant", (d) => setAssistant({ mode: d.mode, name: d.name, provider: d.provider, person: d.person, cloud: d.cloud_configured, online: d.online })),
       on("home_layout", (d) => setPanel(d.panel)),
       on("indicator", (d) => setOff(d.state.kind === "off")),
     ];
@@ -410,7 +410,17 @@ function Home() {
   const ordered = [...jobs].sort((a, b) => rank(a) - rank(b));
   const railJobs = showAll ? ordered : ordered.slice(0, RAIL_SHOWN);
   const who = assistant.name || "Plutos";
-  const where: string = assistant.mode === "cloud" ? "In the cloud" : assistant.mode === "device" ? "On this computer" : "Not running";
+  // "Your assistant: <the connected provider>", from the configuration.
+  const whoLabel =
+    assistant.mode === "cloud"
+      ? `Your assistant: ${assistant.provider || "in the cloud"}`
+      : assistant.mode === "device" && assistant.cloud
+        ? "Your assistant: on this computer"
+        : assistant.mode === "off"
+          ? "Assistant not running"
+          : "No assistant connected";
+  const lastBrief = [...items].reverse().find((i) => i.kind === "brief");
+  const briefMade = lastBrief && lastBrief.kind === "brief" ? lastBrief.made : null;
   const heading = counts.running + counts.waiting;
   const empty = loaded && items.length === 0;
   const noAssistant = assistant.mode === "device" && !assistant.cloud;
@@ -498,8 +508,11 @@ function Home() {
         </Fading>
         <div class="thread" role="log" aria-label="Conversation" aria-live="polite" tabIndex={0}>
           <header class="hello">
-            <h1>{greeting(new Date(), "")}</h1>
-            <p>{new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" })}</p>
+            <h1>{greeting(new Date(), assistant.person)}</h1>
+            <p>
+              {new Date().toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}
+              {briefMade ? `. Your brief, made at ${briefMade}.` : "."}
+            </p>
           </header>
           {damaged && <p class="note-line">The saved conversation couldn't be read, so this one starts fresh.</p>}
           {off && (
@@ -566,7 +579,9 @@ function Home() {
           }}
         >
           <button type="button" class="plus" aria-label="Open a file or app" onClick={openCommandBar}>
-            +
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
           </button>
           <input
             ref={inputRef}
@@ -581,10 +596,20 @@ function Home() {
               if (e.key === "Escape") (e.target as HTMLInputElement).blur();
             }}
           />
-          <span class="who" data-part="who">
-            {who}
-            <span class="where">{where}</span>
-          </span>
+          {assistant.mode === "device" && !assistant.cloud ? (
+            <button
+              type="button"
+              class="who link"
+              data-part="who"
+              onClick={() => void call({ call: "shell_open", args: { target: "settings" } }).catch(() => undefined)}
+            >
+              {whoLabel}
+            </button>
+          ) : (
+            <span class="who" data-part="who">
+              {whoLabel}
+            </span>
+          )}
           <button type="button" class="mic" aria-label="Voice isn't ready yet" title="Voice isn't ready yet" aria-disabled="true">
             <svg viewBox="0 0 24 24" aria-hidden="true">
               <rect x="9" y="3" width="6" height="11" rx="3" />
@@ -634,14 +659,17 @@ function ThreadItem(p: ItemProps) {
       );
     case "assistant":
       return (
-        <div class="row">
-          <p class="said" dir="auto">{i.text}</p>
-          {i.change_id && !i.undone && (
-            <div class="actions inline">
-              <Button busy={p.busy === "undo"} onClick={() => p.onUndo(i)}>Undo</Button>
-            </div>
-          )}
-          {i.undone && <p class="quiet">Put back.</p>}
+        <div class="row a">
+          <span class="av" aria-hidden="true" />
+          <div class="body">
+            <p class="said" dir="auto">{i.text}</p>
+            {i.change_id && !i.undone && (
+              <div class="actions inline">
+                <Button busy={p.busy === "undo"} onClick={() => p.onUndo(i)}>Undo</Button>
+              </div>
+            )}
+            {i.undone && <p class="quiet">Put back.</p>}
+          </div>
         </div>
       );
     case "brief":
@@ -747,8 +775,10 @@ function Approval(p: ItemProps & { i: Extract<Item, { kind: "approval" }> }) {
       aria-label={`Needs your OK: ${i.summary}`}
       {...(i.open ? { [PROTECTED_ATTR]: "" } : {})}
     >
-      <p class="eyebrow">
-        Needs your OK{i.job ? ` · ${i.job}` : ""} <WhereTag place={i.place} />
+      <p class="top">
+        <span class="chip need">Needs your OK</span>
+        {i.job && <span class="sub" dir="auto">{i.job}</span>}
+        <WhereTag place={i.place} />
       </p>
       <h2 dir="auto">{i.summary}</h2>
       {i.open && list && (
