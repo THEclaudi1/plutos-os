@@ -47,6 +47,7 @@ typetext() { # TEXT: types it key by key
       ",") q='{"type":"qcode","data":"comma"}' ;;
       "-") q='{"type":"qcode","data":"minus"}' ;;
       "_") q='{"type":"qcode","data":"shift"},{"type":"qcode","data":"minus"}' ;;
+      [A-Z]) q="{\"type\":\"qcode\",\"data\":\"shift\"},{\"type\":\"qcode\",\"data\":\"${c,,}\"}" ;;
       *) q="{\"type\":\"qcode\",\"data\":\"$c\"}" ;;
     esac
     _qmp "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[$q]}}" >/dev/null
@@ -72,6 +73,8 @@ if [ -n "${GRUB_APPEND:-}" ]; then
   key e
   sleep 2
   shot edit-open
+  # The edit buffer is "setparams ...", an empty line, then the linux line.
+  key down
   key down
   keys ctrl-e
   typetext " $GRUB_APPEND"
