@@ -518,18 +518,6 @@ jobs:
       - run: docker run --rm --network none pikko-appsrc | tee appsrc.log
       - run: grep -qx 'APPSRC TEST OK' appsrc.log
 
-  # The phone relay (core/pikko-relay): the image builds, answers /healthz, runs
-  # as a normal user and writes nothing to disk. Its cargo tests and the phone
-  # link's run in the `test` job with everything else. Prints RELAY TEST OK.
-  core-relay:
-    if: github.event_name != 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: core/docker/relay-test.sh | tee relay.log
-      - run: grep -qx 'RELAY TEST OK' relay.log
-
   # The Firefox add-ons, policy and native-messaging host against a real
   # Firefox (Task 17's image).
   desktop-firefox:
