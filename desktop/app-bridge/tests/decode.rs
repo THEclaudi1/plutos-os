@@ -445,7 +445,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        253,
+        256,
         "{call_inline}"
     );
 
@@ -703,4 +703,51 @@ fn only_office_may_name_a_tab_and_only_a_real_one() {
     assert!(decode(AppId::Notes, &with_tab_null(0)).is_err());
     // No tab at all is the usual message.
     assert!(decode(AppId::Office, &call("app_set_title", r#"{"title":"x"}"#)).is_ok());
+}
+
+#[test]
+fn a_template_is_named_never_a_path() {
+    // Each editor starts a file from a template by its name from the closed list.
+    for (editor, id, name) in [
+        (AppId::Docs, "docs_new_from_template", "lab_report"),
+        (AppId::Docs, "docs_new_from_template", "essay"),
+        (
+            AppId::Sheets,
+            "sheets_new_from_template",
+            "revision_timetable",
+        ),
+        (AppId::Sheets, "sheets_new_from_template", "budget"),
+        (
+            AppId::Slides,
+            "slides_new_from_template",
+            "class_presentation",
+        ),
+    ] {
+        let args = format!(r#"{{"template":"{name}"}}"#);
+        assert!(decode(editor, &call(id, &args)).is_ok(), "{id} {name}");
+    }
+    // Office's own tabs may too (a tab is one of the editors).
+    let tab =
+        r#"{"id":7,"tab":2,"body":{"call":"docs_new_from_template","args":{"template":"essay"}}}"#;
+    assert!(decode(AppId::Office, tab).is_ok());
+    // A path, a made-up name, an extra field, or another app is refused.
+    for bad in [
+        r#"{"template":"/etc/passwd"}"#,
+        r#"{"template":"../essay"}"#,
+        r#"{"template":"poem"}"#,
+        r#"{"template":"essay","path":"/tmp/x"}"#,
+        r#"{}"#,
+    ] {
+        assert!(
+            decode(AppId::Docs, &call("docs_new_from_template", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        decode(
+            AppId::Notes,
+            &call("docs_new_from_template", r#"{"template":"essay"}"#)
+        )
+        .is_err()
+    );
 }

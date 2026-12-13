@@ -626,6 +626,8 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
             "LogOut",
             "FocusDesktop",
             "FocusCard",
+            "OpenSettings",
+            "ForceQuit",
             "ShowApproval",
             "SetPresenting",
             "ToggleOverview",
@@ -702,6 +704,9 @@ fn shellctl_verbs_are_fixed_shell1_calls() {
         ),
         // Task 32: Shift+Print, the screenshot bar.
         (Verb::ScreenshotBar, "screenshot-bar", Shell1::ScreenshotBar),
+        // Ctrl+Comma, Ctrl+Alt+Esc: Settings, and the Force quit dialog.
+        (Verb::OpenSettings, "open-settings", Shell1::OpenSettings),
+        (Verb::ForceQuit, "force-quit", Shell1::ForceQuit),
     ];
     assert_eq!(Verb::ALL.len(), table.len());
     for (verb, name, call) in table {

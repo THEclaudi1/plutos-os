@@ -529,6 +529,21 @@ impl SheetsModule {
         Ok(info)
     }
 
+    /// A new, unsaved workbook that starts as a copy of a template from the
+    /// package (`path` is the package's own file, never a page's). It has no
+    /// file behind it, so Save asks where to keep it.
+    pub fn new_from_template(&self, win: u32, path: &Path, title: &str) -> Result<Value, String> {
+        let c = crate::docs::read_template(path, Kind::Sheet)?;
+        let Body::Sheet(wb) = c.body else {
+            return Err("That template isn't a workbook.".to_owned());
+        };
+        let s = Session::from_workbook(&wb, title);
+        let info = s.info(title, false);
+        self.install(win, s)?;
+        let _ = self.drafts.clear(&self.draft_key(win));
+        Ok(info)
+    }
+
     /// Opens a file the person chose. `path` came from a token the host
     /// resolved; it is checked against `roots` again here. An Excel or other
     /// Office file is not imported: the reply says so (`handoff`).

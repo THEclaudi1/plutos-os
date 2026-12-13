@@ -114,8 +114,11 @@ python3 -c 'import sys, xml.etree.ElementTree as ET; [ET.parse(f) for f in sys.a
   /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml \
   /etc/fonts/conf.d/52-pikko-rendering.conf || fail "rc.xml, menu.xml or the fontconfig file is not XML"
 # Grayscale smoothing (rgba 5 is "none") with slight hinting reaches fontconfig's answer.
-fc-match -v Inter | grep -q 'rgba: 5' || fail "fontconfig: Inter is not drawn grayscale"
-fc-match -v Inter | grep -q 'hintstyle: 1' || fail "fontconfig: Inter is not slight-hinted"
+# Read all of fc-match's output first: "fc-match | grep -q" under pipefail fails
+# at random when grep quits on its match and fc-match is killed by SIGPIPE.
+inter="$(fc-match -v Inter)"
+grep -q 'rgba: 5' <<<"$inter" || fail "fontconfig: Inter is not drawn grayscale"
+grep -q 'hintstyle: 1' <<<"$inter" || fail "fontconfig: Inter is not slight-hinted"
 
 # The lock is pikko-lock's now: no swaylock in the dependencies or in any
 # shipped file.

@@ -321,7 +321,7 @@ rig_wait 'shell_names | grep -qx "button:Wi-Fi: not connected"' 10 ||
 # Fresh glass. The bar's glass is an opaque, blurred cut of its screen's
 # wallpaper under a fixed tint, so its colour follows the picture it was
 # cut from. Expected: the slice's middle pixel (the shell's own GlassSlice)
-# under rgba(10, 20, 30, 0.62).
+# under rgba(22, 20, 26, 0.62) (the bar's boot-black tint).
 glass_expect() {
   python3 - "$SHELL_BUS_NAME" <<'PY'
 import io
@@ -335,14 +335,14 @@ png = bytes(dbus.Interface(obj, "org.pikkoos.ShellTest1").GlassSlice("glass/HEAD
 im = Image.open(io.BytesIO(png)).convert("RGB")
 px = im.getpixel((im.width // 2, im.height // 2))
 a = 0.62
-print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (10, 20, 30))))
+print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (22, 20, 26))))
 PY
 }
-near() { # A B: within 8 per channel
-  python3 - "$1" "$2" <<'PY'
+near() { # A B [TOL]: within TOL (default 8) per channel
+  python3 - "$1" "$2" "${3:-8}" <<'PY'
 import sys
 a, b = (bytes.fromhex(x.lstrip("#")) for x in sys.argv[1:3])
-sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= 8 else 1)
+sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= int(sys.argv[3]) else 1)
 PY
 }
 bar_pixel() { rig_shot glass && rig_pixel glass 720 12; }
@@ -354,7 +354,9 @@ want="$(glass_expect)"
 if ! rig_wait 'near "$(bar_pixel)" "$want"' 10; then
   rig_assert_eq "$(bar_pixel)" "about $want (was $before)" "the bar's glass follows the new wallpaper"
 fi
-if near "$(bar_pixel)" "$before"; then
+# The Heart sunrise and night skies are both dark and close at the bar, so
+# "changed" means any step of 2 or more in a channel (they differ by 3).
+if near "$(bar_pixel)" "$before" 1; then
   rig_assert_eq "$(bar_pixel)" "not $before" "the glass pixel changed"
 fi
 rig_shot glass-night

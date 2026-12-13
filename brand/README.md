@@ -13,11 +13,11 @@ A lowercase **p** whose hole is Pluto's heart, with a small haze moon dot beside
 | `plutos-mark-ink.svg`, `plutos-mark-white.svg` | One-colour versions for print, stamps and embossing (the moon takes the same colour) |
 | `plutos-app-icon.svg`, `png/plutos-app-icon-*.png` | App icon, 1024 down to 16 px |
 
-The lockup SVGs name the Unbounded font; use the PNGs where it can't load. The same drawing is the Preact component `desktop/ui/src/lib/components/Logo.tsx`; keep them together. Boot screens (Plymouth, GRUB, the installer) can't run CSS, so they use static PNGs of the finished frame (`os/plymouth/pikko/mark.png`, `os/grub/pikko/logo.png`, `os/calamares/branding/pikko/logo.png`).
+The lockup SVGs name the Unbounded font; use the PNGs where it can't load. The same drawing is the Preact component `desktop/ui/src/lib/components/Logo.tsx`; keep them together. GRUB and the installer can't run CSS, so they use static PNGs of the finished frame (`os/grub/pikko/logo.png`, `os/calamares/branding/pikko/logo.png`). Plymouth plays the build from PNG frames that `os/plymouth/render-frames.mjs` renders at package build time (not committed).
 
 ### Motion
 
-`desktop/ui/src/lib/logo.css` plays the 1.5 s build once (stem, bowl, moon swing, heart opens, "plutos" rises a letter every 60 ms, one heartbeat) in the greeter, first run and About. A "thinking" state orbits the moon wherever the assistant shows it is working (the dock's working card, the command bar, computer control, Files). Reduced motion shows the finished logo. An animated boot screen is a follow-up.
+`desktop/ui/src/lib/logo.css` plays the 1.5 s build once (stem, bowl, moon swing, heart opens, "plutos" rises a letter every 60 ms, one heartbeat) in the greeter, first run and About. A "thinking" state orbits the moon wherever the assistant shows it is working (the dock's working card, the command bar, computer control, Files). Reduced motion shows the finished logo. The Plymouth boot screen plays the same build once, then holds; it has no reduce-motion switch.
 
 ## Colours
 

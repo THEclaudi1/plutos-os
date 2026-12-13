@@ -20,7 +20,7 @@ use vte4::prelude::*;
 
 use crate::pane::Pane;
 
-pub const GUTTER_WIDTH: i32 = 84;
+pub const GUTTER_WIDTH: i32 = 124;
 /// A Command or Done row is read at the next screen change, or this long after.
 const QUICK: Duration = Duration::from_millis(15);
 /// A Prompt row is read once the screen has been quiet this long, so a
@@ -51,6 +51,14 @@ struct Pending {
     arrived: Instant,
 }
 
+/// The grey text after the cursor: the rest of a command run before in this folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ghost {
+    pub line: i64,
+    pub col: i64,
+    pub text: String,
+}
+
 pub struct MarkState {
     pub marks: RefCell<PromptMarks>,
     pub book: RefCell<BlockBook>,
@@ -70,6 +78,14 @@ pub struct MarkState {
     /// The block actions, shown over the selected block.
     pub toolbar: gtk4::Box,
     pub toolbar_name: gtk4::Label,
+    /// The header buttons of the blocks on screen, placed in the gutter beside their rows.
+    pub header_fixed: gtk4::Fixed,
+    pub header_rows: RefCell<std::collections::HashMap<u64, crate::header_ui::HeaderRow>>,
+    pub ghost: RefCell<Option<Ghost>>,
+    /// The last key typed in the pane: a suggestion is not taken while its echo is pending.
+    pub last_key: Cell<Instant>,
+    /// The terminal's colours as last applied (the fold paints over output with the background).
+    pub bg: Cell<(f64, f64, f64)>,
     pub footer: gtk4::Box,
     note: gtk4::Label,
     copy_button: gtk4::Button,
@@ -80,6 +96,11 @@ pub struct MarkState {
 }
 
 impl MarkState {
+    /// When the screen last changed.
+    pub fn last_change_pub(&self) -> Instant {
+        self.last_change.get()
+    }
+
     pub fn new() -> MarkState {
         let layer = gtk4::DrawingArea::new();
         layer.set_hexpand(true);
@@ -89,9 +110,17 @@ impl MarkState {
         // The layer draws marks here and in the terminal's own area; the terminal does not move.
         let spacer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         spacer.set_width_request(GUTTER_WIDTH);
+        spacer.set_hexpand(false);
         spacer.set_visible(false);
         let toolbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
         let toolbar_name = gtk4::Label::new(None);
+        let header_fixed = gtk4::Fixed::new();
+        // Exactly the gutter wide: a wider one would push the terminal to the right of where
+        // the layer draws (the layer assumes the terminal starts at GUTTER_WIDTH).
+        header_fixed.set_hexpand(false);
+        header_fixed.set_vexpand(true);
+        header_fixed.set_size_request(GUTTER_WIDTH, -1);
+        spacer.append(&header_fixed);
 
         let note = gtk4::Label::new(None);
         note.set_xalign(0.0);
@@ -124,6 +153,11 @@ impl MarkState {
             spacer,
             toolbar,
             toolbar_name,
+            header_fixed,
+            header_rows: RefCell::new(std::collections::HashMap::new()),
+            ghost: RefCell::new(None),
+            last_key: Cell::new(Instant::now()),
+            bg: Cell::new((0.09, 0.08, 0.10)),
             footer,
             note,
             copy_button,
@@ -170,6 +204,7 @@ impl Pane {
                 p.marks.last_change.set(Instant::now());
                 p.flush_events();
                 p.sync_toolbar();
+                p.update_ghost();
             }
         });
         let weak = Rc::downgrade(self);
@@ -291,6 +326,10 @@ impl Pane {
 
     /// The scrollback line at the top of the screen (the screen is the last
     /// `page_size` lines).
+    pub(crate) fn screen_top_pub(&self) -> i64 {
+        self.screen_top()
+    }
+
     fn screen_top(&self) -> i64 {
         self.term
             .vadjustment()
@@ -324,6 +363,11 @@ impl Pane {
                 let (command, out_line) = self.typed_command(text_len, line);
                 let cwd = m.shell_cwd.borrow().clone();
                 let branch = m.shell_branch.borrow().clone();
+                // The folder history behind the ghost suggestion (kept on this device only).
+                let hist_cwd = cwd.clone().or_else(|| self.cwd());
+                if let Some(d) = hist_cwd {
+                    self.ctx.record_history(&command, &d);
+                }
                 m.book
                     .borrow_mut()
                     .on_command(out_line, command, cwd, branch);
@@ -347,6 +391,7 @@ impl Pane {
         }
         m.layer.queue_draw();
         self.sync_toolbar();
+        self.update_ghost();
     }
 
     /// What was typed at the last prompt, read from the screen (the shell never sends command

@@ -2,7 +2,7 @@
 # Session test: the native wallpaper and the glass slices. The shell draws
 # one of four bundled SVG wallpapers on a background-layer surface per
 # screen, rendered once per screen size. The schema (org.pikkoos.shell) must
-# compile; pixel (720,120) of screen 1 matches the sunrise SVG as librsvg
+# compile; pixel (720,520) of screen 1 matches the sunrise SVG as librsvg
 # renders it (dE <= 3); `gsettings set wallpaper night` changes it within
 # 2 s; a second screen gets its own surface and takes a per-screen choice;
 # the menu bar glass slice is 180x4 for a 1440x32 bar. Writes PSS readings
@@ -93,9 +93,9 @@ near() { # SHOT X Y WANT -> succeeds when the pixel is within dE 3
     "$(delta_e "$(rig_pixel "$1" "$2" "$3")" "$4")"
 }
 
-SUNRISE="$(ref_pixel sunrise 720 120)"
-NIGHT="$(ref_pixel night 720 120)"
-MONSOON="$(ref_pixel monsoon 720 120)"
+SUNRISE="$(ref_pixel sunrise 720 520)"
+NIGHT="$(ref_pixel night 720 520)"
+MONSOON="$(ref_pixel monsoon 720 520)"
 if near_ref=$(delta_e "$SUNRISE" "$NIGHT") && python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 10 else 1)' "$near_ref"; then :; else
   rig_assert_eq "$SUNRISE" "different from $NIGHT" "the sunrise and night references differ"
 fi
@@ -120,10 +120,10 @@ rig_assert_eq "$(shell_json '[x["visible"] for x in s["surfaces"] if x["kind"] =
 rig_assert_eq "$(shell_json '[x["has_view"] for x in s["surfaces"] if x["kind"] == "wallpaper"]')" "[False]" "it has no web view"
 rig_assert_eq "$(shell_json 'len(s["web_process_pids"])')" 0 "a wallpaper starts no web process"
 
-# Sunrise at (720,120), within dE 3 of librsvg's rendering.
-if ! rig_wait 'rig_shot wp1 && near wp1 720 120 "$SUNRISE"' 15; then
+# Sunrise at (720,520), within dE 3 of librsvg's rendering.
+if ! rig_wait 'rig_shot wp1 && near wp1 720 520 "$SUNRISE"' 15; then
   cat "$RIG_OUT/shell.log"
-  rig_assert_eq "$(rig_pixel wp1 720 120)" "$SUNRISE" "sunrise at (720,120)"
+  rig_assert_eq "$(rig_pixel wp1 720 520)" "$SUNRISE" "sunrise at (720,520)"
 fi
 # A spot on the hills and the sun too, so the whole picture is checked.
 for pt in "300 700" "1080 560" "1300 850" "100 880"; do
@@ -135,8 +135,8 @@ done
 
 # Changing the setting changes the screen within 2 s.
 gsettings set org.pikkoos.shell wallpaper night
-if ! rig_wait 'rig_shot wp2 && near wp2 720 120 "$NIGHT"' 2; then
-  rig_assert_eq "$(rig_pixel wp2 720 120)" "$NIGHT" "night at (720,120) within 2 s of gsettings set"
+if ! rig_wait 'rig_shot wp2 && near wp2 720 520 "$NIGHT"' 2; then
+  rig_assert_eq "$(rig_pixel wp2 720 520)" "$NIGHT" "night at (720,520) within 2 s of gsettings set"
 fi
 {
   echo "debug build, rig (pixman, cairo), one screen"
@@ -150,16 +150,16 @@ if ! rig_wait '[ "$(wp_count)" = "['"'HEADLESS-1', 'HEADLESS-2'"']" ]' 30; then
   cat "$RIG_OUT/shell.log"
   rig_assert_eq "$(wp_count)" "['HEADLESS-1', 'HEADLESS-2']" "a wallpaper surface on each output"
 fi
-if ! rig_wait 'rig_shot_output wp3 HEADLESS-2 && near wp3 720 120 "$NIGHT"' 10; then
-  rig_assert_eq "$(rig_pixel wp3 720 120)" "$NIGHT" "the new screen shows the default wallpaper"
+if ! rig_wait 'rig_shot_output wp3 HEADLESS-2 && near wp3 720 520 "$NIGHT"' 10; then
+  rig_assert_eq "$(rig_pixel wp3 720 520)" "$NIGHT" "the new screen shows the default wallpaper"
 fi
 # ... and takes a choice of its own, without touching the first.
 gsettings set org.pikkoos.shell wallpaper-per-output "{'HEADLESS-2': 'monsoon'}"
-if ! rig_wait 'rig_shot_output wp4 HEADLESS-2 && near wp4 720 120 "$MONSOON"' 5; then
-  rig_assert_eq "$(rig_pixel wp4 720 120)" "$MONSOON" "HEADLESS-2 shows its own wallpaper"
+if ! rig_wait 'rig_shot_output wp4 HEADLESS-2 && near wp4 720 520 "$MONSOON"' 5; then
+  rig_assert_eq "$(rig_pixel wp4 720 520)" "$MONSOON" "HEADLESS-2 shows its own wallpaper"
 fi
 rig_shot_output wp5 HEADLESS-1
-near wp5 720 120 "$NIGHT" || rig_assert_eq "$(rig_pixel wp5 720 120)" "$NIGHT" "HEADLESS-1 keeps the default"
+near wp5 720 520 "$NIGHT" || rig_assert_eq "$(rig_pixel wp5 720 520)" "$NIGHT" "HEADLESS-1 keeps the default"
 
 # Unplugging a screen takes its wallpaper surface with it.
 rig_output_remove HEADLESS-2

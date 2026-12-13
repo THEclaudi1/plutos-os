@@ -61,8 +61,9 @@ impl ToplevelStates {
     /// are ignored.
     pub fn parse(raw: &[u8]) -> ToplevelStates {
         let mut s = ToplevelStates::default();
-        for chunk in raw.chunks_exact(4) {
-            match u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) {
+        // Whole 4-byte values only: the remainder is the ignored partial one.
+        for chunk in raw.as_chunks::<4>().0 {
+            match u32::from_ne_bytes(*chunk) {
                 Self::MAXIMIZED => s.maximised = true,
                 Self::MINIMIZED => s.minimised = true,
                 Self::ACTIVATED => s.activated = true,

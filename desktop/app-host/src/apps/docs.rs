@@ -192,6 +192,11 @@ impl AppBackend for DocsApp {
                 self.blocking(move |m| m.open(win, &path, &roots)).await
             }
             AppCall::DocsNew => self.module.new_doc(win),
+            AppCall::DocsNewFromTemplate { template } => {
+                let path = pikko_office::template_path(template);
+                self.blocking(move |m| m.new_from_template(win, &path, template.title()))
+                    .await
+            }
             AppCall::DocsSaveBegin { total } => self.module.save_begin(win, total),
             AppCall::DocsSaveChunk { upload, seq, text } => {
                 self.module.save_chunk(win, upload, seq, &text)

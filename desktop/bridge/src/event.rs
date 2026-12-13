@@ -638,9 +638,15 @@ pub enum Event {
         mode: HomeAssistantMode,
         /// The name the person gave the assistant.
         name: String,
+        /// The connected provider's name, made from the configured model id
+        /// (empty when none is connected).
+        provider: String,
+        /// The person's first name, for the greeting (empty when unknown).
+        person: String,
         cloud_configured: bool,
         online: bool,
     },
+
     /// The conversation is full width (`panel: false`) or a side panel next
     /// to an app the person opened from a card.
     HomeLayout {
@@ -766,6 +772,18 @@ pub enum Event {
     /// once something is chosen. The host takes it back itself on Esc or a
     /// second press (`keyboard_released`).
     KeyboardFocus,
+    /// Ctrl+Alt+Esc: open the Force quit dialog (the menu bar's; the
+    /// keyboard has just been given to it, as for `KeyboardFocus`).
+    ForceQuitOpen,
+    /// Who is using the camera and the microphone now, for the menu bar's
+    /// privacy dots (the shell reads PipeWire; these are app names, plain
+    /// text, at most six each, and nothing else about what is captured).
+    /// Both lists empty means no dot. Sent to the menu bar when its page is
+    /// ready and on every change.
+    Privacy {
+        camera: Vec<String>,
+        microphone: Vec<String>,
+    },
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {

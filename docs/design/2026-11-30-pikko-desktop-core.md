@@ -531,13 +531,13 @@ Each entry: **shows** (what's on it), **does** (what it lets you do), **how** (m
 - **How:** we implement the freedesktop notification spec in the shell. **Sub-project:** 1 (per-app control and quiet hours in 4).
 
 **9.2.8 Command bar** (board: Launcher; main design 7.7.1)
-- **Shows:** search field; modes All, Clipboard, Snippets, Windows, AI chat; a detail pane; an Actions menu (Open, Open with, Copy path, Pin to dock).
+- **Shows:** search field; modes All, Clipboard, Snippets, Windows; a detail pane; an Actions menu (Open, Open with, Copy path, Pin to dock).
 - **Does:**
   - **All:** apps ranked by use; files (recent files + a bounded name search, no background indexer); settings; system commands (Restart, Shut down and Empty Bin ask first); calculator with units, dates, time zones, and currency from agentd's last rates.
   - **Clipboard:** 50 items in memory, pins saved; never stores items marked secret by password managers.
   - **Snippets:** create, search, paste.
   - **Windows:** switch, maximise, minimise, close. With `pikko-labwc`: halves, thirds, centre, next screen.
-  - **AI chat:** agentd asks as a thread with where-tags.
+  - **Asking:** not here. The dock's Ask field is the one place to ask (Super, or the menu bar's magnifier, puts the keyboard there); this bar only searches.
 - **Not until a sandbox design exists:** extensions (founder decided).
 - **Later:** text expansion in any app (needs an input-method design that doesn't clash with Tamil input), colour picker, screenshot search, AI commands on selected text, calendar, floating notes, focus sessions, hotkeys and aliases.
 - **How:** overlay web view, Super+Space. **Sub-project:** 1 (window actions in 2).

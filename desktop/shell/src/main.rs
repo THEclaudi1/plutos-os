@@ -12,6 +12,10 @@ mod native;
 mod protect;
 mod services;
 mod surfaces;
+// Shared with pikko-shellctl and pikko-safe (they include it by path); the
+// home's Terminal button starts it too.
+#[allow(dead_code)]
+mod terminal;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
 mod watchdog;
@@ -116,6 +120,7 @@ fn main() -> glib::ExitCode {
             });
         }
         shell.start_assistant();
+        shell.start_privacy();
         // The Bin's 30-day rule: a purge pass now, then daily.
         shell.start_bin_purge();
         shell.start_menu_bar_state();

@@ -9,6 +9,7 @@
 // are shown as a diff, and Apply is one undo step.
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SheetFormat } from "../../gen/apps/SheetFormat";
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
@@ -509,9 +510,10 @@ function Sheets({ app }: { app: AppApi }) {
           show(now);
           cur.current.dirty = now.dirty === true;
         } else {
-          const launch = app.launch as { open?: string[] } | null;
+          const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
           const token = launch?.open?.[0];
           if (token) await openToken(token);
+          else if (launch?.template) show((await appCall({ call: "sheets_new_from_template", args: { template: launch.template } })) as BookInfo);
           else show((await appCall({ call: "sheets_new" })) as BookInfo);
         }
       } catch (e) {

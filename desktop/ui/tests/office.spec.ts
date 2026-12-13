@@ -24,11 +24,14 @@ const RECENT = {
 const replies = {
   office_recent: RECENT,
   docs_new: { name: "Untitled", saved: false },
+  docs_new_from_template: { name: "Template", saved: false },
   docs_open: { name: "Bakery plan.pikkodoc", saved: true },
   sheets_current: { open: false },
   sheets_new: BOOK,
+  sheets_new_from_template: { ...BOOK, name: "Template" },
   sheets_open: { ...BOOK, name: "March orders.pikkosheet", saved: true },
   slides_new: { name: "Untitled", saved: false },
+  slides_new_from_template: { name: "Template", saved: false },
   slides_open: { name: "Saturday meeting.pikkoslides", saved: true },
   sheets_set_cell: {
     cells: [{ sheet: 0, row: 0, col: 0, shown: "5", input: "5", fmt: "general", bold: false, kind: "num" }],
@@ -126,6 +129,53 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   expect(await colour("doc")).toBe("rgb(140, 203, 234)");
   expect(await colour("sheet")).toBe("rgb(168, 162, 175)");
   expect(await colour("slides")).toBe("rgb(201, 142, 98)");
+});
+
+test("From a template: each one opens a new untitled file in the right editor", async ({ page }) => {
+  await mount(page);
+  const section = page.getByRole("region", { name: "From a template" });
+  await expect(section.getByRole("heading", { name: "From a template" })).toBeVisible();
+  // The five, in order, each saying what it is.
+  await expect(section.locator(".template-name")).toHaveText([
+    "Revision timetable",
+    "Lab report",
+    "Essay",
+    "Budget",
+    "Class presentation",
+  ]);
+  await expect(section.locator(".template-hint")).toHaveText([
+    /^Spreadsheet\./,
+    /^Document\./,
+    /^Document\./,
+    /^Spreadsheet\./,
+    /^Presentation\./,
+  ]);
+  const cases: [string, string, string, string][] = [
+    ["revision timetable", "sheet", "sheets_new_from_template", "revision_timetable"],
+    ["lab report", "doc", "docs_new_from_template", "lab_report"],
+    ["essay", "doc", "docs_new_from_template", "essay"],
+    ["budget", "sheet", "sheets_new_from_template", "budget"],
+    ["class presentation", "slides", "slides_new_from_template", "class_presentation"],
+  ];
+  let opened = 1;
+  for (const [name, kind, call, id] of cases) {
+    await page.getByRole("tab", { name: "Home" }).click();
+    await page.getByRole("button", { name: `New ${name}, from a template` }).click();
+    opened += 1;
+    await expect(tabs(page)).toHaveCount(opened);
+    // The new tab is the right kind, named for the template, and the editor
+    // asked the host for that template by name, once.
+    await expect(page.locator(`.tab[data-kind="${kind}"]`).last()).toContainText(/\S/);
+    await started(page, call);
+    await expect
+      .poll(async () => (await appCalls(page)).filter((c) => c.call === call && JSON.stringify((c as { args?: unknown }).args) === JSON.stringify({ template: id })).length)
+      .toBe(1);
+  }
+  // None of them is the blank new file, and none was already saved: no token.
+  const calls = await appCalls(page);
+  expect(calls.filter((c) => c.call === "docs_new" || c.call === "sheets_new" || c.call === "slides_new")).toEqual([]);
+  expect(calls.filter((c) => /_open$/.test(c.call))).toEqual([]);
+  expect(await serious(page)).toEqual([]);
 });
 
 test("the plus makes Home show", async ({ page }) => {

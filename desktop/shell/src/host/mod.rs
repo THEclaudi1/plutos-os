@@ -37,6 +37,7 @@ use pikko_shell_core::outputs::{
     DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
     WindowMoves, heads_to_json, moved_toast, moved_windows,
 };
+use pikko_shell_core::privacy::{PrivacySource, PrivacyUse, PrivacyWatch};
 use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
 use pikko_shell_core::screenshot;
@@ -77,6 +78,7 @@ use crate::services::{
     sound, status, switchuser, sysnotice, systemd, upower,
 };
 use crate::surfaces::dock::{self, DockState};
+use crate::surfaces::home as home_surface;
 use crate::surfaces::menubar::{self, MenuBarState};
 use crate::surfaces::panel::{self, PanelHost};
 use crate::surfaces::{banners, cmdbar, dialog, osd};
@@ -166,6 +168,9 @@ pub struct Host {
     /// What every menu bar shows, and the AI indicator.
     menubar: RefCell<MenuBarState>,
     indicator: Cell<IndicatorKind>,
+    /// Who is using the camera and the microphone (the menu bar's privacy
+    /// dots), as last read from PipeWire.
+    privacy: RefCell<PrivacyUse>,
     /// agentd's client and its runtime.
     assistant: RefCell<Option<Assistant>>,
     /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
@@ -382,6 +387,7 @@ impl Host {
             slide_show: RefCell::new(None),
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
+            privacy: RefCell::new(PrivacyUse::default()),
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
             #[cfg(feature = "test-hooks")]
@@ -1098,6 +1104,47 @@ impl Host {
         }
     }
 
+    /// Closes a window that is not a panel (a dialog, a toast, the
+    /// computer-control bar) the way [`Self::hide_panel`] hides one: its page
+    /// plays its exit (`__pikkoMotion("exit")`), and after [`panel::EXIT`]
+    /// the window closes. It closes at once when the person has reduced
+    /// motion or animations off, when its page isn't drawn, or when the
+    /// window isn't on screen.
+    pub(super) fn close_with_exit(&self, w: &gtk4::Window) {
+        self.close_with_exit_unless(w, || false);
+    }
+
+    /// [`Self::close_with_exit`], but the window stays open if `keep` says so
+    /// when the exit is over (it was wanted again meanwhile).
+    pub(super) fn close_with_exit_unless(
+        &self,
+        w: &gtk4::Window,
+        keep: impl Fn() -> bool + 'static,
+    ) {
+        let prefs = self.a11y.get();
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .and_then(|o| o.view.clone());
+        let Some(view) =
+            view.filter(|_| w.is_mapped() && !prefs.reduced_motion && prefs.enable_animations)
+        else {
+            w.close();
+            return;
+        };
+        view::motion(&view, view::Motion::Exit);
+        let window = w.downgrade();
+        glib::timeout_add_local_once(panel::EXIT, move || {
+            if let Some(w) = window.upgrade()
+                && !keep()
+            {
+                w.close();
+            }
+        });
+    }
+
     /// A volume or brightness key changed `kind` to `percent`: the OSD
     /// shows it (opening on the main screen if it isn't open) and closes
     /// [`OSD_SHOWN`] after the last change.
@@ -1638,12 +1685,12 @@ impl Host {
             .unwrap_or_default();
         let window = self.open_web(
             Surface::Home,
-            &home::spec(monitor),
+            &home_surface::spec(monitor),
             (geometry.width().max(1), geometry.height().max(1)),
             &query,
         );
         if self.home_panel.get() {
-            home::set_panel(&window, true);
+            home_surface::set_panel(&window, true);
         }
         let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
@@ -1776,7 +1823,7 @@ impl Host {
     fn close_card(&self) {
         let card = self.card_window.borrow().clone();
         if let Some(w) = card {
-            w.close();
+            self.close_with_exit(&w);
         }
     }
 
@@ -2164,7 +2211,7 @@ impl Host {
                 let _done = host.toast_timer.take();
                 let toast = host.toast_window.borrow().clone();
                 if let Some(w) = toast {
-                    w.close();
+                    host.close_with_exit(&w);
                 }
             }
         });
@@ -2796,8 +2843,10 @@ impl Host {
         let present = Event::Present { available, on };
         let layouts = crate::services::kblayout::view().map(Event::KeyboardLayout);
         let background = Event::Background(crate::services::background::view());
+        let privacy = self.privacy_event();
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
+                view::emit(v, &privacy);
                 view::emit(v, &ev);
                 view::emit(v, &app_menu);
                 view::emit(v, &background);
@@ -2872,6 +2921,45 @@ impl Host {
             },
         );
         *self.assistant.borrow_mut() = assistant;
+    }
+
+    /// Starts following PipeWire for the menu bar's privacy dots: every two
+    /// seconds `pw-dump` is read, and the bars hear only when who is using
+    /// the camera or the microphone changes.
+    pub fn start_privacy(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let mut watch = PrivacyWatch::new();
+            loop {
+                let mut reading = Reading(crate::services::sound::graph_json().await);
+                let Some(host) = host.upgrade() else { return };
+                if let Some(now) = watch.poll(&mut reading) {
+                    host.set_privacy(now);
+                }
+                drop(host);
+                glib::timeout_future_seconds(PRIVACY_POLL_SECONDS).await;
+            }
+        });
+    }
+
+    fn privacy_event(&self) -> Event {
+        let p = self.privacy.borrow();
+        Event::Privacy {
+            camera: p.camera.clone(),
+            microphone: p.microphone.clone(),
+        }
+    }
+
+    fn set_privacy(&self, now: PrivacyUse) {
+        if self.privacy.replace(now) != *self.privacy.borrow() {
+            self.emit_to(Surface::MenuBar, &self.privacy_event());
+        }
+    }
+
+    /// What the privacy dots show now (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn privacy_now(&self) -> PrivacyUse {
+        self.privacy.borrow().clone()
     }
 
     fn set_indicator(&self, kind: IndicatorKind) {
@@ -3412,6 +3500,35 @@ impl Host {
                 eprintln!("pikko-shell: the home folder didn't open: {e:?}");
             }
         });
+    }
+
+    /// Ctrl+Comma: the Settings app, started as the dock starts it (its own
+    /// scope, the apps' socket); one that is already open comes forward.
+    pub fn open_settings(&self) {
+        glib::MainContext::default().spawn_local(async move {
+            match apps::launch(SETTINGS_APP).await {
+                Ok(()) => count_launch(SETTINGS_APP),
+                Err(e) => {
+                    if let apps::LaunchError::Failed(why) = &e {
+                        eprintln!("pikko-shell: {SETTINGS_APP} didn't start: {why}");
+                    }
+                }
+            }
+        });
+    }
+
+    /// Ctrl+Alt+Esc: the keyboard goes to the main screen's menu bar (as
+    /// Super+M gives it) and the bar opens its Force quit dialog, the one the
+    /// Plutos menu opens. The page asks the host for the list and for each
+    /// quit, so what may be ended is decided there, not here.
+    pub fn force_quit_dialog(&self) {
+        if self.menubar_engaged.borrow().is_none() {
+            self.focus_menu_bar();
+        }
+        let view = self.main_menubar().and_then(|(_, v)| v);
+        if let Some(v) = &view {
+            view::emit(v, &Event::ForceQuitOpen);
+        }
     }
 
     /// Print: the main screen, saved to Pictures/Screenshots, and a
@@ -4477,6 +4594,18 @@ const NOT_FROM_HERE: &str = "That isn't done from here.";
 /// Cards kept for a dock page that isn't ready yet (approvals are kept
 /// apart, all of them).
 const MAX_DOCK_BACKLOG: usize = 8;
+/// How often PipeWire is read for the privacy dots.
+const PRIVACY_POLL_SECONDS: u32 = 2;
+
+/// One reading of PipeWire, already taken (the tool runs asynchronously; the
+/// watch's rules are synchronous and tested with a fake source).
+struct Reading(Option<String>);
+
+impl PrivacySource for Reading {
+    fn read(&mut self) -> Option<String> {
+        self.0.take()
+    }
+}
 /// First-run's page closing itself.
 const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// For things a later part of Pikko adds.
@@ -4499,8 +4628,6 @@ const NOTIFICATION_GONE: &str = "That notification is gone.";
 const NO_MENU: &str = "Only the command bar tells the shell about its menus.";
 /// The compositor gives the shell no data control (or the worker ended).
 const NO_CLIPBOARD: &str = "Plutos can't see the clipboard right now.";
-/// A search in AI chat mode (the page asks with agent_ask instead).
-const ASK_WITH_ENTER: &str = "In AI chat, press Enter to ask.";
 
 /// Why `surface` may not send `call`, one of the buttons on an agentd card:
 /// Approve and Not now are the dock's alone (approvals are answered on the
@@ -4592,7 +4719,9 @@ async fn handle(
             // A panel's page closing it is the user closing it.
             match &host {
                 Some(host) if panel::is_panel(surface) => host.hide_panel(&w),
-                _ => w.close(),
+                // A dialog or toast plays its exit first.
+                Some(host) => host.close_with_exit(&w),
+                None => w.close(),
             }
             Ok(json!(true))
         }
@@ -5055,7 +5184,6 @@ async fn handle(
                     host.cmdbar_shows(surface, mode, &text);
                     Ok(json!({ "windows": host.window_list(&text), "place": host.can_place.get() }))
                 }
-                SearchMode::AiChat => Err(ASK_WITH_ENTER.to_owned()),
             }
         }
         Call::SearchOpen { token } => {

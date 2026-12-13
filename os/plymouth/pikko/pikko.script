@@ -1,13 +1,13 @@
-# Plutos Plymouth theme: solid boot black, the Heart p centred (a static picture
-# of the finished logo), its haze moon pulsing.
+# Plutos Plymouth theme: solid boot black. The Heart p logo builds once (frame-NN.png,
+# rendered at build time by os/plymouth/render-frames.mjs: stem, bowl, moon, heart,
+# "plutos" a letter at a time, one heartbeat; 1.5 s), then holds on the last frame.
 # Text shows only when boot is slow, and only from fixed phrases. Raw Plymouth
 # messages are never printed. Disk passwords are typed into Plymouth itself.
 
 SLOW_AFTER_S = 4;
 FPS = 50;            # Plymouth refreshes the script about 50 times a second
-PULSE_S = 1.6;       # one spark pulse
-PULSE_MIN = 0.55;
-PULSE_MAX = 1.0;
+ANIM_FPS = 30;       # frames per second in the rendered sheet
+ANIM_FRAMES = 48;    # frame-00 .. frame-47; the last one is the finished logo
 MAX_BULLETS = 24;
 
 # boot black #16141A
@@ -18,20 +18,23 @@ W = Window.GetWidth();
 H = Window.GetHeight();
 mode = Plymouth.GetMode();
 
-mark_img = Image("mark.png");
-spark_img = Image("spark.png");
 box_img = Image("box.png");
 
-mark_x = W / 2 - mark_img.GetWidth() / 2;
-mark_y = H / 2 - mark_img.GetHeight() / 2;
+fun frame_name(n) {
+  if (n < 10) return "frame-0" + n + ".png";
+  return "frame-" + n + ".png";
+}
+for (i = 0; i < ANIM_FRAMES; i++) anim[i] = Image(frame_name(i));
 
-mark = Sprite(mark_img);
-mark.SetPosition(mark_x, mark_y, 10);
-spark = Sprite(spark_img);
-spark.SetPosition(mark_x + 161, mark_y + 1, 11);  # the moon, on the p's shoulder
+# The lockup sits centred on the screen. Frame 0 is empty, so nothing shows before it plays.
+logo_x = W / 2 - anim[0].GetWidth() / 2;
+logo_y = H / 2 - anim[0].GetHeight() / 2;
+logo = Sprite(anim[0]);
+logo.SetPosition(logo_x, logo_y, 10);
+shown_frame = 0;
 
-label_y = H / 2 + 120;       # fixed row under the mark
-box_y = H / 2 + 180;
+label_y = H / 2 + 190;       # fixed row under the lockup
+box_y = H / 2 + 245;
 
 status = "";
 frames = 0;
@@ -60,10 +63,14 @@ fun fixed_phrase() {
 
 fun refresh() {
   frames++;
-  if (mode == "boot" || mode == "updates") {
-    t = frames / FPS;
-    phase = Math.Cos(2 * Math.Pi * t / PULSE_S);
-    spark.SetOpacity(PULSE_MIN + (PULSE_MAX - PULSE_MIN) * (1 - phase) / 2);
+  if (shown_frame < ANIM_FRAMES - 1) {
+    # play once, then hold on the last frame
+    want = Math.Int(frames * ANIM_FPS / FPS);
+    if (want > ANIM_FRAMES - 1) want = ANIM_FRAMES - 1;
+    if (want != shown_frame) {
+      shown_frame = want;
+      logo.SetImage(anim[want]);
+    }
   }
   if (!asking && frames >= SLOW_AFTER_S * FPS) {
     phrase = fixed_phrase();

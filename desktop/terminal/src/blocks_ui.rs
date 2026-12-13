@@ -24,7 +24,7 @@ use vte4::prelude::*;
 use crate::ask;
 use crate::fix_card::FixActions;
 use crate::input_bar::InputMode;
-use crate::marks_ui::{GUTTER_WIDTH, Phase, SHOW_DURATION_MS};
+use crate::marks_ui::{GUTTER_WIDTH, Phase};
 use crate::pane::Pane;
 
 /// What a button in the action bar does to the pane.
@@ -190,6 +190,16 @@ impl Pane {
             Rc::new(|p: &Rc<Pane>| p.rerun_block()),
         );
         mk(
+            "Save",
+            "Save the command with a name (Ctrl+Shift+S)",
+            Rc::new(|p: &Rc<Pane>| p.save_block_command()),
+        );
+        mk(
+            "Hide / show output",
+            "Hide or show the output (Ctrl+Shift+H)",
+            Rc::new(|p: &Rc<Pane>| p.toggle_fold()),
+        );
+        mk(
             "Done",
             "Let go of this block",
             Rc::new(|p: &Rc<Pane>| p.deselect_block()),
@@ -254,6 +264,7 @@ impl Pane {
     /// Shows the action row for the selected block (or hides it).
     pub fn sync_toolbar(&self) {
         let m = &self.marks;
+        self.sync_headers();
         let book = m.book.borrow();
         let Some(b) = book.selected() else {
             m.toolbar.set_visible(false);
@@ -351,24 +362,18 @@ impl Pane {
             cr.rectangle(gw - edge - 1.0, y0, edge, (y1 - y0).max(1.0));
             let _ = cr.fill();
 
-            // The gutter text on the command's row: the code of a failure, a long time.
+            // The gutter text on the command's row, right of the header buttons: the code of
+            // a failure (the chips say the rest, and the header names all of it).
             let row_y = y0;
             cr.set_font_size((ch * 0.72).max(8.0));
-            let mut x = 4.0;
             if let Status::Failed(code) = status {
+                let x = 80.0;
                 cr.set_source_rgb(RED.0, RED.1, RED.2);
                 cr.arc(x + 4.0, row_y + ch / 2.0, 3.5, 0.0, std::f64::consts::TAU);
                 let _ = cr.fill();
-                x += 12.0;
                 let text = code.to_string();
-                cr.move_to(x, row_y + ch * 0.75);
+                cr.move_to(x + 12.0, row_y + ch * 0.75);
                 let _ = cr.show_text(&text);
-                x += 8.0 * text.len() as f64 + 4.0;
-            }
-            if b.exit.is_some() && b.millis > SHOW_DURATION_MS {
-                cr.set_source_rgba(fr, fgc, fb, 0.75);
-                cr.move_to(x, row_y + ch * 0.75);
-                let _ = cr.show_text(&duration_text(b.millis));
             }
 
             // The chips, right-aligned on the command's row, only where the command leaves room.
@@ -420,7 +425,87 @@ impl Pane {
                     );
                 }
             }
+
+            // A folded block: its output rows are covered with the terminal's own background
+            // and one line says how much is hidden. The text is still in the terminal.
+            if b.collapsed
+                && let Some((first, last)) = book.output_range(i)
+            {
+                let fy0 = (first as f64 - top) * ch;
+                let fy1 = (last as f64 + 1.0 - top) * ch;
+                let (br, bg, bb) = self.marks.bg.get();
+                cr.set_source_rgb(br, bg, bb);
+                cr.rectangle(gw, fy0, w - gw, fy1 - fy0);
+                let _ = cr.fill();
+                cr.set_source_rgba(fr, fgc, fb, if hc { 1.0 } else { 0.7 });
+                cr.set_font_size((ch * 0.78).max(9.0));
+                cr.move_to(gw + 8.0, fy0 + ch * 0.75);
+                let n = last - first + 1;
+                let _ = cr.show_text(&format!(
+                    "\u{25B8} {n} line{} hidden. Ctrl+Shift+H shows them.",
+                    if n == 1 { "" } else { "s" }
+                ));
+            }
         }
+        drop(book);
+        self.draw_ghost(cr, (fr, fgc, fb), hc, top, ch, cw, gw, w);
+    }
+
+    /// The grey suggestion after the cursor, in the terminal's own font and cell width.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_ghost(
+        &self,
+        cr: &gtk4::cairo::Context,
+        fg: (f64, f64, f64),
+        hc: bool,
+        top: f64,
+        ch: f64,
+        cw: f64,
+        gw: f64,
+        w: f64,
+    ) {
+        let Some(g) = self.marks.ghost.borrow().clone() else {
+            return;
+        };
+        let x = gw + g.col as f64 * cw;
+        let y = (g.line as f64 - top) * ch;
+        if x >= w || y + ch < 0.0 {
+            return;
+        }
+        let family = self.ctx.profile(Some(self.profile_id())).font;
+        let family = if family.trim().is_empty() {
+            "monospace".to_string()
+        } else {
+            family
+        };
+        cr.select_font_face(
+            &family,
+            gtk4::cairo::FontSlant::Normal,
+            gtk4::cairo::FontWeight::Normal,
+        );
+        // Sized so that one letter is exactly one terminal cell wide.
+        cr.set_font_size(ch);
+        let Ok(m) = cr.text_extents("M") else { return };
+        if m.x_advance() <= 0.0 {
+            return;
+        }
+        cr.set_font_size(ch * cw / m.x_advance());
+        let Ok(fe) = cr.font_extents() else { return };
+        // The cursor's cell is cleared and the cursor drawn as a thin bar at its left edge, so
+        // the first letter of the suggestion is not lost under a block cursor.
+        let (br, bg, bb) = self.marks.bg.get();
+        cr.set_source_rgb(br, bg, bb);
+        cr.rectangle(x, y, cw, ch);
+        let _ = cr.fill();
+        cr.set_source_rgb(fg.0, fg.1, fg.2);
+        cr.rectangle(x, y, 2.0, ch);
+        let _ = cr.fill();
+        cr.set_source_rgba(fg.0, fg.1, fg.2, if hc { 0.85 } else { 0.55 });
+        cr.move_to(
+            x,
+            y + (ch - (fe.ascent() + fe.descent())) / 2.0 + fe.ascent(),
+        );
+        let _ = cr.show_text(&g.text);
     }
 
     /// Ctrl+Shift+K and the action bar: the block's command to the clipboard.
@@ -451,17 +536,25 @@ impl Pane {
             self.say("There is no command to run again.");
             return;
         };
+        self.run_line(&b.command, b.cwd.as_deref());
+    }
+
+    /// Puts one plain line at the prompt and runs it through the same Enter check as anything
+    /// typed. Only when the shell is waiting at a prompt. With `ran_in` set and the shell in
+    /// another folder, the line is put at the prompt for the person to run there.
+    pub fn run_line(self: &Rc<Self>, command: &str, ran_in: Option<&str>) {
+        let m = &self.marks;
         if !m.active.get() || m.phase.get() != Phase::AtPrompt {
-            self.say("A command can be run again only when the shell is waiting at a prompt.");
+            self.say("A command can be run only when the shell is waiting at a prompt.");
             return;
         }
-        let Ok(cmd) = validate_suggestion(&b.command) else {
-            self.say("That command can't be run again from here.");
+        let Ok(cmd) = validate_suggestion(command) else {
+            self.say("That command can't be run from here.");
             return;
         };
         self.put_at_prompt(&cmd);
         let here = self.cwd();
-        if let (Some(then), Some(now)) = (b.cwd.as_deref(), here.as_deref())
+        if let (Some(then), Some(now)) = (ran_in, here.as_deref())
             && then != now
         {
             self.say("It ran in another folder, so it is at your prompt for you to run here. Press Enter.");

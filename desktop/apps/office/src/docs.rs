@@ -331,6 +331,24 @@ fn drop_missing_pictures(d: &mut Document, assets: &BTreeMap<AssetId, Vec<u8>>) 
     dropped
 }
 
+/// Reads one of the templates shipped in the package: a file of Plutos's own
+/// in a fixed folder, so it is not checked against a window's roots. It is
+/// loaded and validated exactly as a file the person opened would be.
+pub(crate) fn read_template(path: &Path, want: Kind) -> Result<Container, String> {
+    let gone = || "That template isn't available. Plutos may need repairing.".to_owned();
+    let len = std::fs::metadata(path).map_err(|_| gone())?.len();
+    if len > (MAX_UNPACKED_BYTES as u64) + 1024 * 1024 {
+        return Err(gone());
+    }
+    let bytes = std::fs::read(path).map_err(|_| gone())?;
+    let c = load(&bytes).map_err(|e| e.to_string())?;
+    validate(&c).map_err(|e| e.to_string())?;
+    if c.kind != want {
+        return Err("That template belongs in another editor.".to_owned());
+    }
+    Ok(c)
+}
+
 impl DocsModule {
     /// `state_dir` is the drafts folder (`$XDG_STATE_HOME/pikko/drafts`);
     /// `pid` and `pid_start` name this process as the owner of its drafts.
@@ -441,6 +459,22 @@ impl DocsModule {
             let used = s.used;
             *s = Session::new(used);
             Self::hand_over(s, &blank(), "Untitled", false)
+        })
+    }
+
+    /// A new, unsaved document that starts as a copy of a template from the
+    /// package (`path` is the package's own file, never a page's). It has no
+    /// file behind it, so Save asks where to keep it.
+    pub fn new_from_template(&self, win: u32, path: &Path, title: &str) -> Result<Value, String> {
+        let c = read_template(path, Kind::Doc)?;
+        let Body::Doc(doc) = c.body else {
+            return Err("That template isn't a document.".to_owned());
+        };
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            s.assets = c.assets;
+            Self::hand_over(s, &doc, title, false)
         })
     }
 
