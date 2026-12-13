@@ -20,7 +20,7 @@ dpkg sorts `~` before everything, so:
 
 ## Where the builds go
 
-The apt site (`https://pikkoos.github.io/pikko-os`, signed with the same key as `stable`) gets a second suite:
+The apt site (`https://plutos-operating-system.github.io/plutos-os`, signed with the same key as `stable`) gets a second suite:
 
 - `dists/testing` with `Origin: Pikko`, `Codename: testing`, `Suite: testing`, signed like `stable` (`InRelease`, `Release.gpg`, same public keyring).
 - its packages sit in `pool-testing/`, never in `pool/`, with `Phased-Update-Percentage: 100` (a test build is not phased in).

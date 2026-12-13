@@ -866,7 +866,7 @@ fn the_testing_source_copies_the_stable_address_and_key_and_names_the_testing_su
     // No package file: the published address and key.
     let text = testing_sources_content(None);
     assert!(
-        text.contains("URIs: https://pikkoos.github.io/pikko-os\n"),
+        text.contains("URIs: https://plutos-operating-system.github.io/plutos-os\n"),
         "{text}"
     );
     assert!(

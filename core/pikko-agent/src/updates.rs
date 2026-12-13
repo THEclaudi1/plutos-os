@@ -741,7 +741,7 @@ pub const APT_SOURCES_TESTING: &str = "pikko-testing.sources";
 pub const APT_TESTING_DROPIN: &str = "54pikko-testing-channel";
 pub const APT_TESTING_DROPIN_DISABLED: &str = "54pikko-testing-channel.disabled";
 pub const APT_TESTING_DROPIN_CONTENT: &str = "// Written by: pikko updates channel testing. Lets unattended-upgrades install the\n// Pikko test builds. Remove with: sudo pikko updates channel stable\nUnattended-Upgrade::Origins-Pattern {\n\t\"origin=Pikko,codename=testing\";\n};\n";
-const DEFAULT_URI: &str = "https://pikkoos.github.io/pikko-os";
+const DEFAULT_URI: &str = "https://plutos-operating-system.github.io/plutos-os";
 const DEFAULT_KEYRING: &str = "/etc/apt/keyrings/pikko.gpg";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
