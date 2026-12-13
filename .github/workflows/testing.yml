@@ -39,7 +39,7 @@ jobs:
       - name: The apt site's public keyring must be committed
         run: |
           keyring=core/packaging/release/pikko-archive-keyring.gpg
-          [ -s "$keyring" ] || { echo "::error::$keyring is missing: see core/packaging/release/KEYRING-PLACEHOLDER.md."; exit 1; }
+          [ -s "$keyring" ] || { echo "::error::$keyring is missing: commit the public keyring published on the apt site."; exit 1; }
       - name: Build every package in Ubuntu 26.04, then install and test them in a clean image
         env:
           VERSION: ${{ needs.version.outputs.version }}

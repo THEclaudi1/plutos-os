@@ -56,4 +56,4 @@ The choices page has a checkbox "Get test builds (for testing Plutos)", off by d
 ## Not in this change
 
 - Settings (Updates & recovery) showing the channel with an "Update now" button. It follows the snapshot updater's port through the app bridge and a polkit action, which is a change of its own; `pikko updates channel` and `now` are what it will call.
-- Publishing the first build: the founder commits the apt site's public keyring (`core/packaging/release/KEYRING-PLACEHOLDER.md`), sets `PIKKO_TESTING_PUBLISH`, and checks that the `github-pages` environment accepts deployments from `integration-0.4.0`.
+- Publishing the first build: the public keyring is committed (`core/packaging/release/pikko-archive-keyring.gpg`, the one the site publishes); the founder sets `PIKKO_TESTING_PUBLISH`, and checks that the `github-pages` environment accepts deployments from `integration-0.4.0`.

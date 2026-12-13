@@ -101,7 +101,7 @@ jobs:
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
         run: |
           # The founder commits the PUBLIC keyring of the apt signing key here; see
-          # core/packaging/release/KEYRING-PLACEHOLDER.md. No key is created by CI.
+          # it is the public key published at the site root (pikko-archive-keyring.gpg). No key is created by CI.
           keyring=core/packaging/release/pikko-archive-keyring.gpg
           if [ -s "$keyring" ]; then
             echo "file=$keyring" >> "$GITHUB_OUTPUT"
@@ -109,7 +109,7 @@ jobs:
             echo "file=" >> "$GITHUB_OUTPUT"
             echo "::notice::No keyring committed: pikko-os-image ships its apt source disabled (pre-release only)."
           else
-            echo "::error::$keyring is missing: a full release's pikko-os-image would ship with its apt source off. See core/packaging/release/KEYRING-PLACEHOLDER.md."
+            echo "::error::$keyring is missing: a full release's pikko-os-image would ship with its apt source off. Commit the public keyring published on the apt site."
             exit 1
           fi
       - name: Fetch the previous release's packages (for the rollback check)
