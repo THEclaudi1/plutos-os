@@ -28,6 +28,7 @@ pub struct InputBar {
     ask_btn: gtk4::ToggleButton,
     mode: Cell<InputMode>,
     quiet: Cell<bool>,
+    ghost: Cell<bool>,
     on_mode: RefCell<Option<ModeFn>>,
 }
 
@@ -48,6 +49,8 @@ pub fn install_css() {
     css.load_from_string(
         ".pikko-chip { border-radius: 999px; padding: 1px 10px; background-color: alpha(currentColor, 0.10); }\n\
          .pikko-chip-branch { background-color: alpha(currentColor, 0.16); }\n\
+         .pikko-hdr-btn { min-width: 20px; min-height: 0; padding: 1px 2px; margin: 0; }\n\
+         .pikko-saved-panel { border-right: 1px solid alpha(currentColor, 0.30); }\n\
          .pikko-block-bar { border-radius: 10px; padding: 2px; }\n\
          .pikko-fix { border-radius: 14px; padding: 8px 12px; border: 1px solid alpha(currentColor, 0.35); }\n\
          .pikko-fix-cmd { border-radius: 8px; padding: 4px 10px; background-color: alpha(currentColor, 0.10); }\n",
@@ -124,6 +127,7 @@ impl InputBar {
             ask_btn,
             mode: Cell::new(InputMode::Command),
             quiet: Cell::new(false),
+            ghost: Cell::new(false),
             on_mode: RefCell::new(None),
         });
         for (btn, mode) in [
@@ -152,12 +156,26 @@ impl InputBar {
 
     fn apply_mode(&self, mode: InputMode, notify: bool) {
         self.mode.set(mode);
-        self.hint.set_text(match mode {
+        self.show_hint();
+        if notify && let Some(f) = self.on_mode.borrow().as_ref() {
+            f(mode);
+        }
+    }
+
+    fn show_hint(&self) {
+        self.hint.set_text(match self.mode.get() {
+            InputMode::Command if self.ghost.get() => {
+                "Tab or Right arrow takes the grey suggestion; Enter runs the line"
+            }
             InputMode::Command => "Enter runs the line",
             InputMode::Ask => "Enter asks the assistant; nothing runs",
         });
-        if notify && let Some(f) = self.on_mode.borrow().as_ref() {
-            f(mode);
+    }
+
+    /// A suggestion is on show (or not): the hint says how to take it.
+    pub fn set_ghost_hint(&self, on: bool) {
+        if self.ghost.replace(on) != on {
+            self.show_hint();
         }
     }
 

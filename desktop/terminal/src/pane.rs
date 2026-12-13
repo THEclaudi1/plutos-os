@@ -44,7 +44,9 @@ pub struct Pane {
     /// What the tab places in its tree: the terminal now, bars under it later.
     pub root: gtk4::Box,
     pub term: vte4::Terminal,
-    ctx: Rc<Ctx>,
+    pub(crate) ctx: Rc<Ctx>,
+    /// This pane, as a weak handle for widgets made later (the block headers).
+    pub(crate) me: RefCell<std::rc::Weak<Pane>>,
     profile_id: String,
     pid: Cell<i32>,
     integration: Cell<bool>,
@@ -165,6 +167,7 @@ impl Pane {
             root,
             term,
             ctx: ctx.clone(),
+            me: RefCell::new(std::rc::Weak::new()),
             profile_id: profile.id.clone(),
             pid: Cell::new(0),
             integration: Cell::new(false),
@@ -182,6 +185,7 @@ impl Pane {
             zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
             on_exit: RefCell::new(None),
         });
+        *pane.me.borrow_mut() = Rc::downgrade(&pane);
         pane.apply_look();
         pane.wire_links();
         pane.wire_copy_on_select();
@@ -219,6 +223,11 @@ impl Pane {
         let pal = self.ctx.system.palette(p.scheme);
         let colors: Vec<&gdk::RGBA> = pal.colors.iter().collect();
         self.term.set_colors(Some(&pal.fg), Some(&pal.bg), &colors);
+        self.marks.bg.set((
+            f64::from(pal.bg.red()),
+            f64::from(pal.bg.green()),
+            f64::from(pal.bg.blue()),
+        ));
     }
 
     pub fn set_zoom(&self, z: f64) {
@@ -445,6 +454,14 @@ impl Pane {
                 p.request_paste(false);
                 return glib::Propagation::Stop;
             }
+            // Right arrow or Tab takes the grey suggestion, when there is one.
+            if mods.is_empty()
+                && matches!(k, Key::Right | Key::KP_Right | Key::Tab)
+                && p.accept_ghost()
+            {
+                return glib::Propagation::Stop;
+            }
+            p.note_key();
             // Return, keypad Enter, Ctrl+J and Ctrl+M all end a line.
             let enter = (matches!(k, Key::Return | Key::KP_Enter | Key::ISO_Enter)
                 && !mods.intersects(M::ALT_MASK | M::SUPER_MASK | M::META_MASK))
@@ -490,6 +507,11 @@ impl Pane {
             p.request_paste(true);
         });
         self.term.add_controller(click);
+    }
+
+    /// True while broadcast has this pane typing into others.
+    pub(crate) fn peers_now_pub(&self) -> bool {
+        !self.peers_now().is_empty()
     }
 
     fn peers_now(&self) -> Vec<Rc<Pane>> {
