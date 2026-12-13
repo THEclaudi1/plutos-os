@@ -1,6 +1,6 @@
 # Agent mode
 
-Status: **design only, nothing built.** · 13 December 2026
+Status: **approved by the founder 13 December 2026 (see section 10); build starting with PR 1.** · 13 December 2026
 Builds on: `2026-12-13-conversation-home.md` (the thread, the Review card in sections 3 and 11b, standing jobs, approvals), the computer-control plans (`docs/superpowers/plans/2026-11-29-computer-control-mac.md`, `2026-11-30-pikko-sp2-computer-control.md`), `2026-12-12-office-app.md`, `2026-12-12-terminal-blocks.md`, and on the phone-control branch (PR #38) `2026-12-13-phone-control.md` and `...-link-protocol.md`.
 Look: the approved board `AgentOnboard.dc.html`, top half (review card, one change opened as a diff, the phone).
 
@@ -441,7 +441,7 @@ Small PRs, each shippable on its own, each behind a **feature flag** `agent_mode
 | # | PR | What | Why this order |
 |---|---|---|---|
 | **1** | **Journal and Review card, files only** | The journal (2.1 to 2.4) in `pikko-agent` (new `journal.rs`, `SnapshotKind::Edited`/`Moved`/`Trashed`); a **run id** on every change; `files.create`, `files.move`, `files.rename`, `files.trash` tools (trash still always asks); `Undo` by journal line; the `Response::ReviewState` and a `Review` job event with grouped lines (additive, feature `agent_mode`); the **Review card** in the home thread (list, Open, Undo, Undo all, Accept all, states, restart-safe); the diff views for **created, moved, trashed** only; the tests for the journal, tools, compat and the card. **No** permission change, **no** tool loop: the job still asks as today, but every change it makes is now journaled and listed, and an accepted review is real. | It is the base every other piece writes into, and it is useful alone (a tidy-up job's changes now have a review). |
-| 2 | Office edit tools and diffs | `office.doc_edit`, `office.sheet_edit`, `office.deck_edit` headless on `pikko-doc`; the document and sheet diff views (apps-core); `Edited` blobs. Refuses files open in Office. | The founder's main example, needs only PR 1. |
+| 2 | Office edit tools and diffs, with Word and Excel | `office.doc_edit`, `office.sheet_edit`, `office.deck_edit` headless on `pikko-doc`; **`.docx` and `.xlsx` opened, edited with the same typed operations and saved back in their own format** (parts Plutos doesn't model are carried through untouched, round-trip tests on real student files); the document and sheet diff views (apps-core); `Edited` blobs. Refuses files open in Office. | The founder's main example, needs only PR 1. |
 | 3 | Office reload on outside change | Office checks mtime and hash, reloads or asks; the "editor lock" so tools may edit open files; conflict state of 3.3. | Closes the overwrite hole before agent edits become the default. |
 | 4 | Run grant and tool loop | The grant (7.1) in `JobSpec`, the **run-or-ask** function (3.4), a bounded tool loop with the limits of 7.2, the "Stop all jobs" request and menu item. The Review card now appears for ordinary jobs. | The big behavioural change gets its own PR, behind the flag. |
 | 5 | Terminal tool, class A and C | `terminal.run` with the scrubbed environment and the forbidden list; class A runs, B and C ask; the Terminal's "Plutos ran this" block; the terminal diff. | Needs PR 4's grant and PR 1's journal. |
@@ -458,7 +458,9 @@ Small PRs, each shippable on its own, each behind a **feature flag** `agent_mode
 
 ## 10. Open questions for the founder
 
-Each has a recommendation. Where I recommend the first option, it is the first one listed.
+**Answered (founder, 2026-12-13).** The founder approved the run grant (question 2: reversible changes inside a job's grant run without asking, and the Review card is the approval) and chose **Word and Excel from the start** for question 1, overriding the recommendation below. Questions 3 to 11 take the recommended answer. Effect on the build order: PR 2 gains a two-way `.docx` and `.xlsx` path (open, edit with typed operations, save back in the same format, keeping what Plutos does not understand untouched), and the board's `Lab data.xlsx` example is in scope. `.pptx` stays later.
+
+Each question below has a recommendation. Where I recommend the first option, it is the first one listed.
 
 1. **`.docx`, `.xlsx`, `.pptx` (the board edits `Lab data.xlsx`).** There is no importer, so the assistant can only edit Plutos documents.
    - **Recommended: say so plainly, ship with Plutos formats, and build an importer (docx and xlsx to Plutos format, one way) as its own project after PR 3.** The assistant makes a Plutos copy and says "I worked on a copy".
