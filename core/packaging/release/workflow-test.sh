@@ -143,7 +143,7 @@ echo "$tp" | grep -q '^      group: pikko-pages$' || fail "testing publish is no
 echo "$tp" | grep -q 'cancel-in-progress: false' || fail "testing publish can be cancelled"
 v=$(grep -n 'verify-apt-site.sh ' "$tw" | head -n 1 | cut -d: -f1)
 d=$(grep -n 'uses: actions/deploy-pages' "$tw" | head -n 1 | cut -d: -f1)
-[ -n "$v" ] && [ -n "$d" ] && [ "$v" -lt "$d" ] || fail "testing.yml does not verify the site before deploy-pages"
+if [ -z "$v" ] || [ -z "$d" ] || [ "$v" -ge "$d" ]; then fail "testing.yml does not verify the site before deploy-pages"; fi
 grep -q 'sh core/packaging/release/build-apt-site.sh ' "$tw" || fail "testing.yml does not use build-apt-site.sh"
 if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository inline"; fi
 cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")

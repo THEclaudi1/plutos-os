@@ -62,8 +62,8 @@ build "$work/none" "$work/does-not-exist"
 for f in dists/stable/main/binary-amd64/Packages dists/stable/main/binary-arm64/Packages dists/stable/Release; do
     cmp -s "$work/plain/$f" "$work/both/$f" || fail "stable's $f changed when a testing suite was added"
 done
-ls "$work/both/pool" | grep -q . || fail "stable's pool is empty"
-find "$work/both/pool" -name '*test*' | grep -q . && fail "a test build leaked into stable's pool"
+[ -n "$(find "$work/both/pool" -name '*.deb')" ] || fail "stable's pool is empty"
+[ -z "$(find "$work/both/pool" -name '*test*')" ] || fail "a test build leaked into stable's pool"
 site="$work/both"
 R="$site/dists/testing/Release"
 grep -q '^Origin: Pikko$' "$R" || fail "testing Origin"
@@ -71,7 +71,7 @@ grep -q '^Codename: testing$' "$R" || fail "testing Codename"
 grep -q '^Suite: testing$' "$R" || fail "testing Suite"
 for arch in amd64 arm64; do
     pk="$site/dists/testing/main/binary-$arch/Packages"
-    [ -s "$pk" ] && [ -s "$pk.gz" ] || fail "no testing Packages for $arch"
+    if [ ! -s "$pk" ] || [ ! -s "$pk.gz" ]; then fail "no testing Packages for $arch"; fi
     [ "$(grep -c '^Package:' "$pk")" = "$(grep -c '^Phased-Update-Percentage: 100$' "$pk")" ] || fail "$arch: a testing stanza is not at 100"
     grep -q '^Version: 0.4.0~test202612131300$' "$pk" || fail "$arch: the newest test build is missing"
     grep -q '^Filename: pool-testing/' "$pk" || fail "$arch: testing Filename is not under pool-testing"
@@ -144,13 +144,13 @@ chmod +x "$work/bin/gh"
 export FIX="$fix" PATH="$work/bin:$PATH" GITHUB_REPOSITORY=example/repo
 # the fake's `list` answers the --jq part itself, so the script's filters get plain tags
 sh "$here/testing-fetch.sh" "$work/got" 3 >/dev/null || fail "testing-fetch failed"
-n=$(ls "$work/got" | wc -l | tr -d ' ')
-[ "$n" = 6 ] || fail "wanted the 3 newest complete builds (6 debs), got $n: $(ls "$work/got")"
-ls "$work/got" | grep -q 202612131300 && fail "an incomplete build was fetched"
-ls "$work/got" | grep -q 202612130900 && fail "a build beyond KEEP was fetched"
+n=$(find "$work/got" -name '*.deb' | wc -l | tr -d ' ')
+[ "$n" = 6 ] || fail "wanted the 3 newest complete builds (6 debs), got $n: $(find "$work/got" -name '*.deb')"
+[ -z "$(find "$work/got" -name '*202612131300*')" ] || fail "an incomplete build was fetched"
+[ -z "$(find "$work/got" -name '*202612130900*')" ] || fail "a build beyond KEEP was fetched"
 sh "$here/testing-fetch.sh" --prune 3 >/dev/null || fail "prune failed"
 # the 3 newest tags (including the incomplete one, which is new) are kept; older ones go
-[ "$(sort "$fix/deleted" | tr '\n' ' ')" = "testing-202612130900 testing-202612131000 " ] || fail "pruned: $(cat "$fix/deleted" | tr '\n' ' ')"
+[ "$(sort "$fix/deleted" | tr '\n' ' ')" = "testing-202612130900 testing-202612131000 " ] || fail "pruned: $(tr '\n' ' ' < "$fix/deleted")"
 sh "$here/testing-fetch.sh" "$work/empty-none" 5 >/dev/null
 if sh "$here/testing-fetch.sh" "$work/x" 0 >/dev/null 2>&1; then fail "KEEP 0 was accepted"; fi
 echo "TESTING CHANNEL TEST OK"
