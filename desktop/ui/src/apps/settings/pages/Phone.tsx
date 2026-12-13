@@ -12,13 +12,11 @@ import type { PhoneInfoReply } from "../../../gen/apps/PhoneInfoReply";
 import type { PhoneLevel } from "../../../gen/apps/PhoneLevel";
 import type { PhoneQrReply } from "../../../gen/apps/PhoneQrReply";
 import { appCall } from "../../../lib/appbridge";
+import { QUIET, clock, qrPath } from "./phoneQr";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 const POLL_MS = 1500;
-/** The white border a scanner needs round the squares, in squares. */
-const QUIET = 4;
-
 export const NOT_AVAILABLE_LINE = "Phone control isn't available yet.";
 export const STARTING_LINE = "Starting…";
 
@@ -26,31 +24,6 @@ export const LEVEL_LABEL: Record<PhoneLevel, string> = {
   view_only: "View only",
   view_and_approve: "View and approve",
 };
-
-/** "4:32" for 272 seconds. */
-export function clock(secs: number): string {
-  const s = Math.max(0, Math.floor(secs));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-/** The QR's dark squares as one SVG path, a run of squares in a row at a time. */
-export function qrPath(rows: string[]): string {
-  const parts: string[] = [];
-  rows.forEach((row, y) => {
-    let x = 0;
-    while (x < row.length) {
-      if (row[x] !== "1") {
-        x += 1;
-        continue;
-      }
-      let end = x;
-      while (end < row.length && row[end] === "1") end += 1;
-      parts.push(`M${x + QUIET} ${y + QUIET}h${end - x}v1h${x - end}z`);
-      x = end;
-    }
-  });
-  return parts.join("");
-}
 
 function Qr({ rows }: { rows: string[] }) {
   const size = rows.length + QUIET * 2;

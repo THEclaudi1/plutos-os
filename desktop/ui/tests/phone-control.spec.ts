@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { PhoneInfoReply } from "../src/gen/apps/PhoneInfoReply";
 import type { PhoneQrReply } from "../src/gen/apps/PhoneQrReply";
 import { appCalls, mountApp, setReply } from "./harness";
-import { qrPath } from "../src/apps/settings/pages/Phone";
+import { qrPath } from "../src/apps/settings/pages/phoneQr";
 
 const AI = {
   ai_overview: {
