@@ -1007,7 +1007,10 @@ impl SheetsModule {
             let Some(w) = s.watching.as_mut() else {
                 return Ok((Outside::Unchanged, None));
             };
-            Ok((self.editors.look(win, w, unsaved), Some(w.file().to_path_buf())))
+            Ok((
+                self.editors.look(win, w, unsaved),
+                Some(w.file().to_path_buf()),
+            ))
         })?;
         match (outside, path) {
             (_, None) if !self.editors.enabled() => Ok(json!({ "state": "off" })),
@@ -1037,7 +1040,9 @@ impl SheetsModule {
     /// The person chose the file as it now is over their unsaved edits.
     pub fn take_theirs(&self, win: u32, roots: &Roots) -> Result<Value, String> {
         let path = self
-            .with(win, |s| Ok(s.watching.as_ref().map(|w| w.file().to_path_buf())))?
+            .with(win, |s| {
+                Ok(s.watching.as_ref().map(|w| w.file().to_path_buf()))
+            })?
             .ok_or_else(|| GENERIC.to_owned())?;
         let mut r = self.open(win, &path, roots)?;
         r["state"] = json!("reloaded");

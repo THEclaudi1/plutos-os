@@ -11,7 +11,10 @@ impl Home {
     fn new(tag: &str) -> Home {
         let p = std::fs::canonicalize(std::env::temp_dir())
             .expect("temp dir")
-            .join(format!("pikko-office-reload-sheets-{tag}-{}", std::process::id()));
+            .join(format!(
+                "pikko-office-reload-sheets-{tag}-{}",
+                std::process::id()
+            ));
         let _ = std::fs::remove_dir_all(&p);
         std::fs::create_dir_all(&p).expect("make home");
         Home(p)
@@ -173,6 +176,9 @@ fn opening_another_workbook_in_the_window_lets_go_of_the_first() {
     m.open(1, &a, &h.roots()).unwrap();
     m.open(1, &b, &h.roots()).unwrap();
     assert_eq!(h.locks().status(&a, &alive), LockState::Free);
-    assert!(matches!(h.locks().status(&b, &alive), LockState::Open { .. }));
+    assert!(matches!(
+        h.locks().status(&b, &alive),
+        LockState::Open { .. }
+    ));
     let _ = Path::new("");
 }

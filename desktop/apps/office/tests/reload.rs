@@ -222,5 +222,8 @@ fn opening_another_file_in_the_window_lets_go_of_the_first() {
     m.open(1, &a, &h.roots()).unwrap();
     m.open(1, &b, &h.roots()).unwrap();
     assert_eq!(h.locks().status(&a, &alive), LockState::Free);
-    assert!(matches!(h.locks().status(&b, &alive), LockState::Open { .. }));
+    assert!(matches!(
+        h.locks().status(&b, &alive),
+        LockState::Open { .. }
+    ));
 }
