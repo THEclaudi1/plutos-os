@@ -149,7 +149,15 @@ impl AppBackend for SheetsApp {
                 let chooser = GtkChooser {
                     parent: ctx.window.parent(),
                 };
-                match save_token(&chooser, ctx, "Save workbook", "Untitled", EXTENSION).await? {
+                match save_token(
+                    &chooser,
+                    ctx,
+                    "Save as Plutos workbook",
+                    "Untitled",
+                    EXTENSION,
+                )
+                .await?
+                {
                     None => Ok(json!({ "cancelled": true })),
                     Some(token) => {
                         let path = resolve_save_path(ctx, &token, EXTENSION)?;
