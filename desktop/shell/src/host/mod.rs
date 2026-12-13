@@ -4668,6 +4668,9 @@ async fn handle(
         | Call::HomeJobs
         | Call::HomeJobCreate { .. }
         | Call::HomeJobAct { .. }
+        | Call::ReviewOpen { .. }
+        | Call::ReviewUndo { .. }
+        | Call::ReviewAccept { .. }
         | Call::HomeSidePanel { .. }) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.home_call(c).await
