@@ -248,6 +248,12 @@ impl ThreadStore {
     }
 }
 
+/// Words from agentd or the model, made plain for the page (control
+/// characters and bidi tricks gone, one long line at most).
+pub fn clean_text(s: &str) -> String {
+    pikko_syscore::text::clean_label(s, 600)
+}
+
 // ------------------------------------------------------------ files
 
 /// A found file as a card's data: a token, its name, the last two folders

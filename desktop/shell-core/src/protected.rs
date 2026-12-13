@@ -110,7 +110,7 @@ pub struct Snapshot {
 /// surface that is not of a protected kind.
 pub fn web_what(surface: &str) -> Option<&'static str> {
     match surface {
-        "dock" => Some("card"),
+        "dock" | "home" => Some("card"),
         "banners" => Some("banner"),
         // Exists in test-hooks builds only; the rig uses it as a surface
         // whose reports it can switch off.
