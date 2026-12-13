@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 struct Daemon {
@@ -18,6 +19,13 @@ impl Drop for Daemon {
 }
 
 fn agentd_binary() -> PathBuf {
+    // Built once for the whole run: the tests run side by side, and each
+    // starting its own `cargo build` made them queue on cargo's lock.
+    static AGENTD: OnceLock<PathBuf> = OnceLock::new();
+    AGENTD.get_or_init(build_agentd).clone()
+}
+
+fn build_agentd() -> PathBuf {
     // The daemon lives in another package, so make sure it is built.
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let status = Command::new(cargo)
@@ -41,7 +49,8 @@ fn start() -> Daemon {
         .stderr(Stdio::null())
         .spawn()
         .expect("start agentd");
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // Generous: a busy CI machine can take a while to start a debug build.
+    let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
         assert!(Instant::now() < deadline, "agentd did not start");
         std::thread::sleep(Duration::from_millis(50));
