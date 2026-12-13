@@ -35,7 +35,7 @@ const ALL_SURFACES: [Surface; 14] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 23] = [
+const ALL_NAMESPACES: [Namespace; 24] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -59,6 +59,7 @@ const ALL_NAMESPACES: [Namespace; 23] = [
     Namespace::FirstRun,
     Namespace::Present,
     Namespace::Background,
+    Namespace::Home,
 ];
 
 fn ask(text: &str) -> String {
@@ -1542,7 +1543,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 14] = [
+    let table: [(Surface, &[Namespace]); 15] = [
         (
             Surface::MenuBar,
             &[N::Surface, N::Shell, N::Power, N::Present, N::Background],
@@ -1594,6 +1595,10 @@ fn permission_table_matches_spec_7_4() {
         (Surface::Lock, &[N::Surface, N::Lock]),
         (Surface::Greeter, &[N::Surface, N::Greeter]),
         (Surface::FirstRun, &[N::Surface, N::FirstRun]),
+        (
+            Surface::Home,
+            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows, N::Home],
+        ),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -2225,7 +2230,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 97, "{call_inline}");
+    assert_eq!(variants, 106, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -3109,4 +3114,149 @@ fn the_background_event_has_the_documented_shape() {
     assert_eq!(got["event"], "background");
     assert_eq!(got["data"]["media"]["state"], "paused");
     assert_eq!(got["data"]["tray"], serde_json::json!([]));
+}
+
+// ------------------------------------------------------------ the home
+
+mod home {
+    use super::*;
+    use pikko_bridge::{
+        HomeDay, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec, HomeJobState, HomeOpenWith,
+        HomeSchedule, HomeScope,
+    };
+
+    fn msg(call: serde_json::Value) -> String {
+        serde_json::json!({ "id": 3, "body": call }).to_string()
+    }
+
+    #[test]
+    fn only_the_home_reaches_its_namespace() {
+        let calls = [
+            serde_json::json!({"call":"home_thread_load"}),
+            serde_json::json!({"call":"home_thread_save","args":{"json":"{}"}}),
+            serde_json::json!({"call":"home_thread_clear"}),
+            serde_json::json!({"call":"home_ask","args":{"text":"hi"}}),
+            serde_json::json!({"call":"home_open_file","args":{"token":"f1","with":"default"}}),
+            serde_json::json!({"call":"home_jobs"}),
+            serde_json::json!({"call":"home_job_act","args":{"id":Uuid::nil(),"act":"run_now"}}),
+            serde_json::json!({"call":"home_side_panel","args":{"on":true}}),
+        ];
+        for c in calls {
+            let raw = msg(c);
+            let env = decode(Surface::Home, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+            assert_eq!(env.body.namespace(), Namespace::Home);
+            for s in ALL_SURFACES {
+                if s != Surface::Home {
+                    assert_eq!(
+                        decode(s, &raw),
+                        Err(BridgeError::NotAllowed(Namespace::Home)),
+                        "{s:?} {raw}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_job_card_decodes_and_unknown_fields_are_refused() {
+        let ok = msg(serde_json::json!({"call":"home_job_create","args":{"job":{
+            "name":"Assignment watch","what":"Check the portal.",
+            "schedule":{"kind":"weekly","day":"sun","at":"18:00"},
+            "looks_at":["files"],"does":"","asks_first":[],"never":[]}}}));
+        let env = decode(Surface::Home, &ok).unwrap();
+        match env.body {
+            Call::HomeJobCreate { job } => {
+                assert_eq!(
+                    job.schedule,
+                    HomeSchedule::Weekly {
+                        day: HomeDay::Sun,
+                        at: "18:00".into()
+                    }
+                );
+                assert_eq!(job.looks_at, vec![HomeScope::Files]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A job names no command or path: an unknown field is refused.
+        let bad = msg(serde_json::json!({"call":"home_job_create","args":{"job":{
+            "name":"n","what":"w","schedule":{"kind":"manual"},"looks_at":[],"does":"",
+            "asks_first":[],"never":[],"command":"rm -rf ~"}}}));
+        assert_eq!(decode(Surface::Home, &bad), Err(BridgeError::Malformed));
+        let _ = (HomeJobAct::Pause, HomeOpenWith::Files);
+    }
+
+    /// The page's job types and agentd's are the same JSON, both ways, so
+    /// the host can convert with serde_json alone.
+    #[test]
+    fn the_job_types_match_agentds() {
+        let spec = HomeJobSpec {
+            name: "n".into(),
+            what: "w".into(),
+            schedule: HomeSchedule::Daily { at: "08:00".into() },
+            looks_at: vec![HomeScope::Documents, HomeScope::Storage],
+            does: "d".into(),
+            asks_first: vec!["a".into()],
+            never: vec!["b".into()],
+        };
+        let json = serde_json::to_value(&spec).unwrap();
+        let ipc: pikko_ipc::JobSpec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&ipc).unwrap(), json);
+        for s in [
+            HomeSchedule::Manual,
+            HomeSchedule::Weekly {
+                day: HomeDay::Mon,
+                at: "09:30".into(),
+            },
+        ] {
+            let v = serde_json::to_value(&s).unwrap();
+            let back: pikko_ipc::JobSchedule = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&back).unwrap(), v);
+        }
+        // A job as agentd lists it reads as the rail's job, extra fields and all.
+        let view = pikko_ipc::JobView {
+            id: Uuid::nil(),
+            spec: ipc,
+            builtin: Some("brief".into()),
+            state: pikko_ipc::JobState::Waiting,
+            step: Some(1),
+            of: Some(3),
+            status: "Waiting for your OK".into(),
+            last_run_unix: Some(5),
+            next_run_unix: None,
+            runs_today: 2,
+        };
+        let mut v = serde_json::to_value(&view).unwrap();
+        v.as_object_mut().unwrap().remove("runs_today");
+        let home: HomeJob = serde_json::from_value(
+            v.as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .chain([("next_run_unix".to_string(), serde_json::Value::Null)])
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(home.state, HomeJobState::Waiting);
+        assert_eq!(home.builtin.as_deref(), Some("brief"));
+        for (k, h) in [
+            (pikko_ipc::JobEventKind::Started, HomeJobEventKind::Started),
+            (
+                pikko_ipc::JobEventKind::Progress,
+                HomeJobEventKind::Progress,
+            ),
+            (pikko_ipc::JobEventKind::Result, HomeJobEventKind::Result),
+            (
+                pikko_ipc::JobEventKind::Question,
+                HomeJobEventKind::Question,
+            ),
+            (pikko_ipc::JobEventKind::Failed, HomeJobEventKind::Failed),
+            (pikko_ipc::JobEventKind::Brief, HomeJobEventKind::Brief),
+        ] {
+            assert_eq!(
+                serde_json::to_value(k).unwrap(),
+                serde_json::to_value(h).unwrap()
+            );
+        }
+    }
 }

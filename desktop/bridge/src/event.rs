@@ -5,6 +5,7 @@ use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
+use crate::home::{HomeAssistantMode, HomeFile, HomeJob, HomeJobEventKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -606,6 +607,51 @@ pub enum Event {
     },
     /// The answer to the user's own ask (or the work on it).
     AgentCard(AgentCard),
+    /// The standing jobs, whole (sent when the home is ready and on every
+    /// change).
+    HomeJobs {
+        jobs: Vec<HomeJob>,
+    },
+    /// A job's run reports. `run` is one run's id; the page drops a run it
+    /// already has. `approval` is with `question`: the id of the approval
+    /// card that comes as `agent_card_pushed`.
+    HomeJobEvent {
+        id: Uuid,
+        run: Uuid,
+        kind: HomeJobEventKind,
+        text: String,
+        lines: Vec<String>,
+        step: Option<u32>,
+        of: Option<u32>,
+        approval: Option<Uuid>,
+    },
+    /// Files found by an ask (the answer to `home_ask`).
+    HomeFiles {
+        message: String,
+        files: Vec<HomeFile>,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
+    /// How the assistant runs, for the composer, and whether the computer is
+    /// online.
+    HomeAssistant {
+        mode: HomeAssistantMode,
+        /// The name the person gave the assistant.
+        name: String,
+        cloud_configured: bool,
+        online: bool,
+    },
+    /// The conversation is full width (`panel: false`) or a side panel next
+    /// to an app the person opened from a card.
+    HomeLayout {
+        panel: bool,
+    },
+    /// How many jobs are running, and how many wait for the person (the
+    /// menu bar's "3 jobs running", the home's heading).
+    JobsRunning {
+        running: u32,
+        waiting: u32,
+    },
     /// A card of agentd's own: an approval it asks for by itself (computer
     /// control), safe mode, or an agentd too old. The dock queues these, so
     /// they never replace the answer to the user's ask, nor it them.

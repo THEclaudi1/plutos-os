@@ -15,6 +15,7 @@
 mod call;
 mod decode;
 mod event;
+mod home;
 mod surface;
 
 pub use call::{
@@ -32,6 +33,10 @@ pub use event::{
     ResultGroup, ResultItem, ResultKind, SleptCardView, SleptKind, SnippetView, SoundOutput,
     SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind, TimelineEntry, TrayMenuRow, TrayView,
     UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+};
+pub use home::{
+    HomeAssistantMode, HomeDay, HomeFile, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
+    HomeJobState, HomeOpenWith, HomeSchedule, HomeScope,
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};
