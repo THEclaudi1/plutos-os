@@ -9,6 +9,7 @@ use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_appmenu::client::AppMenuClient;
 use pikko_apps_core::appmenu;
+use pikko_apps_core::term::history::History;
 use pikko_apps_core::term::profiles::{Config, Profile, Scheme, available_shells};
 
 use crate::scheme::System;
@@ -69,6 +70,10 @@ pub struct Ctx {
     /// The window that was active last: the menu bar holds the keyboard
     /// while an item is chosen, so no window is active then.
     pub last_active: RefCell<Weak<Window>>,
+    /// Commands run, by folder, for the ghost suggestion. Read from and written to one local
+    /// file; never sent anywhere.
+    pub history: RefCell<History>,
+    pub history_path: PathBuf,
 }
 
 pub fn default_profile(shell: &str) -> Profile {
@@ -119,6 +124,12 @@ impl Ctx {
         if config.profiles.is_empty() {
             let _ = config.add_profile(default_profile(&user_shell()));
         }
+        let history_path = glib::user_data_dir()
+            .join("pikko")
+            .join("terminal-history.jsonl");
+        let history = std::fs::read_to_string(&history_path)
+            .map(|t| History::from_text(&t))
+            .unwrap_or_default();
         #[cfg(feature = "test-hooks")]
         let data_dir = std::env::var_os("PIKKO_TERMINAL_DATA")
             .map(PathBuf::from)
@@ -135,6 +146,8 @@ impl Ctx {
             last_title: RefCell::new(String::new()),
             guard_timeouts: Cell::new(0),
             last_active: RefCell::new(Weak::new()),
+            history: RefCell::new(history),
+            history_path,
         })
     }
 
@@ -154,6 +167,37 @@ impl Ctx {
             std::fs::create_dir_all(dir)?;
         }
         std::fs::write(&self.config_path, self.config.borrow().to_json())
+    }
+
+    /// Notes a command that ran in `cwd` for the ghost suggestion, and keeps the file.
+    pub fn record_history(&self, command: &str, cwd: &str) {
+        if !self.history.borrow_mut().record(command, cwd) {
+            return;
+        }
+        let text = self.history.borrow().to_text();
+        if let Some(dir) = self.history_path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        // Private to the person: the file is theirs alone.
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&self.history_path)
+        {
+            let _ = f.write_all(text.as_bytes());
+        }
+    }
+
+    /// The saved-commands list changed: every window's panel shows it again.
+    pub fn refresh_saved(&self) {
+        let ws: Vec<_> = self.windows.borrow().clone();
+        for w in ws {
+            w.refresh_saved();
+        }
     }
 
     pub fn active_window(&self) -> Option<Rc<Window>> {

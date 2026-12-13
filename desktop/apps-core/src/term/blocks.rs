@@ -28,6 +28,8 @@ pub struct Block {
     pub command: String,
     pub cwd: Option<String>,
     pub branch: Option<String>,
+    /// The output is folded away (a finished command with output only).
+    pub collapsed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,6 +134,52 @@ pub fn accessible_name(b: &Block) -> String {
     }
 }
 
+/// What a block's header row says, as plain words (the same text is the header's
+/// accessible description, so nothing is shown by colour or position alone).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub command: String,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub duration: Option<String>,
+    pub status: String,
+}
+
+pub fn header(b: &Block, home: Option<&str>) -> Header {
+    Header {
+        command: if b.command.is_empty() {
+            "Command".into()
+        } else {
+            b.command.chars().take(80).collect()
+        },
+        folder: b.cwd.as_deref().map(|c| folder_label(c, home)),
+        branch: b.branch.clone(),
+        duration: b.exit.map(|_| duration_text(b.millis)),
+        status: status_text(b.status()),
+    }
+}
+
+impl Header {
+    /// One sentence for a screen reader: command, folder, branch, time, then how it went.
+    pub fn spoken(&self) -> String {
+        let mut parts = vec![self.command.clone()];
+        if let Some(f) = &self.folder {
+            parts.push(format!("in {f}"));
+        }
+        if let Some(b) = &self.branch {
+            parts.push(format!("on branch {b}"));
+        }
+        if let Some(d) = &self.duration {
+            parts.push(format!("took {d}"));
+        }
+        let status = self.status.trim_start_matches(['\u{2713}', '\u{2715}', ' ']);
+        if !status.is_empty() {
+            parts.push(status.to_string());
+        }
+        parts.join(", ")
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct BlockBook {
     blocks: Vec<Block>,
@@ -176,6 +224,7 @@ impl BlockBook {
             command: String::new(),
             cwd: None,
             branch: None,
+            collapsed: false,
         });
         if self.blocks.len() > MAX_MARKS {
             let gone = self.blocks.remove(0);
@@ -235,6 +284,27 @@ impl BlockBook {
         let b = self.blocks.get(i)?;
         let (start, last) = (b.cmd_line?, b.done_line? - 1);
         (last >= start).then_some((start, last))
+    }
+
+    /// How many output lines a finished block has (what a fold hides).
+    pub fn output_lines(&self, i: usize) -> i64 {
+        self.output_range(i).map_or(0, |(a, b)| b - a + 1)
+    }
+
+    /// Folds or unfolds block `i`. Only a finished command with output can fold; returns the
+    /// new state (false when nothing changed because there is nothing to fold).
+    pub fn toggle_collapsed(&mut self, i: usize) -> bool {
+        if self.output_lines(i) == 0 {
+            if let Some(b) = self.blocks.get_mut(i) {
+                b.collapsed = false;
+            }
+            return false;
+        }
+        let Some(b) = self.blocks.get_mut(i) else {
+            return false;
+        };
+        b.collapsed = !b.collapsed;
+        b.collapsed
     }
 
     pub fn selected(&self) -> Option<&Block> {
@@ -463,6 +533,47 @@ mod tests {
             "\u{2026}/c/d"
         );
         assert_eq!(folder_label("/", Some("/")), "/");
+    }
+
+    #[test]
+    fn the_header_has_command_folder_time_and_status() {
+        let mut b = BlockBook::new();
+        run(&mut b, 0, "node server.js", 1, 2);
+        let h = header(&b.blocks()[0], Some("/home/u"));
+        assert_eq!(h.folder.as_deref(), Some("~/shop"));
+        assert_eq!(h.branch.as_deref(), Some("main"));
+        assert_eq!(h.duration.as_deref(), Some("0.4s"));
+        assert_eq!(h.status, "\u{2715} Failed, exit 1");
+        assert_eq!(
+            h.spoken(),
+            "node server.js, in ~/shop, on branch main, took 0.4s, Failed, exit 1"
+        );
+        // A block still running has no time yet.
+        b.on_prompt(5, 2);
+        b.on_command(6, "sleep 9".into(), None, None);
+        let h = header(&b.blocks()[1], None);
+        assert_eq!(h.duration, None);
+        assert_eq!(h.spoken(), "sleep 9, Running");
+    }
+
+    #[test]
+    fn only_a_finished_block_with_output_folds() {
+        let mut b = BlockBook::new();
+        run(&mut b, 0, "ls", 0, 3);
+        assert_eq!(b.output_lines(0), 3);
+        assert!(b.toggle_collapsed(0));
+        assert!(b.blocks()[0].collapsed);
+        assert!(!b.toggle_collapsed(0));
+        // No output: nothing to fold.
+        run(&mut b, 6, "true", 0, 0);
+        assert_eq!(b.output_lines(1), 0);
+        assert!(!b.toggle_collapsed(1));
+        assert!(!b.blocks()[1].collapsed);
+        // Still running: nothing to fold.
+        b.on_prompt(8, 2);
+        b.on_command(9, "sleep 5".into(), None, None);
+        assert!(!b.toggle_collapsed(2));
+        assert!(!b.toggle_collapsed(99));
     }
 
     #[test]
