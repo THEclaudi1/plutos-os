@@ -210,6 +210,33 @@ fn sticky_keys_element_written() {
     assert_eq!(keybinds(&doc(&out)).len(), 2);
 }
 
+#[test]
+fn animations_element_written() {
+    // The base has no <theme>: it is added, then changed in place.
+    let out = apply_animations(BASE, false);
+    assert_eq!(
+        child_text(&doc(&out), &["theme", "animations"]).as_deref(),
+        Some("no")
+    );
+    let out = apply_animations(&out, true);
+    assert_eq!(
+        child_text(&doc(&out), &["theme", "animations"]).as_deref(),
+        Some("yes")
+    );
+    assert_eq!(keybinds(&doc(&out)).len(), 2);
+    // A theme with other settings keeps them.
+    let themed = "<labwc_config><theme><name>Pikko</name></theme></labwc_config>";
+    let out = apply_animations(themed, false);
+    assert_eq!(
+        child_text(&doc(&out), &["theme", "name"]).as_deref(),
+        Some("Pikko")
+    );
+    assert_eq!(
+        child_text(&doc(&out), &["theme", "animations"]).as_deref(),
+        Some("no")
+    );
+}
+
 struct Dirs {
     _t: tempfile::TempDir,
     pkg: std::path::PathBuf,
@@ -264,6 +291,7 @@ fn compose(d: &Dirs, b: &Bindings) -> std::io::Result<()> {
         2.0,
         (32, "Yaru"),
         true,
+        true,
     )
 }
 
@@ -293,6 +321,11 @@ fn compose_dir_merges_package_and_user_files_and_leaves_pkg_untouched() {
     );
     assert_eq!(
         child_text(&x, &["keyboard", "stickyKeys"]).as_deref(),
+        Some("yes")
+    );
+    // The compose helper passes animations on.
+    assert_eq!(
+        child_text(&x, &["theme", "animations"]).as_deref(),
         Some("yes")
     );
     assert!(rc.contains("<tap>no</tap>"));
@@ -395,6 +428,7 @@ fn compose_dir_never_writes_into_the_package_dir() {
         2.0,
         (24, "Yaru"),
         false,
+        true,
     );
     assert!(r.is_err());
     assert!(!inside.exists());
@@ -407,6 +441,7 @@ fn compose_dir_never_writes_into_the_package_dir() {
         2.0,
         (24, "Yaru"),
         false,
+        true,
     );
     assert!(r.is_err());
 }

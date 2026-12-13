@@ -1,5 +1,6 @@
 //! labwc configuration overrides (labwc-config(5), 0.9.3): the user's
-//! shortcuts, input settings, magnifier, cursor and sticky keys laid over the
+//! shortcuts, input settings, magnifier, cursor, sticky keys and window
+//! animations laid over the
 //! package's `rc.xml`, `menu.xml` and `environment`.
 //!
 //! `rc.xml` is edited as text, at the byte ranges `roxmltree` reports, so the
@@ -314,6 +315,12 @@ pub fn apply_sticky(rc: &str, on: bool) -> String {
     upsert(rc, &[step("keyboard"), step("stickyKeys")], yes_no(on))
 }
 
+/// Sets `<theme><animations>`: pikko-labwc's window open, close and minimise
+/// animations. Reduce motion turns them off.
+pub fn apply_animations(rc: &str, on: bool) -> String {
+    upsert(rc, &[step("theme"), step("animations")], yes_no(on))
+}
+
 /// The cursor lines for labwc's `environment` file. The theme keeps only
 /// characters a theme name can have, so it can never add a line.
 pub fn environment(cursor_size: i64, cursor_theme: &str) -> String {
@@ -430,6 +437,7 @@ fn read_user(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn compose_files(
     pkg_dir: &Path,
     user_dir: &Path,
@@ -438,6 +446,7 @@ fn compose_files(
     magnifier: f64,
     cursor: (i64, &str),
     sticky: bool,
+    animations: bool,
 ) -> io::Result<[(&'static str, String); 3]> {
     let invalid = |e: CfgError| io::Error::new(io::ErrorKind::InvalidData, e);
     let base = fs::read_to_string(pkg_dir.join("rc.xml"))?;
@@ -464,6 +473,7 @@ fn compose_files(
     rc = apply_libinput(&rc, l);
     rc = apply_magnifier(&rc, magnifier);
     rc = apply_sticky(&rc, sticky);
+    rc = apply_animations(&rc, animations);
     if let Some(over) = read_user(&user_dir.join("rc.override.xml")) {
         if Document::parse(&over).is_err() {
             eprintln!("pikko-syscore: ignoring rc.override.xml: not well-formed");
@@ -509,6 +519,7 @@ pub fn compose_dir(
     magnifier: f64,
     cursor: (i64, &str),
     sticky: bool,
+    animations: bool,
 ) -> io::Result<()> {
     let out_abs = absolute(out_dir)?;
     let pkg_abs = absolute(pkg_dir)?;
@@ -527,7 +538,9 @@ pub fn compose_dir(
             "the output directory must not be inside the package directory",
         ));
     }
-    let files = compose_files(pkg_dir, user_dir, b, l, magnifier, cursor, sticky)?;
+    let files = compose_files(
+        pkg_dir, user_dir, b, l, magnifier, cursor, sticky, animations,
+    )?;
 
     let parent = out_abs
         .parent()

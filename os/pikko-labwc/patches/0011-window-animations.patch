@@ -1,0 +1,1001 @@
+Subject: window animations: open, close, minimise and restore
+
+Windows fade and scale in and out, on labwc's own scene graph, driven by the
+output frame handler's clock (src/pikko-anim.c):
+
+  open      fade from 0 and scale from 96% to 100%, 200 ms, enter easing
+  close     fade to 0 and scale to 98%, 140 ms, exit easing
+  minimise  fade and scale to 90% toward the bottom of the window, 140 ms
+  restore   the reverse of minimise, 200 ms, enter easing
+
+The easings and durations are the shell's motion tokens. Each animation plays
+on a ghost: a copy of the window's enabled scene buffers and rectangles
+(decorations included) in a tree above the windows. Every copied buffer takes
+its own wlr_buffer lock (wlr_scene_buffer_create) and releases it when the
+ghost is destroyed, so a closing window never reads a buffer its client has
+released: the copy is made in the unmap handler, which wlroots emits before
+the surface applies the commit that drops the buffer. A window that is
+appearing is held hidden (its node stays disabled, view->pikko_visible keeps
+the logical state) until the animation ends; an animation that the output
+never draws is ended by a 200 ms watchdog timer.
+
+Skipped: fullscreen windows, windows on a workspace that is not showing, and
+everything that is not a view (layer-shell surfaces, popups, menus). A window
+with no client content in its scene graph (an Xwayland window already torn
+down) is shown or removed at once.
+
+<theme><animations>yes|no</animations></theme> in rc.xml, default yes. The
+test hook socket (test builds only) answers `anim` with the counters.
+---
+diff --git a/include/config/rcxml.h b/include/config/rcxml.h
+index b88fc8e..acdf6e2 100644
+--- a/include/config/rcxml.h
++++ b/include/config/rcxml.h
+@@ -100,6 +100,7 @@ struct rcxml {
+ 	bool title_layout_loaded;
+ 	bool ssd_keep_border;
+ 	bool shadows_enabled;
++	bool animations;
+ 	bool shadows_on_tiled;
+ 	struct font font_activewindow;
+ 	struct font font_inactivewindow;
+diff --git a/include/pikko-anim.h b/include/pikko-anim.h
+new file mode 100644
+index 0000000..8ad21f1
+--- /dev/null
++++ b/include/pikko-anim.h
+@@ -0,0 +1,50 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_ANIM_H
++#define LABWC_PIKKO_ANIM_H
++
++#include <stdbool.h>
++#include <stddef.h>
++
++struct server;
++struct view;
++struct pikko_anim;
++
++/*
++ * Window open, close, minimise and restore animations (Pikko).
++ *
++ * Every animation plays on a "ghost": a copy of the window's scene graph
++ * (every enabled buffer and rectangle, decorations included) in a tree of its
++ * own above the windows. The copy holds its own lock on each wlr_buffer, so it
++ * never touches a client buffer the surface has since released. Each frame
++ * scales the copy about its centre and sets its opacity from the output frame
++ * handler's clock. Nothing is drawn through the real window while it plays.
++ *
++ * Skipped: fullscreen windows, windows that are not on the current workspace,
++ * and everything that is not a view (layer-shell surfaces, popups, menus).
++ * <theme><animations>no</animations></theme> turns all of it off.
++ */
++
++/*
++ * The view is about to become visible (mapped, or restored from minimised).
++ * Returns true when an animation will reveal it: the caller keeps the view's
++ * scene node disabled and the animation enables it when it ends.
++ */
++bool pikko_anim_show(struct view *view);
++
++/* The view is about to be hidden (unmapped or minimised); its node is still enabled. */
++void pikko_anim_hide(struct view *view);
++
++/* The view is being destroyed: forget it (a closing ghost plays on). */
++void pikko_anim_view_destroyed(struct view *view);
++
++/* Called by every output's frame handler before the frame is committed. */
++void pikko_anim_tick(struct server *server);
++
++/* Before the scene graph goes: destroys every ghost. */
++void pikko_anim_finish(struct server *server);
++
++/* Counters for the test hook: animations started, finished, frames applied, running now. */
++void pikko_anim_stats(unsigned long *started, unsigned long *finished,
++	unsigned long *frames, unsigned long *active);
++
++#endif /* LABWC_PIKKO_ANIM_H */
+diff --git a/include/pikko-test-hooks.h b/include/pikko-test-hooks.h
+index 8e4db6b..ed0dae8 100644
+--- a/include/pikko-test-hooks.h
++++ b/include/pikko-test-hooks.h
+@@ -11,6 +11,9 @@ struct server;
+  *                                    the libinput handlers use
+  *   state                            one JSON line with last_hw_ms,
+  *                                    vbuttons_down and vkeys_down
++ *   anim                             one JSON line with the window animation
++ *                                    counters: started, finished, frames,
++ *                                    active and enabled (the rc.xml switch)
+  */
+ void pikko_test_hooks_create(struct server *server);
+ 
+diff --git a/include/view.h b/include/view.h
+index fae462d..4cbec1f 100644
+--- a/include/view.h
++++ b/include/view.h
+@@ -128,6 +128,8 @@ struct view_impl {
+ 	pid_t (*get_pid)(struct view *view);
+ };
+ 
++struct pikko_anim;
++
+ struct view {
+ 	struct server *server;
+ 	enum view_type type;
+@@ -174,6 +176,15 @@ struct view {
+ 
+ 	bool mapped;
+ 	bool been_mapped;
++	/*
++	 * Pikko window animations (pikko-anim.c): whether the view is meant to
++	 * be shown (its scene node may still be held disabled while an animation
++	 * brings it in), the animation in progress, and whether the last hide
++	 * was a minimise.
++	 */
++	bool pikko_visible;
++	bool pikko_was_minimized;
++	struct pikko_anim *pikko_anim;
+ 	uint64_t creation_id;
+ 	enum lab_ssd_mode ssd_mode;
+ 	enum ssd_preference ssd_preference;
+diff --git a/src/config/rcxml.c b/src/config/rcxml.c
+index 1bbd775..9b13a12 100644
+--- a/src/config/rcxml.c
++++ b/src/config/rcxml.c
+@@ -1135,6 +1135,8 @@ entry(xmlNode *node, char *nodename, char *content)
+ 		} else if (!strcasecmp(content, "none")) {
+ 			rc.hide_maximized_window_titlebar = true;
+ 		}
++	} else if (!strcasecmp(nodename, "animations.theme")) {
++		set_bool(content, &rc.animations);
+ 	} else if (!strcasecmp(nodename, "dropShadows.theme")) {
+ 		set_bool(content, &rc.shadows_enabled);
+ 	} else if (!strcasecmp(nodename, "dropShadowsOnTiled.theme")) {
+@@ -1438,6 +1440,7 @@ rcxml_init(void)
+ 	rc.ssd_keep_border = true;
+ 	rc.corner_radius = 8;
+ 	rc.shadows_enabled = false;
++	rc.animations = true;
+ 	rc.shadows_on_tiled = false;
+ 
+ 	rc.gap = 0;
+diff --git a/src/meson.build b/src/meson.build
+index d33d520..9fcc1c3 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -36,6 +36,7 @@ labwc_sources = files(
+ 
+ labwc_sources += files('pikko-placement.c')
+ labwc_sources += files('pikko-keymonitor.c')
++labwc_sources += files('pikko-anim.c')
+ 
+ if get_option('pikko_test_hooks')
+   labwc_sources += files('pikko-test-hooks.c')
+diff --git a/src/output.c b/src/output.c
+index f8c19c5..7c800d3 100644
+--- a/src/output.c
++++ b/src/output.c
+@@ -27,6 +27,7 @@
+ #include "common/scene-helpers.h"
+ #include "config/rcxml.h"
+ #include "labwc.h"
++#include "pikko-anim.h"
+ #include "layers.h"
+ #include "node.h"
+ #include "output-state.h"
+@@ -152,6 +153,9 @@ handle_output_frame(struct wl_listener *listener, void *data)
+ 		struct wlr_scene_output *scene_output = output->scene_output;
+ 		struct wlr_output_state *pending = &output->pending;
+ 
++		/* Window animations step once per frame, before it is drawn. */
++		pikko_anim_tick(output->server);
++
+ 		pending->tearing_page_flip = output_get_tearing_allowance(output);
+ 
+ 		lab_wlr_scene_output_commit(scene_output, pending);
+diff --git a/src/pikko-anim.c b/src/pikko-anim.c
+new file mode 100644
+index 0000000..be0d31d
+--- /dev/null
++++ b/src/pikko-anim.c
+@@ -0,0 +1,702 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Window open, close, minimise and restore animations (Pikko). See
++ * pikko-anim.h for the overview.
++ *
++ * Lifetime rules (the reason this file is careful):
++ *
++ *  - A ghost is a tree of its own under server-wide `anim_tree`. Every
++ *    wlr_scene_buffer in it was created with wlr_scene_buffer_create(), which
++ *    takes its own wlr_buffer_lock(); wlroots releases that lock when the
++ *    ghost's node is destroyed. Nothing here keeps a wlr_buffer pointer, and a
++ *    buffer is only read while the view's own scene node still holds it (the
++ *    unmap event is emitted before the surface applies its next state).
++ *  - The ghost's destroy signal is the only way a ghost can disappear behind
++ *    our back (the scene graph being destroyed): the handler forgets it.
++ *  - A struct view is never used after pikko_anim_view_destroyed().
++ */
++#define _POSIX_C_SOURCE 200809L
++#include "pikko-anim.h"
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++#include <wayland-server-core.h>
++#include <wlr/types/wlr_buffer.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_scene.h>
++#include <wlr/util/box.h>
++#include <wlr/util/log.h>
++#include "common/mem.h"
++#include "config/rcxml.h"
++#include "labwc.h"
++#include "output.h"
++#include "view.h"
++
++/* The shell's motion tokens (docs/design/2026-12-12-motion-and-smoothness.md). */
++struct ease {
++	float x1, y1, x2, y2;
++};
++static const struct ease EASE_ENTER = { 0.05f, 0.7f, 0.1f, 1.0f };
++static const struct ease EASE_EXIT = { 0.3f, 0.0f, 0.8f, 0.15f };
++
++#define OPEN_MS 200
++#define RESTORE_MS 200
++#define CLOSE_MS 140
++#define MINIMIZE_MS 140
++#define OPEN_SCALE 0.96f
++#define CLOSE_SCALE 0.98f
++#define MINIMIZE_SCALE 0.90f
++/* An animation older than this is ended by the timer (no frames are coming). */
++#define SLACK_MS 300
++#define UNSTARTED_MS 1000
++#define WATCHDOG_MS 200
++
++enum anim_kind {
++	ANIM_OPEN,
++	ANIM_RESTORE,
++	ANIM_CLOSE,
++	ANIM_MINIMIZE,
++};
++
++struct leaf {
++	struct wlr_scene_node *node;
++	bool is_rect;
++	int x, y, w, h; /* relative to the ghost's origin, unscaled */
++	float opacity;
++	float color[4];
++};
++
++struct pikko_anim {
++	struct wl_list link;
++	struct view *view; /* NULL once the view is gone */
++	enum anim_kind kind;
++	/* The view's real node stays disabled until this animation ends. */
++	bool hold;
++	bool snapped;
++	bool started;
++	uint64_t created_ms;
++	uint64_t start_ms;
++	int duration_ms;
++	const struct ease *ease;
++	float s0, s1, a0, a1;
++	float cur_s, cur_a;
++	int px, py;
++	struct wlr_scene_tree *tree;
++	struct wl_listener tree_destroy;
++	struct leaf *leaves;
++	size_t n_leaves, cap_leaves;
++};
++
++static struct {
++	bool init;
++	struct server *server;
++	struct wl_list anims;
++	struct wlr_scene_tree *tree;
++	struct wl_listener tree_destroy;
++	struct wl_event_source *timer;
++	bool armed;
++	unsigned long started, finished, frames;
++} G;
++
++static uint64_t
++now_ms(void)
++{
++	struct timespec ts = { 0 };
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
++}
++
++static int
++iround(float v)
++{
++	return (int)(v < 0 ? v - 0.5f : v + 0.5f);
++}
++
++static float
++clampf(float v, float lo, float hi)
++{
++	return v < lo ? lo : (v > hi ? hi : v);
++}
++
++static float
++bez(float a, float b, float t)
++{
++	float u = 1.0f - t;
++	return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t;
++}
++
++/* CSS cubic-bezier(x1, y1, x2, y2): time x in [0, 1] to progress. */
++static float
++ease_apply(const struct ease *e, float x)
++{
++	if (x <= 0.0f) {
++		return 0.0f;
++	}
++	if (x >= 1.0f) {
++		return 1.0f;
++	}
++	float lo = 0.0f, hi = 1.0f, t = x;
++	for (int i = 0; i < 24; i++) {
++		t = (lo + hi) / 2;
++		if (bez(e->x1, e->x2, t) < x) {
++			lo = t;
++		} else {
++			hi = t;
++		}
++	}
++	return bez(e->y1, e->y2, t);
++}
++
++static void anim_free(struct pikko_anim *a, bool reveal);
++
++/* Ends the animation where it stands: a view it held is shown. */
++static void
++anim_end(struct pikko_anim *a)
++{
++	anim_free(a, true);
++}
++
++static void
++arm_watchdog(void)
++{
++	if (G.timer && !G.armed && !wl_list_empty(&G.anims)) {
++		G.armed = true;
++		wl_event_source_timer_update(G.timer, WATCHDOG_MS);
++	}
++}
++
++/*
++ * The frame handlers end animations; this is the backstop for an output that
++ * stops drawing (or a clock that never advances) so that a window the
++ * animation holds hidden is never left hidden.
++ */
++static int
++watchdog(void *data)
++{
++	G.armed = false;
++	uint64_t now = now_ms();
++	struct pikko_anim *a, *tmp;
++	wl_list_for_each_safe(a, tmp, &G.anims, link) {
++		bool stale = a->started
++			? now > a->start_ms + a->duration_ms + SLACK_MS
++			: now > a->created_ms + UNSTARTED_MS;
++		if (stale) {
++			anim_end(a);
++		}
++	}
++	arm_watchdog();
++	return 0;
++}
++
++static void
++handle_anim_tree_destroy(struct wl_listener *listener, void *data)
++{
++	struct pikko_anim *a = wl_container_of(listener, a, tree_destroy);
++	wl_list_remove(&a->tree_destroy.link);
++	a->tree = NULL;
++	anim_free(a, false);
++}
++
++static void
++handle_root_tree_destroy(struct wl_listener *listener, void *data)
++{
++	wl_list_remove(&G.tree_destroy.link);
++	G.tree = NULL;
++}
++
++/*
++ * Frees the animation and its ghost (which releases the buffer locks the
++ * ghost took). With `reveal`, a view this animation holds hidden is shown.
++ */
++static void
++anim_free(struct pikko_anim *a, bool reveal)
++{
++	struct view *view = a->view;
++	if (view) {
++		if (view->pikko_anim == a) {
++			view->pikko_anim = NULL;
++		}
++		if (reveal && a->hold && view->pikko_visible && view->scene_tree) {
++			wlr_scene_node_set_enabled(&view->scene_tree->node, true);
++		}
++	}
++	wl_list_remove(&a->link);
++	if (a->tree) {
++		wl_list_remove(&a->tree_destroy.link);
++		wlr_scene_node_destroy(&a->tree->node);
++	}
++	free(a->leaves);
++	free(a);
++	G.finished++;
++}
++
++static void
++anim_init(struct server *server)
++{
++	if (G.init) {
++		return;
++	}
++	G.init = true;
++	G.server = server;
++	wl_list_init(&G.anims);
++	G.timer = wl_event_loop_add_timer(server->wl_event_loop, watchdog, NULL);
++}
++
++/* The tree every ghost lives in: above the windows, below popups and layer shell. */
++static struct wlr_scene_tree *
++anim_root(struct server *server)
++{
++	if (!G.tree) {
++		G.tree = wlr_scene_tree_create(&server->scene->tree);
++		if (!G.tree) {
++			return NULL;
++		}
++		wlr_scene_node_place_above(&G.tree->node,
++			&server->view_tree_always_on_top->node);
++		G.tree_destroy.notify = handle_root_tree_destroy;
++		wl_signal_add(&G.tree->node.events.destroy, &G.tree_destroy);
++	}
++	return G.tree;
++}
++
++static bool
++eligible(struct view *view)
++{
++	if (!rc.animations || !G.init || view->fullscreen || !view->scene_tree
++			|| !view->scene_tree->node.parent) {
++		return false;
++	}
++	/* The workspace the window is on must be showing. */
++	int lx, ly;
++	return wlr_scene_node_coords(&view->scene_tree->node.parent->node, &lx, &ly);
++}
++
++struct snap {
++	struct pikko_anim *a;
++	struct wlr_scene_tree *content;
++	bool has_content;
++	bool failed;
++	int min_x, min_y, max_x, max_y;
++};
++
++static bool
++snap_add(struct snap *s, const struct leaf *l)
++{
++	struct pikko_anim *a = s->a;
++	if (a->n_leaves == a->cap_leaves) {
++		size_t cap = a->cap_leaves ? a->cap_leaves * 2 : 32;
++		struct leaf *p = realloc(a->leaves, cap * sizeof(*p));
++		if (!p) {
++			return false;
++		}
++		a->leaves = p;
++		a->cap_leaves = cap;
++	}
++	a->leaves[a->n_leaves++] = *l;
++	if (l->x < s->min_x) {
++		s->min_x = l->x;
++	}
++	if (l->y < s->min_y) {
++		s->min_y = l->y;
++	}
++	if (l->x + l->w > s->max_x) {
++		s->max_x = l->x + l->w;
++	}
++	if (l->y + l->h > s->max_y) {
++		s->max_y = l->y + l->h;
++	}
++	return true;
++}
++
++/* The size the scene draws a buffer node at. */
++static void
++buffer_size(const struct wlr_scene_buffer *sb, int *w, int *h)
++{
++	if (sb->dst_width > 0 && sb->dst_height > 0) {
++		*w = sb->dst_width;
++		*h = sb->dst_height;
++		return;
++	}
++	double bw = sb->buffer->width, bh = sb->buffer->height;
++	if (!wlr_fbox_empty(&sb->src_box)) {
++		bw = sb->src_box.width;
++		bh = sb->src_box.height;
++	}
++	if (sb->transform & WL_OUTPUT_TRANSFORM_90) {
++		double t = bw;
++		bw = bh;
++		bh = t;
++	}
++	*w = (int)(bw + 0.5);
++	*h = (int)(bh + 0.5);
++}
++
++/*
++ * Copies every enabled rectangle and buffer under `src` into the ghost.
++ * (ox, oy) is where `src` is, relative to the view's own scene tree.
++ */
++static void
++snap_collect(struct snap *s, struct wlr_scene_tree *src, int ox, int oy,
++		bool in_content)
++{
++	struct wlr_scene_node *child;
++	wl_list_for_each(child, &src->children, link) {
++		if (!child->enabled || s->failed) {
++			continue;
++		}
++		int x = ox + child->x;
++		int y = oy + child->y;
++		bool content = in_content
++			|| (s->content && child == &s->content->node);
++		struct leaf l = { 0 };
++		switch (child->type) {
++		case WLR_SCENE_NODE_TREE:
++			snap_collect(s, wlr_scene_tree_from_node(child), x, y, content);
++			break;
++		case WLR_SCENE_NODE_RECT: {
++			struct wlr_scene_rect *r = wlr_scene_rect_from_node(child);
++			if (r->width <= 0 || r->height <= 0 || r->color[3] <= 0.0f) {
++				break;
++			}
++			struct wlr_scene_rect *nr = wlr_scene_rect_create(
++				s->a->tree, r->width, r->height, r->color);
++			if (!nr) {
++				s->failed = true;
++				break;
++			}
++			wlr_scene_node_set_position(&nr->node, x, y);
++			l.node = &nr->node;
++			l.is_rect = true;
++			l.w = r->width;
++			l.h = r->height;
++			memcpy(l.color, r->color, sizeof(l.color));
++			break;
++		}
++		case WLR_SCENE_NODE_BUFFER: {
++			struct wlr_scene_buffer *sb = wlr_scene_buffer_from_node(child);
++			/*
++			 * A buffer the scene has already uploaded and let go of is
++			 * NULL here (release clears it); there is nothing to copy.
++			 */
++			if (!sb->buffer) {
++				break;
++			}
++			int w, h;
++			buffer_size(sb, &w, &h);
++			if (w <= 0 || h <= 0) {
++				break;
++			}
++			/* Takes its own lock on sb->buffer. */
++			struct wlr_scene_buffer *nb =
++				wlr_scene_buffer_create(s->a->tree, sb->buffer);
++			if (!nb) {
++				s->failed = true;
++				break;
++			}
++			wlr_scene_buffer_set_source_box(nb, &sb->src_box);
++			wlr_scene_buffer_set_dest_size(nb, w, h);
++			wlr_scene_buffer_set_transform(nb, sb->transform);
++			wlr_scene_buffer_set_filter_mode(nb, sb->filter_mode);
++			wlr_scene_buffer_set_opacity(nb, sb->opacity);
++			wlr_scene_node_set_position(&nb->node, x, y);
++			l.node = &nb->node;
++			l.w = w;
++			l.h = h;
++			l.opacity = sb->opacity;
++			if (content) {
++				s->has_content = true;
++			}
++			break;
++		}
++		}
++		if (l.node) {
++			l.x = x;
++			l.y = y;
++			if (!snap_add(s, &l)) {
++				wlr_scene_node_destroy(l.node);
++				s->failed = true;
++			}
++		}
++	}
++}
++
++/*
++ * Copies the view's scene graph into a new ghost. False (and nothing left
++ * over but an empty ghost the caller frees) when there is nothing worth
++ * animating: no window content, or out of memory.
++ */
++static bool
++snapshot(struct pikko_anim *a)
++{
++	struct view *view = a->view;
++	struct wlr_scene_tree *root = anim_root(G.server);
++	if (!view || !view->scene_tree || !root) {
++		return false;
++	}
++	a->tree = wlr_scene_tree_create(root);
++	if (!a->tree) {
++		return false;
++	}
++	a->tree_destroy.notify = handle_anim_tree_destroy;
++	wl_signal_add(&a->tree->node.events.destroy, &a->tree_destroy);
++
++	int lx, ly;
++	wlr_scene_node_coords(&view->scene_tree->node, &lx, &ly);
++	wlr_scene_node_set_position(&a->tree->node, lx, ly);
++
++	struct snap s = {
++		.a = a,
++		.content = view->content_tree,
++		.min_x = INT32_MAX, .min_y = INT32_MAX,
++		.max_x = INT32_MIN, .max_y = INT32_MIN,
++	};
++	snap_collect(&s, view->scene_tree, 0, 0, false);
++	if (s.failed || !s.has_content || !a->n_leaves) {
++		return false;
++	}
++	a->px = s.min_x + (s.max_x - s.min_x) / 2;
++	if (a->kind == ANIM_MINIMIZE || a->kind == ANIM_RESTORE) {
++		/* Toward the dock, which is at the bottom of the screen. */
++		a->py = s.max_y;
++	} else {
++		a->py = s.min_y + (s.max_y - s.min_y) / 2;
++	}
++	a->snapped = true;
++	return true;
++}
++
++/* Scales the ghost about its pivot and sets its opacity. */
++static void
++apply(struct pikko_anim *a, float scale, float alpha)
++{
++	alpha = clampf(alpha, 0.0f, 1.0f);
++	for (size_t i = 0; i < a->n_leaves; i++) {
++		struct leaf *l = &a->leaves[i];
++		/* Edges are rounded, not sizes, so neighbours never gap. */
++		int x0 = a->px + iround((l->x - a->px) * scale);
++		int x1 = a->px + iround((l->x + l->w - a->px) * scale);
++		int y0 = a->py + iround((l->y - a->py) * scale);
++		int y1 = a->py + iround((l->y + l->h - a->py) * scale);
++		int w = x1 - x0 > 0 ? x1 - x0 : 1;
++		int h = y1 - y0 > 0 ? y1 - y0 : 1;
++		wlr_scene_node_set_position(l->node, x0, y0);
++		if (l->is_rect) {
++			struct wlr_scene_rect *r = wlr_scene_rect_from_node(l->node);
++			float c[4] = {
++				l->color[0] * alpha, l->color[1] * alpha,
++				l->color[2] * alpha, l->color[3] * alpha,
++			};
++			wlr_scene_rect_set_size(r, w, h);
++			wlr_scene_rect_set_color(r, c);
++		} else {
++			struct wlr_scene_buffer *b = wlr_scene_buffer_from_node(l->node);
++			wlr_scene_buffer_set_dest_size(b, w, h);
++			wlr_scene_buffer_set_opacity(b, clampf(l->opacity * alpha, 0.0f, 1.0f));
++		}
++	}
++}
++
++static void
++set_params(struct pikko_anim *a, enum anim_kind kind)
++{
++	a->kind = kind;
++	switch (kind) {
++	case ANIM_OPEN:
++		a->s0 = OPEN_SCALE; a->s1 = 1.0f; a->a0 = 0.0f; a->a1 = 1.0f;
++		a->duration_ms = OPEN_MS; a->ease = &EASE_ENTER;
++		break;
++	case ANIM_RESTORE:
++		a->s0 = MINIMIZE_SCALE; a->s1 = 1.0f; a->a0 = 0.0f; a->a1 = 1.0f;
++		a->duration_ms = RESTORE_MS; a->ease = &EASE_ENTER;
++		break;
++	case ANIM_CLOSE:
++		a->s0 = 1.0f; a->s1 = CLOSE_SCALE; a->a0 = 1.0f; a->a1 = 0.0f;
++		a->duration_ms = CLOSE_MS; a->ease = &EASE_EXIT;
++		break;
++	case ANIM_MINIMIZE:
++		a->s0 = 1.0f; a->s1 = MINIMIZE_SCALE; a->a0 = 1.0f; a->a1 = 0.0f;
++		a->duration_ms = MINIMIZE_MS; a->ease = &EASE_EXIT;
++		break;
++	}
++	a->cur_s = a->s0;
++	a->cur_a = a->a0;
++}
++
++static struct pikko_anim *
++anim_create(struct view *view, enum anim_kind kind, bool hold)
++{
++	struct pikko_anim *a = znew(*a);
++	a->view = view;
++	a->hold = hold;
++	a->created_ms = now_ms();
++	set_params(a, kind);
++	wl_list_insert(&G.anims, &a->link);
++	view->pikko_anim = a;
++	G.started++;
++	arm_watchdog();
++	return a;
++}
++
++/* A held window has nothing drawing it, so no frame is coming on its own. */
++static void
++request_frames(struct server *server)
++{
++	struct output *output;
++	wl_list_for_each(output, &server->outputs, link) {
++		if (output->wlr_output && output->wlr_output->enabled) {
++			wlr_output_schedule_frame(output->wlr_output);
++		}
++	}
++}
++
++bool
++pikko_anim_show(struct view *view)
++{
++	struct server *server = view->server;
++	if (!G.init) {
++		anim_init(server);
++	}
++	bool restore = view->pikko_was_minimized;
++	view->pikko_was_minimized = false;
++	/* A ghost still leaving from the last hide is dropped. */
++	if (view->pikko_anim) {
++		anim_free(view->pikko_anim, false);
++	}
++	if (!eligible(view)) {
++		return false;
++	}
++	anim_create(view, restore ? ANIM_RESTORE : ANIM_OPEN, /*hold*/ true);
++	request_frames(server);
++	return true;
++}
++
++void
++pikko_anim_hide(struct view *view)
++{
++	struct server *server = view->server;
++	if (!G.init) {
++		anim_init(server);
++	}
++	bool minimize = view->mapped && view->minimized;
++	view->pikko_was_minimized = minimize;
++
++	struct pikko_anim *cur = view->pikko_anim;
++	if (cur && cur->hold) {
++		/*
++		 * Hidden again while appearing: leave from where it got to. A
++		 * window that was never drawn has nothing to leave with.
++		 */
++		if (!cur->snapped) {
++			anim_free(cur, false);
++			return;
++		}
++		set_params(cur, minimize ? ANIM_MINIMIZE : ANIM_CLOSE);
++		cur->s0 = cur->cur_s = clampf(cur->cur_s, 0.0f, 1.0f);
++		cur->a0 = cur->cur_a;
++		cur->hold = false;
++		cur->started = false;
++		cur->created_ms = now_ms();
++		request_frames(server);
++		return;
++	}
++	if (cur) {
++		anim_free(cur, false);
++	}
++	if (!eligible(view)) {
++		return;
++	}
++	struct pikko_anim *a = anim_create(view,
++		minimize ? ANIM_MINIMIZE : ANIM_CLOSE, /*hold*/ false);
++	if (!snapshot(a)) {
++		anim_free(a, false);
++		return;
++	}
++	apply(a, a->s0, a->a0);
++	request_frames(server);
++}
++
++void
++pikko_anim_view_destroyed(struct view *view)
++{
++	struct pikko_anim *a = view->pikko_anim;
++	if (!a) {
++		return;
++	}
++	if (a->hold) {
++		/* The window it was bringing in is gone. */
++		anim_free(a, false);
++	} else {
++		/* A closing ghost has everything it needs: let it finish. */
++		a->view = NULL;
++		view->pikko_anim = NULL;
++	}
++}
++
++static void
++step(struct pikko_anim *a, uint64_t now)
++{
++	if (!a->snapped && !snapshot(a)) {
++		/* Nothing to draw: just show the window. */
++		anim_end(a);
++		return;
++	}
++	if (!a->started) {
++		a->started = true;
++		a->start_ms = now;
++	}
++	float t = (float)(now - a->start_ms) / (float)a->duration_ms;
++	if (t >= 1.0f) {
++		anim_end(a);
++		return;
++	}
++	float e = ease_apply(a->ease, t);
++	a->cur_s = a->s0 + (a->s1 - a->s0) * e;
++	a->cur_a = a->a0 + (a->a1 - a->a0) * e;
++	apply(a, a->cur_s, a->cur_a);
++	G.frames++;
++}
++
++void
++pikko_anim_tick(struct server *server)
++{
++	if (!G.init || server != G.server || wl_list_empty(&G.anims)) {
++		return;
++	}
++	uint64_t now = now_ms();
++	struct pikko_anim *a, *tmp;
++	wl_list_for_each_safe(a, tmp, &G.anims, link) {
++		step(a, now);
++	}
++}
++
++void
++pikko_anim_finish(struct server *server)
++{
++	if (!G.init) {
++		return;
++	}
++	struct pikko_anim *a, *tmp;
++	wl_list_for_each_safe(a, tmp, &G.anims, link) {
++		a->view = NULL;
++		anim_free(a, false);
++	}
++	if (G.timer) {
++		wl_event_source_remove(G.timer);
++		G.timer = NULL;
++	}
++	if (G.tree) {
++		wlr_scene_node_destroy(&G.tree->node);
++	}
++	G.init = false;
++}
++
++void
++pikko_anim_stats(unsigned long *started, unsigned long *finished,
++		unsigned long *frames, unsigned long *active)
++{
++	*started = G.started;
++	*finished = G.finished;
++	*frames = G.frames;
++	*active = G.init ? (unsigned long)wl_list_length(&G.anims) : 0;
++}
+diff --git a/src/pikko-test-hooks.c b/src/pikko-test-hooks.c
+index 6d6be55..69aebc7 100644
+--- a/src/pikko-test-hooks.c
++++ b/src/pikko-test-hooks.c
+@@ -18,8 +18,10 @@
+ #include <wlr/types/wlr_seat.h>
+ #include <wlr/util/log.h>
+ #include "common/mem.h"
++#include "config/rcxml.h"
+ #include "input/key-state.h"
+ #include "labwc.h"
++#include "pikko-anim.h"
+ #include "protocols/pikko-input-activity.h"
+ 
+ struct hook_server {
+@@ -78,6 +80,16 @@ run_command(struct hook_client *c, const char *line)
+ 			server->seat.seat->pointer_state.button_count,
+ 			key_state_nr_pressed_sent_keycodes());
+ 		reply(c->fd, out);
++	} else if (!strcmp(line, "anim")) {
++		/* Window animations: started, finished, frames drawn, running now. */
++		unsigned long started, finished, frames, active;
++		pikko_anim_stats(&started, &finished, &frames, &active);
++		char out[160];
++		snprintf(out, sizeof(out),
++			"{\"started\":%lu,\"finished\":%lu,\"frames\":%lu,\"active\":%lu,\"enabled\":%s}\n",
++			started, finished, frames, active,
++			rc.animations ? "true" : "false");
++		reply(c->fd, out);
+ 	} else {
+ 		reply(c->fd, "{\"error\":\"unknown command\"}\n");
+ 	}
+diff --git a/src/server.c b/src/server.c
+index 5dfc81c..aa19b70 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -58,6 +58,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "labwc.h"
++#include "pikko-anim.h"
+ #include "pikko-keymonitor.h"
+ #include "pikko-test-hooks.h"
+ #include "protocols/pikko-input-activity.h"
+@@ -881,6 +882,7 @@ server_finish(struct server *server)
+ 	wl_event_source_remove(server->sigchld_source);
+ 
+ 	wl_display_destroy_clients(server->wl_display);
++	pikko_anim_finish(server);
+ 
+ 	seat_finish(server);
+ 	output_finish(server);
+diff --git a/src/view.c b/src/view.c
+index 87402af..c4fbe45 100644
+--- a/src/view.c
++++ b/src/view.c
+@@ -22,6 +22,7 @@
+ #include "menu/menu.h"
+ #include "output.h"
+ #include "pikko-placement.h"
++#include "pikko-anim.h"
+ #include "placement.h"
+ #include "protocols/pikko-toplevel-info.h"
+ #include "regions.h"
+@@ -2414,11 +2415,23 @@ void
+ view_update_visibility(struct view *view)
+ {
+ 	bool visible = view->mapped && !view->minimized;
+-	if (visible == view->scene_tree->node.enabled) {
++	if (visible == view->pikko_visible) {
+ 		return;
+ 	}
++	view->pikko_visible = visible;
+ 
+-	wlr_scene_node_set_enabled(&view->scene_tree->node, visible);
++	/*
++	 * Window animations (pikko-anim.c). Showing may hold the node disabled
++	 * until the animation ends; hiding copies the window while the node is
++	 * still enabled.
++	 */
++	bool held = false;
++	if (visible) {
++		held = pikko_anim_show(view);
++	} else {
++		pikko_anim_hide(view);
++	}
++	wlr_scene_node_set_enabled(&view->scene_tree->node, visible && !held);
+ 	struct server *server = view->server;
+ 
+ 	if (visible) {
+@@ -2542,6 +2555,7 @@ view_destroy(struct view *view)
+ 	struct server *server = view->server;
+ 
+ 	wl_signal_emit_mutable(&view->events.destroy, NULL);
++	pikko_anim_view_destroyed(view);
+ 	pikko_toplevel_view_gone(view);
+ 	snap_constraints_invalidate(view);
+ 
