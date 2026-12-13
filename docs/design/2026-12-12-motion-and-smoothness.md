@@ -132,6 +132,14 @@ Not without changing the compositor, and upstream will not.
   fade in the scene graph, with the same reduced-motion switch), offered
   upstream first. That is a decision for the founder, not part of this branch.
 
+Update, branch `labwc-window-anim`: patch 0011 of `os/pikko-labwc` now does it.
+Windows fade and scale on open (200 ms, 96% to 100%, enter curve), close (140 ms,
+to 98%, exit curve), minimise and restore (to 90% toward the bottom of the
+window). It plays on a copy of the window's scene graph that holds its own
+buffer locks, steps from the output frame handler, skips fullscreen windows,
+layer-shell surfaces, popups and menus, and is switched by
+`<theme><animations>` in rc.xml, which the session composes from Reduce motion.
+
 ## 2. Stutter
 
 ### How it was looked for

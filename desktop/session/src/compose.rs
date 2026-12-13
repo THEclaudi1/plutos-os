@@ -22,6 +22,7 @@ const GSETTINGS: &str = "/usr/bin/gsettings";
 const READ_BUDGET: Duration = Duration::from_secs(3);
 
 const IFACE: &str = "org.gnome.desktop.interface";
+const A11Y_IFACE: &str = "org.gnome.desktop.a11y.interface";
 const A11Y_KBD: &str = "org.gnome.desktop.a11y.keyboard";
 const MOUSE: &str = "org.gnome.desktop.peripherals.mouse";
 const TOUCHPAD: &str = "org.gnome.desktop.peripherals.touchpad";
@@ -141,7 +142,7 @@ fn parse_accel(s: &str) -> Option<AccelProfile> {
     }
 }
 
-/// The stored pointer, touchpad, magnifier, cursor and sticky values.
+/// The stored pointer, touchpad, magnifier, cursor, sticky and reduce-motion values.
 /// Anything that cannot be read stays unset, and the package's value stands.
 struct Stored {
     libinput: LibinputPrefs,
@@ -150,6 +151,8 @@ struct Stored {
     cursor_size: i64,
     cursor_theme: String,
     sticky: bool,
+    /// Reduce motion: pikko-labwc then plays no window animations.
+    reduce_motion: bool,
 }
 
 fn read_stored(deadline: Instant) -> Stored {
@@ -182,6 +185,9 @@ fn read_stored(deadline: Instant) -> Stored {
         sticky: get(A11Y_KBD, "stickykeys-enable")
             .and_then(|v| parse_bool(&v))
             .unwrap_or(false),
+        reduce_motion: get(A11Y_IFACE, "reduced-motion")
+            .and_then(|v| parse_bool(&v))
+            .unwrap_or(false),
     }
 }
 
@@ -207,6 +213,7 @@ pub fn compose_user_config(
         stored.magnifier,
         (stored.cursor_size, &stored.cursor_theme),
         stored.sticky,
+        !stored.reduce_motion,
     )?;
     add_keyboard_layout(&out, layout_first(runtime));
     Ok(out)

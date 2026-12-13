@@ -33,6 +33,9 @@
     <name>Pikko</name>
     <cornerRadius>12</cornerRadius>
     <dropShadows>yes</dropShadows>
+    <!-- pikko-labwc: windows fade and scale in and out. Reduce motion in Settings
+         writes "no" here when the session folder is composed. -->
+    <animations>yes</animations>
     <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
     <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
     <font place="MenuItem"><name>Inter</name><size>10</size></font>
