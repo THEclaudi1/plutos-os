@@ -14,6 +14,8 @@ interface Props {
   id: string;
   group: MenuGroup;
   start: "first" | "last";
+  /** The menu is on its way out (its exit is playing): no clicks, no focus. */
+  leaving?: boolean;
   onChoose(item: MenuItem): void;
   /** Left (-1) or Right (+1): the neighbouring menu. */
   onSide(by: -1 | 1): void;
@@ -22,7 +24,7 @@ interface Props {
 
 const usable = (i: MenuItem) => i.enabled && !i.separator;
 
-export function AppMenuList({ id, group, start, onChoose, onSide, onClose }: Props) {
+export function AppMenuList({ id, group, start, leaving = false, onChoose, onSide, onClose }: Props) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const items = group.items;
 
@@ -79,7 +81,7 @@ export function AppMenuList({ id, group, start, onChoose, onSide, onClose }: Pro
   };
 
   return (
-    <div class="menu app-menu" role="menu" id={id} aria-label={group.label} onKeyDown={onKeyDown}>
+    <div class={leaving ? "menu app-menu leaving" : "menu app-menu"} inert={leaving} role="menu" id={id} aria-label={group.label} onKeyDown={onKeyDown}>
       {items.map((item, i) =>
         item.separator ? (
           <div key={item.id} class="menu-sep" role="separator" />

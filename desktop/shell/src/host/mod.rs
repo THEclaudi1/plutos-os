@@ -1081,6 +1081,43 @@ impl Host {
         }
     }
 
+    /// Closes a window that is not a panel (a dialog, a toast, the
+    /// computer-control bar) the way [`Self::hide_panel`] hides one: its page
+    /// plays its exit (`__pikkoMotion("exit")`), and after [`panel::EXIT`]
+    /// the window closes. It closes at once when the person has reduced
+    /// motion or animations off, when its page isn't drawn, or when the
+    /// window isn't on screen.
+    pub(super) fn close_with_exit(&self, w: &gtk4::Window) {
+        self.close_with_exit_unless(w, || false);
+    }
+
+    /// [`Self::close_with_exit`], but the window stays open if `keep` says so
+    /// when the exit is over (it was wanted again meanwhile).
+    pub(super) fn close_with_exit_unless(&self, w: &gtk4::Window, keep: impl Fn() -> bool + 'static) {
+        let prefs = self.a11y.get();
+        let view = self
+            .open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == w)
+            .and_then(|o| o.view.clone());
+        let Some(view) = view.filter(|_| {
+            w.is_mapped() && !prefs.reduced_motion && prefs.enable_animations
+        }) else {
+            w.close();
+            return;
+        };
+        view::motion(&view, view::Motion::Exit);
+        let window = w.downgrade();
+        glib::timeout_add_local_once(panel::EXIT, move || {
+            if let Some(w) = window.upgrade()
+                && !keep()
+            {
+                w.close();
+            }
+        });
+    }
+
     /// A volume or brightness key changed `kind` to `percent`: the OSD
     /// shows it (opening on the main screen if it isn't open) and closes
     /// [`OSD_SHOWN`] after the last change.
@@ -1693,7 +1730,7 @@ impl Host {
     fn close_card(&self) {
         let card = self.card_window.borrow().clone();
         if let Some(w) = card {
-            w.close();
+            self.close_with_exit(&w);
         }
     }
 
@@ -2081,7 +2118,7 @@ impl Host {
                 let _done = host.toast_timer.take();
                 let toast = host.toast_window.borrow().clone();
                 if let Some(w) = toast {
-                    w.close();
+                    host.close_with_exit(&w);
                 }
             }
         });
@@ -4498,7 +4535,9 @@ async fn handle(
             // A panel's page closing it is the user closing it.
             match &host {
                 Some(host) if panel::is_panel(surface) => host.hide_panel(&w),
-                _ => w.close(),
+                // A dialog or toast plays its exit first.
+                Some(host) => host.close_with_exit(&w),
+                None => w.close(),
             }
             Ok(json!(true))
         }

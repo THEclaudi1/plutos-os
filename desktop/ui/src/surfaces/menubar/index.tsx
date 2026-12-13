@@ -117,9 +117,10 @@ function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   const [popup, setPopup] = useState<Popup | null>(null);
-  // The Pikko menu and the About card leave with an exit: they stay drawn
-  // (as `leaving`) for its length after `popup` goes null.
-  const exits = popup?.kind === "menu" || popup?.kind === "about";
+  // The Pikko menu, the app menus, the keyboard layout picker and the About
+  // card leave with an exit: they stay drawn (as `leaving`) for its length
+  // after `popup` goes null.
+  const exits = popup?.kind === "menu" || popup?.kind === "appmenu" || popup?.kind === "layouts" || popup?.kind === "about";
   const presence = usePresence(exits);
   const kept = useRef<Popup | null>(null);
   if (exits) kept.current = popup;
@@ -672,6 +673,7 @@ function MenuBar() {
               id={LAYOUT_MENU_ID}
               label="Keyboard layout"
               start="first"
+              leaving={leavingPopup !== null}
               onClose={(key) => {
                 setPopup(null);
                 if (engagedRef.current && key === "Escape") release();
@@ -689,6 +691,7 @@ function MenuBar() {
                 id={`app-menu-${shown.index}`}
                 group={appMenus.groups[shown.index] as MenuGroup}
                 start={shown.start}
+                leaving={leavingPopup !== null}
                 onChoose={(item) => void chooseItem(item)}
                 onSide={(by) => sideGroup(shown.index, by)}
                 onClose={closeAppMenu}
