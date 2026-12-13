@@ -16,7 +16,7 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/cc-tests/anim_lib.sh
 
 TMP="$(mktemp -d /tmp/cc-animoff.XXXXXX)"
-trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- labwc log"; tail -n 40 "$RIG_OUT/labwc.log" >&2; }; rig_down; rm -rf "$TMP"' EXIT
+trap 'rc=$?; [ "$rc" -eq 0 ] || { echo "--- labwc log"; tail -n 40 "$RIG_OUT/labwc.log" >&2; echo "--- anim"; anim_hook >&2 || true; echo "--- loop2"; cat "$TMP/loop2.out" >&2 || true; }; rig_down; rm -rf "$TMP"' EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 APP=org.pikkoos.CcAnimOff
@@ -61,6 +61,7 @@ grep -q '<animations>yes</animations>' "$RIG_RUNTIME/labwc/rc.xml" || { echo "co
 kill -HUP "$RIG_LABWC_PID"
 rig_wait '[ "$(anim_get enabled)" = true ]' 10 || { echo "labwc did not reload the setting" >&2; exit 1; }
 python3 desktop/docker/rig/winloop.py --count 5 >"$TMP/loop2.out" 2>&1 || { cat "$TMP/loop2.out" >&2; echo "the second loop failed" >&2; exit 1; }
+grep -q '^done 5$' "$TMP/loop2.out" || { cat "$TMP/loop2.out" >&2; echo "the second loop did not finish" >&2; exit 1; }
 rig_wait '[ "$(anim_get active)" = 0 ]' 10
 [ "$(anim_get started)" -ge 5 ] || { echo "turning the setting on started no animations" >&2; exit 1; }
 alive || { echo "labwc died" >&2; exit 1; }

@@ -1,7 +1,7 @@
 # Shared by t_window_anim.sh and t_window_anim_off.sh: the test hook's `anim`
 # counters of pikko-labwc's window animations. Source after rig.sh, with
 # PIKKO_LABWC_TEST_SOCK set. The `anim` line is
-# {"started","finished","frames","active","enabled"}.
+# {"started","finished","frames","active","declined","enabled"}.
 # shellcheck shell=bash
 
 # anim_hook: one `anim` line from the test socket.

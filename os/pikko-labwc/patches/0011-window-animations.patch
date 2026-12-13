@@ -41,10 +41,10 @@ index b88fc8e..acdf6e2 100644
  	struct font font_inactivewindow;
 diff --git a/include/pikko-anim.h b/include/pikko-anim.h
 new file mode 100644
-index 0000000..8ad21f1
+index 0000000..1c7d076
 --- /dev/null
 +++ b/include/pikko-anim.h
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,54 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +#ifndef LABWC_PIKKO_ANIM_H
 +#define LABWC_PIKKO_ANIM_H
@@ -90,22 +90,27 @@ index 0000000..8ad21f1
 +/* Before the scene graph goes: destroys every ghost. */
 +void pikko_anim_finish(struct server *server);
 +
-+/* Counters for the test hook: animations started, finished, frames applied, running now. */
++/*
++ * Counters for the test hook: animations started, finished, frames applied,
++ * running now, and shows or hides that were declined (setting off, fullscreen,
++ * workspace not showing).
++ */
 +void pikko_anim_stats(unsigned long *started, unsigned long *finished,
-+	unsigned long *frames, unsigned long *active);
++	unsigned long *frames, unsigned long *active, unsigned long *declined);
 +
 +#endif /* LABWC_PIKKO_ANIM_H */
 diff --git a/include/pikko-test-hooks.h b/include/pikko-test-hooks.h
-index 8e4db6b..ed0dae8 100644
+index 8e4db6b..ff4d47e 100644
 --- a/include/pikko-test-hooks.h
 +++ b/include/pikko-test-hooks.h
-@@ -11,6 +11,9 @@ struct server;
+@@ -11,6 +11,10 @@ struct server;
   *                                    the libinput handlers use
   *   state                            one JSON line with last_hw_ms,
   *                                    vbuttons_down and vkeys_down
 + *   anim                             one JSON line with the window animation
 + *                                    counters: started, finished, frames,
-+ *                                    active and enabled (the rc.xml switch)
++ *                                    active, declined and enabled (the rc.xml
++ *                                    switch)
   */
  void pikko_test_hooks_create(struct server *server);
  
@@ -195,10 +200,10 @@ index f8c19c5..7c800d3 100644
  		lab_wlr_scene_output_commit(scene_output, pending);
 diff --git a/src/pikko-anim.c b/src/pikko-anim.c
 new file mode 100644
-index 0000000..be0d31d
+index 0000000..5c301d1
 --- /dev/null
 +++ b/src/pikko-anim.c
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,705 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Window open, close, minimise and restore animations (Pikko). See
@@ -297,7 +302,7 @@ index 0000000..be0d31d
 +	struct wl_listener tree_destroy;
 +	struct wl_event_source *timer;
 +	bool armed;
-+	unsigned long started, finished, frames;
++	unsigned long started, finished, frames, declined;
 +} G;
 +
 +static uint64_t
@@ -765,6 +770,7 @@ index 0000000..be0d31d
 +		anim_free(view->pikko_anim, false);
 +	}
 +	if (!eligible(view)) {
++		G.declined++;
 +		return false;
 +	}
 +	anim_create(view, restore ? ANIM_RESTORE : ANIM_OPEN, /*hold*/ true);
@@ -805,6 +811,7 @@ index 0000000..be0d31d
 +		anim_free(cur, false);
 +	}
 +	if (!eligible(view)) {
++		G.declined++;
 +		return;
 +	}
 +	struct pikko_anim *a = anim_create(view,
@@ -894,15 +901,16 @@ index 0000000..be0d31d
 +
 +void
 +pikko_anim_stats(unsigned long *started, unsigned long *finished,
-+		unsigned long *frames, unsigned long *active)
++		unsigned long *frames, unsigned long *active, unsigned long *declined)
 +{
++	*declined = G.declined;
 +	*started = G.started;
 +	*finished = G.finished;
 +	*frames = G.frames;
 +	*active = G.init ? (unsigned long)wl_list_length(&G.anims) : 0;
 +}
 diff --git a/src/pikko-test-hooks.c b/src/pikko-test-hooks.c
-index 6d6be55..69aebc7 100644
+index 6d6be55..45a4eaa 100644
 --- a/src/pikko-test-hooks.c
 +++ b/src/pikko-test-hooks.c
 @@ -18,8 +18,10 @@
@@ -922,12 +930,12 @@ index 6d6be55..69aebc7 100644
  		reply(c->fd, out);
 +	} else if (!strcmp(line, "anim")) {
 +		/* Window animations: started, finished, frames drawn, running now. */
-+		unsigned long started, finished, frames, active;
-+		pikko_anim_stats(&started, &finished, &frames, &active);
-+		char out[160];
++		unsigned long started, finished, frames, active, declined;
++		pikko_anim_stats(&started, &finished, &frames, &active, &declined);
++		char out[192];
 +		snprintf(out, sizeof(out),
-+			"{\"started\":%lu,\"finished\":%lu,\"frames\":%lu,\"active\":%lu,\"enabled\":%s}\n",
-+			started, finished, frames, active,
++			"{\"started\":%lu,\"finished\":%lu,\"frames\":%lu,\"active\":%lu,\"declined\":%lu,\"enabled\":%s}\n",
++			started, finished, frames, active, declined,
 +			rc.animations ? "true" : "false");
 +		reply(c->fd, out);
  	} else {
