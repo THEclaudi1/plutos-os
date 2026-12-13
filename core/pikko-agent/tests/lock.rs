@@ -447,7 +447,8 @@ fn every_request() -> Vec<Request> {
         Request::QuestionDetails { id: Uuid::new_v4() },
         Request::OnBehalf {
             from: "Pixel 8".into(),
-            request: Box::new(Request::Status),
+            // Wrapped, the request is judged as itself.
+            request: Box::new(Request::History),
         },
     ]
 }
