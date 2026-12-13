@@ -153,13 +153,15 @@ echo "$cj" | grep -q "github.event_name == 'push'" || fail "testing-channel can 
 echo "$cj" | grep -q "vars.PIKKO_TESTING_PUBLISH == 'true'" || fail "testing-channel is not gated on vars.PIKKO_TESTING_PUBLISH"
 echo "$cj" | grep -q "uses: ./.github/workflows/testing.yml" || fail "testing-channel does not call testing.yml"
 # every other job of ci.yml that runs on a push must be waited for
-for job in $(awk '/^jobs:/ { j = 1; next } j && /^  [a-z][a-z0-9-]*:[ \t]*$/ { sub(/:.*/, ""); gsub(/ /, ""); print }' "$ci"); do
+awk '/^jobs:/ { j = 1; next } j && /^  [a-z][a-z0-9-]*:[ \t]*$/ { sub(/:.*/, ""); gsub(/ /, ""); print }' "$ci" > "$work/ci-jobs"
+while read -r job; do
     case "$job" in testing-channel | no-attribution | labwc-upstream) continue ;; esac
     echo "$cj" | grep -q "^      - $job$" || fail "testing-channel does not wait for the $job job"
-done
+done < "$work/ci-jobs"
 # the other site builders keep the testing suite, or their deploy would remove it
 for f in "$wf" "$phase"; do
     grep -q 'testing-fetch.sh testing-debs' "$f" || fail "$(basename "$f") does not fetch the test builds"
+    # shellcheck disable=SC2016 # literal workflow text
     grep -q 'build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs' "$f" || fail "$(basename "$f") does not build the testing suite"
 done
 echo "WORKFLOW TEST OK"
