@@ -48,6 +48,8 @@ use crate::docs::{
     text_of, where_of, write_atomic,
 };
 use crate::onlyoffice::Handoff;
+use crate::watch::{self, Editors, Watching};
+use pikko_doc::editing::Outside;
 
 /// The extension of Pikko's own workbook files.
 pub const EXTENSION: &str = "pikkosheet";
@@ -146,6 +148,8 @@ struct Session {
     /// Set when the workbook was opened from an Excel file: the file itself, kept as it was,
     /// and the workbook as it read when it was opened or last saved.
     origin: Option<Origin>,
+    /// What this window last read or saved of its file (agent mode only).
+    watching: Option<Watching>,
     used: u64,
 }
 
@@ -192,6 +196,7 @@ impl Session {
             pending: None,
             dirty: false,
             origin: None,
+            watching: None,
             used: 0,
         }
     }
@@ -345,6 +350,8 @@ pub struct SheetsModule {
     pid: u32,
     export_program: PathBuf,
     handoff: Handoff,
+    /// The editor lock and the outside-change checks (agent mode design 3.3).
+    editors: Editors,
 }
 
 fn blank_workbook() -> Workbook {
@@ -462,6 +469,26 @@ impl SheetsModule {
         pid_start: u64,
         export_program: PathBuf,
     ) -> Arc<SheetsModule> {
+        Self::new_with_agent_mode(
+            state_dir,
+            pid,
+            pid_start,
+            export_program,
+            watch::agent_mode_from_env(),
+        )
+    }
+
+    /// [`SheetsModule::new`] with agent mode named: on, the module watches each open file and
+    /// keeps the editor lock; off, nothing is watched or written.
+    pub fn new_with_agent_mode(
+        state_dir: PathBuf,
+        pid: u32,
+        pid_start: u64,
+        export_program: PathBuf,
+        agent_mode: bool,
+    ) -> Arc<SheetsModule> {
+        // The editor records sit beside the drafts folder, in `$XDG_STATE_HOME/pikko`.
+        let pikko_state = state_dir.parent().unwrap_or(&state_dir).to_path_buf();
         Arc::new(SheetsModule {
             inner: Mutex::new(Inner::default()),
             drafts: DraftStore::new(&state_dir, "sheets", pid, pid_start),
@@ -469,7 +496,17 @@ impl SheetsModule {
             pid,
             handoff: Handoff::new(export_program.clone()),
             export_program,
+            editors: Editors::new(&pikko_state, pid, pid_start, agent_mode),
         })
+    }
+
+    /// Window `win` lets go of the file it had (it is about to hold another, or none).
+    fn release(&self, win: u32) {
+        if let Ok(mut inner) = lock(&self.inner)
+            && let Some(w) = inner.sessions.get_mut(&win).and_then(|s| s.watching.take())
+        {
+            self.editors.close(win, &w);
+        }
     }
 
     fn draft_key(&self, win: u32) -> String {
@@ -509,7 +546,9 @@ impl SheetsModule {
                 .map(|(k, _)| *k);
             match oldest {
                 Some(k) => {
-                    inner.sessions.remove(&k);
+                    if let Some(w) = inner.sessions.remove(&k).and_then(|o| o.watching) {
+                        self.editors.close(k, &w);
+                    }
                 }
                 None => return Err(TOO_MANY_OPEN.to_owned()),
             }
@@ -524,6 +563,7 @@ impl SheetsModule {
     pub fn new_book(&self, win: u32) -> Result<Value, String> {
         let s = Session::from_workbook(&blank_workbook(), "Untitled");
         let info = s.info("Untitled", false);
+        self.release(win);
         self.install(win, s)?;
         let _ = self.drafts.clear(&self.draft_key(win));
         Ok(info)
@@ -539,6 +579,7 @@ impl SheetsModule {
         };
         let s = Session::from_workbook(&wb, title);
         let info = s.info(title, false);
+        self.release(win);
         self.install(win, s)?;
         let _ = self.drafts.clear(&self.draft_key(win));
         Ok(info)
@@ -576,6 +617,7 @@ impl SheetsModule {
         if len > (MAX_UNPACKED_BYTES as u64) + 1024 * 1024 {
             return Err("That workbook is too big to open.".to_owned());
         }
+        let before = watch::mtime_before_read(&path);
         let bytes = std::fs::read(&path).map_err(|_| "I couldn't read that file.".to_owned())?;
         let c = load(&bytes).map_err(|e| e.to_string())?;
         validate(&c).map_err(|e| e.to_string())?;
@@ -583,6 +625,8 @@ impl SheetsModule {
             return Err("That file isn't a workbook.".to_owned());
         };
         let mut s = Session::from_workbook(&wb, &wb.title);
+        self.release(win);
+        s.watching = self.editors.opened(win, &path, before, &bytes);
         s.target = Some(path);
         let info = s.info(&s.display_name(), true);
         self.install(win, s)?;
@@ -599,6 +643,7 @@ impl SheetsModule {
         if len > crate::docs::MAX_OFFICE_FILE_BYTES {
             return Err("That Excel file is too big to open here.".to_owned());
         }
+        let before = watch::mtime_before_read(path);
         let bytes = std::fs::read(path).map_err(|_| "I couldn't read that file.".to_owned())?;
         let mut file = XlsxFile::open(&bytes).map_err(|e| e.to_string())?;
         let wb = file.view().map_err(|e| e.to_string())?;
@@ -634,6 +679,8 @@ impl SheetsModule {
         }
         let read_only = file.read_only().is_some();
         let mut s = Session::from_workbook(&wb, &wb.title);
+        self.release(win);
+        s.watching = self.editors.opened(win, path, before, &bytes);
         s.target = Some(path.to_path_buf());
         s.origin = Some(Origin { file, baseline: wb });
         let mut info = s.info(&s.display_name(), true);
@@ -948,6 +995,54 @@ impl SheetsModule {
         .and_then(|_| self.charts(win, sheet))
     }
 
+    // ------------------------------------------------- the file changing outside
+
+    /// Run on every window focus and every two seconds while the window shows. The reply's
+    /// `state` is `off` (agent mode is off or nothing is watched), `same`, `reloaded` (the
+    /// workbook as the file now is, in the shape of an open), `ask` (unsaved edits: the page asks
+    /// which to keep) or `gone`.
+    pub fn look(&self, win: u32, roots: &Roots) -> Result<Value, String> {
+        let (outside, path) = self.with(win, |s| {
+            let unsaved = s.dirty;
+            let Some(w) = s.watching.as_mut() else {
+                return Ok((Outside::Unchanged, None));
+            };
+            Ok((self.editors.look(win, w, unsaved), Some(w.file().to_path_buf())))
+        })?;
+        match (outside, path) {
+            (_, None) => Ok(json!({ "state": "off" })),
+            (Outside::Unchanged, _) => Ok(json!({ "state": "same" })),
+            (Outside::Gone, _) => Ok(json!({ "state": "gone" })),
+            (Outside::Ask, _) => Ok(json!({ "state": "ask" })),
+            (Outside::Reload, Some(path)) => {
+                let mut r = self.open(win, &path, roots)?;
+                r["state"] = json!("reloaded");
+                r["notice"] = json!("Updated: something else changed this file.");
+                Ok(r)
+            }
+        }
+    }
+
+    /// The person chose to keep their edits over the file's change.
+    pub fn keep_mine(&self, win: u32) -> Result<Value, String> {
+        self.with(win, |s| {
+            if let Some(w) = s.watching.as_mut() {
+                self.editors.keep_mine(win, w);
+            }
+            Ok(json!({ "state": "kept" }))
+        })
+    }
+
+    /// The person chose the file as it now is over their unsaved edits.
+    pub fn take_theirs(&self, win: u32, roots: &Roots) -> Result<Value, String> {
+        let path = self
+            .with(win, |s| Ok(s.watching.as_ref().map(|w| w.file().to_path_buf())))?
+            .ok_or_else(|| GENERIC.to_owned())?;
+        let mut r = self.open(win, &path, roots)?;
+        r["state"] = json!("reloaded");
+        Ok(r)
+    }
+
     // ---------------------------------------------------------------- save
 
     /// Keeps a place chosen by the Save As dialog for the next save. `path`
@@ -975,6 +1070,10 @@ impl SheetsModule {
                 .clone()
                 .or_else(|| s.target.clone())
                 .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
+            // A file that changed from outside and was not answered is never written over.
+            if let Some(w) = s.watching.as_ref().filter(|w| w.file() == target) {
+                self.editors.allow_save(w)?;
+            }
             let target_ext = target
                 .extension()
                 .and_then(|e| e.to_str())
@@ -1017,6 +1116,10 @@ impl SheetsModule {
         write_atomic(&target, &bytes).map_err(|e| save_words(&e))?;
         let name = file_name(&target);
         self.with(win, |s| {
+            if let Some(old) = s.watching.take() {
+                self.editors.close(win, &old);
+            }
+            s.watching = self.editors.saved(win, &target, &bytes);
             s.target = Some(target);
             s.pending = None;
             s.dirty = false;

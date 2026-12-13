@@ -43,6 +43,8 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::onlyoffice::Handoff;
+use crate::watch::{self, Editors, Watching};
+use pikko_doc::editing::Outside;
 
 /// The extension of Pikko's own document files.
 pub const EXTENSION: &str = "pikkodoc";
@@ -98,6 +100,8 @@ struct Session {
     /// the document as it read when it was opened or last saved. A save to the same format
     /// changes only what differs from this; a save in Plutos format drops it.
     origin: Option<Origin>,
+    /// What this window last read or saved of its file (agent mode only).
+    watching: Option<Watching>,
     used: u64,
 }
 
@@ -115,6 +119,7 @@ impl Session {
             uploads: Assembler::new(),
             body: None,
             origin: None,
+            watching: None,
             used,
         }
     }
@@ -170,6 +175,8 @@ pub struct DocsModule {
     handoff: Handoff,
     /// Set while one approval is waiting on the dock.
     waiting: Mutex<bool>,
+    /// The editor lock and the outside-change checks (agent mode design 3.3).
+    editors: Editors,
 }
 
 pub(crate) fn now_unix() -> i64 {
@@ -358,6 +365,26 @@ impl DocsModule {
         pid_start: u64,
         export_program: PathBuf,
     ) -> Arc<DocsModule> {
+        Self::new_with_agent_mode(
+            state_dir,
+            pid,
+            pid_start,
+            export_program,
+            watch::agent_mode_from_env(),
+        )
+    }
+
+    /// [`DocsModule::new`] with agent mode named: on, the module watches each open file and
+    /// keeps the editor lock; off, nothing is watched or written.
+    pub fn new_with_agent_mode(
+        state_dir: PathBuf,
+        pid: u32,
+        pid_start: u64,
+        export_program: PathBuf,
+        agent_mode: bool,
+    ) -> Arc<DocsModule> {
+        // The editor records sit beside the drafts folder, in `$XDG_STATE_HOME/pikko`.
+        let pikko_state = state_dir.parent().unwrap_or(&state_dir).to_path_buf();
         Arc::new(DocsModule {
             inner: Mutex::new(Inner::default()),
             drafts: DraftStore::new(&state_dir, "docs", pid, pid_start),
@@ -366,7 +393,17 @@ impl DocsModule {
             handoff: Handoff::new(export_program.clone()),
             export_program,
             waiting: Mutex::new(false),
+            editors: Editors::new(&pikko_state, pid, pid_start, agent_mode),
         })
+    }
+
+    /// Starts window `win`'s session over: it lets go of the file it had.
+    fn reset(&self, win: u32, s: &mut Session) {
+        if let Some(w) = s.watching.take() {
+            self.editors.close(win, &w);
+        }
+        let used = s.used;
+        *s = Session::new(used);
     }
 
     fn draft_key(&self, win: u32) -> String {
@@ -456,8 +493,7 @@ impl DocsModule {
     /// A new, blank, unsaved document.
     pub fn new_doc(&self, win: u32) -> Result<Value, String> {
         self.with(win, |s| {
-            let used = s.used;
-            *s = Session::new(used);
+            self.reset(win, s);
             Self::hand_over(s, &blank(), "Untitled", false)
         })
     }
@@ -471,8 +507,7 @@ impl DocsModule {
             return Err("That template isn't a document.".to_owned());
         };
         self.with(win, |s| {
-            let used = s.used;
-            *s = Session::new(used);
+            self.reset(win, s);
             s.assets = c.assets;
             Self::hand_over(s, &doc, title, false)
         })
@@ -510,6 +545,7 @@ impl DocsModule {
         if len > (MAX_UNPACKED_BYTES as u64) + 1024 * 1024 {
             return Err("That document is too big to open.".to_owned());
         }
+        let before = watch::mtime_before_read(&path);
         let bytes = std::fs::read(&path).map_err(|_| "I couldn't read that file.".to_owned())?;
         let c = load(&bytes).map_err(|e| e.to_string())?;
         validate(&c).map_err(|e| e.to_string())?;
@@ -518,9 +554,9 @@ impl DocsModule {
         };
         let name = stem(&path);
         self.with(win, |s| {
-            let used = s.used;
-            *s = Session::new(used);
+            self.reset(win, s);
             s.assets = c.assets;
+            s.watching = self.editors.opened(win, &path, before, &bytes);
             s.target = Some(path);
             Self::hand_over(s, &doc, &name, true)
         })
@@ -535,6 +571,7 @@ impl DocsModule {
         if len > MAX_OFFICE_FILE_BYTES {
             return Err("That Word file is too big to open here.".to_owned());
         }
+        let before = watch::mtime_before_read(path);
         let bytes = std::fs::read(path).map_err(|_| "I couldn't read that file.".to_owned())?;
         let mut file = DocxFile::open(&bytes).map_err(|e| e.to_string())?;
         let (doc, assets) = file.view().map_err(|e| e.to_string())?;
@@ -566,9 +603,9 @@ impl DocsModule {
         let name = file_name(path);
         let read_only = file.read_only().is_some();
         self.with(win, |s| {
-            let used = s.used;
-            *s = Session::new(used);
+            self.reset(win, s);
             s.assets = assets;
+            s.watching = self.editors.opened(win, path, before, &bytes);
             s.target = Some(path.to_path_buf());
             s.origin = Some(Origin {
                 file,
@@ -582,6 +619,53 @@ impl DocsModule {
             }
             Ok(r)
         })
+    }
+
+    // ------------------------------------------------- the file changing outside
+
+    /// Run on every window focus and every two seconds while the window shows. `unsaved` is
+    /// whether the page holds edits the file does not. The reply's `state` is `off` (agent mode
+    /// is off or nothing is watched), `same`, `reloaded` (the document as the file now is, in
+    /// the shape of an open), `ask` (the page asks which to keep) or `gone`.
+    pub fn look(&self, win: u32, unsaved: bool, roots: &Roots) -> Result<Value, String> {
+        let outside = self.with(win, |s| {
+            let Some(w) = s.watching.as_mut() else {
+                return Ok((Outside::Unchanged, None));
+            };
+            Ok((self.editors.look(win, w, unsaved), Some(w.file().to_path_buf())))
+        })?;
+        match outside {
+            (_, None) => Ok(json!({ "state": "off" })),
+            (Outside::Unchanged, _) => Ok(json!({ "state": "same" })),
+            (Outside::Gone, _) => Ok(json!({ "state": "gone" })),
+            (Outside::Ask, _) => Ok(json!({ "state": "ask" })),
+            (Outside::Reload, Some(path)) => {
+                let mut r = self.open(win, &path, roots)?;
+                r["state"] = json!("reloaded");
+                r["notice"] = json!("Updated: something else changed this file.");
+                Ok(r)
+            }
+                    }
+    }
+
+    /// The person chose to keep their edits over the file's change.
+    pub fn keep_mine(&self, win: u32) -> Result<Value, String> {
+        self.with(win, |s| {
+            if let Some(w) = s.watching.as_mut() {
+                self.editors.keep_mine(win, w);
+            }
+            Ok(json!({ "state": "kept" }))
+        })
+    }
+
+    /// The person chose the file as it now is over their unsaved edits.
+    pub fn take_theirs(&self, win: u32, roots: &Roots) -> Result<Value, String> {
+        let path = self
+            .with(win, |s| Ok(s.watching.as_ref().map(|w| w.file().to_path_buf())))?
+            .ok_or_else(|| GENERIC.to_owned())?;
+        let mut r = self.open(win, &path, roots)?;
+        r["state"] = json!("reloaded");
+        Ok(r)
     }
 
     // ------------------------------------------------------------- uploads
@@ -619,6 +703,10 @@ impl DocsModule {
                 .clone()
                 .or_else(|| s.target.clone())
                 .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
+            // A file that changed from outside and was not answered is never written over.
+            if let Some(w) = s.watching.as_ref().filter(|w| w.file() == target) {
+                self.editors.allow_save(w)?;
+            }
             let target_ext = target
                 .extension()
                 .and_then(|e| e.to_str())
@@ -659,6 +747,10 @@ impl DocsModule {
         write_atomic(&target, &bytes).map_err(|e| save_words(&e))?;
         let name = file_name(&target);
         self.with(win, |s| {
+            if let Some(old) = s.watching.take() {
+                self.editors.close(win, &old);
+            }
+            s.watching = self.editors.saved(win, &target, &bytes);
             s.target = Some(target);
             s.pending = None;
             if !word {
@@ -745,8 +837,7 @@ impl DocsModule {
         validate(&container_of_blank(doc.clone()))
             .map_err(|_| "The kept text couldn't be read, so I left it where it is.".to_owned())?;
         let reply = self.with(win, |s| {
-            let used = s.used;
-            *s = Session::new(used);
+            self.reset(win, s);
             let mut r = Self::hand_over(s, &doc, "Recovered text", false)?;
             r["pictures_lost"] = json!(dropped);
             Ok(r)
