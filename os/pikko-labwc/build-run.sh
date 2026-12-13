@@ -3,14 +3,15 @@
 #   os/pikko-labwc/build-run.sh [--test-hooks]
 # Writes out/pikko-labwc_0.9.3-1pikko1_<arch>.deb and, with --test-hooks, the
 # extracted tree out/test/usr/bin/labwc (meson -Dpikko_test_hooks=true).
+# With --stock only out/stock/usr/bin/labwc: no Pikko labwc patches (see build.sh).
 # PIKKO_LABWC_IMAGE names the build image (default pikko-labwc-build).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 IMAGE="${PIKKO_LABWC_IMAGE:-pikko-labwc-build}"
 
-if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--test-hooks" ]; }; then
-  echo "usage: os/pikko-labwc/build-run.sh [--test-hooks]" >&2
+if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != "--test-hooks" ] && [ "$1" != "--stock" ]; }; then
+  echo "usage: os/pikko-labwc/build-run.sh [--test-hooks | --stock]" >&2
   exit 2
 fi
 
@@ -26,4 +27,4 @@ if [ "$WANT" != "$HAVE" ]; then
 fi
 
 docker run --rm -v "$HERE:/pkg" -w /pkg "$IMAGE" bash build.sh "$@"
-ls -1 "$HERE/out"/*.deb
+if [ "${1:-}" = "--stock" ]; then ls -1 "$HERE/out/stock/usr/bin/labwc"; else ls -1 "$HERE/out"/*.deb; fi

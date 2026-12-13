@@ -266,10 +266,14 @@ echo "ok: virtual_input_does_not_pause_its_own_session"
 # ---- latch_breaks_a_long_type
 reset
 page_up mail "Practice Mail"
-begin long-type.json "Write a long note"
+# The helper holds each key 2 ms (its test seam), so the 2000 characters take
+# several seconds to post whatever the machine's speed: without it the helper
+# posts all of them within a few milliseconds and the page, which is what the
+# count below reads, is only catching up when the key comes.
+PIKKO_HELPER_KEY_HOLD_MS=2 begin long-type.json "Write a long note"
 rig_wait '[ "$(bar)" = working ]' 30 || { echo "the bar never showed working (bar: $(bar))" >&2; exit 1; }
 body() { { grep -c '^field:Body$' "$LOG" 2>/dev/null || true; } | head -n 1; }
-# The whole type takes about a second: a tight loop sends the key the moment
+# The whole type takes several seconds (see above): a tight loop sends the key the moment
 # 100 characters are in, then counts 0.2 s and 2 s later.
 read -r N0 N1 N2 < <(python3 - "$PIKKO_LABWC_TEST_SOCK" "$LOG" <<'PY'
 import socket

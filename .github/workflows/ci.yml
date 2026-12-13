@@ -186,6 +186,12 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
+    # below, none of Pikko's labwc patches), not Ubuntu's own: Ubuntu's wlroots
+    # 0.19.2 corrupts the heap and the compositor crashes at random ("Lost
+    # connection to Wayland compositor"). os/pikko-labwc/wlroots-patches/ has the fix.
+    env:
+      RIG_LABWC: /src/os/pikko-labwc/out/stock/usr/bin/labwc
     steps:
       - uses: actions/checkout@v4
       # The cache folders (runner.temp isn't available in a job's env).
@@ -199,6 +205,11 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # The UI and rig images run as their own users, which write dist/ and
       # the test output.
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: os/pikko-labwc/build.Dockerfile
+          tag: pikko-labwc-build
+          label: org.pikkoos.labwc.dockerfile
       - uses: ./.github/actions/image
         with:
           dockerfile: desktop/docker/ui.Dockerfile
@@ -221,6 +232,8 @@ jobs:
           restore-keys: |
             rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
             rig-session-${{ runner.arch }}-
+      - name: Build the rig's compositor (Ubuntu's labwc, wlroots with the fix)
+        run: os/pikko-labwc/build-run.sh --stock
       - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
       - run: desktop/docker/ui-run.sh npm ci
       # With the test page: the rig's shell has test hooks.
@@ -431,6 +444,10 @@ jobs:
           sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
           sudo chmod -R a+rX "$c"
           du -sh "$c"/* || true
+      # The rig's folders are made inside the container by another user, mode
+      # 0700: the artifact upload cannot read them (EACCES) until they are opened.
+      - if: always()
+        run: sudo chmod -R a+rX test-artifacts || true
       - if: always()
         uses: actions/upload-artifact@v4
         with:

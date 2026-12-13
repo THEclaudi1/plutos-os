@@ -121,6 +121,9 @@ fc-match -v Inter | grep -q 'hintstyle: 1' || fail "fontconfig: Inter is not sli
 # shipped file.
 dpkg-deb -f "$DEB" Depends | grep -qw swaylock && fail "pikko-desktop still depends on swaylock"
 dpkg-deb -f "$DEB" Depends | grep -qw lxpolkit && fail "pikko-desktop still depends on lxpolkit"
+# The shell's --font-script fallbacks name Noto Sans Tamil, Arabic, Hebrew,
+# Devanagari and Bengali: all in fonts-noto-core, so the package needs it itself.
+dpkg-deb -f "$DEB" Depends | grep -qw fonts-noto-core || fail "pikko-desktop does not depend on fonts-noto-core"
 dpkg-deb -c "$DEB" | grep -q pikko-polkit-stopgap.service && fail "the polkit stopgap unit is still shipped"
 if dpkg -L pikko-desktop | while read -r f; do [ -f "$f" ] && echo "$f"; done | xargs -r grep -l swaylock; then
   fail "a shipped file still mentions swaylock"

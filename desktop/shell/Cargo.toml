@@ -71,7 +71,7 @@ shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, libgcr-base-3-1, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, libgcr-base-3-1, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, fonts-noto-core, librsvg2-common"
 recommends = "network-manager, upower, ptyxis | gnome-terminal | foot, wf-recorder, systemd-coredump, orca, speech-dispatcher, espeak-ng, wvkbd"
 assets = [
   ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-desktop/THIRD-PARTY-NOTICES.txt", "644"],

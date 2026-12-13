@@ -48,7 +48,7 @@ shows the sign-in screen. Installing it does not switch the computer's \
 display manager: that is a separate, deliberate step."""
 section = "x11"
 priority = "optional"
-depends = "$auto, greetd, labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, accountsservice, libpam-gnome-keyring, fonts-inter, fonts-sora, fonts-ibm-plex, pikko-desktop"
+depends = "$auto, greetd, labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, accountsservice, libpam-gnome-keyring, fonts-inter, fonts-sora, fonts-ibm-plex, fonts-noto-core, pikko-desktop"
 recommends = "orca"
 maintainer-scripts = "debian"
 assets = [

@@ -170,7 +170,7 @@ done
 # after asking); flatpak is (the App Store's Flathub source).
 deps="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
 ! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on snapd: $deps"
-for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex libvte-2.91-gtk4-0; do
+for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex fonts-noto-core libvte-2.91-gtk4-0; do
   grep -q "$want" <<<"$deps" || fail "pikko-apps does not depend on $want: $deps"
 done
 
@@ -219,6 +219,17 @@ apt-get install -y -qq --reinstall "$DEB" >/tmp/reinstall.log 2>&1 || {
 kill -0 "$APP_PID" 2>/dev/null || fail "the reinstall stopped the running pikko-app"
 [ "$(home_hash)" = "$BEFORE" ] || fail "the reinstall changed /home/tester"
 
+# The unsaved-notes notice (Task 25): a user oneshot, started by the session
+# target through a drop-in (no maintainer script, no symlink).
+U=/usr/lib/systemd/user
+[ -f $U/pikko-drafts.service ] || fail "pikko-drafts.service is missing"
+grep -qx 'ExecStart=/usr/bin/pikko-drafts --scan' $U/pikko-drafts.service || fail "pikko-drafts.service ExecStart"
+grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.conf || fail "pikko-session.target drop-in"
+# (a user manager needs a runtime folder, as in package-test.sh)
+RUNTIME="$(mktemp -d)"
+chmod 700 "$RUNTIME"
+out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
+
 # Purge: the package's files go, the home folder stays as it was.
 FILES="$(dpkg-query -L pikko-apps | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
 apt-get purge -y -qq pikko-apps >/tmp/purge.log 2>&1 || {
@@ -234,13 +245,5 @@ kill -0 "$APP_PID" 2>/dev/null || fail "the purge stopped the running pikko-app"
 kill "$APP_PID"
 # pikko-desktop is still there: removing the apps never takes the shell.
 [ -x /usr/bin/pikko-shell ] || fail "purging pikko-apps removed pikko-desktop's shell"
-
-# The unsaved-notes notice (Task 25): a user oneshot, started by the session
-# target through a drop-in (no maintainer script, no symlink).
-U=/usr/lib/systemd/user
-[ -f $U/pikko-drafts.service ] || fail "pikko-drafts.service is missing"
-grep -qx 'ExecStart=/usr/bin/pikko-drafts --scan' $U/pikko-drafts.service || fail "pikko-drafts.service ExecStart"
-grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.conf || fail "pikko-session.target drop-in"
-out="$(systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
 
 echo "APPS PACKAGE TEST OK"

@@ -442,6 +442,11 @@ rig_wait '[ "$(count_of card)" -ge 1 ]' 20 || rig_assert_eq "$(shell_json 's["pr
 sleep 1
 read -r CX3 CY3 CW3 CH3 < <(rect_of card)
 CARD_RECT="$CX3 $CY3 $CW3 $CH3"
+# The person puts the keyboard in the dock, as a Super tap does (Shell1's
+# FocusAskBar, what pikko-shellctl calls). The card never takes it by itself,
+# and labwc gives an on-demand surface the keyboard only on a click, so
+# whether the rig's dock had it was left to chance; the test sets it up.
+gdbus call --session -d org.pikkoos.Shell -o /org/pikkoos/Shell1 -m org.pikkoos.Shell1.FocusAskBar >/dev/null
 rig_wait '[ "$(guard_flag 4)" = true ]' 10 || { echo "the card never took the keyboard (guard: $(cc_call Guard))" >&2; exit 1; }
 session_goal "Press Enter"
 rig_wait 'case "$(cc_phase "$EVENTS")" in HandedOver|Done|GaveUp) true ;; *) false ;; esac' 60 ||

@@ -109,7 +109,9 @@ gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
 # pikko-session-start's note of the apps' socket (for open-terminal).
-mkdir -m 700 "$XDG_RUNTIME_DIR/pikko"
+# (the trusted layout, RIG_TRUSTED=1, has made the folder already)
+mkdir -p "$XDG_RUNTIME_DIR/pikko"
+chmod 700 "$XDG_RUNTIME_DIR/pikko"
 echo "WAYLAND_DISPLAY=wayland-1" >"$XDG_RUNTIME_DIR/pikko/apps.env"
 
 # The real agentd, watching logind's LockedHint for this user's session.

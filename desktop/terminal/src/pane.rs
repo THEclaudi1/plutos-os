@@ -209,9 +209,11 @@ impl Pane {
         } else {
             p.font.trim()
         };
+        // "Monospace" is the fallback family: if the named font is missing, VTE still gets a
+        // fixed-width one (a proportional fallback makes the cells as wide as its widest letter).
         self.term
             .set_font(Some(&pango::FontDescription::from_string(&format!(
-                "{font} {size}"
+                "{font}, Monospace {size}"
             ))));
         self.term.set_font_scale(self.zoom.get());
         let pal = self.ctx.system.palette(p.scheme);
