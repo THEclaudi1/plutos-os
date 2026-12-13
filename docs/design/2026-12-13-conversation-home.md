@@ -71,6 +71,8 @@ A thread item is one of these. Every card has an accessible name (its title and 
 | **Needs your OK** | what job (or "you asked"), agentd's exact summary and detail lines, where it runs (this computer / cloud), what was not run, agentd's own button label | **Approve** (the label agentd gave, e.g. "Delete them"), **See the list** (shows agentd's `details`), **Not now**. Wired to `Approve` / `Decline` through `DockAgent`: once per id, only ids the host offered. |
 | **Working** (progress) | job name, steps with done / now / todo marks, a bar | none while running; **Stop** pauses the job. Ends by turning into the result message. |
 | **New job** (draft) | name, When, Looks at, Does, Asks you first, Never | **Start job**, **Change it** (puts the job's words back in the composer), **Try it once now** (one run, no schedule). Also drawn dashed in the rail until started. |
+| **Review** (agent mode, *not built yet*) | one list of every change an agent run made: edited, created, moved, ran (what, where, in which app), the run's job or ask, and whether each part was done through the app directly or through the visible pointer (said plainly: "I used the mouse because this app has no other way in") | **Accept all**, **Undo** on one line, **Undo all**. Undo goes through agentd's existing change ids (`Undo { change_id }`) and the Bin; accepting only closes the card. The card is `open` until answered, so it is kept at the end of a trimmed thread like an approval (section 4). |
+| **Setup** (onboarding in the thread, *not built yet*) | one question the assistant asks while setting up: who it is for (student or work), email and calendar, phone pairing by QR, or a starter job | the answer buttons, **Skip**, and **Later** (the card stays findable: the assistant offers it again from the rail's "Finish setting up") |
 | **Notice** | a short sentence (offline, assistant off, job failed with the reason) | one optional button (Start it, Connect an assistant, Try again) |
 
 The design's email-draft card (Send / Change it) needs an email tool that does not exist yet; its place in the thread is the approval card, which already shows agentd's lists. Left (section 12).
@@ -113,7 +115,7 @@ Inside agentd. A scheduler task wakes every 30 s (and when a job is created or "
 
 ### 5.3 How a run reports
 
-New events on the existing event stream (additive; protocol 4):
+New events on the existing event stream (additive; the protocol number stays 3, the feature `standing_jobs` in `Status` says agentd has them):
 
 ```
 Response::Jobs(Vec<JobView>)                        // reply to JobList, and pushed on any change
@@ -182,6 +184,13 @@ The design has three steps (name, assistant, phone). What exists today is the sh
 | permissions per assistant (files, screen, email and calendar, mouse and keyboard: On / Off / Ask each time) | `Tier` (`just_does_it`, `asks_first`, `off`) per action and the computer-control consent, shown as On / Ask each time / Off |
 | 3 Your phone | the phone-control work |
 
+**Decision (founder, 2026-12-13): screens, then chat.** After install a few short screens cover only the must-haves, then the assistant sets up everything else by chatting in the home thread. Every step is skippable and can be resumed later from the thread.
+
+1. Screens: Wi-Fi (skipped when already connected), your name, choose and sign in to the assistant (the "Choosing your assistant" screen in HomeFlows), and what it may use (per-permission On / Ask each time / Off).
+2. In the thread, as **Setup** cards (section 3): who it is for (student or work), email and calendar, starter jobs shown as **New job** cards to Start (morning brief, deadline watch, downloads tidy-up), and phone pairing by QR. The steps are a list the assistant keeps; "Finish setting up" in the rail reopens what was skipped. The cards are ordinary thread items, so setup survives restarts like the rest of the thread.
+
+The screens reuse the shell's first-run steps (table above); the in-thread setup rides on the same card model and on the job cards that exist now. Neither is in this build unless noted in section 12.
+
 **In this build:** the home page works with whatever the first-run steps already set up. The "No assistant connected" state links to Settings. The three-step restyle, the provider picker and the per-permission page are **left** (section 12): they touch the setup flow and the account sign-in, which is bigger than this build and should not be half-built.
 
 ## 10. Accessibility and keyboard
@@ -203,6 +212,19 @@ The design has three steps (name, assistant, phone). What exists today is the sh
 - **Old tests:** which existing ones change and why is listed in the PR (the dock's own tests are not changed, because the dock is still built and started by their test hook).
 - **Run on the remote runner** (`tools/remote-test.sh`), logs read, not the workflow's green tick.
 
+## 11b. Agent mode (design only, not built)
+
+Founder decision: agent mode is "like Cursor": background work plus a review. The assistant works through apps directly (Office documents and sheets, Files, Terminal, Calendar, email drafts) rather than by clicking, then posts a **Review** card (section 3) listing every change. The visible pointer (existing computer control) is only a fallback for apps it cannot reach, and the review says so.
+
+How the thread and cards are built to take it:
+
+- A thread item is `{id, kind, at, ...}`; a new kind needs no change to storage. Review is `kind: "review"` with `items: [{what: edited|created|moved|ran, label, app, change_id, via: direct|pointer, undone}]` and `open`.
+- Every change already has a `change_id` in agentd (undo, the Bin, the timeline), so Undo one and Undo all are the existing `Undo`. A run's changes are grouped by a run id, the same one jobs events carry.
+- A run is a standing-job run or an ask; job events (`Started`, `Progress`, `Result`, `Question`, `Failed`) cover the running states. A new `Review` job event kind would carry the grouped changes (additive, same feature rule).
+- Approvals stay as they are: a step that needs an OK is a **Needs your OK** card first, so the review lists only what was allowed.
+- Phone notifications map to events the home already has: Needs your OK (approval), Review ready (review), Done (result), Stuck (failed), Question (question). The lock screen text is only "Plutos needs you", never card content. This belongs to the phone-control work.
+- A separate design pass covers the rest (tools, scopes, hard refusals).
+
 ## 12. What is in this first build, and what is left
 
 **In this build**
@@ -216,6 +238,8 @@ The design has three steps (name, assistant, phone). What exists today is the sh
 - Ctrl Space opens the existing command bar.
 
 **Left (next builds)**
+
+0. Onboarding "screens, then chat" (section 9) and the in-thread Setup cards; agent mode and the Review card (section 11b).
 
 1. First start in three steps and the assistant picker with per-permission On / Off / Ask each time (section 9), including the person's name for the greeting.
 2. The phone view and Progress / Question from phone control (#38).
