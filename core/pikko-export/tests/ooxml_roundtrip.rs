@@ -10,6 +10,23 @@ use std::path::PathBuf;
 
 const TODAY: i32 = 20_800;
 
+/// The exporter makes the first rows of a table bold in the file; read back, they are bold runs.
+fn header_bold(blocks: &[Block]) -> Vec<Block> {
+    let mut out = blocks.to_vec();
+    for b in &mut out {
+        if let Block::Table { header_rows, rows } = b {
+            for row in rows.iter_mut().take(*header_rows as usize) {
+                for cell in row {
+                    for r in cell {
+                        r.bold = true;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 fn corpus(ext: &str) -> Vec<(String, Container)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../fidelity/corpus");
     let mut out = Vec::new();
@@ -37,7 +54,7 @@ fn exported_word_files_read_back_and_survive_an_edit() {
         let (got, assets) = f.view().unwrap();
         assert_eq!(
             normalize_blocks(&got.blocks),
-            normalize_blocks(&doc.blocks),
+            normalize_blocks(&header_bold(&doc.blocks)),
             "{name}: what was exported is what is read"
         );
         assert_eq!(
@@ -80,33 +97,35 @@ fn exported_word_files_read_back_and_survive_an_edit() {
     }
 }
 
-fn same_book(a: &Workbook, b: &Workbook) -> bool {
-    pikko_ooxml::xlsx_same(
-        &Workbook {
-            sheets: a
-                .sheets
-                .iter()
-                .cloned()
-                .map(|mut s| {
-                    s.charts.clear();
-                    s
-                })
-                .collect(),
-            ..a.clone()
-        },
-        &Workbook {
-            sheets: b
-                .sheets
-                .iter()
-                .cloned()
-                .map(|mut s| {
-                    s.charts.clear();
-                    s
-                })
-                .collect(),
-            ..b.clone()
-        },
-    )
+/// The first thing that differs between two workbooks, in words (charts are kept in the file
+/// but not read, so they are left out).
+fn book_diff(a: &Workbook, b: &Workbook) -> Option<String> {
+    if a.sheets.len() != b.sheets.len() {
+        return Some(format!(
+            "sheet count {} vs {}",
+            a.sheets.len(),
+            b.sheets.len()
+        ));
+    }
+    for (x, y) in a.sheets.iter().zip(&b.sheets) {
+        if x.name != y.name {
+            return Some(format!("sheet name {:?} vs {:?}", x.name, y.name));
+        }
+        if x.cells != y.cells {
+            for (c, d) in x.cells.iter().zip(&y.cells) {
+                if c != d {
+                    return Some(format!("{}: {c:?} vs {d:?}", x.name));
+                }
+            }
+            return Some(format!(
+                "{}: {} cells vs {}",
+                x.name,
+                x.cells.len(),
+                y.cells.len()
+            ));
+        }
+    }
+    None
 }
 
 #[test]
