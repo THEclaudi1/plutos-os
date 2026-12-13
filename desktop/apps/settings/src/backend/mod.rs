@@ -24,6 +24,7 @@ pub mod sound;
 pub mod sound_sys;
 pub mod storage;
 pub mod time;
+pub mod update_channel;
 pub mod updates;
 
 /// Where a backend's events go: the window's page. The host implements this

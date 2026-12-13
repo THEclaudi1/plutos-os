@@ -85,4 +85,7 @@ pub use storage::{
     StorageInfoReply,
 };
 pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
-pub use updates::{MajorUpgradeView, UpdateItemView, UpdateMode, UpdateRecordView, UpdatesReply};
+pub use updates::{
+    MajorUpgradeView, UpdateChannel, UpdateChannelReply, UpdateItemView, UpdateMode,
+    UpdateRecordView, UpdatesReply,
+};

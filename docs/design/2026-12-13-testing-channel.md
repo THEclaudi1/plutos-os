@@ -53,7 +53,11 @@ GitHub Pages deploys the whole site at once, so every workflow that deploys it m
 
 The choices page has a checkbox "Get test builds (for testing Plutos)", off by default and not offered when the person only tries. Ticked, the answer `testing` reaches `pikko-install`, whose Configure stage writes the same two files into the new system. Nothing is written otherwise.
 
+## In Settings
+
+Updates & recovery shows, above the updater's own rows and whenever the computer was installed from the Plutos update source (`pikko` and `pikko.sources` are there): "Which updates this computer gets" with Stable and Test builds, the installed version, and an "Update now" button with a line for progress and the result. Both run the same commands as the terminal, `pkexec /usr/bin/pikko updates channel stable|testing` and `pkexec /usr/bin/pikko updates now`, so the person's password is asked for by the session's polkit prompt (action `org.pikkoos.updates`, `auth_admin_keep`, shipped by `pikko-system`) and Settings writes no system file. The page sends one of two channel words; the program and its arguments are fixed in `desktop/apps/settings/src/backend/update_channel.rs`. A dismissed prompt changes nothing and says so.
+
 ## Not in this change
 
-- Settings (Updates & recovery) showing the channel with an "Update now" button. It follows the snapshot updater's port through the app bridge and a polkit action, which is a change of its own; `pikko updates channel` and `now` are what it will call.
+- Settings reading the snapshot updater's own state (the page's mode, window and history rows); that follows the updater port and is a change of its own.
 - Publishing the first build: the public keyring is committed (`core/packaging/release/pikko-archive-keyring.gpg`, the one the site publishes); the founder sets `PIKKO_TESTING_PUBLISH`, and checks that the `github-pages` environment accepts deployments from `integration-0.4.0`.
