@@ -138,9 +138,10 @@ fn exported_excel_files_read_back_and_survive_an_edit() {
         let mut f = XlsxFile::open(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!(f.save().unwrap(), bytes, "{name}");
         let got = f.view().unwrap();
+        let d = book_diff(&got, wb);
         assert!(
-            same_book(&got, wb),
-            "{name}: what was exported is what is read\n{got:#?}\n{wb:#?}"
+            d.is_none(),
+            "{name}: what was exported is what is read: {d:?}"
         );
         // Edit: a new cell, a new column, a rename. Same on the Plutos workbook.
         let first = wb.sheets[0].name.clone();
@@ -164,9 +165,7 @@ fn exported_excel_files_read_back_and_survive_an_edit() {
         let changes = f.apply_ops(&ops, TODAY).unwrap();
         assert_eq!(changes, want_changes, "{name}");
         let mut again = XlsxFile::open(&f.save().unwrap()).unwrap();
-        assert!(
-            same_book(&again.view().unwrap(), &want),
-            "{name}: after the edit"
-        );
+        let d = book_diff(&again.view().unwrap(), &want);
+        assert!(d.is_none(), "{name}: after the edit: {d:?}");
     }
 }
