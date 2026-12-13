@@ -179,6 +179,7 @@
   --anim-rise-in: m-rise-in var(--dur-base) var(--ease-enter) both;
   --anim-rise-out: m-rise-out var(--dur-fast) var(--ease-exit) both;
   --anim-lift-in: m-lift-in var(--dur-base) var(--ease-enter) both;
+  --anim-lift-out: m-lift-out var(--dur-fast) var(--ease-exit) both;
   --anim-land-in: m-pop-in var(--dur-slow) var(--ease-spring) both;
   --anim-fade-in: m-fade-in var(--dur-slow) var(--ease-standard) both;
   --anim-fade-out: m-fade-out var(--dur-fast) var(--ease-exit) both;

@@ -17,6 +17,7 @@ import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import { startMotion } from "../../lib/motion";
+import { usePresence } from "../../lib/presence";
 import "./appsgrid.css";
 import { call, on } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
@@ -80,6 +81,11 @@ function AppsGrid() {
   const [makeNote, setMakeNote] = useState("");
   const [draft, setDraft] = useState("");
   const [removing, setRemoving] = useState<AppGridItem | null>(null);
+  // The question stays drawn (as `leaving`) while its exit plays.
+  const askPresence = usePresence(removing !== null);
+  const keptRemoving = useRef<AppGridItem | null>(null);
+  if (removing) keptRemoving.current = removing;
+  const askShown = removing ?? (askPresence.leaving ? keptRemoving.current : null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const notNowRef = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<string | null>(null);
@@ -263,16 +269,18 @@ function AppsGrid() {
         </p>
       </main>
 
-      {removing && (
+      {askShown && (
         <div
-          class="veil"
+          key={askPresence.opens}
+          class={askPresence.leaving ? "veil leaving" : "veil"}
+          inert={askPresence.leaving}
           onPointerDown={(e) => {
             if (e.target === e.currentTarget) closeAsk();
           }}
         >
           <div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-text">
             <p id="ask-text" class="ask-text" dir="auto">
-              {removeQuestion(removing.name)}
+              {removeQuestion(askShown.name)}
             </p>
             <div class="actions">
               <Button primary onClick={remove}>

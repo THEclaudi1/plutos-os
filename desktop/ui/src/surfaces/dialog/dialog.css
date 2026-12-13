@@ -37,6 +37,11 @@ body {
 [data-motion="enter"] .card {
   animation: var(--anim-land-in);
 }
+/* The host asks for the exit before it closes the window (lib/motion.ts):
+   the card shrinks back and fades, faster than it came. */
+[data-motion="exit"] .card {
+  animation: var(--anim-pop-out);
+}
 
 .name {
   margin: 0;
@@ -186,6 +191,13 @@ body {
 }
 [data-motion="enter"] .toast.top {
   animation: var(--anim-rise-in);
+}
+/* ...and goes back to it. */
+[data-motion="exit"] .toast {
+  animation: var(--anim-lift-out);
+}
+[data-motion="exit"] .toast.top {
+  animation: var(--anim-rise-out);
 }
 .toast-text {
   margin: 0;
