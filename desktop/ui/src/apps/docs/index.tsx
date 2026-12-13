@@ -22,6 +22,7 @@ import "prosemirror-view/style/prosemirror.css";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { AskPanel, type AskResult, type MakeState, type Range, type Source } from "./AskPanel";
@@ -470,9 +471,10 @@ function Docs({ app }: { app: AppApi }) {
           report("docs_resume", e);
         }
         if (!resumed) {
-          const launch = app.launch as { open?: string[] } | null;
+          const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
           const token = launch?.open?.[0];
           if (token) await openToken(token);
+          else if (launch?.template) await show((await appCall({ call: "docs_new_from_template", args: { template: launch.template } })) as OpenReply);
           else await show((await appCall({ call: "docs_new" })) as OpenReply);
         }
       } catch (e) {

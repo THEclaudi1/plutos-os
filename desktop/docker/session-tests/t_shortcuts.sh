@@ -86,7 +86,7 @@ EOF
 LABWC_DIR="$(mktemp -d /tmp/pikko-labwc.XXXXXX)"
 cp -R "$PWD/desktop/session/data/labwc/." "$LABWC_DIR/"
 for b in 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' 'C-A-t:open-terminal' \
-  'Print:screenshot' 'W-l:lock'; do
+  'Print:screenshot' 'W-l:lock' 'C-comma:open-settings' 'C-A-Escape:force-quit'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" \
     "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "${b%%:*}" "the shipped rc.xml binds ${b#*:}"
 done

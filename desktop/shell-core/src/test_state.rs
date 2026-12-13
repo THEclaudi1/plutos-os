@@ -59,6 +59,9 @@ pub struct ShellTestState {
     /// usable ramp, so tests read this.
     #[serde(default)]
     pub night_light: NightLightInfo,
+    /// Who is using the camera and the microphone (the privacy dots).
+    #[serde(default)]
+    pub privacy: PrivacyInfo,
     /// The idle machine: `active` or `screen_off`.
     #[serde(default)]
     pub idle: String,
@@ -75,6 +78,13 @@ pub struct ShellTestState {
 pub struct NightLightInfo {
     pub on: bool,
     pub kelvin: u32,
+}
+
+/// The privacy dots (`State().privacy`): app names, empty lists for no dot.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyInfo {
+    pub camera: Vec<String>,
+    pub microphone: Vec<String>,
 }
 
 /// One protected rectangle (`State().protected`).

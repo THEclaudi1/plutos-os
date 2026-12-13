@@ -45,7 +45,7 @@ fn defaults_are_unique_and_match_the_brief() {
         assert!(seen.insert(id.default_key()), "{id:?} repeats a default");
         assert!(!id.label().is_empty());
     }
-    assert_eq!(ShortcutId::ALL.len(), 21);
+    assert_eq!(ShortcutId::ALL.len(), 23);
     assert_eq!(ShortcutId::Overview.default_key(), "W-Tab");
     assert_eq!(
         ShortcutId::Overview.action(),

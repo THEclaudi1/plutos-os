@@ -657,7 +657,6 @@ pub enum SearchMode {
     Clipboard,
     Snippets,
     Windows,
-    AiChat,
 }
 
 /// What [`Call::SearchAction`] does to a result. `OpenWith` names an app

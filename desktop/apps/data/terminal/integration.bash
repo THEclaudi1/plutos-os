@@ -123,8 +123,10 @@ __pikko_arm() {
 __pikko_debug() {
   # $1 is the length of the command about to run, taken in the trap itself.
   # $2 is the command text, used only to skip our own prompt hook (the trap
-  # fires on the __pikko_precmd call itself, before it can disarm).
-  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ] && [ "${2-}" != __pikko_precmd ]; then
+  # fires on the __pikko_precmd call itself, before it can disarm). The typed-line report
+  # (bind -x) is skipped too: it is not a command, and reporting it would show a command
+  # that never ran whenever the Enter check holds a line back.
+  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ] && [ "${2-}" != __pikko_precmd ] && [ "${2-}" != __pikko_line ]; then
     __pikko_armed=0
     __pikko_ran=1
     __pikko_now_ms

@@ -91,6 +91,14 @@
     "enabled": true,
     "checked": null,
     "separator": false
+   },
+   {
+    "id": "view.saved_commands",
+    "label": "Saved commands",
+    "shortcut": "Ctrl+Shift+L",
+    "enabled": true,
+    "checked": null,
+    "separator": false
    }
   ]
  },
@@ -149,6 +157,22 @@
     "id": "terminal.broadcast",
     "label": "Broadcast typing",
     "shortcut": "Ctrl+Shift+B",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.save_command",
+    "label": "Save block command",
+    "shortcut": "Ctrl+Shift+S",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.toggle_fold",
+    "label": "Fold or unfold output",
+    "shortcut": "Ctrl+Shift+H",
     "enabled": true,
     "checked": null,
     "separator": false

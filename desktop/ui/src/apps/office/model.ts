@@ -1,6 +1,7 @@
 // Office's tabs, as plain data: which files are open, which tab shows, what
 // each tab is called and whether it has unsaved changes. No host calls and no
 // DOM here, so every rule is easy to read and to test.
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 
 /** What a file is. The host decides it from the name; the page only shows it. */
 export type Kind = "doc" | "sheet" | "slides";
@@ -15,6 +16,27 @@ export const KIND_NAME: Record<Kind, string> = { doc: "Document", sheet: "Spread
 
 /** A tab's colour: documents blue, sheets green, slides orange. */
 export const KIND_COLOUR: Record<Kind, string> = { doc: "#8CCBEA", sheet: "#A8A2AF", slides: "#C98E62" };
+
+/** A template Home offers: its name is the host's (a closed list, never a path),
+ * and the editor it opens in follows from what it is. */
+export type TemplateId = OfficeTemplate;
+
+export interface Template {
+  id: TemplateId;
+  kind: Kind;
+  name: string;
+  hint: string;
+}
+
+/** "From a template", in the order Home shows them. The files are in the
+ * package (apps/office/data/templates); the host opens them, not the page. */
+export const TEMPLATES: readonly Template[] = [
+  { id: "revision_timetable", kind: "sheet", name: "Revision timetable", hint: "A week of study blocks" },
+  { id: "lab_report", kind: "doc", name: "Lab report", hint: "Aim, method and results" },
+  { id: "essay", kind: "doc", name: "Essay", hint: "Arguments and conclusion" },
+  { id: "budget", kind: "sheet", name: "Budget", hint: "Money in and money out" },
+  { id: "class_presentation", kind: "slides", name: "Class presentation", hint: "Nine slides for a talk" },
+];
 
 /** The most files open at once. Each editor is a page of its own, and the
  * machines this runs on can be small, so the limit is deliberate. */
@@ -31,6 +53,9 @@ export interface Tab {
   dirty: boolean;
   /** The editor's frame has been made (a restored tab waits until it is shown). */
   loaded: boolean;
+  /** The template a new file starts from, until the editor has used it. Never
+   * kept with the saved tabs: a restored tab recovers its own unsaved text. */
+  template: TemplateId | null;
 }
 
 export interface State {
@@ -57,7 +82,7 @@ export interface Opened {
 /** Opens a file in a tab (a new, unsaved one when `token` is null), or shows
  * the tab that already has the file. A token is the same for the same file, so
  * the token is the file. */
-export function open(state: State, kind: Kind, token: string | null, title: string): Opened {
+export function open(state: State, kind: Kind, token: string | null, title: string, template: TemplateId | null = null): Opened {
   if (token !== null) {
     const have = state.tabs.find((t) => t.token === token);
     if (have) return { state: { ...state, active: have.id }, tab: have, existing: true };
@@ -66,7 +91,7 @@ export function open(state: State, kind: Kind, token: string | null, title: stri
   // The next number nobody has, going round (a closed tab's number is not reused at once).
   let id = state.next % TAB_NUMBERS;
   while (state.tabs.some((t) => t.id === id)) id = (id + 1) % TAB_NUMBERS;
-  const tab: Tab = { id, kind, token, title, dirty: false, loaded: true };
+  const tab: Tab = { id, kind, token, title, dirty: false, loaded: true, template: token === null ? template : null };
   return { state: { tabs: [...state.tabs, tab], active: id, next: id + 1 }, tab, existing: false };
 }
 
@@ -152,7 +177,7 @@ export function fromSaved(text: string | null): State {
       }
       // A restored tab shows its last title, and has no frame until it is shown;
       // the editor then recovers its own unsaved text.
-      tabs.push({ id: t.id, kind: t.kind, token: t.token, title: t.title.slice(0, 120), dirty: false, loaded: false });
+      tabs.push({ id: t.id, kind: t.kind, token: t.token, title: t.title.slice(0, 120), dirty: false, loaded: false, template: null });
     }
     const active = tabs.some((t) => t.id === s.active) ? (s.active as number) : "home";
     const next = Math.max(0, Math.min(TAB_NUMBERS - 1, Math.trunc(s.next)));

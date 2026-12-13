@@ -379,7 +379,7 @@ impl Host {
             p.dialog.take()
         };
         if let Some(w) = w {
-            w.close();
+            self.close_with_exit(&w);
         }
     }
 
@@ -603,7 +603,7 @@ impl Host {
             (true, None) => self.open_restart_toast(),
             (false, Some(w)) => {
                 self.power.borrow_mut().toast_window = None;
-                w.close();
+                self.close_with_exit(&w);
             }
             _ => {}
         }

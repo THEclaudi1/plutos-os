@@ -72,6 +72,12 @@ async fn run(name: &str, args: &[&str]) -> Option<String> {
     (out.len() <= MAX_OUTPUT).then_some(out)
 }
 
+/// `pw-dump`'s JSON (the whole graph), for the privacy dots; `None` when it
+/// could not be read.
+pub async fn graph_json() -> Option<String> {
+    run("pw-dump", &PW_DUMP_ARGS).await
+}
+
 /// The volume of the output in use, 0 to 100; `None` without sound.
 pub async fn volume() -> Option<u8> {
     level().await.map(|(v, _)| v)

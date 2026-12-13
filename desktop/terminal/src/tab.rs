@@ -57,7 +57,8 @@ impl Tab {
             label.set_hexpand(true);
             let close = gtk4::Button::from_icon_name("window-close-symbolic");
             close.add_css_class("flat");
-            close.set_tooltip_text(Some("Close tab"));
+            close.set_tooltip_text(Some("Close tab (Ctrl+Shift+W)"));
+            close.update_property(&[gtk4::accessible::Property::Label("Close tab")]);
             let tab_widget = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
             tab_widget.append(&label);
             tab_widget.append(&close);

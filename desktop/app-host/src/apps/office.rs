@@ -499,6 +499,33 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_may_start_from_a_template_and_home_may_not() {
+        use pikko_app_bridge::OfficeTemplate;
+        let docs = AppCall::DocsNewFromTemplate {
+            template: OfficeTemplate::Essay,
+        };
+        let sheets = AppCall::SheetsNewFromTemplate {
+            template: OfficeTemplate::Budget,
+        };
+        let slides = AppCall::SlidesNewFromTemplate {
+            template: OfficeTemplate::ClassPresentation,
+        };
+        // Each is its editor's own call: the tab binds to it, and no other editor's.
+        assert_eq!(docs.namespace(), AppNs::Docs);
+        assert_eq!(sheets.namespace(), AppNs::Sheets);
+        assert_eq!(slides.namespace(), AppNs::Slides);
+        assert_eq!(
+            tab_allows(Some(2), AppNs::Docs, None, &docs),
+            Ok(Some(AppNs::Docs))
+        );
+        assert!(tab_allows(Some(2), AppNs::Sheets, Some(AppNs::Docs), &sheets).is_err());
+        // Home itself makes no file, from a template or not.
+        assert!(tab_allows(None, AppNs::Docs, None, &docs).is_err());
+        assert!(tab_allows(None, AppNs::Sheets, None, &sheets).is_err());
+        assert!(tab_allows(None, AppNs::Slides, None, &slides).is_err());
+    }
+
+    #[test]
     fn home_may_make_office_calls_and_make_a_document_and_nothing_else() {
         assert!(tab_allows(None, AppNs::Office, None, &AppCall::OfficeRecent).is_ok());
         let make = AppCall::DocsMakeFromPrompt {

@@ -44,9 +44,9 @@ const SPELLED: IndicatorKind[] = ["working_device", "using_cloud", "thinking"];
 /** The Pikko menu, top to bottom (no Present or Switch user: they come and go). */
 const MENU = [
   "About this computer",
-  "Settings\u2026",
+  "Settings\u2026Ctrl ,",
   "App store",
-  "Force quit an app\u2026",
+  "Force quit an app\u2026Ctrl Alt Esc",
   "Sleep",
   "Restart\u2026",
   "Shut down\u2026",
@@ -664,10 +664,10 @@ test("the menu has its sections in order, separators between them", async ({ pag
   expect(order).toEqual([
     "About this computer",
     "-",
-    "Settings…",
+    "Settings…Ctrl ,",
     "App store",
     "-",
-    "Force quit an app…",
+    "Force quit an app…Ctrl Alt Esc",
     "-",
     "Sleep",
     "Restart…",
@@ -678,16 +678,31 @@ test("the menu has its sections in order, separators between them", async ({ pag
   ]);
 });
 
-test("only a shortcut that is really bound is shown", async ({ page }) => {
+test("the menu shows the shortcuts labwc binds, and only those", async ({ page }) => {
   await open(page);
   await mark(page).click();
   const menu = menuOf(page);
-  // Super+L is labwc's (rc.xml); Settings (Ctrl ,) and Force quit (Ctrl Alt
-  // Esc) have no binding, so they show none.
-  await expect(menu.locator(".menu-key")).toHaveText(["Super L"]);
+  // rc.xml binds Super+L (lock), Ctrl+, (Settings) and Ctrl+Alt+Esc (Force quit).
+  await expect(menu.locator(".menu-key")).toHaveText(["Ctrl ,", "Ctrl Alt Esc", "Super L"]);
   await expect(menu.getByRole("menuitem", { name: "Lock screen" })).toHaveAttribute("aria-keyshortcuts", "Meta+L");
-  await expect(menu.getByRole("menuitem", { name: "Settings" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
-  await expect(menu.getByRole("menuitem", { name: "Force quit" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await expect(menu.getByRole("menuitem", { name: "Settings" })).toHaveAttribute("aria-keyshortcuts", "Control+Comma");
+  await expect(menu.getByRole("menuitem", { name: "Force quit" })).toHaveAttribute("aria-keyshortcuts", "Control+Alt+Escape");
+  // The rest have no key.
+  await expect(menu.getByRole("menuitem", { name: "App store" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+  await expect(menu.getByRole("menuitem", { name: "Sleep" })).not.toHaveAttribute("aria-keyshortcuts", /.+/);
+});
+
+test("Ctrl+Alt+Esc (force_quit_open from the host) opens the Force quit dialog with no menu click", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device")], {
+    replies: { power_force_quit_list: { ok: APPS } },
+  });
+  await emit(page, { event: "keyboard_focus" });
+  await emit(page, { event: "force_quit_open" });
+  const dialog = page.getByRole("dialog", { name: "Force quit an app" });
+  await expect(dialog.getByRole("list", { name: "Open apps" }).getByRole("button")).toHaveCount(2);
+  // The list came from the host's own call, and nothing is ended yet.
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit_list")).toHaveLength(1);
+  expect((await calls(page)).filter((c) => c.call === "power_force_quit")).toEqual([]);
 });
 
 test("Settings and App store open those apps through shell_open", async ({ page }) => {
@@ -884,4 +899,106 @@ test("the system menu and the Force quit dialog pass the axe checks", async ({ p
   await dialog.getByRole("button", { name: "Notes" }).click();
   const found = await new AxeBuilder({ page }).analyze();
   expect(found.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+});
+
+// ---------------------------------------------------------------- privacy dots
+
+const privacy = (camera: string[], microphone: string[]): Event => ({ event: "privacy", data: { camera, microphone } });
+const pdot = (page: Page, which: "camera" | "microphone") => page.locator(`[data-part="privacy-${which}"]`);
+
+/** WCAG contrast ratio of two "rgb(r, g, b)" colours. */
+function contrast(a: string, b: string): number {
+  const lum = (c: string) => {
+    const [r, g, bl] = c.match(/\d+/g)!.map(Number) as [number, number, number];
+    const f = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(bl);
+  };
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p) as [number, number];
+  return (x + 0.05) / (y + 0.05);
+}
+
+test("no dot while nothing uses the camera or the microphone", async ({ page }) => {
+  await open(page, privacy([], []));
+  await expect(page.locator(".privacy")).toHaveCount(0);
+  // The controls in the bar are the same as before.
+  await expect(page.locator("header button")).toHaveCount(5);
+});
+
+test("a dot for the camera (haze) and another for the microphone (light rust), each named for its apps", async ({ page }) => {
+  await open(page, privacy(["Camera"], ["Meet", "Firefox"]));
+  await expect(pdot(page, "camera")).toHaveAccessibleName("Camera is in use by Camera");
+  await expect(pdot(page, "microphone")).toHaveAccessibleName("Microphone is in use by Meet, Firefox");
+  const colour = (which: "camera" | "microphone") =>
+    pdot(page, which).locator(".privacy-dot").evaluate((e) => getComputedStyle(e).backgroundColor);
+  expect(await colour("camera")).toBe(tokenRgb("haze"));
+  expect(await colour("microphone")).toBe(tokenRgb("coral"));
+  // Not colour alone: a circle and a rounded square.
+  const radius = (which: "camera" | "microphone") =>
+    pdot(page, which).locator(".privacy-dot").evaluate((e) => getComputedStyle(e).borderRadius);
+  expect(await radius("camera")).toBe("50%");
+  expect(await radius("microphone")).not.toBe("50%");
+  // Both read well on the bar (AA is 3:1 for a graphic, 4.5:1 for text).
+  const ink = tokenRgb("ink");
+  expect(contrast(tokenRgb("haze"), ink)).toBeGreaterThan(4.5);
+  expect(contrast(tokenRgb("coral"), ink)).toBeGreaterThan(4.5);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
+});
+
+test("a dot goes when the use stops, and comes back with its apps", async ({ page }) => {
+  await open(page, privacy([], ["Meet"]));
+  await expect(pdot(page, "microphone")).toBeVisible();
+  await emit(page, privacy([], []));
+  await expect(page.locator(".privacy")).toHaveCount(0);
+  await emit(page, privacy(["Camera"], []));
+  await expect(pdot(page, "camera")).toBeVisible();
+  await expect(pdot(page, "microphone")).toHaveCount(0);
+});
+
+test("clicking a dot says which app is using it; Esc, Done or a second click close it", async ({ page }) => {
+  await open(page, privacy(["Camera"], ["Meet", "Firefox <i>fast</i>"]));
+  await pdot(page, "microphone").click();
+  const card = page.getByRole("dialog", { name: "Microphone is in use" });
+  await expect(card).toBeVisible();
+  await expect(card.getByText("Microphone is on")).toBeVisible();
+  // App names are text, never markup.
+  await expect(card.getByRole("list", { name: "Apps" }).getByRole("listitem")).toHaveText(["Meet", "Firefox <i>fast</i>"]);
+  expect(await card.locator("i").count()).toBe(0);
+  await expect(pdot(page, "microphone")).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  // The camera's, with one app.
+  await pdot(page, "camera").click();
+  const cam = page.getByRole("dialog", { name: "Camera is in use" });
+  await expect(cam.getByRole("listitem")).toHaveText(["Camera"]);
+  await expect(cam.getByText("Being used by", { exact: true })).toBeVisible();
+  // A second click on the same dot closes it.
+  await pdot(page, "camera").click();
+  await expect(cam).toHaveCount(0);
+  // Done closes too.
+  await pdot(page, "camera").click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("dialog", { name: "Camera is in use" })).toHaveCount(0);
+  // The card makes no host call of its own.
+  expect((await calls(page)).filter((c) => /^(power|shell)_/.test(c.call))).toEqual([]);
+});
+
+test("an open card goes with its dot when the use stops", async ({ page }) => {
+  await open(page, privacy(["Camera"], []));
+  await pdot(page, "camera").click();
+  await expect(page.getByRole("dialog", { name: "Camera is in use" })).toBeVisible();
+  await emit(page, privacy([], []));
+  await expect(page.locator(".privacy")).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: "Camera is in use" })).toHaveCount(0);
+});
+
+test("golden menubar-privacy", async ({ page }) => {
+  await open(page, privacy(["Camera"], ["Meet"]));
+  await pdot(page, "microphone").click();
+  await expect(page.getByRole("dialog", { name: "Microphone is in use" })).toBeVisible();
+  await page.mouse.move(0, 400);
+  await expect(page).toHaveScreenshot("menubar-privacy.png");
 });

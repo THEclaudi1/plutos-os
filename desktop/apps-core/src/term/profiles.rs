@@ -33,6 +33,9 @@ pub struct Config {
     pub profiles: Vec<Profile>,
     #[serde(default)]
     pub default_profile: Option<String>,
+    /// Commands kept under a name (see `saved.rs`).
+    #[serde(default)]
+    pub saved: Vec<super::saved::SavedCommand>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +52,8 @@ impl Config {
         if c.profiles.len() > MAX_PROFILES {
             return Err(ConfigError::TooManyProfiles);
         }
+        let mut c = c;
+        c.sanitize_saved();
         Ok(c)
     }
 

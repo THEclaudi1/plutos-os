@@ -1,6 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import type { AgentCard } from "../src/gen/AgentCard";
 import type { Call } from "../src/gen/Call";
 import type { ClipView } from "../src/gen/ClipView";
 import type { SnippetView } from "../src/gen/SnippetView";
@@ -8,9 +7,9 @@ import type { WindowView } from "../src/gen/WindowView";
 import type { MockReply } from "../src/lib/mock-bridge";
 import { calls, clearCalls, emit, mount } from "./harness";
 
-// The command bar's other modes: Clipboard, Snippets, Windows and AI chat.
+// The command bar's other modes: Clipboard, Snippets, Windows.
 // Clipboard text, snippets and window titles are outside text, shown as
-// text nodes only; AI chat sends agentd only what is typed in it.
+// text nodes only; nothing typed here is ever sent to the assistant.
 
 const CLIPS: ClipView[] = [
   {
@@ -301,118 +300,22 @@ test("windows mode close sends windows_act", async ({ page }) => {
   ]);
 });
 
-// --------------------------------------------------------------- AI chat
+// ------------------------------------------------------- one place to ask
 
-const done = (message: string, place: "device" | "cloud", change_id: string | null = null): AgentCard => ({
-  kind: "done",
-  message,
-  place,
-  change_id,
-});
-
-test("ai chat shows where tag per reply", async ({ page }) => {
-  await openMode(page, "AI chat", { agent_ask: { ok: done("Brightness is now 60%.", "device") } });
-  const field = page.getByRole("textbox", { name: "Ask Plutos" });
-  await expect(field).toBeFocused();
-  await page.keyboard.type("make the screen brighter");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => named(page, "agent_ask")).toEqual([
-    { call: "agent_ask", args: { text: "make the screen brighter" } },
+test("the command bar has no AI chat: asking is the dock's Ask field", async ({ page }) => {
+  await openMode(page, "Clipboard");
+  await expect(page.getByRole("group", { name: "Modes" }).getByRole("button")).toHaveText([
+    "All",
+    "Clipboard",
+    "Snippets",
+    "Windows",
   ]);
-  await expect(field).toHaveValue("");
-  const replies = page.locator(".turn.pikko");
-  await expect(replies).toHaveCount(1);
-  await expect(replies.nth(0)).toContainText("Brightness is now 60%.");
-  await expect(replies.nth(0).locator(".where")).toHaveText("on this device");
-
-  await setReply(page, "agent_ask", { ok: done("Here are three ideas.", "cloud"), delayMs: 300 });
-  await page.keyboard.type("ideas for a bakery sign");
-  await page.keyboard.press("Enter");
-  // Neutral until agentd names the route.
-  await expect(replies.nth(1).locator(".where")).toHaveText("Thinking…");
-  await emit(page, { event: "agent_card", data: { kind: "working", place: "cloud" } });
-  await expect(replies.nth(1).locator(".where")).toHaveText("in the cloud");
-  await expect(replies.nth(1)).toContainText("Here are three ideas.");
-  await expect(replies.nth(1).locator(".where")).toHaveText("in the cloud");
-  // Each reply keeps its own tag.
-  await expect(replies.nth(0).locator(".where")).toHaveText("on this device");
-  await expect(page.locator(".turn.you")).toHaveText(["make the screen brighter", "ideas for a bakery sign"]);
-});
-
-test("ai chat sends only what is typed in it", async ({ page }) => {
-  await mount(page, "cmdbar", [{ event: "results", data: { query_id: 0, groups: [] } }], {
-    replies: { ...REPLIES, agent_ask: { ok: { kind: "assistant_off", safe_mode: null } } },
-  });
-  await page.keyboard.type("private file name");
-  await modeButton(page, "Clipboard").click();
-  await modeButton(page, "AI chat").click();
-  // Switching modes empties the field: nothing typed elsewhere is sent.
-  await expect(page.getByRole("textbox", { name: "Ask Plutos" })).toHaveValue("");
-  await clearCalls(page);
-  await page.keyboard.type("hi");
-  await page.keyboard.press("Enter");
-  await expect.poll(() => named(page, "agent_ask")).toEqual([{ call: "agent_ask", args: { text: "hi" } }]);
-  // Typing in AI chat searches nothing.
-  expect(await named(page, "search_query")).toEqual([]);
-  await expect(page.locator(".turn.pikko")).toContainText("Plutos's assistant isn't running.");
-  // Blank asks aren't sent.
-  await page.keyboard.press("Enter");
-  expect(await named(page, "agent_ask")).toHaveLength(1);
-});
-
-test("ai chat: an approval waits on the dock, a change can be undone", async ({ page }) => {
-  const approval: AgentCard = {
-    kind: "needs_approval",
-    id: "00000000-0000-4000-8000-000000000001",
-    summary: "Move 3 files to the Bin",
-    details: ["a.txt", "b.txt", "c.txt"],
-    not_run: [],
-    approve_label: "Move them",
-    place: "device",
-  };
-  await openMode(page, "AI chat", { agent_ask: { ok: approval } });
-  await page.keyboard.type("tidy my desktop");
-  await page.keyboard.press("Enter");
-  const replies = page.locator(".turn.pikko");
-  await expect(replies.nth(0)).toContainText("Move 3 files to the Bin");
-  await expect(replies.nth(0)).toContainText("Plutos needs your OK first. Answer on the dock.");
-  expect(await named(page, "agent_approve")).toEqual([]);
-
-  const change = "00000000-0000-4000-8000-000000000002";
-  await setReply(page, "agent_ask", { ok: done("Night light is on.", "device", change) });
-  await setReply(page, "agent_undo", { ok: done("Night light is off again.", "device") });
-  await page.keyboard.type("night light on");
-  await page.keyboard.press("Enter");
-  await replies.nth(1).getByRole("button", { name: "Undo" }).click();
-  await expect.poll(() => named(page, "agent_undo")).toEqual([{ call: "agent_undo", args: { change_id: change } }]);
-  await expect(replies.nth(2)).toContainText("Night light is off again.");
-  await expect(replies.nth(1).getByRole("button", { name: "Undo" })).toHaveCount(0);
-});
-
-test("ai chat thread is kept while the bar is closed and opened", async ({ page }) => {
-  await openMode(page, "AI chat", { agent_ask: { ok: done("Done.", "device") } });
-  await page.keyboard.type("mute");
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".turn.pikko")).toHaveCount(1);
-  // Closed (the field empties and All mode comes back), then opened.
-  await emit(page, { event: "results", data: { query_id: 0, groups: [] } });
-  await expect(modeButton(page, "All")).toHaveAttribute("aria-pressed", "true");
-  await modeButton(page, "AI chat").click();
-  await expect(page.locator(".turn.you")).toHaveText(["mute"]);
-  await expect(page.locator(".turn.pikko")).toHaveCount(1);
-});
-
-test("golden cmdbar-ai", async ({ page }) => {
-  await openMode(page, "AI chat", { agent_ask: { ok: done("Brightness is now 60%.", "device") } });
+  await expect(page.getByRole("button", { name: "AI chat" })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "Ask Plutos" })).toHaveCount(0);
+  // Whatever is typed here is a search, never an ask.
   await page.keyboard.type("make the screen brighter");
   await page.keyboard.press("Enter");
-  await expect(page.locator(".turn.pikko")).toHaveCount(1);
-  await setReply(page, "agent_ask", { ok: done("Try “Fresh from 6 am”, “Erode’s morning bread” or “Warm loaves daily”.", "cloud") });
-  await page.keyboard.type("ideas for a bakery sign");
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".turn.pikko")).toHaveCount(2);
-  await expect(page.locator(".turn.pikko").nth(1)).toContainText("Warm loaves");
-  await expect(page).toHaveScreenshot("cmdbar-ai.png");
+  expect(await named(page, "agent_ask")).toEqual([]);
 });
 
 // -------------------------------------------------------------- the bar
@@ -428,11 +331,5 @@ test("axe: cmdbar modes", async ({ page }) => {
   await page.keyboard.press("Escape");
   await modeButton(page, "Windows").click();
   await expect(page.getByRole("option")).toHaveCount(2);
-  expect(await serious(page)).toEqual([]);
-  await setReply(page, "agent_ask", { ok: done("Done.", "cloud") });
-  await modeButton(page, "AI chat").click();
-  await page.keyboard.type("hello");
-  await page.keyboard.press("Enter");
-  await expect(page.locator(".turn.pikko")).toHaveCount(1);
   expect(await serious(page)).toEqual([]);
 });

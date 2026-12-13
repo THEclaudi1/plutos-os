@@ -287,6 +287,14 @@ h2 {
   background: rgba(0, 0, 0, 0.45);
   animation: var(--anim-fade-in);
 }
+/* The question goes the way it came: the tint fades, the card shrinks back. */
+.veil.leaving {
+  animation: var(--anim-fade-out);
+  pointer-events: none;
+}
+.veil.leaving .ask {
+  animation: var(--anim-pop-out);
+}
 .ask {
   animation: var(--anim-land-in);
   width: min(420px, calc(100vw - 48px));
