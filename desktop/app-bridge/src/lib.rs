@@ -26,6 +26,7 @@ mod input;
 mod language;
 mod net;
 mod notify;
+mod phone;
 mod power;
 mod print;
 pub mod roots;
@@ -46,6 +47,7 @@ pub use apps::{
     AppChoice, AppsDefaultsReply, AppsPermissionsReply, AppsStartupReply, DefaultKind, DefaultRow,
     PermApp, PermGrant, PermTable, StartupRow,
 };
+pub use phone::{PhoneInfoReply, PhoneLevel, PhonePairing, PhoneQrReply, PhoneView};
 pub use bluetooth::{BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptView};
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
