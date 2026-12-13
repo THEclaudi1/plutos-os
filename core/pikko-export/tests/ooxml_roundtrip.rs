@@ -54,9 +54,21 @@ fn exported_word_files_read_back_and_survive_an_edit() {
         let (got, assets) = f.view().unwrap();
         // The exporter puts an empty paragraph between two tables (Word needs one); it is not
         // content, so empty paragraphs are left out on both sides.
+        // A heading's size comes from its style; the exporter also writes it on the run for
+        // some scripts, which reads back as an explicit size.
         let content = |v: Vec<Block>| -> Vec<Block> {
             v.into_iter()
-                .filter(|b| !matches!(b, Block::Paragraph { runs, .. } if runs.iter().all(|r| r.text.is_empty())))
+                .filter(|b| {
+                    !matches!(b, Block::Paragraph { runs, .. } if runs.iter().all(|r| r.text.is_empty()))
+                })
+                .map(|mut b| {
+                    if let Block::Heading { runs, .. } = &mut b {
+                        for r in runs {
+                            r.size_pt = None;
+                        }
+                    }
+                    b
+                })
                 .collect()
         };
         let (a, b) = (
