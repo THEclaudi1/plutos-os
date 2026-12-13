@@ -916,6 +916,27 @@ impl DocxFile {
         normalize_runs(out)
     }
 
+    /// The width of the text area of the page the document ends with, in EMU (the width a
+    /// picture's size is read against). A4 with one inch margins when the file does not say.
+    fn text_width_emu(&mut self) -> u64 {
+        const A4_TEXT: u64 = 5_486_400;
+        let Ok(body) = self.body() else {
+            return A4_TEXT;
+        };
+        let Some(sect) = body.child("sectPr") else {
+            return A4_TEXT;
+        };
+        let num = |e: Option<&Elem>, name: &str| -> Option<u64> {
+            e?.attr(name).and_then(|v| v.parse::<u64>().ok())
+        };
+        let w = num(sect.child("pgSz"), "w");
+        let mar = sect.child("pgMar");
+        match (w, num(mar, "left"), num(mar, "right")) {
+            (Some(w), Some(l), Some(r)) if w > l + r + 720 => (w - l - r) * 635,
+            _ => A4_TEXT,
+        }
+    }
+
     fn image_of(&mut self, p: &Elem) -> Option<(AssetId, String, u8)> {
         // A paragraph with no text that holds one picture.
         fn find_blip(e: &Elem) -> Option<&Elem> {
@@ -985,10 +1006,12 @@ impl DocxFile {
         let alt = find(p, "docPr")
             .and_then(|d| d.attr("descr"))
             .unwrap_or_default();
+        let text_width = self.text_width_emu();
         let width = find(p, "extent")
             .and_then(|e| e.attr("cx"))
             .and_then(|c| c.parse::<u64>().ok())
-            .map(|cx| ((cx * 100) / 5_486_400).clamp(1, 100) as u8)
+            .map(|cx| ((cx * 100) / text_width))
+            .map(|w| w.clamp(1, 100) as u8)
             .unwrap_or(100);
         Some((id, alt, width))
     }
