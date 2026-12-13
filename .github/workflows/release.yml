@@ -50,6 +50,7 @@ jobs:
           sh core/packaging/release/phase-packages-test.sh
           sh core/packaging/release/build-apt-site-test.sh
           sh core/packaging/release/phase-fetch-test.sh
+          sh core/packaging/release/testing-channel-test.sh
           sh core/packaging/release/workflow-test.sh
 
   # Fidelity is a release blocker: the latest ci.yml run on this commit must have a
@@ -227,16 +228,25 @@ jobs:
           [ -z "$tags" ] || sh core/packaging/release/phase-fetch.sh "$pool" "$RUNNER_TEMP/phase-table" $tags
           ls -1 "$pool"
           cat "$RUNNER_TEMP/phase-table"
+      # The testing channel's suite (docs/design/2026-12-13-testing-channel.md) is rebuilt with every
+      # site, or this deploy would remove it. A full release does not change what it holds.
+      - name: Fetch the last few test builds, for the testing suite
+        if: needs.version.outputs.prerelease == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh core/packaging/release/testing-fetch.sh testing-debs 5
       - name: Build the signed apt repository
         if: needs.version.outputs.prerelease == 'false'
         env:
           PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
-        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table"
+        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs
       - name: Verify the site, or deploy nothing
         if: needs.version.outputs.prerelease == 'false'
         env:
           VERSION: ${{ needs.version.outputs.version }}
-        run: sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "$VERSION"
+        run: |
+          sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "$VERSION"
+          if [ -d site/dists/testing ]; then sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --suite testing; fi
       - uses: actions/upload-pages-artifact@v3
         if: needs.version.outputs.prerelease == 'false'
         with:

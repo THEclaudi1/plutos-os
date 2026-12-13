@@ -105,6 +105,7 @@ fn answers(encrypt: bool) -> Answers {
         picture: None,
         encrypt,
         drivers: false,
+        testing: false,
     }
 }
 

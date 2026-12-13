@@ -292,6 +292,26 @@ class Job(unittest.TestCase):
         progress = [v for k, v in self.log if k == "progress"]
         self.assertEqual(progress, sorted(progress))
 
+    def test_get_test_builds_is_off_unless_the_box_was_ticked(self):
+        for ticked, want in ((None, False), ("false", False), ("true", True)):
+            self.calls.clear()
+            kw = dict(mode="beside", linux_mb=102400, disk_id="d1", typed_name="")
+            if ticked is not None:
+                kw["testing"] = ticked
+            self.write_choice(**kw)
+            self.assertIsNone(job.run(self.fake()))
+            for _, payload in self.calls:
+                self.assertIs(json.loads(payload)["answers"]["testing"], want)
+
+    def test_get_test_builds_is_a_checkbox_that_starts_off_and_has_its_words(self):
+        qml = (CAL / "modules/pikko-choices/pikko-choices.qml").read_text(encoding="utf-8")
+        words = tomllib.loads((CAL / "copy/words.toml").read_text(encoding="utf-8"))["choices"]
+        self.assertEqual(words["testing_label"], "Get test builds (for testing Plutos)")
+        self.assertTrue(words["testing_body"])
+        self.assertRegex(qml, r"id: testingBox\s+text: root\.w\.testing_label\s+checked: false")
+        self.assertIn("property bool testing: false", qml)
+        self.assertIn("choice.testing = root.selected !== \"try\" && testingBox.checked", qml)
+
     def test_try_runs_nothing(self):
         self.write_choice(mode="try")
         self.assertIsNone(job.run(self.fake()))

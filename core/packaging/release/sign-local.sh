@@ -15,7 +15,10 @@ fprs=$(gpg --batch --with-colons --list-secret-keys "$key" 2>/dev/null | awk -F:
 GPG_TTY=${GPG_TTY:-$(tty 2>/dev/null || true)}
 export GPG_TTY
 cd "$site"
-gpg --batch --yes --local-user "$fprs" --armor --detach-sign -o dists/stable/Release.gpg dists/stable/Release
-gpg --batch --yes --local-user "$fprs" --clearsign -o dists/stable/InRelease dists/stable/Release
+for suite in stable testing; do
+    [ -s "dists/$suite/Release" ] || continue
+    gpg --batch --yes --local-user "$fprs" --armor --detach-sign -o "dists/$suite/Release.gpg" "dists/$suite/Release"
+    gpg --batch --yes --local-user "$fprs" --clearsign -o "dists/$suite/InRelease" "dists/$suite/Release"
+done
 gpg --batch --yes --export "$fprs" > pikko-archive-keyring.gpg
 echo "sign-local: signed with key $(printf '%s' "$fprs" | tail -c 16)"

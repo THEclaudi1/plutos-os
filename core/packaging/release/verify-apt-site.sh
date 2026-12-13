@@ -1,24 +1,37 @@
 #!/bin/sh
 # Fail-closed check of a built apt site, run before anything is deployed.
-#   verify-apt-site.sh SITE_DIR KEYRING [--require-version V]
+#   verify-apt-site.sh SITE_DIR KEYRING [--require-version V] [--suite NAME]
 # Passes only if: InRelease and Release.gpg verify against KEYRING, InRelease
 # says the same as Release, Release's hashes match the Packages files, every
 # Packages stanza has a Phased-Update-Percentage and names a pool file with
 # the right sha256 and size, the site is not empty, and (with
 # --require-version) every Packages file lists a package at version V or V-<revision>.
+# --suite (default stable) names the suite to check, for example testing.
 set -eu
-usage() { echo "usage: verify-apt-site.sh SITE_DIR KEYRING [--require-version V]" >&2; exit 2; }
-[ "$#" -eq 2 ] || { [ "$#" -eq 4 ] && [ "$3" = --require-version ]; } || usage
+usage() { echo "usage: verify-apt-site.sh SITE_DIR KEYRING [--require-version V] [--suite NAME]" >&2; exit 2; }
+[ "$#" -ge 2 ] || usage
 site=$1
 keyring=$2
-want=${4:-}
+shift 2
+want=
+suite=stable
+while [ "$#" -gt 0 ]; do
+    [ "$#" -ge 2 ] || usage
+    case "$1" in
+        --require-version) want=$2 ;;
+        --suite) suite=$2 ;;
+        *) usage ;;
+    esac
+    shift 2
+done
+case "$suite" in stable | testing) ;; *) usage ;; esac
 fail() { echo "verify-apt-site: $*" >&2; exit 1; }
 [ -d "$site" ] || fail "no such site: $site"
 [ -f "$keyring" ] || fail "no such keyring: $keyring"
 site=$(cd "$site" && pwd)
 keyring=$(cd "$(dirname "$keyring")" && pwd)/$(basename "$keyring")
-dist="$site/dists/stable"
-for f in InRelease Release Release.gpg; do [ -s "$dist/$f" ] || fail "missing or empty dists/stable/$f"; done
+dist="$site/dists/$suite"
+for f in InRelease Release Release.gpg; do [ -s "$dist/$f" ] || fail "missing or empty dists/$suite/$f"; done
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 export GNUPGHOME="$work/gnupg"
