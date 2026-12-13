@@ -1,6 +1,13 @@
 # Renaming the code from pikko to plutos
 
-Status: **draft for the founder. The decision to rename the code was made on 13 December 2026 ("Both": the tap repo rename, already done, plus everything inside the code). This document is the plan; the choices in section 7 are still open.** · 13 December 2026
+Status: **approved by the founder 13 December 2026.** The decision to rename the code was made that day ("Both": the tap repo rename, already done, plus everything inside the code). · 13 December 2026
+
+**Decisions (founder, 2026-12-13).**
+- **Installed PCs on the dead apt address:** only the founder's own or a few, so they are fixed by hand with the one-line source change; no apt mirror under the old name (question 1).
+- **Reverse-DNS prefix:** `org.plutos.*` (question 2).
+- **Timing:** as planned. The compatibility layer ships in 0.4.0, the new names in 0.5.0, and the old names are removed in 0.7.0 at the earliest (question 5).
+- **Question 11 is answered:** PR #52 already moves the apt source file, README, release check (updater URL) and release workflow to the new addresses, and the Mac updater runs the bare `brew upgrade pikko`, which works from either tap.
+- The other questions take the recommended answer. The founder has been asked to hold the old `pikkoos` organisation name (question 3).
 Builds on: `2026-11-29-auto-updates.md` (how installed PCs and Macs update), `2026-11-30-pikko-desktop-core.md` (the session, units and D-Bus names), `2026-12-13-agent-mode.md` (the product is already called Plutos in prose).
 
 This PR changes no code. It only adds this file.
