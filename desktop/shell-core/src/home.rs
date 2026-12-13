@@ -69,9 +69,7 @@ pub fn to_page(disk: &str, tokens: &mut FileTokens) -> Option<String> {
         return None;
     }
     for item in items_of(&mut v)? {
-        let Some(o) = item.as_object_mut() else {
-            return None;
-        };
+        let o = item.as_object_mut()?;
         if o.get("kind").and_then(Value::as_str) == Some("file")
             && let Some(Value::String(p)) = o.remove("path")
         {
