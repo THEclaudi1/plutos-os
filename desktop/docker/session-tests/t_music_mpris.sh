@@ -53,7 +53,7 @@ playerctl -p pikko-music pause
 rig_wait '[ "$(playerctl -p pikko-music status)" = Paused ]' 5 || { echo "pause did not give Paused"; exit 1; }
 playerctl -p pikko-music play-pause
 rig_wait '[ "$(playerctl -p pikko-music status)" = Playing ]' 5 || { echo "play-pause did not give Playing"; exit 1; }
-rig_assert_eq "$(busctl --user get-property org.mpris.MediaPlayer2.pikko-music /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2 Identity)" 's "Pikko Music"' "identity"
+rig_assert_eq "$(busctl --user get-property org.mpris.MediaPlayer2.pikko-music /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2 Identity)" 's "Plutos Music"' "identity"
 for p in CanControl CanPlay CanPause CanGoNext CanGoPrevious; do
   rig_assert_eq "$(busctl --user get-property org.mpris.MediaPlayer2.pikko-music /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player "$p")" "b true" "$p"
 done

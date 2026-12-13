@@ -75,13 +75,13 @@ impl UiBackend<'_> {
         let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
         self.launcher
             .spawn(&refs)
-            .map_err(|e| format!("Pikko could not start: {e}"))?;
+            .map_err(|e| format!("Plutos could not start: {e}"))?;
         Ok(json!({"started": true}))
     }
 
     fn preflight(&self) -> Result<Value, String> {
         let facts = facts_from_root(&self.facts_root, self.runner)
-            .map_err(|e| format!("Pikko could not look at this computer: {e}"))?;
+            .map_err(|e| format!("Plutos could not look at this computer: {e}"))?;
         let words: Vec<String> = preflight(&facts).iter().map(|r| r.words()).collect();
         // `snapshots`: the disk can take one (the helper takes it first when so).
         Ok(json!({

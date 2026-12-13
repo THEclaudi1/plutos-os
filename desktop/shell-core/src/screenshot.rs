@@ -26,7 +26,7 @@ pub const FOLDER: &str = "Screenshots";
 /// The notification: fixed words, then the file name as its body.
 pub const SAVED: &str = "Screenshot saved";
 pub const NOT_SAVED: &str = "Screenshot not saved";
-pub const NOT_SAVED_BODY: &str = "Pikko couldn't save the screenshot.";
+pub const NOT_SAVED_BODY: &str = "Plutos couldn't save the screenshot.";
 /// Who the notification is from.
 pub const FROM: &str = "Screenshots";
 /// Its one action, which opens the file.

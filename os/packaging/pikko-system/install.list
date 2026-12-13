@@ -43,3 +43,6 @@ snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/emergency.servi
 snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/rescue.service.d/pikko-fallback.conf 644
 # A watchdog device for RuntimeWatchdogSec (pikko-watchdog.conf) on machines without a hardware one.
 snapup/data/pikko-softdog.conf usr/lib/modules-load.d/pikko-softdog.conf 644
+# Unbounded, the heading and clock face (OFL; Ubuntu has no package for it).
+../desktop/fonts/unbounded/Unbounded-VF.ttf usr/share/fonts/truetype/unbounded/Unbounded-VF.ttf 644
+../desktop/fonts/unbounded/OFL.txt usr/share/doc/pikko-system/Unbounded-OFL.txt 644

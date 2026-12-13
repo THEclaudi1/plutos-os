@@ -36,7 +36,7 @@ pub fn spawn(socket: PathBuf, text: String, tx: async_channel::Sender<LockCard>)
         {
             Ok(rt) => rt,
             Err(_) => {
-                let _ = tx.try_send(refuse("Pikko can't answer right now."));
+                let _ = tx.try_send(refuse("Plutos can't answer right now."));
                 return;
             }
         };

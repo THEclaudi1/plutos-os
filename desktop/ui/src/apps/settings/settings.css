@@ -5,9 +5,9 @@
 .settings {
   --side-w: 16.25rem; /* 260px at the default text size */
   --row-h: 2rem;
-  --row-hover: rgba(234, 240, 245, 0.08);
-  --row-on: rgba(234, 240, 245, 0.16);
-  --edge: rgba(234, 240, 245, 0.12);
+  --row-hover: rgba(244, 230, 210, 0.08);
+  --row-on: rgba(244, 230, 210, 0.16);
+  --edge: rgba(244, 230, 210, 0.12);
   flex: 1;
   min-height: 0;
   display: flex;

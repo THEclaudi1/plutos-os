@@ -55,7 +55,7 @@ impl SnippetError {
             SnippetError::TooLong => "That snippet is too long.",
             SnippetError::Taken => "Another snippet already has that short name.",
             SnippetError::Gone => "That snippet is gone.",
-            SnippetError::NotSaved => "Pikko couldn't save your snippets.",
+            SnippetError::NotSaved => "Plutos couldn't save your snippets.",
         }
     }
 }

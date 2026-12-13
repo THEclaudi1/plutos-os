@@ -16,7 +16,7 @@ use serde_json::Value;
 
 const FAILED: &str = "I couldn't read that.";
 pub const UNAVAILABLE_WORDS: &str =
-    "Pikko's updater arrives with Pikko OS 1.0. Until then Ubuntu updates this computer.";
+    "Plutos's updater arrives with Plutos OS 1.0. Until then Ubuntu updates this computer.";
 const REFUSED: &str = "Updates can't be changed here yet. Ubuntu updates this computer for now.";
 const BAD_WINDOW: &str = "The window must start at least an hour before it ends.";
 const NO_SUCH_UPDATE: &str = "I can't find that update any more. Look at the list again.";
@@ -127,8 +127,8 @@ impl UpdatesPort for UnavailablePort {
 
 /// "Why updates are safe here", one step each.
 const SAFE_STEPS: [&str; 4] = [
-    "Pikko checks that every update really comes from Pikko.",
-    "Before it installs anything, Pikko keeps a way back.",
+    "Plutos checks that every update really comes from Plutos.",
+    "Before it installs anything, Plutos keeps a way back.",
     "If something goes wrong, you can go back to before the update.",
     "Your files and apps are never touched by an update.",
 ];

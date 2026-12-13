@@ -85,7 +85,7 @@ export function MadeApps({
           Getting your apps…
         </p>
       ) : apps.length === 0 ? (
-        <p class="empty">Apps Pikko makes for you will show up here. Ask Pikko to make one.</p>
+        <p class="empty">Apps Plutos makes for you will show up here. Ask Plutos to make one.</p>
       ) : (
         <ul class="rows" aria-label="Apps made for you">
           {apps.map((a) => {

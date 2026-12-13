@@ -106,7 +106,7 @@
   cursor: default;
 }
 .person[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(46, 43, 51, 0.78);
 }
 .face {
   position: relative;
@@ -163,8 +163,8 @@
 }
 .pw-slot {
   flex: none;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.68);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 12px;
 }
 .say {
@@ -232,8 +232,8 @@
   z-index: 2;
   width: 280px;
   padding: 6px;
-  background: rgba(11, 21, 32, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.92);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
@@ -256,7 +256,7 @@
   text-align: left;
 }
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(46, 43, 51, 0.78);
 }
 .check {
   width: 16px;
@@ -277,8 +277,8 @@
 .btn {
   padding: 8px 16px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(244, 230, 210, 0.22);
+  background: rgba(46, 43, 51, 0.68);
   color: var(--mist);
   font-family: var(--font-ui);
   font-size: var(--fs-body);
@@ -287,10 +287,19 @@
   letter-spacing: var(--ls-body);
 }
 .btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(244, 230, 210, 0.22);
 }
 :root[data-contrast="high"] .btn,
 :root[data-contrast="high"] .menu {
   background: #000;
   border-color: #fff;
+}
+
+/* The logo, top centre: it builds itself once when the page opens. */
+.brand {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  color: var(--mist);
 }

@@ -21,7 +21,7 @@ use gtk4 as gtk;
 use gtk4_session_lock as session_lock;
 
 const CSS: &str =
-    "window.ink { background-color: #0B1520; } window.coral { background-color: #FF8A66; }";
+    "window.ink { background-color: #16141A; } window.coral { background-color: #C98E62; }";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {

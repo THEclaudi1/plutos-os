@@ -133,7 +133,7 @@ export function Apps() {
             <li key={app.desktop_id} class="apps-row">
               <span class="apps-name">{app.name}</span>
               {app.locked ? (
-                <span class="apps-what">Needed by Pikko</span>
+                <span class="apps-what">Needed by Plutos</span>
               ) : (
                 <input
                   type="checkbox"

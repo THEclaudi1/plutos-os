@@ -102,7 +102,7 @@ out="$("$MEM" --gate "shell+compositor=$GATE_MB" 2>&1)" || rc=$?
 } >"$RIG_OUT/memory.txt"
 echo "$out"
 rig_assert_eq "$rc" 0 "pikko-mem --gate shell+compositor=$GATE_MB"
-grep -qE "^Pikko's desktop is using [0-9]+ MB \(screen manager [1-9][0-9]* MB, desktop [1-9][0-9]* MB, pages [1-9][0-9]* MB, network [1-9][0-9]* MB\)\. The assistant is using [1-9][0-9]* MB\.( .+ is using the most of everything else \([0-9]+ MB\)\.)?$" <<<"$out" ||
+grep -qE "^Plutos's desktop is using [0-9]+ MB \(screen manager [1-9][0-9]* MB, desktop [1-9][0-9]* MB, pages [1-9][0-9]* MB, network [1-9][0-9]* MB\)\. The assistant is using [1-9][0-9]* MB\.( .+ is using the most of everything else \([0-9]+ MB\)\.)?$" <<<"$out" ||
   rig_assert_eq "$out" "the sentence" "pikko-mem says it in one sentence"
 
 # The same gate refuses a limit the desktop is over.

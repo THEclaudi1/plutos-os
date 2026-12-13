@@ -211,7 +211,7 @@ function Sheets({ app }: { app: AppApi }) {
       };
       if (r.unsupported) {
         // The text stays in the bar: nothing is lost.
-        setMessage(r.message ?? `Pikko Sheets doesn't know ${r.unsupported} yet`);
+        setMessage(r.message ?? `Plutos Sheets doesn't know ${r.unsupported} yet`);
         return false;
       }
       put(r.cells ?? []);

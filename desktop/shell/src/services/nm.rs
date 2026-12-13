@@ -18,10 +18,10 @@ use zbus::proxy::CacheProperties;
 use zbus::{Connection, ObjectPath, OwnedObjectPath, OwnedVariant, Variant};
 
 /// Plain words for the page when something didn't work.
-pub const NO_NM: &str = "Pikko can't reach the network service.";
-pub const NOT_SWITCHED: &str = "Pikko couldn't switch Wi-Fi. Try again.";
+pub const NO_NM: &str = "Plutos can't reach the network service.";
+pub const NOT_SWITCHED: &str = "Plutos couldn't switch Wi-Fi. Try again.";
 pub const GONE: &str = "That network is out of range now.";
-pub const NOT_JOINED: &str = "Pikko couldn't join that network. Try again.";
+pub const NOT_JOINED: &str = "Plutos couldn't join that network. Try again.";
 
 /// `NMDeviceType` for Wi-Fi.
 const DEVICE_TYPE_WIFI: u32 = 2;

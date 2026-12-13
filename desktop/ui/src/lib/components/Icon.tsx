@@ -77,17 +77,6 @@ export function WifiIcon({ signal, size = 16 }: { signal: number | "unknown" | "
   );
 }
 
-/** The Pikko mark: coral, with an ink eye. */
-export function PikkoMark({ size = 22 }: { size?: number }) {
-  return (
-    <svg class="pikko-mark" width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
-      <polygon points="24,40 41,40 41,76 24,95" fill="var(--coral)" />
-      <circle cx="56" cy="40" r="32" fill="var(--coral)" />
-      <circle cx="56" cy="40" r="13" fill="#0E1B26" />
-    </svg>
-  );
-}
-
 /**
  * A battery drawn at its level (0–100): the fill runs left to right inside
  * the outline. Decorative; the control around it carries the name.

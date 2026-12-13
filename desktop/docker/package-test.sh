@@ -134,7 +134,7 @@ fi
 # bar timings), the test page, the session's systemd recorder, failure
 # switch and labwc overrides. A pattern, not a list, so a new hook named
 # like the others is caught too. (PIKKO_WL_DIR is the session's own.)
-HOOKS='PIKKO_(TEST|IDLE_TEST|LOCKINFO_EXE|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S)|ShellTest1|Pikko test page|PIKKO_PW_DUMP|cc_calls'
+HOOKS='PIKKO_(TEST|IDLE_TEST|LOCKINFO_EXE|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S)|ShellTest1|Plutos test page|PIKKO_PW_DUMP|cc_calls'
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start \
   /usr/libexec/pikko/pikko-safe /usr/libexec/pikko/pikko-not-in-pikko; do
@@ -146,7 +146,7 @@ done
 for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TESTPAGE_PROBE PIKKO_TEST_AUDIO_BIN \
   PIKKO_CLIP_READ_TIMEOUT_MS PIKKO_CMDBAR_KEEP_S PIKKO_SYSFS_ROOT \
   PIKKO_SESSION_FAIL_IMPORT PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD \
-  PIKKO_SESSION_LABWC PIKKO_SESSION_LABWC_CONFIG PIKKO_SESSION_START PIKKO_HIDE_AFTER_S "Pikko test page"; do
+  PIKKO_SESSION_LABWC PIKKO_SESSION_LABWC_CONFIG PIKKO_SESSION_START PIKKO_HIDE_AFTER_S "Plutos test page"; do
   grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
 done
 ! grep -qE -- "$HOOKS" <<<"PIKKO_WL_DIR" || fail "the hook pattern takes the session's PIKKO_WL_DIR"
@@ -162,7 +162,7 @@ for s in preinst postinst prerm postrm config triggers; do
 done
 
 pikko-mem >/tmp/mem.txt 2>&1 || fail "pikko-mem: $(cat /tmp/mem.txt)"
-grep -q "^Pikko's desktop is using " /tmp/mem.txt || fail "pikko-mem said: $(cat /tmp/mem.txt)"
+grep -q "^Plutos's desktop is using " /tmp/mem.txt || fail "pikko-mem said: $(cat /tmp/mem.txt)"
 
 # A user with a home folder and a "running shell".
 useradd -m -s /bin/bash tester

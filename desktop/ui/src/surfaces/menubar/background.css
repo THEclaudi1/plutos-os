@@ -47,7 +47,7 @@
   height: 7px;
   border-radius: 50%;
   background: var(--coral);
-  box-shadow: 0 0 0 1.5px rgba(10, 20, 30, 0.9);
+  box-shadow: 0 0 0 1.5px rgba(22, 20, 26, 0.9);
 }
 .bg-dot.inline {
   position: static;
@@ -64,7 +64,7 @@
   max-width: 320px;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
@@ -116,7 +116,7 @@
 }
 .bg-artist {
   margin: 0;
-  color: #C9D6E0;
+  color: #D9CDC0;
 }
 .bg-controls {
   display: flex;

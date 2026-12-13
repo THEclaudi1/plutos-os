@@ -28,7 +28,7 @@ const BAR: Event = {
   event: "menu_bar",
   data: {
     front_app: "Firefox",
-    front_detail: "firefox_firefox · Pikko OS",
+    front_detail: "firefox_firefox · Plutos OS",
     clock: "Fri 27 Nov  10:42",
     wifi: { ssid: "Home", strength: 74 },
     network: "wifi",
@@ -186,7 +186,7 @@ const FIXTURES: Fixture[] = [
     settle: async (page) => {
       await emit(page, { event: "keyboard_focus" });
       await page.keyboard.press("ArrowDown");
-      await expect(page.getByRole("menu", { name: "Pikko menu" })).toBeVisible();
+      await expect(page.getByRole("menu", { name: "Plutos menu" })).toBeVisible();
     },
   },
   { name: "dock", surface: "dock", events: [DOCK, INDICATOR] },
@@ -459,16 +459,16 @@ test("the a11y event sets the page's switches, and takes them away again", async
 
 test("keyboard only: the menu bar's menu, and focus back after Esc", async ({ page }) => {
   await mount(page, "menubar", [BAR, INDICATOR], {
-    replies: { shell_open: { ok: { name: "Pikko OS preview on Ubuntu 26.04 LTS", version: "0.1.0" } } },
+    replies: { shell_open: { ok: { name: "Plutos OS preview on Ubuntu 26.04 LTS", version: "0.1.0" } } },
   });
-  const mark = page.getByRole("button", { name: "Pikko menu" });
+  const mark = page.getByRole("button", { name: "Plutos menu" });
   await emit(page, { event: "keyboard_focus" });
   await expect(mark).toBeFocused();
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Pikko menu" });
+  const menu = page.getByRole("menu", { name: "Plutos menu" });
   await expect(menu.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
   await page.keyboard.press("Enter");
-  const card = page.getByRole("dialog", { name: "About Pikko OS" });
+  const card = page.getByRole("dialog", { name: "About Plutos OS" });
   await expect(card).toBeVisible();
   // The bar holds the keyboard the host gave it (Super+M): Esc closes the
   // card and gives the keyboard back to the app it came from.
@@ -622,7 +622,7 @@ test("screen readers hear a combo box, menu buttons and the history's name", asy
   await expect(page.getByRole("button", { name: /^Actions/ })).toHaveAttribute("aria-haspopup", "menu");
 
   await mount(page, "menubar", [BAR, INDICATOR]);
-  await expect(page.getByRole("button", { name: "Pikko menu" })).toHaveAttribute("aria-haspopup", "menu");
+  await expect(page.getByRole("button", { name: "Plutos menu" })).toHaveAttribute("aria-haspopup", "menu");
 
   // The history says what it is as it opens: its heading has the focus.
   await mount(page, "history", [{ event: "history", data: HISTORY }]);

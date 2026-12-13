@@ -1,5 +1,5 @@
 /* Files, in a 960 x 640 window (board: AppFiles). Ink behind, mist text, sky
-   for "on this device", coral for the one thing to do. Sora for headings,
+   for "on this device", coral for the one thing to do. Unbounded for headings,
    Inter for the interface. All type is in rem so the text scale applies. */
 
 .files {
@@ -7,11 +7,11 @@
   min-height: 0;
   display: grid;
   grid-template-columns: 220px 1fr;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
-  --card-tint: rgba(11, 21, 32, 0.96);
+  --card-tint: rgba(46, 43, 51, 0.96);
 }
 
 button,
@@ -247,7 +247,7 @@ button:disabled {
   width: 240px;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(11, 21, 32, 0.97);
+  background: rgba(46, 43, 51, 0.97);
   border: 1px solid var(--line);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
 }
@@ -283,7 +283,7 @@ button:disabled {
   background: var(--key);
 }
 .chip[aria-pressed="true"] {
-  background: rgba(159, 211, 255, 0.16);
+  background: rgba(140, 203, 234, 0.16);
   border-color: var(--sky);
   color: var(--mist);
 }
@@ -342,7 +342,7 @@ button:disabled {
   background: rgba(255, 255, 255, 0.06);
 }
 .item.sel {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .item.cur {
   outline: var(--focus-ring);
@@ -558,11 +558,11 @@ button:disabled {
   font-variant-numeric: tabular-nums;
 }
 .where.device {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .where.cloud {
-  background: rgba(255, 138, 102, 0.14);
+  background: rgba(201, 142, 98, 0.14);
   color: var(--coral);
 }
 .card-heading {
@@ -583,17 +583,10 @@ button:disabled {
   align-items: center;
 }
 .pulse {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--grey);
-  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
+  display: flex;
+  color: var(--grey);
 }
-@keyframes pulse {
-  50% {
-    opacity: 0.3;
-  }
-}
+
 .details,
 .not-run ul {
   margin: 0;
@@ -630,11 +623,11 @@ button:disabled {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
-  background: #ff9c7d;
+  background: #d2a786;
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;

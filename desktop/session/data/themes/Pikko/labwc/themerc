@@ -1,5 +1,5 @@
 # Pikko window theme for labwc (labwc-theme(5)).
-# Colours: ink #0B1520, mist #EAF0F5, sky #9FD3FF, coral #FF8A66.
+# Colours: ink #16141A, mist #F4E6D2, sky #8CCBEA, coral #C98E62.
 # Over windows Pikko uses a solid tint (about 88% ink) instead of blur,
 # so the title bar is a plain colour.
 
@@ -11,19 +11,19 @@ padding.height: 0
 padding.width: 12
 
 border.width: 1
-window.active.border.color: #1B2A3A
-window.inactive.border.color: #14202D
+window.active.border.color: #2A272E
+window.inactive.border.color: #201E23
 
-window.active.title.bg.color: #0B1520
-window.inactive.title.bg.color: #121D2A
-window.active.label.text.color: #EAF0F5
-window.inactive.label.text.color: #8FA0B2
+window.active.title.bg.color: #16141A
+window.inactive.title.bg.color: #1E1C20
+window.active.label.text.color: #F4E6D2
+window.inactive.label.text.color: #A099A8
 window.label.text.justify: left
 
-window.active.button.unpressed.image.color: #EAF0F5
-window.inactive.button.unpressed.image.color: #8FA0B2
-window.active.button.hover.bg.color: #1F3145
-window.inactive.button.hover.bg.color: #1F3145
+window.active.button.unpressed.image.color: #F4E6D2
+window.inactive.button.unpressed.image.color: #A099A8
+window.active.button.hover.bg.color: #322E36
+window.inactive.button.hover.bg.color: #322E36
 
 window.active.shadow.size: 40
 window.inactive.shadow.size: 16
@@ -31,23 +31,23 @@ window.active.shadow.color: #00000099
 window.inactive.shadow.color: #00000066
 
 # Menus and the Alt+Tab switcher: the same ink glass, sky for the choice.
-menu.items.bg.color: #0B1520
-menu.items.text.color: #EAF0F5
-menu.items.active.bg.color: #1F3145
-menu.items.active.text.color: #9FD3FF
+menu.items.bg.color: #16141A
+menu.items.text.color: #F4E6D2
+menu.items.active.bg.color: #322E36
+menu.items.active.text.color: #8CCBEA
 menu.items.padding.x: 14
 menu.items.padding.y: 8
-menu.separator.color: #1B2A3A
-menu.border.color: #1B2A3A
+menu.separator.color: #2A272E
+menu.border.color: #2A272E
 menu.border.width: 1
 
-osd.bg.color: #0B1520
-osd.border.color: #1B2A3A
+osd.bg.color: #16141A
+osd.border.color: #2A272E
 osd.border.width: 1
-osd.label.text.color: #EAF0F5
+osd.label.text.color: #F4E6D2
 osd.window-switcher.padding: 12
 osd.window-switcher.item.padding.x: 10
 osd.window-switcher.item.padding.y: 8
-osd.window-switcher.item.active.border.color: #9FD3FF
+osd.window-switcher.item.active.border.color: #8CCBEA
 osd.window-switcher.item.active.border.width: 2
-osd.window-switcher.item.active.bg.color: #1F3145
+osd.window-switcher.item.active.bg.color: #322E36

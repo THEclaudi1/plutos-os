@@ -52,6 +52,7 @@ import type { Where } from "../../gen/Where";
 import type { WindowAction } from "../../gen/WindowAction";
 import type { WindowView } from "../../gen/WindowView";
 import { AppIcon, appIconKey, letterTile, TONES } from "../../lib/components/AppIcon";
+import { LogoMark } from "../../lib/components/Logo";
 import { WHERE_TAG } from "../../lib/components/Card";
 import { Menu, type MenuItem } from "../../lib/components/Menu";
 
@@ -60,8 +61,8 @@ const QUERY_MS = 60;
 const PINNED = "Pinned to the dock.";
 const COPIED = "Copied. Press Ctrl+V to paste.";
 const PASSWORD_NOTE = "Don’t save from password managers";
-const NEEDS_OK = "Pikko needs your OK first. Answer on the dock.";
-const STILL_ANSWERING = "Pikko is still answering.";
+const NEEDS_OK = "Plutos needs your OK first. Answer on the dock.";
+const STILL_ANSWERING = "Plutos is still answering.";
 export const DELETE_SNIPPET_ASK = "Delete snippet? It can't be undone.";
 /** How long the delete question is up before Delete takes a click. */
 const ARM_MS = 600;
@@ -113,7 +114,7 @@ const FIELD: Record<SearchMode, { label: string; placeholder: string }> = {
   clipboard: { label: "Search the clipboard", placeholder: "Search the clipboard" },
   snippets: { label: "Search snippets", placeholder: "Search snippets" },
   windows: { label: "Search windows", placeholder: "Search windows" },
-  ai_chat: { label: "Ask Pikko", placeholder: "Ask Pikko to change something" },
+  ai_chat: { label: "Ask Plutos", placeholder: "Ask Plutos to change something" },
 };
 const EMPTY: Record<SearchMode, string> = {
   all: "Type to search apps, files, settings and commands.",
@@ -185,11 +186,11 @@ function replyTurn(key: number, card: AgentCard): Turn {
     case "error":
       return { ...turn, text: card.message };
     case "assistant_off":
-      return { ...turn, text: card.safe_mode ?? "Pikko's assistant isn't running." };
+      return { ...turn, text: card.safe_mode ?? "Plutos's assistant isn't running." };
     case "assistant_too_old":
-      return { ...turn, text: "Update Pikko's assistant to use this." };
+      return { ...turn, text: "Update Plutos's assistant to use this." };
     case "working":
-      return { ...turn, text: "Pikko couldn't answer. Try again." };
+      return { ...turn, text: "Plutos couldn't answer. Try again." };
   }
 }
 
@@ -781,7 +782,7 @@ function CommandBar() {
           {chat ? (
             <div class="thread" id="thread" ref={threadRef} role="log" aria-label="Conversation">
               {turns.length === 0 && (
-                <p class="thread-empty">Ask Pikko to change something on this computer. Only what you type here is sent.</p>
+                <p class="thread-empty">Ask Plutos to change something on this computer. Only what you type here is sent.</p>
               )}
               {turns.map((t) =>
                 t.who === "you" ? (
@@ -791,7 +792,10 @@ function CommandBar() {
                 ) : (
                   <div key={t.key} class="turn pikko">
                     {t.pending && t.place === null ? (
-                      <span class="where thinking">Thinking…</span>
+                      <span class="where thinking">
+                        <LogoMark size={16} thinking />
+                        Thinking…
+                      </span>
                     ) : (
                       t.place !== null && <span class={`where ${t.place}`}>{WHERE_TAG[t.place]}</span>
                     )}

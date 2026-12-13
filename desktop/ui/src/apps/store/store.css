@@ -1,5 +1,5 @@
 /* The App store, in a 1000 x 680 window. Ink behind, mist text, coral for the
-   one thing to do, sky for the source. Sora for headings, Inter for the
+   one thing to do, sky for the source. Unbounded for headings, Inter for the
    interface. All type is in rem so the text scale applies. */
 
 .store {
@@ -9,7 +9,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 16px 20px 0;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -23,7 +23,7 @@
   color: var(--mist);
 }
 .store h3 {
-  font-family: var(--font-ui); /* 14px: below Sora's floor */
+  font-family: var(--font-ui); /* 14px: below Unbounded's floor */
 }
 .store h1 {
   font-size: var(--fs-title);
@@ -190,7 +190,7 @@ input[type="text"] {
 .note {
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(159, 211, 255, 0.12);
+  background: rgba(140, 203, 234, 0.12);
   color: var(--sky);
 }
 .notice {
@@ -202,7 +202,7 @@ input[type="text"] {
 .error,
 .notice.error {
   color: var(--peach);
-  background: rgba(255, 138, 102, 0.16);
+  background: rgba(201, 142, 98, 0.16);
 }
 .error {
   margin: 8px 0;
@@ -369,18 +369,18 @@ input[type="text"] {
   letter-spacing: var(--ls-body);
 }
 .perm.strong {
-  background: rgba(255, 138, 102, 0.2);
+  background: rgba(201, 142, 98, 0.2);
   color: var(--peach);
   font-weight: var(--fw-semibold);
 }
 .perm.notice {
-  background: rgba(255, 226, 190, 0.12);
+  background: rgba(244, 230, 210, 0.12);
 }
 .snapd {
   margin: 0;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .actions {

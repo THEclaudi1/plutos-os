@@ -36,7 +36,8 @@ import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
 import type { Rect } from "../../gen/Rect";
 import type { ShellTarget } from "../../gen/ShellTarget";
 import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
-import { BatteryIcon, Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
+import { BatteryIcon, Icon, WifiIcon } from "../../lib/components/Icon";
+import { Logo } from "../../lib/components/Logo";
 import { Menu } from "../../lib/components/Menu";
 import { MenuButton } from "../../lib/components/MenuButton";
 import type { MenuGroup } from "../../gen/MenuGroup";
@@ -62,7 +63,7 @@ type Popup =
 
 const BAR_HEIGHT = 32;
 /** Tapping Super (labwc's rc.xml) gives the keyboard to the ask bar. */
-const ASK_LABEL = "Ask Pikko (Super)";
+const ASK_LABEL = "Ask Plutos (Super)";
 /** The most room asked for while holding the keyboard (the host limits it
  * to the screen). */
 const ALL_THE_ROOM = 4096;
@@ -575,14 +576,14 @@ function MenuBar() {
           <MenuButton
             class="mark"
             btnRef={markRef}
-            aria-label="Pikko menu"
+            aria-label="Plutos menu"
             aria-haspopup="menu"
             aria-expanded={menuOpen ? "true" : "false"}
             aria-controls={menuOpen ? MENU_ID : undefined}
             onClick={() => setPopup(menuOpen ? null : { kind: "menu", start: "first" })}
             onKeyDown={onMarkKey}
           >
-            <PikkoMark />
+            <Logo size={22} />
           </MenuButton>
           <h1 class="front" data-part="front-app" dir="auto" title={bar.front_detail ?? undefined}>
             {front}
@@ -613,7 +614,7 @@ function MenuBar() {
         <div class="side right">
           <BackgroundItems />
           {bar.looking && (
-            <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
+            <span class="looking" data-part="looking" role="img" aria-label="Plutos is looking at your screen" title="Plutos is looking at your screen" />
           )}
           <Indicator state={indicator} />
           {layouts.names.length > 1 && (
@@ -696,7 +697,7 @@ function MenuBar() {
           ) : shown.kind === "menu" ? (
             <Menu
               id={MENU_ID}
-              label="Pikko menu"
+              label="Plutos menu"
               start={shown.start}
               leaving={leavingPopup !== null}
               onClose={closeMenu}
@@ -757,8 +758,8 @@ function AboutCard({ name, version, leaving, onClose }: { name: string; version:
     }
   };
   return (
-    <div class={leaving ? "about leaving" : "about"} inert={leaving} role="dialog" aria-label="About Pikko OS" onKeyDown={onKeyDown}>
-      <PikkoMark size={40} />
+    <div class={leaving ? "about leaving" : "about"} inert={leaving} role="dialog" aria-label="About Plutos OS" onKeyDown={onKeyDown}>
+      <Logo size={40} wordmark play />
       <p class="about-name">{name}</p>
       <p class="about-version">{`Version ${version}`}</p>
       <button type="button" class="about-done" ref={done} onClick={onClose}>

@@ -31,7 +31,7 @@ body {
   padding: 16px;
   border-radius: 24px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
 }
 .panel:focus {
@@ -100,7 +100,7 @@ body {
   line-height: var(--lh-caption);
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 /* In the panel the cards sit on its tint: a lighter box, no second tint. */
@@ -118,7 +118,7 @@ body {
   font-size: var(--fs-footnote);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .notice {

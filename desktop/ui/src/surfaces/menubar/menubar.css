@@ -1,5 +1,5 @@
 /* The menu bar (boards: Main, Screens): dark glass over this screen's
-   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Sora, the
+   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Unbounded, the
    clock and battery in Inter with tabular figures. Popups below it are a solid ink tint
    (they float over windows, where there is no blur). */
 
@@ -33,7 +33,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: rgba(10, 20, 30, 0.62);
+  background: rgba(22, 20, 26, 0.62);
 }
 [data-hc] .bar .glass::after {
   background: var(--ink);
@@ -103,10 +103,6 @@
 }
 .mb.mark {
   padding: 3px 5px;
-}
-.pikko-mark {
-  display: block;
-  flex: none;
 }
 
 .front {
@@ -202,7 +198,7 @@
   opacity: 0.6;
 }
 .wifi.off {
-  color: #C9D6E0;
+  color: #D9CDC0;
 }
 /* Joining a network: the icon breathes until it is in use. */
 .wifi.connecting .icon {
@@ -272,7 +268,7 @@
   margin: 0;
   padding: 10px 14px;
   border-radius: 12px;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
@@ -288,7 +284,7 @@
 .forcequit {
   box-sizing: border-box;
   border-radius: 14px;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
@@ -399,7 +395,7 @@
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #C9D6E0;
+  color: #D9CDC0;
 }
 .about-done {
   margin-top: 8px;
@@ -463,7 +459,7 @@
   font-weight: var(--fw-regular);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .fq-list {
   margin: 0;

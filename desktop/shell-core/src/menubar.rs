@@ -13,7 +13,7 @@ use crate::appmatch::{AppEntry, match_app};
 use crate::toplevel::{Toplevel, ToplevelId};
 
 /// What About says this is (the version comes with it).
-pub const ABOUT_NAME: &str = "Pikko OS preview on Ubuntu 26.04 LTS";
+pub const ABOUT_NAME: &str = "Plutos OS preview on Ubuntu 26.04 LTS";
 /// The longest front-app name shown, in characters (grapheme clusters).
 pub const MAX_APP_NAME: usize = 40;
 /// The longest hover detail (app id and title), in characters.

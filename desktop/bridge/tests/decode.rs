@@ -335,7 +335,7 @@ fn dock_events_have_the_documented_shape() {
     let firefox = DockApp {
         desktop_id: Some("firefox.desktop".into()),
         name: "Firefox".into(),
-        detail: Some("firefox · Pikko OS".into()),
+        detail: Some("firefox · Plutos OS".into()),
         windows: vec![3, 9],
         active_window: Some(9),
     };
@@ -361,7 +361,7 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(&ev).unwrap(),
         serde_json::json!({"event":"dock","data":{
             "pinned":[
-                {"desktop_id":"firefox.desktop","name":"Firefox","detail":"firefox · Pikko OS",
+                {"desktop_id":"firefox.desktop","name":"Firefox","detail":"firefox · Plutos OS",
                  "windows":[3,9],"active_window":9},
                 {"desktop_id":"org.gnome.Nautilus.desktop","name":"Files","detail":null,
                  "windows":[],"active_window":null}],
@@ -2506,7 +2506,7 @@ fn events_have_the_documented_shape() {
 fn menu_bar_event_has_the_documented_shape() {
     let ev = Event::MenuBar {
         front_app: Some("Firefox".into()),
-        front_detail: Some("org.mozilla.firefox · Pikko OS".into()),
+        front_detail: Some("org.mozilla.firefox · Plutos OS".into()),
         clock: "Fri 27 Nov  10:42".into(),
         wifi: Some(WifiView {
             ssid: "Home".into(),
@@ -2522,7 +2522,7 @@ fn menu_bar_event_has_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
         serde_json::json!({"event":"menu_bar","data":{
-            "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
+            "front_app":"Firefox","front_detail":"org.mozilla.firefox · Plutos OS",
             "clock":"Fri 27 Nov  10:42",
             "wifi":{"ssid":"Home","strength":74},"network":"wifi",
             "battery":{"percent":82,"charging":false},"looking":true}})
@@ -3047,7 +3047,7 @@ fn only_the_computer_control_bar_may_call_cc() {
 fn the_bar_event_carries_kind_text_and_step() {
     let v = serde_json::to_value(Event::CcBar {
         kind: "working".into(),
-        text: "Pikko is using your computer".into(),
+        text: "Plutos is using your computer".into(),
         step: "Opening Files".into(),
     })
     .unwrap();
@@ -3094,7 +3094,7 @@ fn the_background_event_has_the_documented_shape() {
         media: Some(MediaView {
             title: "Song".into(),
             artist: "Band".into(),
-            app: "Pikko Music".into(),
+            app: "Plutos Music".into(),
             icon: None,
             state: MediaState::Paused,
             can_play: true,

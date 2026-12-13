@@ -9,11 +9,11 @@ use pikko_shell_core::agent::{AgentClient, AgentDown};
 /// Shown when agentd answers with something that is not a suggestion and
 /// wants to act (an approval, or a finished change).
 pub const STOPPED: &str =
-    "Pikko wanted to do something instead of suggesting a command, so I stopped.";
+    "Plutos wanted to do something instead of suggesting a command, so I stopped.";
 /// Shown when agentd is not running. The card has no button but Close.
-pub const DOWN: &str = "Pikko's assistant isn't running.";
-const UNREADABLE: &str = "I couldn't understand Pikko's assistant's answer.";
-const FAILED: &str = "Something went wrong while asking Pikko's assistant.";
+pub const DOWN: &str = "Plutos's assistant isn't running.";
+const UNREADABLE: &str = "I couldn't understand Plutos's assistant's answer.";
+const FAILED: &str = "Something went wrong while asking Plutos's assistant.";
 
 /// What one ask came to.
 #[derive(Debug, Clone, PartialEq)]

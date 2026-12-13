@@ -155,7 +155,7 @@ export function Wifi() {
     run(appCall({ call: "net_wifi_set_enabled", args: { on } }), () => void loadWifi());
 
   const join = (token: string, name: string, secure: boolean) => {
-    setNotice(secure ? `Joining ${name}. If it needs a password, Pikko will ask.` : `Joining ${name}.`);
+    setNotice(secure ? `Joining ${name}. If it needs a password, Plutos will ask.` : `Joining ${name}.`);
     run(appCall({ call: "net_wifi_connect", args: { token } }));
   };
 
@@ -293,8 +293,8 @@ export function Wifi() {
               value={hiddenSecurity}
               onChange={(e) => setHiddenSecurity((e.target as HTMLSelectElement).value as HiddenSecurity)}
             >
-              <option value="wpa">Password (Pikko will ask for it)</option>
-              <option value="wpa3">Password, WPA3 only (Pikko will ask for it)</option>
+              <option value="wpa">Password (Plutos will ask for it)</option>
+              <option value="wpa3">Password, WPA3 only (Plutos will ask for it)</option>
               <option value="none">No password</option>
             </select>
           </div>{" "}
@@ -307,7 +307,7 @@ export function Wifi() {
                   call: "net_wifi_hidden",
                   args: { ssid: hiddenName, security: hiddenSecurity },
                 }),
-                () => setNotice("Joining. If it needs a password, Pikko will ask."),
+                () => setNotice("Joining. If it needs a password, Plutos will ask."),
               )
             }
           >
@@ -362,7 +362,7 @@ export function Wifi() {
               }
             />
           </div>
-          <p class="wifi-note">Pikko asks for the hotspot's password in its own window.</p>
+          <p class="wifi-note">Plutos asks for the hotspot's password in its own window.</p>
         </section>
       ) : null}
 
@@ -439,7 +439,7 @@ export function Wifi() {
               value={proxy.pac}
               onChange={(e) => saveProxy({ ...proxy, pac: (e.target as HTMLInputElement).value })}
             />
-            <span class="wifi-note">Pikko keeps this address and does not fetch it.</span>
+            <span class="wifi-note">Plutos keeps this address and does not fetch it.</span>
           </div>
         ) : null}
         {proxyNote ? (

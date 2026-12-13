@@ -1124,18 +1124,18 @@ fn ensure_css() {
     css.load_from_string(
         ".pikko-icon { border-radius: 12px; padding: 6px 4px; }\n\
          .pikko-icon:hover { background: rgba(255, 255, 255, 0.10); }\n\
-         .pikko-icon:focus { background: rgba(159, 211, 255, 0.22); }\n\
-         .pikko-icon:focus-visible { outline: 2px solid #9FD3FF; outline-offset: -2px; }\n\
-         .pikko-icon:drop(active) { background: rgba(255, 138, 102, 0.35); }\n\
+         .pikko-icon:focus { background: rgba(140, 203, 234, 0.22); }\n\
+         .pikko-icon:focus-visible { outline: 2px solid #8CCBEA; outline-offset: -2px; }\n\
+         .pikko-icon:drop(active) { background: rgba(201, 142, 98, 0.35); }\n\
          .pikko-icon label { color: #FFFFFF; font-family: Inter; font-size: 9pt; \
            text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8); }\n\
-         .pikko-hc .pikko-icon label { background-color: #0B1520; color: #FFFFFF; \
+         .pikko-hc .pikko-icon label { background-color: #16141A; color: #FFFFFF; \
            text-shadow: none; border-radius: 4px; padding: 0 4px; }\n\
-         .pikko-bin-confirm { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
+         .pikko-bin-confirm { background: rgba(46, 43, 51, 0.96); color: #F4E6D2; \
            border-radius: 16px; padding: 24px; min-width: 320px; font-family: Inter; }\n\
          .pikko-bin-confirm button { border-radius: 10px; padding: 6px 16px; }\n\
-         .pikko-bin-confirm button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
-         .pikko-bin-confirm *:focus-visible { outline: 2px solid #9FD3FF; }",
+         .pikko-bin-confirm button.suggested-action { background: #C98E62; color: #16141A; }\n\
+         .pikko-bin-confirm *:focus-visible { outline: 2px solid #8CCBEA; }",
     );
     gtk4::style_context_add_provider_for_display(
         &display,

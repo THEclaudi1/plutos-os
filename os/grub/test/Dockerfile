@@ -8,7 +8,7 @@ RUN set -e; arch="$(dpkg --print-architecture)"; \
     else pk="grub-efi-amd64-bin qemu-system-x86 ovmf"; fi; \
     apt-get update && apt-get install -y --no-install-recommends \
       grub-common $pk xorriso mtools python3 python3-pil \
-      fonts-inter fonts-sora ca-certificates shellcheck \
+      fonts-inter ca-certificates shellcheck \
     && rm -rf /var/lib/apt/lists/*
 COPY os/grub /src/grub
 RUN chmod +x /src/grub/test/run.sh /src/grub/test/qmp.py /src/grub/test/analyze.py; \

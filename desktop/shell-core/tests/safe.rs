@@ -13,7 +13,7 @@ use pikko_shell_core::safe::{
 fn the_card_says_exactly_the_designed_words() {
     assert_eq!(
         COPY,
-        "Pikko's desktop keeps stopping. Your apps and files are safe."
+        "Plutos's desktop keeps stopping. Your apps and files are safe."
     );
     assert_eq!(BUTTONS, ["Try again", "Open Terminal", "Log out"]);
     // "Go back to the Ubuntu desktop" is for converted machines (not in SP1).
@@ -98,8 +98,8 @@ fn a_terminal_that_did_not_open_is_said_in_two_plain_lines() {
     use pikko_shell_core::safe::terminal_failure;
     assert_eq!(
         terminal_failure("no terminal is installed (Ptyxis, GNOME Terminal or foot)"),
-        "Pikko couldn't open a terminal.\nNo terminal is installed (Ptyxis, GNOME Terminal or foot)."
+        "Plutos couldn't open a terminal.\nNo terminal is installed (Ptyxis, GNOME Terminal or foot)."
     );
-    assert_eq!(terminal_failure(""), "Pikko couldn't open a terminal.");
+    assert_eq!(terminal_failure(""), "Plutos couldn't open a terminal.");
     assert!(!terminal_failure("x").contains(".:"));
 }

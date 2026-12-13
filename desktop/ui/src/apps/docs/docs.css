@@ -1,5 +1,5 @@
 /* Docs, in a 960 x 640 window. Ink around a white page; coral for the one
-   thing to do, sky for "on this device". Sora for headings, Inter for the
+   thing to do, sky for "on this device". Unbounded for headings, Inter for the
    interface. The page itself uses the document's own fonts (Carlito, Caladea
    and the Liberation set, metric twins of Calibri, Cambria, Arial, Times New
    Roman and Courier New), then Noto for Tamil and Hindi. All interface type is
@@ -11,7 +11,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -120,7 +120,7 @@
   background: var(--key-hover);
 }
 .tb[aria-pressed="true"] {
-  background: rgba(159, 211, 255, 0.28);
+  background: rgba(140, 203, 234, 0.28);
 }
 .tb.wide {
   padding: 2px 10px;
@@ -132,7 +132,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 2px 8px;
-  background: #15222f;
+  background: #221f25;
 }
 .tb-select.narrow {
   width: 5.5rem;
@@ -209,7 +209,7 @@
   margin: 0;
 }
 .paper .ProseMirror a {
-  color: #0a58ca;
+  color: #6B2A17;
 }
 .paper .ProseMirror [data-font="Calibri"] {
   font-family: Carlito, Calibri, "Noto Sans Tamil", "Noto Sans Devanagari", sans-serif;
@@ -237,7 +237,7 @@
 }
 .paper .ProseMirror hr.page-break {
   border: 0;
-  border-top: 2px dashed #9aa6b2;
+  border-top: 2px dashed #a8a2af;
   margin: 18pt 0;
   position: relative;
 }
@@ -248,7 +248,7 @@
   table-layout: fixed;
 }
 .paper .ProseMirror td {
-  border: 1px solid #9aa6b2;
+  border: 1px solid #a8a2af;
   padding: 4px 6px;
   vertical-align: top;
   position: relative;
@@ -258,13 +258,13 @@
 }
 .paper .ProseMirror table.has-header tr:first-child td {
   font-weight: var(--fw-bold);
-  background: #eef2f6;
+  background: #f1e4d3;
 }
 .paper .ProseMirror .selectedCell::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: rgba(159, 211, 255, 0.35);
+  background: rgba(140, 203, 234, 0.35);
   pointer-events: none;
 }
 
@@ -303,8 +303,8 @@
   margin: 10px 12px 0;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(159, 211, 255, 0.12);
-  border: 1px solid rgba(159, 211, 255, 0.4);
+  background: rgba(140, 203, 234, 0.12);
+  border: 1px solid rgba(140, 203, 234, 0.4);
 }
 .banner p {
   flex: 1;
@@ -317,8 +317,8 @@
   color: var(--mist);
 }
 .banner.bad {
-  background: rgba(255, 138, 102, 0.12);
-  border-color: rgba(255, 138, 102, 0.5);
+  background: rgba(201, 142, 98, 0.12);
+  border-color: rgba(201, 142, 98, 0.5);
 }
 
 /* The unsaved-changes question, a sheet over the page. */
@@ -328,14 +328,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(11, 21, 32, 0.7);
+  background: rgba(46, 43, 51, 0.7);
   z-index: 5;
 }
 .sheet {
   width: min(420px, 90%);
   padding: 18px 20px;
   border-radius: 14px;
-  background: #15222f;
+  background: #221f25;
   border: 1px solid var(--line);
 }
 .sheet h2 {

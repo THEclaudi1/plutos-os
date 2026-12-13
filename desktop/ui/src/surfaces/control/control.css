@@ -3,15 +3,15 @@
    panel fits in it without scrolling); the panel sits at the top right,
    360 px wide, over windows, so it is
    a solid ink tint (no blur). Everything else is a transparent click
-   catcher. Type: Inter for the interface, Sora for nothing here (no
+   catcher. Type: Inter for the interface, Unbounded for nothing here (no
    headings above 14 px), IBM Plex Mono for numbers. */
 
 :root {
-  --panel-tint: rgba(11, 21, 32, var(--tint-opacity));
+  --panel-tint: rgba(46, 43, 51, var(--tint-opacity));
   --line: rgba(255, 255, 255, 0.13);
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --box: rgba(255, 255, 255, 0.06);
-  --asks: #ffb59d;
+  --asks: #dbb89d;
 }
 
 body {

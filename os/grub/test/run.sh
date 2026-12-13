@@ -31,9 +31,9 @@ terminal_output gfxterm
 set theme=/boot/grub/themes/pikko/theme.txt
 set timeout=30
 set default=0
-menuentry "Pikko OS" --class pikko { echo "pikko"; }
+menuentry "Plutos OS" --class pikko { echo "pikko"; }
 menuentry "Windows" --class windows { echo "windows"; }
-menuentry "Pikko recovery" --class recovery { echo "recovery"; }
+menuentry "Plutos recovery" --class recovery { echo "recovery"; }
 CFG
 arch=$(dpkg --print-architecture)
 if [ "$arch" = arm64 ]; then

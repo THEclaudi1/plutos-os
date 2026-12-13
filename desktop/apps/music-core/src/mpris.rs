@@ -91,7 +91,7 @@ impl RootInterface for MprisPlayer {
         Ok(false)
     }
     async fn identity(&self) -> fdo::Result<String> {
-        Ok("Pikko Music".into())
+        Ok("Plutos Music".into())
     }
     async fn desktop_entry(&self) -> fdo::Result<String> {
         Ok("pikko-music".into())

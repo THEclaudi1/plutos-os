@@ -48,7 +48,7 @@ impl ChunkError {
         match self {
             ChunkError::OverCap => "That document is too big to open or save.",
             ChunkError::TooManyUploads => {
-                "Pikko is busy saving other documents. Try again in a moment."
+                "Plutos is busy saving other documents. Try again in a moment."
             }
             ChunkError::Unknown => "That save took too long and was stopped. Try again.",
             ChunkError::OutOfOrder

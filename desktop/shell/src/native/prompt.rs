@@ -451,17 +451,17 @@ fn ensure_css() {
     };
     let css = gtk4::CssProvider::new();
     css.load_from_string(
-        ".pikko-prompt { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
+        ".pikko-prompt { background: rgba(46, 43, 51, 0.96); color: #F4E6D2; \
            border-radius: 16px; padding: 24px; min-width: 420px; font-family: Inter; }\n\
          .pikko-prompt .heading { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
-         .pikko-prompt .app-name { color: #9FD3FF; }\n\
-         .pikko-prompt .note { color: #FF8A66; }\n\
+         .pikko-prompt .app-name { color: #8CCBEA; }\n\
+         .pikko-prompt .note { color: #C98E62; }\n\
          .pikko-prompt button { border-radius: 10px; padding: 6px 16px; }\n\
-         .pikko-prompt button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
+         .pikko-prompt button.suggested-action { background: #C98E62; color: #16141A; }\n\
          .pikko-prompt button.suggested-action:disabled { opacity: 0.5; }\n\
-         .pikko-prompt *:focus-visible { outline: 2px solid #9FD3FF; }\n\
-         .pikko-hc .pikko-prompt { background: #0B1520; color: #FFFFFF; \
-           border: 2px solid #EAF0F5; }",
+         .pikko-prompt *:focus-visible { outline: 2px solid #8CCBEA; }\n\
+         .pikko-hc .pikko-prompt { background: #16141A; color: #FFFFFF; \
+           border: 2px solid #F4E6D2; }",
     );
     gtk4::style_context_add_provider_for_display(
         &display,

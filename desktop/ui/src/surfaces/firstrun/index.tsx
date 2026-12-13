@@ -23,6 +23,7 @@ import { BringOver, BRING_OVER_TITLE } from "./steps/BringOver";
 import { Key, KEY_TITLE } from "./steps/Key";
 import { Model, MODEL_TITLE } from "./steps/Model";
 import { Privacy, PRIVACY_TITLE } from "./steps/Privacy";
+import { Logo } from "../../lib/components/Logo";
 import type { StepProps } from "./steps/types";
 import { Where, WHERE_TITLE } from "./steps/Where";
 
@@ -90,6 +91,9 @@ function FirstRun() {
   return (
     <main class="firstrun">
       <section class="panel" data-part="panel" data-step={view.step} aria-labelledby="title">
+        <div class="brand" data-part="brand">
+          <Logo size={32} wordmark play />
+        </div>
         <p class="counter" data-part="counter">
           {`${view.index + 1} of ${view.steps.length}`}
         </p>

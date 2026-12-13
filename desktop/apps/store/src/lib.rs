@@ -354,7 +354,7 @@ impl StoreModule {
                     "Made for you",
                     &a.id,
                     &a.name,
-                    "An app Pikko made for you.",
+                    "An app Plutos made for you.",
                 ));
             }
         }
@@ -516,7 +516,7 @@ impl StoreModule {
                 Err("That website isn't there any more.".into())
             }
             Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-                Err("Pikko didn't make that one, so I left it alone.".into())
+                Err("Plutos didn't make that one, so I left it alone.".into())
             }
             Err(_) => Err("I couldn't remove that website.".into()),
         }

@@ -35,7 +35,7 @@ use serde_json::Value;
 const NOT_AN_APP: &str = "That isn't an app on this computer.";
 const NOT_A_CHOICE: &str = "That app can't open this kind of file.";
 const NOT_SAVED: &str = "I couldn't save that change.";
-const LOCKED: &str = "Pikko needs that one to start.";
+const LOCKED: &str = "Plutos needs that one to start.";
 const LIST_FAILED: &str = "I couldn't make the list of apps.";
 const NO_STORE: &str = "I can't reach the permission list.";
 const NOT_GIVEN: &str = "That app doesn't have that permission.";

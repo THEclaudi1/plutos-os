@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regenerates the PNGs in os/grub/pikko with the standard library only.
+"""Regenerates the PNGs in os/grub/pikko (except logo.png and icons/pikko.png, the brand mark) with the standard library only.
 Not run at build time: the PNGs are committed. Usage: make-images.py <pikko-dir>
 Needs the Pikko mark (os/plymouth/pikko/mark.png) copied as logo.png first."""
 import os
@@ -7,11 +7,11 @@ import struct
 import sys
 import zlib
 
-INK = (0x0B, 0x15, 0x20)
-CORAL = (0xFF, 0x8A, 0x66)
-MIST = (0xEA, 0xF0, 0xF5)
-SKY = (0x9F, 0xD3, 0xFF)
-PEACH = (0xFF, 0xE2, 0xBE)
+INK = (0x16, 0x14, 0x1A)  # boot black
+CORAL = (0xC9, 0x8E, 0x62)  # light rust
+MIST = (0xF4, 0xE6, 0xD2)  # heart ice
+SKY = (0x8C, 0xCB, 0xEA)  # haze
+PEACH = (0xF4, 0xE6, 0xD2)
 
 
 def png(path, w, h, rows):
@@ -66,14 +66,8 @@ def main():
             rows.append(row)
         png(os.path.join(out, name + ".png"), w, h, rows)
     ic = os.path.join(out, "icons")
-    # pikko: the Ask bubble (coral disc, tail at the lower left, ink dot).
-    def pikko(x, y):
-        if disc(x, y, 16, 15, 3.5):
-            return INK
-        if disc(x, y, 16, 15, 12) or (6 <= x <= 14 and 22 <= y <= 29 and y - 22 <= (14 - x) + 3):
-            return CORAL
-        return None
-    icon(os.path.join(ic, "pikko.png"), pikko)
+    # pikko.png (the Heart p in ice, with its haze moon) is the brand mark rendered at 32 px,
+    # not drawn here: see brand/ and brand-gen in the PR that introduced it.
     # ubuntu: sky ring with three dots.
     def ubuntu(x, y):
         if 9 <= ((x - 16) ** 2 + (y - 16) ** 2) ** 0.5 <= 13:

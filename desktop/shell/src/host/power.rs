@@ -66,7 +66,7 @@ const NOT_THE_TOAST: &str = "That's answered on the restart toast.";
 const NOTHING_UNDER_WAY: &str = "Nothing is waiting to shut down.";
 const TOO_SOON: &str = "Wait a moment, then try again.";
 const NO_UPDATE: &str = "There is no update to install.";
-const NOT_A_FLOW: &str = "That isn't in this preview of Pikko yet.";
+const NOT_A_FLOW: &str = "That isn't in this preview of Plutos yet.";
 /// Log out, Restart and Shut down are asked for from the menu bar or the
 /// command bar (or labwc's root menu and the restart toast, host-side).
 pub const NOT_FROM_HERE: &str = "That's asked from the menu bar or the command bar.";
@@ -77,7 +77,7 @@ fn under_way(action: PowerAction) -> String {
         PowerAction::Restart => "restarting",
         _ => "logging out",
     };
-    format!("Pikko is already {doing}. Cancel that first.")
+    format!("Plutos is already {doing}. Cancel that first.")
 }
 
 /// What the host keeps for shutting down and the restart toast.

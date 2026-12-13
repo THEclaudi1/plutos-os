@@ -173,7 +173,7 @@ rig_assert_eq "$(gsettings get org.pikkoos.shell wallpaper-per-output)" "@a{ss} 
 r="$(call wallpaper_picker '{"call":"wallpaper_set","args":{"name":"night","output":"HEADLESS-9"}}')"
 rig_assert_eq "$(err "$r")" "That screen isn't connected any more." "a screen not plugged in"
 r="$(call wallpaper_picker '{"call":"wallpaper_set","args":{"name":"/etc/passwd","output":null}}')"
-rig_assert_eq "$(err "$r")" "That isn't one of Pikko's wallpapers." "not a bundled name"
+rig_assert_eq "$(err "$r")" "That isn't one of Plutos's wallpapers." "not a bundled name"
 r="$(call dock '{"call":"wallpaper_set","args":{"name":"night","output":null}}')"
 [ "$(err "$r")" != None ] || rig_assert_eq "set" "refused" "only the picker sets the wallpaper"
 rig_assert_eq "$(gsettings get org.pikkoos.shell wallpaper)" "'dawn'" "refusals change nothing"

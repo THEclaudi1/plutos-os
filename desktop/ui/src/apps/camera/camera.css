@@ -67,7 +67,7 @@
 }
 .cam-key[aria-selected="true"] {
   border-color: var(--sky);
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .cam-shutter {
   background: var(--coral);
@@ -135,7 +135,7 @@
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-radius: 8px;
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
   color: var(--mist);
   font-size: var(--fs-body);
   line-height: var(--lh-body);

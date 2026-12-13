@@ -32,7 +32,7 @@ const FILES: NotificationView = {
 const UPDATES: NotificationView = {
   id: 6,
   app: "Software Updates",
-  summary: "Pikko was updated",
+  summary: "Plutos was updated",
   body: "Log out and in to finish.",
   actions: [{ action: "later", label: "Later" }],
   clickable: false,
@@ -106,7 +106,7 @@ test("banners: at most three, oldest first, in a status region", async ({ page }
   await expect(region).toBeVisible();
   await expect(region.getByRole("article")).toHaveCount(3);
   await expect(region.getByRole("article").nth(0)).toContainText("New mail from Asha");
-  await expect(region.getByRole("article").nth(2)).toContainText("Pikko was updated");
+  await expect(region.getByRole("article").nth(2)).toContainText("Plutos was updated");
   // Gone from the host's list: gone from the screen.
   await emit(page, banners([UPDATES]));
   await expect(region.getByRole("article")).toHaveCount(1);
@@ -179,9 +179,9 @@ test("clear all", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Clear all" })).toHaveCount(0);
   // A refusal puts the list back and says why.
   await page.goto("about:blank");
-  await mount(page, "history", [history(HISTORY)], { replies: { notify_clear_all: { err: "Pikko couldn't clear them." } } });
+  await mount(page, "history", [history(HISTORY)], { replies: { notify_clear_all: { err: "Plutos couldn't clear them." } } });
   await page.getByRole("button", { name: "Clear all" }).click();
-  await expect(page.getByRole("status")).toHaveText("Pikko couldn't clear them.");
+  await expect(page.getByRole("status")).toHaveText("Plutos couldn't clear them.");
   await expect(page.getByRole("article")).toHaveCount(3);
 });
 

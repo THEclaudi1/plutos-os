@@ -102,10 +102,10 @@ pub const ALREADY_THERE: &str = "Something with that name is already there.";
 /// Restore found the item's old folder gone (it isn't made again).
 pub const FOLDER_GONE: &str = "The folder it came from isn't there any more.";
 /// The item's `.trashinfo` is missing or can't be read.
-pub const NO_ORIGIN: &str = "Pikko doesn't know where that came from.";
+pub const NO_ORIGIN: &str = "Plutos doesn't know where that came from.";
 /// Anything else that keeps an item from going back (a link out of home,
 /// another drive, a folder that can't be written).
-pub const CANT_RESTORE: &str = "Pikko couldn't put that back.";
+pub const CANT_RESTORE: &str = "Plutos couldn't put that back.";
 /// The item is no longer in the Bin.
 pub const NOT_IN_BIN: &str = "That isn't in the Bin any more.";
 

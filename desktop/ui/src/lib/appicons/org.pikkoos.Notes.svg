@@ -1,44 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
-  <defs>
-    <path id="sq" d="M60 2C104 2 118 16 118 60S104 118 60 118 2 104 2 60 16 2 60 2Z"/>
-    <radialGradient id="sheen" cx="0.3" cy="0.04" r="0.9">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0.5" stop-color="#000000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.22"/>
-    </linearGradient>
-    <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#E2EAF3"/>
-    </linearGradient>
-    <filter id="ds" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.28"/>
-    </filter>
-    <linearGradient id="b-notes" x1="0.15" y1="0" x2="0.85" y2="1">
-      <stop offset="0" stop-color="#FFCF5A"/>
-      <stop offset="1" stop-color="#D3820A"/>
-    </linearGradient>
-    <g id="base-rim">
-      <use href="#sq" fill="url(#floor)"/>
-      <use href="#sq" fill="url(#sheen)"/>
-    </g>
-  </defs>
-  <use href="#sq" fill="url(#b-notes)"/>
-  <use href="#base-rim"/>
-  <g filter="url(#ds)">
-    <rect x="32" y="26" width="56" height="66" rx="9" fill="url(#gw)"/>
-    <path d="M32 35a9 9 0 0 1 9-9h38a9 9 0 0 1 9 9v5H32z" fill="#FFE1A1"/>
-    <circle cx="44" cy="54" r="5" fill="#E8920F"/>
-    <path d="M41.6 54.2l1.8 1.8 3.2-3.4" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-    <circle cx="44" cy="68" r="5" fill="#E8920F"/>
-    <path d="M41.6 68.2l1.8 1.8 3.2-3.4" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-    <circle cx="44" cy="82" r="4" fill="none" stroke="#E8920F" stroke-width="2"/>
-    <rect x="54" y="51.5" width="24" height="5" rx="2.5" fill="#B98A3C" fill-opacity="0.35"/>
-    <rect x="54" y="65.5" width="18" height="5" rx="2.5" fill="#B98A3C" fill-opacity="0.35"/>
-    <rect x="54" y="79.5" width="26" height="5" rx="2.5" fill="#8A5A10" fill-opacity="0.8"/>
-  </g>
-  <use href="#sq" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="#F4E6D2"/>
+  <rect x="16" y="11" width="32" height="42" rx="6" fill="#FFFFFF" stroke="#2E2B33" stroke-width="2.6"/>
+  <path d="M16 17a6 6 0 0 1 6-6h20a6 6 0 0 1 6 6v4H16z" fill="#8E3B22"/>
+  <path d="M23 31h18M23 38h12" stroke="#2E2B33" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <circle cx="46" cy="47" r="6" fill="#2E2B33"/>
+  <circle cx="46" cy="47" r="6" fill="none" stroke="#8CCBEA" stroke-width="2"/>
 </svg>

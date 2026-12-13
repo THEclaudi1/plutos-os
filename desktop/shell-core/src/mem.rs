@@ -183,7 +183,7 @@ pub fn summarize(procs: &[ProcMem], shell_pid: Option<u32>) -> MemSummary {
 /// The summary in plain words.
 pub fn words(s: &MemSummary) -> String {
     let mut out = format!(
-        "Pikko's desktop is using {} MB (screen manager {} MB, desktop {} MB, pages {} MB, \
+        "Plutos's desktop is using {} MB (screen manager {} MB, desktop {} MB, pages {} MB, \
          network {} MB). The assistant is using {} MB.",
         s.desktop_mb(),
         s.mb(Group::Compositor),

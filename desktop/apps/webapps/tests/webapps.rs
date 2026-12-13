@@ -251,7 +251,7 @@ fn icon_file_is_valid_svg_and_named_in_the_entry() {
         let allowed = if bad == "http://" { 1 } else { 0 }; // the svg namespace
         assert!(hits <= allowed, "svg contains {bad}");
     }
-    assert!(lower.contains("#9fd3ff") && lower.contains("#0b1520"));
+    assert!(lower.contains("#8ccbea") && lower.contains("#16141a"));
     // file stem equals Icon=
     let e = desktop_entry(&ok("Docs", "https://example.com"), Path::new(FF));
     let icon = e.lines().find_map(|l| l.strip_prefix("Icon=")).unwrap();

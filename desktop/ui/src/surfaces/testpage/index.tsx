@@ -49,7 +49,7 @@ function TestPage() {
   }, []);
   return (
     <main class={`testpage ${state}`}>
-      <p class="testpage-label">Pikko test page: {state}</p>
+      <p class="testpage-label">Plutos test page: {state}</p>
       {probe === "slot" && <input type="text" class="testpage-decoy" aria-label="Decoy" />}
     </main>
   );

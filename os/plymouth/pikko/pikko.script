@@ -1,4 +1,5 @@
-# Pikko Plymouth theme: solid ink, the Ask-bubble mark centred, a pulsing spark.
+# Plutos Plymouth theme: solid boot black, the Heart p centred (a static picture
+# of the finished logo), its haze moon pulsing.
 # Text shows only when boot is slow, and only from fixed phrases. Raw Plymouth
 # messages are never printed. Disk passwords are typed into Plymouth itself.
 
@@ -9,9 +10,9 @@ PULSE_MIN = 0.55;
 PULSE_MAX = 1.0;
 MAX_BULLETS = 24;
 
-# ink #0B1520
-Window.SetBackgroundTopColor(0.0436, 0.0828, 0.1255);
-Window.SetBackgroundBottomColor(0.0436, 0.0828, 0.1255);
+# boot black #16141A
+Window.SetBackgroundTopColor(0.0863, 0.0784, 0.1020);
+Window.SetBackgroundBottomColor(0.0863, 0.0784, 0.1020);
 
 W = Window.GetWidth();
 H = Window.GetHeight();
@@ -27,7 +28,7 @@ mark_y = H / 2 - mark_img.GetHeight() / 2;
 mark = Sprite(mark_img);
 mark.SetPosition(mark_x, mark_y, 10);
 spark = Sprite(spark_img);
-spark.SetPosition(mark_x + 87, mark_y + 57, 11);
+spark.SetPosition(mark_x + 161, mark_y + 1, 11);  # the moon, on the p's shoulder
 
 label_y = H / 2 + 120;       # fixed row under the mark
 box_y = H / 2 + 180;
@@ -40,13 +41,13 @@ slow_sprite = Sprite();
 slow_text = "";
 prompt_label = Sprite();
 box = Sprite();
-bullet_img = Image.Text("•", 0.918, 0.941, 0.961, 1, "Inter 24");
+bullet_img = Image.Text("•", 0.957, 0.902, 0.824, 1, "Inter 24");
 bullets[0] = Sprite();
 for (i = 0; i < MAX_BULLETS; i++) bullets[i] = Sprite();
 bullet_count = 0;
 
 fun set_label(sprite, text) {
-  img = Image.Text(text, 0.918, 0.941, 0.961, 1, 0, "Inter 18");
+  img = Image.Text(text, 0.957, 0.902, 0.824, 1, 0, "Inter 18");
   sprite.SetImage(img);
   sprite.SetPosition(W / 2 - img.GetWidth() / 2, label_y, 20);
 }

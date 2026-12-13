@@ -402,7 +402,7 @@ export function Appearance() {
             </button>
             <Err pref={photo} />
             <p class="appearance-note">
-              Pikko keeps its own copy of each photo, so the original can move or go.
+              Plutos keeps its own copy of each photo, so the original can move or go.
             </p>
           </div>
         ) : null}
@@ -439,7 +439,7 @@ export function Appearance() {
       <section aria-labelledby="appearance-theme-h">
         <h2 id="appearance-theme-h">Themes</h2>
         <div class="appearance-row">
-          <span class="appearance-name">Share how Pikko looks, or use a theme file</span>
+          <span class="appearance-name">Share how Plutos looks, or use a theme file</span>
           <button type="button" class="appearance-small" onClick={exportTheme}>
             Save theme…
           </button>

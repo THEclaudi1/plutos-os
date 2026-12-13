@@ -149,10 +149,10 @@ test("the menu bar's popup grows from its corner", async ({ page }) => {
 
 // ----------------------------------------------------------- reduced motion
 
-for (const how of ["the Pikko setting", "the system's preference"] as const) {
+for (const how of ["the Plutos setting", "the system's preference"] as const) {
   test(`reduced motion by ${how}: a panel fades quickly and does not travel`, async ({ page }) => {
     if (how === "the system's preference") await page.emulateMedia({ reducedMotion: "reduce" });
-    await mount(page, "cmdbar", how === "the Pikko setting" ? [A11Y(true)] : [], { motion: true });
+    await mount(page, "cmdbar", how === "the Plutos setting" ? [A11Y(true)] : [], { motion: true });
     await page.evaluate(() => window.__pikkoMotion!("enter"));
     const bar = page.locator(".bar");
     await expect(bar).toBeVisible();
@@ -174,7 +174,7 @@ for (const how of ["the Pikko setting", "the system's preference"] as const) {
   });
 }
 
-test("reduced motion by the Pikko setting stops everything that is not a surface's fade", async ({ page }) => {
+test("reduced motion by the Plutos setting stops everything that is not a surface's fade", async ({ page }) => {
   // The banners page doesn't play motion.ts's enter, so under the setting a
   // card's slide takes no time at all, and the working dot stays still.
   await mount(page, "banners", [A11Y(true), { event: "banners", data: [NOTE(1)] }], { motion: true });

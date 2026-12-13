@@ -27,29 +27,29 @@ fn rgba(s: &str) -> RGBA {
 fn palette(look: Look) -> Palette {
     let (fg, bg, list): (&str, &str, [&str; 16]) = match look {
         Look::Dark => (
-            "#EAF0F5",
-            "#0B1520",
+            "#F4E6D2",
+            "#16141A",
             [
-                "#1B2733", "#FF8A66", "#7FD1A0", "#FFE2BE", "#9FD3FF", "#C9A7FF", "#7FDCE0",
-                "#C9D3DC", "#4A5B6B", "#FFA98F", "#A0E6BC", "#FFEED6", "#BFE3FF", "#DCC6FF",
+                "#27242A", "#C98E62", "#7FD1A0", "#F4E6D2", "#8CCBEA", "#C9A7FF", "#7FDCE0",
+                "#DBD4CA", "#5A5362", "#D7B193", "#A0E6BC", "#F5ECE0", "#BEE1F1", "#DCC6FF",
                 "#A3EEF1", "#FFFFFF",
             ],
         ),
         Look::Light => (
-            "#0B1520",
-            "#F7F9FB",
+            "#16141A",
+            "#FAF9F8",
             [
-                "#0B1520", "#C2410C", "#15803D", "#A16207", "#1D4ED8", "#7E22CE", "#0E7490",
-                "#475569", "#64748B", "#EA580C", "#16A34A", "#CA8A04", "#2563EB", "#9333EA",
-                "#0891B2", "#1E293B",
+                "#16141A", "#C2410C", "#15803D", "#A16207", "#1D4ED8", "#7E22CE", "#0E7490",
+                "#58515f", "#776E81", "#EA580C", "#16A34A", "#CA8A04", "#2563EB", "#9333EA",
+                "#0891B2", "#2C2930",
             ],
         ),
         Look::HighContrast => (
             "#FFFFFF",
             "#000000",
             [
-                "#000000", "#FF6B6B", "#5CFF8A", "#FFFF55", "#7DB8FF", "#FF8CFF", "#55FFFF",
-                "#E0E0E0", "#808080", "#FF9A9A", "#9AFFB6", "#FFFF99", "#A8D0FF", "#FFB3FF",
+                "#000000", "#FF6B6B", "#5CFF8A", "#FFFF55", "#87C8E6", "#FF8CFF", "#55FFFF",
+                "#E0E0E0", "#808080", "#FF9A9A", "#9AFFB6", "#FFFF99", "#ABD8ED", "#FFB3FF",
                 "#99FFFF", "#FFFFFF",
             ],
         ),

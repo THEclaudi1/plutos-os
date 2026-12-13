@@ -7,12 +7,12 @@ windowPlacement: center
 sidebar: none
 navigation: widget
 strings:
-    productName:         Pikko OS
-    shortProductName:    Pikko
+    productName:         Plutos OS
+    shortProductName:    Plutos
     version:             "1"
     shortVersion:        "1"
-    versionedName:       Pikko OS 1
-    shortVersionedName:  Pikko 1
+    versionedName:       Plutos OS 1
+    shortVersionedName:  Plutos 1
     bootloaderEntryName: Pikko
     productUrl:          https://pikko.example/
     supportUrl:          https://pikko.example/help
@@ -26,7 +26,7 @@ images:
 slideshow:               "show.qml"
 slideshowAPI:            1
 style:
-    sidebarBackground:    "#0E2A3B"
-    sidebarText:          "#EAF0F5"
-    sidebarTextSelect:    "#1A0E09"
-    sidebarTextHighlight: "#FF8A66"
+    sidebarBackground:    "#2E2B33"
+    sidebarText:          "#F4E6D2"
+    sidebarTextSelect:    "#16141A"
+    sidebarTextHighlight: "#C98E62"

@@ -23,7 +23,7 @@ use pikko_shell_core::control::{
     set_default_args, set_volume_args,
 };
 
-pub const NOT_SET: &str = "Pikko couldn't change the sound. Try again.";
+pub const NOT_SET: &str = "Plutos couldn't change the sound. Try again.";
 pub const NOT_LISTED: &str = "That sound output isn't there any more.";
 
 /// How long a sound tool may take before it is stopped.

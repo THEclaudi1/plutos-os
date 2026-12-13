@@ -9,7 +9,7 @@
   display: flex;
   flex-direction: column;
   --zoom: 1;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --line: rgba(255, 255, 255, 0.16);
 }
 
@@ -145,7 +145,7 @@ input:focus-visible,
   font-weight: var(--fw-semibold);
 }
 .primary:hover {
-  background: #ffa085;
+  background: #d4ab8c;
 }
 .primary:disabled {
   opacity: 0.6;

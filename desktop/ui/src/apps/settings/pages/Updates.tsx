@@ -20,8 +20,8 @@ const ROLLBACK_ASK =
 
 const MODES: { id: UpdateMode; label: string; note: string }[] = [
   { id: "automatic", label: "Automatic", note: "Updates install by themselves overnight." },
-  { id: "tell_me", label: "Tell me first", note: "Pikko finds updates and waits for you to say go." },
-  { id: "manual", label: "Manual", note: "Pikko looks for updates only when you ask." },
+  { id: "tell_me", label: "Tell me first", note: "Plutos finds updates and waits for you to say go." },
+  { id: "manual", label: "Manual", note: "Plutos looks for updates only when you ask." },
 ];
 
 /** "1 AM", "12 PM", "11 PM". */

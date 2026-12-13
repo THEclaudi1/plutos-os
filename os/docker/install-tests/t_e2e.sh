@@ -221,8 +221,8 @@ boots_to_login() { # TAG: boot the installed disk, GRUB lists Pikko and Windows,
   local tag="$1"
   qemu_start --name vm --uefi --mem 2048 --scsi-disk "$W/d.img" || { bad "installed_boots_$tag" "qemu"; return 1; }
   SERIAL="$QEMU_OUT/serial-vm.log"
-  if qemu_serial_wait 'Pikko recovery' 600; then
-    grep -a 'Pikko OS' "$SERIAL" >/dev/null && grep -a 'Windows' "$SERIAL" >/dev/null && ok "grub_lists_pikko_and_windows_$tag" || bad "grub_lists_pikko_and_windows_$tag" "menu lines"
+  if qemu_serial_wait 'Plutos recovery' 600; then
+    grep -a 'Plutos OS' "$SERIAL" >/dev/null && grep -a 'Windows' "$SERIAL" >/dev/null && ok "grub_lists_pikko_and_windows_$tag" || bad "grub_lists_pikko_and_windows_$tag" "menu lines"
   else
     bad "grub_lists_pikko_and_windows_$tag" "no menu on the serial console"
   fi
@@ -235,8 +235,8 @@ boots_to_login() { # TAG: boot the installed disk, GRUB lists Pikko and Windows,
 stub_windows_boots_from_the_menu() {
   qemu_start --name vm --uefi --mem 2048 --scsi-disk "$W/d.img" || { bad stub_windows_boots_from_the_menu "qemu"; return 1; }
   SERIAL="$QEMU_OUT/serial-vm.log"
-  if qemu_serial_wait 'Pikko recovery' 600; then
-    qemu_serial_send $'\e[B' # Down once: from "Pikko OS" to "Windows", then Enter
+  if qemu_serial_wait 'Plutos recovery' 600; then
+    qemu_serial_send $'\e[B' # Down once: from "Plutos OS" to "Windows", then Enter
     if qemu_serial_wait 'WINDOWS STUB BOOTED' 300; then ok stub_windows_boots_from_the_menu; else tail -n 20 "$SERIAL"; bad stub_windows_boots_from_the_menu "stub did not boot"; fi
   else
     bad stub_windows_boots_from_the_menu "no menu on the serial console"

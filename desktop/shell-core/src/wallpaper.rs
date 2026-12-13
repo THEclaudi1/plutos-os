@@ -15,7 +15,7 @@ pub const WALLPAPERS: [&str; 4] = ["sunrise", "dawn", "night", "monsoon"];
 /// The wallpaper when nothing valid is chosen.
 pub const DEFAULT_WALLPAPER: &str = "sunrise";
 /// A `wallpaper_set` naming anything but a bundled wallpaper.
-pub const UNKNOWN_WALLPAPER: &str = "That isn't one of Pikko's wallpapers.";
+pub const UNKNOWN_WALLPAPER: &str = "That isn't one of Plutos's wallpapers.";
 
 /// `name` as one of [`WALLPAPERS`], exactly (no other spelling).
 pub fn bundled(name: &str) -> Option<&'static str> {

@@ -1,6 +1,6 @@
 [Plymouth Theme]
 Name=Pikko
-Description=Pikko OS boot, shutdown and update screen
+Description=Plutos OS boot, shutdown and update screen
 ModuleName=script
 
 [script]

@@ -3,7 +3,7 @@
 FROM ubuntu:26.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      plymouth plymouth-label grub-common fonts-inter fonts-sora \
+      plymouth plymouth-label grub-common fonts-inter \
       dpkg-dev lintian util-linux ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 COPY os/plymouth/pikko /repo/os/plymouth/pikko

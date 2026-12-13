@@ -7,7 +7,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -75,7 +75,7 @@
 }
 .quiet[aria-pressed="true"],
 .quiet[aria-selected="true"] {
-  background: rgba(159, 211, 255, 0.28);
+  background: rgba(140, 203, 234, 0.28);
 }
 
 .filebar {
@@ -194,8 +194,8 @@
 }
 .head-row {
   top: 0;
-  background: #eef2f6;
-  border-bottom: 1px solid #9aa6b2;
+  background: #f1e4d3;
+  border-bottom: 1px solid #a8a2af;
   z-index: 2;
 }
 .corner,
@@ -205,27 +205,27 @@
   top: 0;
   bottom: 0;
   box-sizing: border-box;
-  background: #eef2f6;
-  border-right: 1px solid #9aa6b2;
+  background: #f1e4d3;
+  border-right: 1px solid #a8a2af;
   z-index: 1;
 }
 .rowhead {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-bottom: 1px solid #d3dae1;
+  border-bottom: 1px solid #e1dbd3;
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #44505c;
+  color: #504a56;
 }
 .rowhead.on,
 .colhead.on {
-  background: #d6e8fa;
-  color: #0b1520;
+  background: #efdcc4;
+  color: #16141a;
 }
 .head-cells,
 .row-cells {
@@ -243,14 +243,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-right: 1px solid #d3dae1;
+  border-right: 1px solid #e1dbd3;
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #44505c;
+  color: #504a56;
 }
 .cell {
   position: absolute;
@@ -260,8 +260,8 @@
   padding: 0 6px;
   display: flex;
   align-items: center;
-  border-right: 1px solid #e3e8ed;
-  border-bottom: 1px solid #e3e8ed;
+  border-right: 1px solid #ede9e3;
+  border-bottom: 1px solid #ede9e3;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -282,10 +282,10 @@
   font-weight: var(--fw-bold);
 }
 .cell.sel {
-  outline: 2px solid #1a6fd1;
+  outline: 2px solid #8E3B22;
   outline-offset: -2px;
   z-index: 1;
-  background: #f2f8ff;
+  background: #f6e8d6;
 }
 
 .tabs {
@@ -324,8 +324,8 @@
   margin: 10px 12px 0;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(159, 211, 255, 0.12);
-  border: 1px solid rgba(159, 211, 255, 0.4);
+  background: rgba(140, 203, 234, 0.12);
+  border: 1px solid rgba(140, 203, 234, 0.4);
 }
 .banner p {
   flex: 1;
@@ -338,8 +338,8 @@
   color: var(--mist);
 }
 .banner.bad {
-  background: rgba(255, 138, 102, 0.12);
-  border-color: rgba(255, 138, 102, 0.5);
+  background: rgba(201, 142, 98, 0.12);
+  border-color: rgba(201, 142, 98, 0.5);
 }
 .sheet-backdrop {
   position: absolute;
@@ -347,14 +347,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(11, 21, 32, 0.7);
+  background: rgba(46, 43, 51, 0.7);
   z-index: 5;
 }
 .sheet-card {
   width: min(420px, 90%);
   padding: 18px 20px;
   border-radius: 14px;
-  background: #15222f;
+  background: #221f25;
   border: 1px solid var(--line);
 }
 .sheet-card h2 {

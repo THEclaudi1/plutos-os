@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use zbus::proxy::CacheProperties;
 use zbus::{Connection, OwnedObjectPath, OwnedVariant};
 
-pub const NOT_SWITCHED: &str = "Pikko couldn't switch Bluetooth. Try again.";
+pub const NOT_SWITCHED: &str = "Plutos couldn't switch Bluetooth. Try again.";
 pub const NO_ADAPTER: &str = "This computer has no Bluetooth.";
 pub const HARD_BLOCKED: &str =
     "Bluetooth is switched off by a key or switch on this computer (often the airplane key).";

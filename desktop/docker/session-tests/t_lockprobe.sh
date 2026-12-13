@@ -14,8 +14,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit 2
 # shellcheck source=../rig/rig.sh
 . desktop/docker/rig/rig.sh
 
-INK="#0B1520"
-CORAL="#FF8A66"
+INK="#16141A"
+CORAL="#C98E62"
 
 PROFILE="${RIG_PROBE_PROFILE:-debug}"
 cargo build --manifest-path desktop/Cargo.toml -p lock-probe --profile "${PROFILE/debug/dev}" >&2 || exit 1

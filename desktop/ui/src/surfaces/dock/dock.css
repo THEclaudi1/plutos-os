@@ -2,16 +2,16 @@
    The dock is a glass pill over this screen's blurred wallpaper strip,
    16 px above the bottom; it and its 8 px gap make the 96 px the surface
    reserves. Cards, chips and notices float above it, over windows, so they
-   are a solid ink tint (no blur there). Type: Inter for the interface, Sora
+   are a solid ink tint (no blur there). Type: Inter for the interface, Unbounded
    for card headings, IBM Plex Mono for the where-tag and labels. */
 
 :root {
   --dock-height: 96px;
   --pill-height: 72px;
   --pill-bottom: 16px;
-  --card-tint: rgba(11, 21, 32, var(--tint-opacity));
+  --card-tint: rgba(46, 43, 51, var(--tint-opacity));
   --line: rgba(255, 255, 255, 0.12);
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
 }
 
 body {
@@ -104,7 +104,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: rgba(10, 20, 30, 0.62);
+  background: rgba(22, 20, 26, 0.62);
 }
 [data-hc] .dock .glass::after {
   background: var(--ink);
@@ -135,7 +135,7 @@ body {
   height: 40px;
   border-radius: 12px;
   background: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -157,7 +157,7 @@ body {
   caret-color: var(--coral);
 }
 .ask input::placeholder {
-  color: #a9b8c4;
+  color: #c5b8a8;
   opacity: 1;
 }
 /* The ring is on the whole field, not the bare text box. */
@@ -261,7 +261,7 @@ body {
   height: 4px;
   margin-left: -2px;
   border-radius: 50%;
-  background: rgba(234, 240, 245, 0.7);
+  background: rgba(244, 230, 210, 0.7);
 }
 .app[data-active="true"] .dot {
   width: 12px;
@@ -361,7 +361,7 @@ body {
 /* A card agentd raised by itself: said in the shell's words, in peach,
    with a peach edge, so it never passes for the answer to an ask. */
 .card.pushed {
-  border-color: rgba(255, 226, 190, 0.55);
+  border-color: rgba(244, 230, 210, 0.55);
   box-shadow:
     inset 3px 0 0 var(--peach),
     0 30px 80px -20px rgba(0, 0, 0, 0.7);
@@ -372,7 +372,7 @@ body {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 6px;
-  background: rgba(255, 226, 190, 0.16);
+  background: rgba(244, 230, 210, 0.16);
   color: var(--peach);
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
@@ -400,11 +400,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 .where.device {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .where.cloud {
-  background: rgba(255, 138, 102, 0.14);
+  background: rgba(201, 142, 98, 0.14);
   color: var(--coral);
 }
 
@@ -557,11 +557,11 @@ body {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
-  background: #ff9c7d;
+  background: #d2a786;
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;
@@ -590,33 +590,17 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Working: a dot pulsing in the colour of where it runs. */
+/* Working: the logo with its moon orbiting, in the colour of where it runs. */
 .pulse {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--grey);
-  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
+  display: flex;
+  color: var(--grey);
 }
 .pulse.device {
-  background: var(--sky);
+  color: var(--sky);
 }
 .pulse.cloud {
-  background: var(--coral);
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-[data-reduce-motion] .pulse {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
-  }
+  color: var(--coral);
 }
 
 /* The tour (first-run): one chip above the ask bar with a pointer down at

@@ -104,7 +104,7 @@ impl Monitor {
         let on_free_up = self.on_free_up.clone();
         let id = self.notifications.notify_own(
             Incoming {
-                app_name: "Pikko".to_owned(),
+                app_name: "Plutos".to_owned(),
                 summary: DISK_COPY.to_owned(),
                 body: String::new(),
                 actions: vec![(FREE_KEY.to_owned(), DISK_ACTION.to_owned())],

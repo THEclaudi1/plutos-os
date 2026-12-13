@@ -1,4 +1,4 @@
-//! `pikko-recovery`: the plain console menu behind the boot entry "Pikko recovery".
+//! `pikko-recovery`: the plain console menu behind the boot entry "Plutos recovery".
 use pikko_recovery::*;
 use std::io::{self, BufRead, Write};
 use std::process::Command;
@@ -85,7 +85,7 @@ fn go_back_to_yesterday(r: &SystemRunner) {
 
 fn main() {
     let r = SystemRunner;
-    println!("\nPikko recovery\n");
+    println!("\nPlutos recovery\n");
     loop {
         let list = Command::new("pikko-snapup")
             .args(["list", "--json"])

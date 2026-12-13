@@ -312,7 +312,7 @@ const done = (message: string, place: "device" | "cloud", change_id: string | nu
 
 test("ai chat shows where tag per reply", async ({ page }) => {
   await openMode(page, "AI chat", { agent_ask: { ok: done("Brightness is now 60%.", "device") } });
-  const field = page.getByRole("textbox", { name: "Ask Pikko" });
+  const field = page.getByRole("textbox", { name: "Ask Plutos" });
   await expect(field).toBeFocused();
   await page.keyboard.type("make the screen brighter");
   await page.keyboard.press("Enter");
@@ -347,14 +347,14 @@ test("ai chat sends only what is typed in it", async ({ page }) => {
   await modeButton(page, "Clipboard").click();
   await modeButton(page, "AI chat").click();
   // Switching modes empties the field: nothing typed elsewhere is sent.
-  await expect(page.getByRole("textbox", { name: "Ask Pikko" })).toHaveValue("");
+  await expect(page.getByRole("textbox", { name: "Ask Plutos" })).toHaveValue("");
   await clearCalls(page);
   await page.keyboard.type("hi");
   await page.keyboard.press("Enter");
   await expect.poll(() => named(page, "agent_ask")).toEqual([{ call: "agent_ask", args: { text: "hi" } }]);
   // Typing in AI chat searches nothing.
   expect(await named(page, "search_query")).toEqual([]);
-  await expect(page.locator(".turn.pikko")).toContainText("Pikko's assistant isn't running.");
+  await expect(page.locator(".turn.pikko")).toContainText("Plutos's assistant isn't running.");
   // Blank asks aren't sent.
   await page.keyboard.press("Enter");
   expect(await named(page, "agent_ask")).toHaveLength(1);
@@ -375,7 +375,7 @@ test("ai chat: an approval waits on the dock, a change can be undone", async ({ 
   await page.keyboard.press("Enter");
   const replies = page.locator(".turn.pikko");
   await expect(replies.nth(0)).toContainText("Move 3 files to the Bin");
-  await expect(replies.nth(0)).toContainText("Pikko needs your OK first. Answer on the dock.");
+  await expect(replies.nth(0)).toContainText("Plutos needs your OK first. Answer on the dock.");
   expect(await named(page, "agent_approve")).toEqual([]);
 
   const change = "00000000-0000-4000-8000-000000000002";

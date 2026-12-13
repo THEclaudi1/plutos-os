@@ -34,8 +34,8 @@ type WifiData = Extract<Event, { event: "wifi" }>["data"];
 export const NOTE_HYBRID = "System jobs stay on this device. Slides, documents and new tools are made in the cloud.";
 export const NOTE_DEVICE_ONLY =
   "Everything stays on this device and works offline. Making slides and tools is slower and simpler.";
-const NOTE_ASSISTANT_OFF = "Pikko's assistant isn't running, so this can't be changed now.";
-const TIERS_UNAVAILABLE = "Pikko's assistant isn't running, so this can't be shown now.";
+const NOTE_ASSISTANT_OFF = "Plutos's assistant isn't running, so this can't be changed now.";
+const TIERS_UNAVAILABLE = "Plutos's assistant isn't running, so this can't be shown now.";
 
 const EMPTY: ControlData = {
   opened: false,

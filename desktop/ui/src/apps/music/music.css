@@ -75,7 +75,7 @@
 .mu-key[aria-selected="true"],
 .mu-key[aria-pressed="true"] {
   border-color: var(--sky);
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .mu-main {
   background: var(--coral);
@@ -102,7 +102,7 @@
   letter-spacing: var(--ls-footnote);
 }
 .mu-notice {
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
   color: var(--mist);
 }
 .mu-notice span {
@@ -200,7 +200,7 @@
   background: var(--key);
 }
 .mu-song[aria-current="true"] {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .mu-song-title,
 .mu-song-sub {
@@ -310,7 +310,7 @@
   border-radius: 8px;
 }
 .mu-queue li[aria-current="true"] {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 
 .mu-mini {

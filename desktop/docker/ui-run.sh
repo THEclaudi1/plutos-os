@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs a command in desktop/ui inside the pikko-ui image (Node, Playwright and
-# the shell's fonts).
+# the shell's fonts; Unbounded, which Ubuntu has no package for, is mounted from
+# desktop/fonts/unbounded).
 #   desktop/docker/ui-run.sh <cmd…>      e.g. npm ci, npm run build:test, npx eslint src
 # The image is built once and rebuilt only when ui.Dockerfile changes. The
 # repository is mounted at /src; node_modules lives in a named volume, so
@@ -57,6 +58,7 @@ MEM=()
 exec docker run --rm ${MEM[@]+"${MEM[@]}"} ${TTY[@]+"${TTY[@]}"} \
   --security-opt no-new-privileges \
   -v "$REPO:/src" \
+  -v "$REPO/desktop/fonts/unbounded:/usr/share/fonts/truetype/unbounded:ro" \
   -v "$VOLP-node-modules":/src/desktop/ui/node_modules \
   -v "$NPM_CACHE":/home/pwuser/.npm \
   -w /src/desktop/ui \

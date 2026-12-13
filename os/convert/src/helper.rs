@@ -186,7 +186,7 @@ fn cmd_apply(env: &HelperEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let facts = match facts_from_root(&root, env.runner) {
         Ok(f) => f,
         Err(e) => {
-            say(err, &format!("Pikko could not look at this computer: {e}"));
+            say(err, &format!("Plutos could not look at this computer: {e}"));
             return 1;
         }
     };
@@ -216,7 +216,7 @@ fn cmd_apply(env: &HelperEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     if let Err(e) = reset_progress(&env.progress_path) {
         say(
             err,
-            &format!("Pikko could not prepare its progress file: {e}"),
+            &format!("Plutos could not prepare its progress file: {e}"),
         );
         return 1;
     }
@@ -269,7 +269,7 @@ fn cmd_apply(env: &HelperEnv, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             return 1;
         }
     }
-    say(out, "Pikko is now your desktop. Restart to start it.");
+    say(out, "Plutos is now your desktop. Restart to start it.");
     0
 }
 
@@ -284,7 +284,7 @@ fn take_snapshot(env: &HelperEnv, root: &Path) -> Result<String, String> {
         dst.to_string_lossy().into_owned(),
     );
     let fail =
-        || "Pikko could not save a copy of the system first, so nothing was changed.".to_string();
+        || "Plutos could not save a copy of the system first, so nothing was changed.".to_string();
     std::fs::create_dir_all(&dir).map_err(|_| fail())?;
     let run = |a: &[&str]| matches!(env.runner.run(a), Ok(o) if o.status.success());
     if dst.exists() && !run(&["btrfs", "subvolume", "delete", &dst_s]) {
@@ -307,7 +307,7 @@ fn cmd_remove_gnome(env: &HelperEnv, out: &mut dyn Write, err: &mut dyn Write) -
         Ok(None) => {
             say(
                 err,
-                "This computer has not switched to Pikko, so there is nothing to remove.",
+                "This computer has not switched to Plutos, so there is nothing to remove.",
             );
             return 1;
         }

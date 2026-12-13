@@ -1,12 +1,12 @@
 /* The command bar (board: Launcher). The surface covers its screen's free
    area; the bar sits centred near the top, 760 px wide, over windows, so it
    is a solid ink tint (no blur). Everything else is a transparent click
-   catcher. Inter for the interface, Sora for the detail pane's title, IBM
+   catcher. Inter for the interface, Unbounded for the detail pane's title, IBM
    Plex Mono for group labels, keys and answers. */
 
 :root {
   --line: rgba(255, 255, 255, 0.13);
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --box: rgba(255, 255, 255, 0.06);
 }
 
@@ -38,7 +38,7 @@ body {
   flex-direction: column;
   border-radius: 22px;
   border: 1px solid var(--line);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
   overflow: hidden;
 }
@@ -84,7 +84,7 @@ body {
   caret-color: var(--sky);
 }
 #q::placeholder {
-  color: #8d9aa6;
+  color: #a8a2af;
 }
 #q:focus-visible {
   outline: none;
@@ -111,12 +111,12 @@ body {
   letter-spacing: var(--ls-caption);
 }
 .mode[aria-pressed="true"] {
-  background: rgba(159, 211, 255, 0.16);
-  border-color: rgba(159, 211, 255, 0.45);
+  background: rgba(140, 203, 234, 0.16);
+  border-color: rgba(140, 203, 234, 0.45);
   color: var(--mist);
 }
 .mode:disabled {
-  color: #8d9aa6;
+  color: #a8a2af;
 }
 
 /* Results on the left, the selected one's details on the right. */
@@ -521,7 +521,7 @@ kbd {
 }
 .turn.you {
   align-self: flex-end;
-  background: rgba(159, 211, 255, 0.16);
+  background: rgba(140, 203, 234, 0.16);
   border-bottom-right-radius: 6px;
 }
 .turn.pikko {
@@ -545,6 +545,9 @@ kbd {
   color: var(--peach);
 }
 .where {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   padding: 2px 8px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.08);
@@ -557,11 +560,11 @@ kbd {
   color: var(--soft);
 }
 .where.device {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .where.cloud {
-  background: rgba(255, 138, 102, 0.14);
+  background: rgba(201, 142, 98, 0.14);
   color: var(--coral);
 }
 .undo {

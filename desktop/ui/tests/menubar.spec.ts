@@ -21,7 +21,7 @@ const BAR: Event = {
   event: "menu_bar",
   data: {
     front_app: "Firefox",
-    front_detail: "firefox_firefox · Pikko OS",
+    front_detail: "firefox_firefox · Plutos OS",
     clock: "Fri 27 Nov  10:42",
     wifi: { ssid: "Home", strength: 74 },
     network: "wifi",
@@ -30,7 +30,7 @@ const BAR: Event = {
   },
 };
 
-const ABOUT = { name: "Pikko OS preview on Ubuntu 26.04 LTS", version: "0.1.0" };
+const ABOUT = { name: "Plutos OS preview on Ubuntu 26.04 LTS", version: "0.1.0" };
 
 async function open(page: Page, ...events: Event[]) {
   await mount(page, "menubar", [BAR, indicator("device"), ...events], {
@@ -58,7 +58,7 @@ const MENU = [
 /** The menu with one more item right under Force quit. */
 const withAfterForceQuit = (label: string) => MENU.flatMap((m) => (m.startsWith("Force quit") ? [m, label] : [m]));
 
-const mark = (page: Page) => page.getByRole("button", { name: "Pikko menu" });
+const mark = (page: Page) => page.getByRole("button", { name: "Plutos menu" });
 const ind = (page: Page) => page.locator('[data-part="indicator"]');
 const dot = (page: Page) => page.locator('[data-part="indicator-dot"]');
 
@@ -96,7 +96,7 @@ test("pikko menu is keyboard reachable", async ({ page }) => {
   await expect(mark(page)).toHaveAttribute("aria-expanded", "false");
 
   await page.keyboard.press("Enter");
-  const menu = page.getByRole("menu", { name: "Pikko menu" });
+  const menu = page.getByRole("menu", { name: "Plutos menu" });
   await expect(menu).toBeVisible();
   await expect(mark(page)).toHaveAttribute("aria-expanded", "true");
   const items = menu.getByRole("menuitem");
@@ -157,9 +157,9 @@ test("about shows the preview card with the version", async ({ page }) => {
   await clearCalls(page);
   await mark(page).click();
   await page.getByRole("menuitem", { name: "About this computer" }).click();
-  const card = page.getByRole("dialog", { name: "About Pikko OS" });
+  const card = page.getByRole("dialog", { name: "About Plutos OS" });
   await expect(card).toBeVisible();
-  await expect(card).toContainText("Pikko OS preview on Ubuntu 26.04 LTS");
+  await expect(card).toContainText("Plutos OS preview on Ubuntu 26.04 LTS");
   await expect(card).toContainText("Version 0.1.0");
   expect(await calls(page)).toContainEqual({ call: "shell_open", args: { target: "about" } });
   await page.keyboard.press("Escape");
@@ -201,14 +201,14 @@ test("lock asks the host to lock", async ({ page }) => {
 
 test("a lock the host refuses is said in words", async ({ page }) => {
   await mount(page, "menubar", [BAR, indicator("device")], {
-    replies: { power_request: { err: "Pikko couldn't lock the screen. Try again." } },
+    replies: { power_request: { err: "Plutos couldn't lock the screen. Try again." } },
   });
   await mark(page).click();
   await page.getByRole("menuitem", { name: "Lock screen" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't lock the screen. Try again.");
+  await expect(page.getByRole("alert")).toHaveText("Plutos couldn't lock the screen. Try again.");
 });
 
-test("Super+M puts the keyboard on the Pikko menu, and Esc gives it back", async ({ page }) => {
+test("Super+M puts the keyboard on the Plutos menu, and Esc gives it back", async ({ page }) => {
   await open(page);
   await expect(mark(page)).not.toBeFocused();
   await clearCalls(page);
@@ -285,7 +285,7 @@ test("ask to change does not call agent", async ({ page }) => {
   await expect(page.locator('[data-part="front-app"]')).toHaveText("Firefox");
   const before = await calls(page);
   await clearCalls(page);
-  await page.getByRole("button", { name: /^Ask Pikko/ }).click();
+  await page.getByRole("button", { name: /^Ask Plutos/ }).click();
   // Only shell_open: the app's name stays in the shell (the dock's
   // placeholder) and is never sent anywhere from here.
   expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "ask_bar" } }]);
@@ -313,8 +313,8 @@ test("Ask is an icon button on the right that opens the ask bar", async ({ page 
   await open(page);
   const ask = page.locator('[data-part="ask"]');
   await expect(page.getByRole("button", { name: "Ask to change" })).toHaveCount(0);
-  await expect(ask).toHaveAttribute("aria-label", "Ask Pikko (Super)");
-  await expect(ask).toHaveAttribute("title", "Ask Pikko (Super)");
+  await expect(ask).toHaveAttribute("aria-label", "Ask Plutos (Super)");
+  await expect(ask).toHaveAttribute("title", "Ask Plutos (Super)");
   await expect(ask.locator("svg")).toHaveCount(1);
   await expect(ask).toHaveText("");
   // On the right side, not the left.
@@ -532,9 +532,9 @@ test("the clock is named with what it opens", async ({ page }) => {
 });
 
 test("a refusal from the host is shown in plain words", async ({ page }) => {
-  const words = "That isn't in this preview of Pikko yet.";
+  const words = "That isn't in this preview of Plutos yet.";
   await mount(page, "menubar", [BAR, indicator("device")], {
-    replies: { shell_open: { err: words }, power_request: { err: "Pikko couldn't log you out. Try again." } },
+    replies: { shell_open: { err: words }, power_request: { err: "Plutos couldn't log you out. Try again." } },
   });
   await page.getByRole("button", { name: "Control centre" }).click();
   const notice = page.getByRole("alert");
@@ -546,7 +546,7 @@ test("a refusal from the host is shown in plain words", async ({ page }) => {
   await expect(notice).toBeHidden();
   await mark(page).click();
   await page.getByRole("menuitem", { name: "Log out" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't log you out. Try again.");
+  await expect(page.getByRole("alert")).toHaveText("Plutos couldn't log you out. Try again.");
 });
 
 test("about keeps the menu open until the reply comes", async ({ page }) => {
@@ -555,7 +555,7 @@ test("about keeps the menu open until the reply comes", async ({ page }) => {
   await expect(page.getByRole("menu")).toBeVisible();
   await clearCalls(page);
   await page.getByRole("menuitem", { name: "About this computer" }).click();
-  await expect(page.getByRole("dialog", { name: "About Pikko OS" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "About Plutos OS" })).toBeVisible();
   // Straight from the menu to the card: never shrunk back to the bar.
   const made = await calls(page);
   expect(made).not.toContainEqual({ call: "surface_request_height", args: { px: 32 } });
@@ -600,9 +600,9 @@ test("menubar_shows_the_looking_dot_only_when_looking", async ({ page }) => {
     data: { ...(BAR as Extract<Event, { event: "menu_bar" }>).data, looking },
   });
   await emit(page, bar(true));
-  const dot = page.getByRole("img", { name: "Pikko is looking at your screen" });
+  const dot = page.getByRole("img", { name: "Plutos is looking at your screen" });
   await expect(dot).toBeVisible();
-  await expect(dot).toHaveAttribute("title", "Pikko is looking at your screen");
+  await expect(dot).toHaveAttribute("title", "Plutos is looking at your screen");
   await emit(page, bar(false));
   await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
 });
@@ -619,7 +619,7 @@ test("Present shows only while two screens extend the desktop, and turns into St
 
   await emit(page, present(true, false));
   await mark(page).click();
-  const menu = page.getByRole("menu", { name: "Pikko menu" });
+  const menu = page.getByRole("menu", { name: "Plutos menu" });
   await expect(menu.getByRole("menuitem")).toHaveText(withAfterForceQuit("Present"));
   await clearCalls(page);
   await menu.getByRole("menuitem", { name: "Present" }).click();
@@ -649,7 +649,7 @@ test("a Present the host refuses is said in words", async ({ page }) => {
 
 // ---------------------------------------------------------- the system menu
 
-const menuOf = (page: Page) => page.getByRole("menu", { name: "Pikko menu" });
+const menuOf = (page: Page) => page.getByRole("menu", { name: "Plutos menu" });
 
 test("the menu has its sections in order, separators between them", async ({ page }) => {
   await open(page);
@@ -742,7 +742,7 @@ test("Switch user sits above Log out, and Sleep refused by the host is said in w
   await mount(page, "menubar", [BAR, indicator("device")], {
     replies: {
       power_switch_item: { ok: { label: "Switch user", closes_apps: false } },
-      power_request: { err: "Pikko couldn't go to sleep. Try again." },
+      power_request: { err: "Plutos couldn't go to sleep. Try again." },
     },
   });
   await mark(page).click();
@@ -750,7 +750,7 @@ test("Switch user sits above Log out, and Sleep refused by the host is said in w
   await expect(menu.getByRole("menuitem").nth(-2)).toHaveText("Switch user");
   await expect(menu.getByRole("menuitem").last()).toHaveText("Log out…");
   await menu.getByRole("menuitem", { name: "Sleep" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't go to sleep. Try again.");
+  await expect(page.getByRole("alert")).toHaveText("Plutos couldn't go to sleep. Try again.");
 });
 
 // Force quit an app…
@@ -848,11 +848,11 @@ test("with no app open the dialog says so", async ({ page }) => {
 
 test("a list or a force quit the host refuses is said in words", async ({ page }) => {
   await mount(page, "menubar", [BAR, indicator("device")], {
-    replies: { power_force_quit_list: { err: "Pikko couldn't force quit that app. Try again." } },
+    replies: { power_force_quit_list: { err: "Plutos couldn't force quit that app. Try again." } },
   });
   await mark(page).click();
   await menuOf(page).getByRole("menuitem", { name: "Force quit" }).click();
-  await expect(page.getByRole("alert")).toHaveText("Pikko couldn't force quit that app. Try again.");
+  await expect(page.getByRole("alert")).toHaveText("Plutos couldn't force quit that app. Try again.");
 
   await mount(page, "menubar", [BAR, indicator("device")], {
     replies: {

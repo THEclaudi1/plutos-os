@@ -357,7 +357,7 @@ fn calc_words(e: CalcError) -> Value {
                 .collect();
             json!({
                 "unsupported": name,
-                "message": format!("Pikko Sheets doesn't know {name} yet"),
+                "message": format!("Plutos Sheets doesn't know {name} yet"),
             })
         }
         CalcError::BadFormula(m) => {

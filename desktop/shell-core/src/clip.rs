@@ -138,7 +138,7 @@ impl ClipError {
     pub fn words(&self) -> &'static str {
         match self {
             ClipError::Gone => "That item is no longer in the clipboard history.",
-            ClipError::NotSaved => "Pikko couldn't save your pinned items.",
+            ClipError::NotSaved => "Plutos couldn't save your pinned items.",
         }
     }
 }

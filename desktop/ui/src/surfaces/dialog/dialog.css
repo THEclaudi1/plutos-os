@@ -1,5 +1,5 @@
 /* The dialog surface: one card, centred. A solid ink tint over windows (no
-   blur), Sora for the question, IBM Plex Mono for the monitor's name. */
+   blur), Unbounded for the question, IBM Plex Mono for the monitor's name. */
 
 body {
   color: var(--mist);
@@ -26,7 +26,7 @@ body {
   padding: 20px 22px 22px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.8);
 }
 [data-hc] .card {
@@ -46,7 +46,7 @@ body {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #c9d6e0;
+  color: #d9cdc0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -69,7 +69,7 @@ body {
 .note {
   max-width: var(--measure);
   margin: -6px 0 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .actions {
@@ -99,11 +99,11 @@ body {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
-  background: #ff9c7d;
+  background: #d2a786;
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;
@@ -124,7 +124,7 @@ body {
   border-radius: 10px;
   padding: 10px 8px;
   background: transparent;
-  color: #c9d6e0;
+  color: #d9cdc0;
   font-family: var(--font-ui);
   font-size: var(--fs-footnote);
   font-weight: var(--fw-medium);
@@ -150,7 +150,7 @@ body {
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
   font-variant-numeric: tabular-nums;
-  color: #ffb59d;
+  color: #dbb89d;
 }
 
 .error {
@@ -173,7 +173,7 @@ body {
   padding: 10px 10px 10px 20px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.8);
 }
 [data-hc] .toast {
@@ -239,5 +239,5 @@ body {
 .lines li.more {
   background: transparent;
   padding: 0 12px;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }

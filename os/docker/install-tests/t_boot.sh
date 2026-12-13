@@ -210,7 +210,7 @@ INIT
   local cfg="$T/boot/grub/grub.cfg"
   grub-script-check "$cfg" && ok menu_is_valid_grub_script || bad menu_is_valid_grub_script "grub-script-check failed"
   local want fails_before_menu="$FAILS"
-  for want in 'menuentry "Pikko OS"' 'menuentry "Windows"' 'chainloader /EFI/Microsoft/Boot/bootmgfw.efi' 'menuentry "Pikko recovery"' 'systemd.unit=pikko-recovery.target' '--id fallback'; do
+  for want in 'menuentry "Plutos OS"' 'menuentry "Windows"' 'chainloader /EFI/Microsoft/Boot/bootmgfw.efi' 'menuentry "Plutos recovery"' 'systemd.unit=pikko-recovery.target' '--id fallback'; do
     grep -qF -- "$want" "$cfg" || bad menu_lists_pikko_windows_recovery "no '$want'"
   done
   if grep -Eq "os-prober|update-grub|grub-mkconfig" "$IT_WORK/argv.log"; then

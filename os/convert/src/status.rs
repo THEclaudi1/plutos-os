@@ -52,25 +52,25 @@ pub fn load_status(journal_path: &Path, now_unix: u64) -> io::Result<ConvertStat
 pub fn words(st: &ConvertStatus) -> String {
     match st.state {
         JournalState::Applied => {
-            let mut t = String::from("Pikko is your desktop.");
+            let mut t = String::from("Plutos is your desktop.");
             if st.removal_offer.is_some() {
                 t.push_str(" The old Ubuntu desktop can now be removed to free space.");
             }
             t.push_str("\nTo go back to the Ubuntu desktop: sudo pikko-convert --undo");
             t
         }
-        JournalState::Applying => "Switching to Pikko did not finish. \
+        JournalState::Applying => "Switching to Plutos did not finish. \
             To put everything back: sudo pikko-convert --undo"
             .into(),
         JournalState::Undoing => "Going back to the Ubuntu desktop did not finish. \
             To finish: sudo pikko-convert --undo"
             .into(),
         JournalState::GnomeRemoved => {
-            "Pikko is your desktop. The old Ubuntu desktop was removed, so there is no undo \
+            "Plutos is your desktop. The old Ubuntu desktop was removed, so there is no undo \
              any more."
                 .into()
         }
-        JournalState::Undone => "This computer has not switched to Pikko, or it is back on the \
+        JournalState::Undone => "This computer has not switched to Plutos, or it is back on the \
             Ubuntu desktop."
             .into(),
     }

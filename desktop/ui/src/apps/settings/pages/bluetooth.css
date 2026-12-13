@@ -3,7 +3,7 @@
 .bt-prompt {
   padding: 1rem 1.25rem;
   border-radius: 0.75rem;
-  background: rgba(234, 240, 245, 0.12);
+  background: rgba(244, 230, 210, 0.12);
   border: 1px solid var(--grey);
 }
 .bt-prompt h2 {

@@ -16,7 +16,7 @@ const CHOICES: { value: AiPlaces; label: string; note: string }[] = [
   { value: "device_and_cloud", label: "Device + cloud", note: NOTE_HYBRID },
 ];
 
-export const WHERE_TITLE = "Where may Pikko's AI run?";
+export const WHERE_TITLE = "Where may Plutos's AI run?";
 
 export function Where({ view, run }: StepProps) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);

@@ -8,7 +8,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -57,12 +57,12 @@
   background: var(--key-hover);
 }
 .slides-go {
-  background: var(--coral, #ff6b57);
+  background: var(--coral, #8e3b22);
   border: 0;
   border-radius: 8px;
   padding: 0.375rem 1rem;
   min-height: 2rem;
-  color: #0b1220 !important;
+  color: #16141a !important;
   font-weight: var(--fw-bold) !important;
 }
 
@@ -94,10 +94,10 @@
 
 .notice {
   padding: 0.5rem 0.75rem;
-  background: rgba(124, 196, 240, 0.14);
+  background: rgba(140, 203, 234, 0.14);
 }
 .notice[data-bad="true"] {
-  background: rgba(255, 107, 87, 0.2);
+  background: rgba(142, 59, 34, 0.2);
 }
 .notice button {
   margin-left: 0.5rem;
@@ -134,7 +134,7 @@
   margin-bottom: 0.25rem;
 }
 .sorter-item[aria-current="true"] {
-  border-color: var(--coral, #ff6b57);
+  border-color: var(--coral, #8e3b22);
   background: var(--key);
 }
 .sorter-n {

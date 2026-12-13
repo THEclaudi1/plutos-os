@@ -130,7 +130,7 @@ fn running_windows_join_their_pinned_app_or_are_listed_after() {
     let mut editor = window(5, "org.gnome.TextEditor", "notes.txt");
     editor.activated = true;
     let windows = vec![
-        window(2, "firefox", "Pikko OS"),
+        window(2, "firefox", "Plutos OS"),
         editor,
         window(7, "org.example.TestApp", "A window"),
         window(9, "firefox", "Second"),
@@ -149,7 +149,7 @@ fn running_windows_join_their_pinned_app_or_are_listed_after() {
     // Hover shows the real app id and title of each window.
     assert_eq!(
         pins[0].detail.as_deref(),
-        Some("firefox · Pikko OS\nfirefox · Second")
+        Some("firefox · Plutos OS\nfirefox · Second")
     );
     assert_eq!(
         running[1].detail.as_deref(),

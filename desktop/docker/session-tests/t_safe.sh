@@ -50,7 +50,7 @@ cd "$(dirname "$0")/../../.."
 trap 'rig_down; kill ${APP:-} 2>/dev/null || true; pkill -f "sleep 600.3" 2>/dev/null || true' EXIT
 
 D="$PWD/desktop/session/data"
-COPY="Pikko's desktop keeps stopping. Your apps and files are safe."
+COPY="Plutos's desktop keeps stopping. Your apps and files are safe."
 QUESTION="Log out now? Unsaved work in open apps may be lost."
 
 # ------------------------------------------------------------- the units
@@ -386,8 +386,8 @@ PY
 card_takes_keyboard
 rig_key Tab
 rig_key Return
-rig_wait "safe_tree | grep -qF -- \"label:Pikko couldn't open a terminal.\"" 10 ||
-  { safe_tree >&2; rig_assert_eq "nothing said" "Pikko couldn't open a terminal." "a refused unit is said on the card"; }
+rig_wait "safe_tree | grep -qF -- \"label:Plutos couldn't open a terminal.\"" 10 ||
+  { safe_tree >&2; rig_assert_eq "nothing said" "Plutos couldn't open a terminal." "a refused unit is said on the card"; }
 sleep 1
 pgrep -f 'sleep 600.35' >/dev/null && rig_assert_eq "started" "nothing" "the card starts no terminal itself"
 rig_mock_systemd_units

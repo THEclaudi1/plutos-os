@@ -80,7 +80,7 @@ impl AgentPort for HostAgent {
     }
 }
 
-const AGENT_FAILED: &str = "I couldn't reach Pikko's assistant.";
+const AGENT_FAILED: &str = "I couldn't reach Plutos's assistant.";
 
 pub struct Settings {
     inner: SettingsBackend,

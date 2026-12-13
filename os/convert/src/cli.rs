@@ -34,7 +34,7 @@ pub fn run(args: &[String], env: &CliEnv, out: &mut dyn Write, err: &mut dyn Wri
             match env.launcher.run_inherit(&refs) {
                 Ok(code) => code,
                 Err(e) => {
-                    say(err, &format!("Pikko could not start the undo: {e}"));
+                    say(err, &format!("Plutos could not start the undo: {e}"));
                     1
                 }
             }
@@ -60,7 +60,7 @@ fn start_app(env: &CliEnv, err: &mut dyn Write) -> i32 {
         Err(_) => {
             say(
                 err,
-                "The Pikko app is not installed here yet. You can still check where things \
+                "The Plutos app is not installed here yet. You can still check where things \
                  stand with pikko-convert --status, or go back with sudo pikko-convert --undo.",
             );
             1

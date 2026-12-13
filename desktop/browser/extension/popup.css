@@ -4,22 +4,22 @@ body {
   padding: 14px;
   width: 300px;
   background: #101E2C;
-  color: #EAF0F5;
+  color: #F4E6D2;
   font: 14px/1.4 Inter, system-ui, sans-serif;
 }
-.label { font: 12px/1.4 "IBM Plex Mono", monospace; color: #9FD3FF; margin: 0 0 12px; }
+.label { font: 12px/1.4 "IBM Plex Mono", monospace; color: #8CCBEA; margin: 0 0 12px; }
 button {
   width: 100%;
   padding: 8px 12px;
   border: 0;
   border-radius: 8px;
-  background: #FF8A66;
-  color: #0B1520;
+  background: #C98E62;
+  color: #16141A;
   font: 600 14px Inter, system-ui, sans-serif;
   cursor: pointer;
   user-select: none;
 }
-button:focus-visible { outline: 2px solid #9FD3FF; outline-offset: 2px; }
+button:focus-visible { outline: 2px solid #8CCBEA; outline-offset: 2px; }
 button[aria-busy="true"] { opacity: 0.7; }
 #result { margin-top: 12px; }
 #reply { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; scrollbar-width: none; }

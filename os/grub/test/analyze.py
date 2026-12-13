@@ -100,7 +100,7 @@ def main():
         if len(b) != 3:
             print("bands=%s" % b)
             sys.exit(1)
-        # Entries top to bottom: Pikko OS (selected), Windows, Pikko recovery.
+        # Entries top to bottom: Pikko OS (selected), Windows, Plutos recovery.
         win = text_extent(im, px, b[1], True)
         rec = text_extent(im, px, b[2], True)
         if not win or not rec:

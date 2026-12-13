@@ -126,7 +126,7 @@ impl Agent {
         );
         let SecretAsk::Prompt { network, retry } = ask else {
             return Err(AgentError::NoSecrets(
-                "Pikko has no secrets for this.".into(),
+                "Plutos has no secrets for this.".into(),
             ));
         };
         let (reply, answer) = async_channel::bounded(1);

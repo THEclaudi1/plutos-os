@@ -62,6 +62,7 @@ import type { Where } from "../../gen/Where";
 import { Button } from "../../lib/components/Button";
 import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 import { Card } from "../../lib/components/Card";
+import { LogoMark } from "../../lib/components/Logo";
 import { Chip } from "../../lib/components/Chip";
 import { cannedText } from "./canned";
 
@@ -90,9 +91,9 @@ const DEFAULT_PLACEHOLDER = "Ask your computer anything";
 const CHIPS = ["Make the text bigger", "Free up space", "Pause the music"];
 const ALREADY_ANSWERED = "You already answered this.";
 const ALREADY_UNDONE = "That's already being put back.";
-const NOT_STARTED = "Pikko's assistant didn't start. Try again in a moment.";
+const NOT_STARTED = "Plutos's assistant didn't start. Try again in a moment.";
 /** What a card agentd raised by itself says, in the shell's own words. */
-const PUSHED_ASKER = "Pikko is asking on its own";
+const PUSHED_ASKER = "Plutos is asking on its own";
 /** What a card asked for in the command bar's AI chat says. */
 const CHAT_ASKER = "You asked in AI chat";
 
@@ -984,7 +985,9 @@ function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, aske
           : card.place === "cloud"
             ? "Working in the cloud…"
             : "Thinking…";
-      return frame("working", heading, <span class={`pulse ${card.place ?? "thinking"}`} aria-hidden="true" />);
+      return frame("working", heading, <span class={`pulse ${card.place ?? "thinking"}`} aria-hidden="true">
+          <LogoMark size={20} thinking />
+        </span>);
     }
     case "done":
       return frame(
@@ -1041,7 +1044,7 @@ function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, aske
       return card.safe_mode === null
         ? frame(
             "assistant_off",
-            "Pikko's assistant isn't running",
+            "Plutos's assistant isn't running",
             <>
               <p class="card-body">Asks wait until it's back. Your apps and files are fine.</p>
               {noteLine}
@@ -1064,7 +1067,7 @@ function CardView({ card, cardKey, armed, busy, note, headingRef, canRetry, aske
             </>,
           );
     case "assistant_too_old":
-      return frame("assistant_too_old", "Pikko's assistant needs an update.", noteLine, closeBtn);
+      return frame("assistant_too_old", "Plutos's assistant needs an update.", noteLine, closeBtn);
   }
 }
 

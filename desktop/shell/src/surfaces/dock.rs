@@ -150,7 +150,7 @@ impl DockState {
 }
 
 /// Why an app couldn't be pinned.
-pub const NOT_PINNED: &str = "Pikko couldn't pin that app. Try again.";
+pub const NOT_PINNED: &str = "Plutos couldn't pin that app. Try again.";
 
 /// Adds `desktop_id` to the end of the pinned apps in `settings` (the
 /// dock follows the setting). Already pinned: nothing changes. A pin of
@@ -171,7 +171,7 @@ pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'s
 }
 
 /// Why an app couldn't be unpinned.
-pub const NOT_UNPINNED: &str = "Pikko couldn't unpin that app. Try again.";
+pub const NOT_UNPINNED: &str = "Plutos couldn't unpin that app. Try again.";
 
 /// Takes `desktop_id` off the pinned apps in `settings` (the dock follows
 /// the setting). Not pinned: nothing changes. Unpinning Office also takes off

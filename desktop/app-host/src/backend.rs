@@ -157,7 +157,7 @@ impl AppBackend for NoCalls {
         Err(self
             .1
             .clone()
-            .unwrap_or_else(|| "That isn't in this preview of Pikko yet.".into()))
+            .unwrap_or_else(|| "That isn't in this preview of Plutos yet.".into()))
     }
 }
 

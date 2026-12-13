@@ -2,7 +2,7 @@
 
 pub const FORGOT_STEPS: [&str; 2] = [
     "Ask someone who has an administrator account on this computer to set a new password for you in Settings.",
-    "If no one else can, restart, choose Pikko recovery from the start-up menu, open a terminal there, and type passwd followed by your user name.",
+    "If no one else can, restart, choose Plutos recovery from the start-up menu, open a terminal there, and type passwd followed by your user name.",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,5 +30,5 @@ pub const LOCK_WRONG: &str = "That password didn't work. Try again.";
 pub const LOCK_TOO_MANY_TRIES: &str = "Too many tries. Wait a few minutes and try again.";
 pub const LOCK_NEEDS_NEW_PASSWORD: &str =
     "Your password has expired. Ask an administrator to reset it.";
-pub const LOCK_UNAVAILABLE: &str = "Pikko can't check passwords right now.";
+pub const LOCK_UNAVAILABLE: &str = "Plutos can't check passwords right now.";
 pub const LOCK_CAPS: &str = "Caps Lock is on.";

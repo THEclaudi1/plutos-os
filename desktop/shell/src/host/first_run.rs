@@ -43,10 +43,10 @@ const OVER: &str = "First-run is over.";
 const NOT_THIS_SCREEN: &str = "That isn't on this screen.";
 const CAP_CHOICES: &str = "Choose $2, $5 or $10 a month.";
 const NO_KEY: &str = "Type or paste your key first.";
-const KEY_BUSY: &str = "Pikko is already saving a key.";
-const KEY_NOT_SAVED: &str = "Pikko couldn't save the key. Try again.";
+const KEY_BUSY: &str = "Plutos is already saving a key.";
+const KEY_NOT_SAVED: &str = "Plutos couldn't save the key. Try again.";
 const CAP_NOT_SAVED: &str =
-    "The key is saved, but Pikko couldn't set the monthly limit. Choose it again.";
+    "The key is saved, but Plutos couldn't set the monthly limit. Choose it again.";
 
 /// What the host keeps for first-run.
 #[derive(Default)]

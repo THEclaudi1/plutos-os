@@ -16,7 +16,7 @@ const DOCK: Event = {
       {
         desktop_id: "firefox_firefox.desktop",
         name: "Firefox",
-        detail: "firefox_firefox · Pikko OS",
+        detail: "firefox_firefox · Plutos OS",
         windows: [3],
         active_window: 3,
       },
@@ -187,7 +187,7 @@ test("approval lists stay text", async ({ page }) => {
 
 test("assistant off card offers Start it", async ({ page }) => {
   await open(page, [indicator("off"), { event: "agent_card", data: { kind: "assistant_off", safe_mode: null } }]);
-  await expect(card(page)).toContainText("Pikko's assistant isn't running");
+  await expect(card(page)).toContainText("Plutos's assistant isn't running");
   await ready(page);
   await card(page).getByRole("button", { name: "Start it" }).click();
   expect(await named(page, "agent_start_assistant")).toEqual([{ call: "agent_start_assistant" }]);
@@ -206,9 +206,9 @@ test("safe mode card offers Check my settings", async ({ page }) => {
   expect(await named(page, "shell_open")).toEqual([{ call: "shell_open", args: { target: "control_centre" } }]);
 });
 
-test('too old card says "Pikko\'s assistant needs an update."', async ({ page }) => {
+test('too old card says "Plutos\'s assistant needs an update."', async ({ page }) => {
   await open(page, [{ event: "agent_card", data: { kind: "assistant_too_old" } }]);
-  await expect(card(page)).toContainText("Pikko's assistant needs an update.");
+  await expect(card(page)).toContainText("Plutos's assistant needs an update.");
 });
 
 test("reply card is a polite live region", async ({ page }) => {
@@ -454,19 +454,19 @@ test("approving a pushed approval answers in its place", async ({ page }) => {
 test("pushed cards say who's asking", async ({ page }) => {
   await open(page, [pushed(APPROVAL)], { agent_approve: { ok: DONE.data } });
   const asker = card(page).locator('[data-part="asker"]');
-  await expect(asker).toHaveText("Pikko is asking on its own");
+  await expect(asker).toHaveText("Plutos is asking on its own");
   // Part of the card's name, so a screen reader says it first.
-  await expect(page.getByRole("region", { name: /^Pikko is asking on its own/ })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^Plutos is asking on its own/ })).toBeVisible();
   // Its answer still says so.
   await ready(page);
   await approve(page).click();
   await expect(card(page)).toContainText("Done. 22 GB is free.");
-  await expect(asker).toHaveText("Pikko is asking on its own");
+  await expect(asker).toHaveText("Plutos is asking on its own");
   // The answer to the user's own ask doesn't.
   await emit(page, APPROVAL);
   await expect(card(page)).toContainText("I'll free up 22 GB.");
   await expect(card(page).locator('[data-part="asker"]')).toHaveCount(0);
-  await expect(page.getByRole("region", { name: /Pikko is asking on its own/ })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: /Plutos is asking on its own/ })).toHaveCount(0);
 });
 
 test("a long summary says there is more", async ({ page }) => {
@@ -517,7 +517,7 @@ test("Starting… gives up in plain words if the assistant doesn't come", async 
   await ready(page);
   await card(page).getByRole("button", { name: "Start it" }).click();
   await expect(card(page).getByRole("button", { name: "Starting…" })).toBeVisible();
-  await expect(card(page)).toContainText("Pikko's assistant didn't start", { timeout: 20_000 });
+  await expect(card(page)).toContainText("Plutos's assistant didn't start", { timeout: 20_000 });
   await expect(card(page).getByRole("button", { name: "Start it" })).toBeVisible();
 });
 
@@ -544,7 +544,7 @@ test("apps open, raise and minimise", async ({ page }) => {
   await open(page);
   const apps = page.locator('[data-part="app"]');
   await expect(apps).toHaveCount(4);
-  await expect(apps.nth(0)).toHaveAttribute("title", "firefox_firefox · Pikko OS");
+  await expect(apps.nth(0)).toHaveAttribute("title", "firefox_firefox · Plutos OS");
   await expect(apps.nth(3)).toHaveAttribute("title", "org.gnome.TextEditor · notes.txt");
   await expect(page.locator('[data-part="app"][data-running="true"]')).toHaveCount(2);
   await clearCalls(page);

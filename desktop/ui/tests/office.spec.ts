@@ -121,11 +121,11 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   const tabOf = (call: string) => numbers[calls.findIndex((c) => c.call === call)];
   expect(new Set([tabOf("docs_new"), tabOf("sheets_new"), tabOf("slides_new")]).size).toBe(3);
   expect(numbers.every((n, i) => n === undefined || calls[i]!.call.match(/^(docs|sheets|slides)_/))).toBe(true);
-  // The colours: documents blue, sheets green, slides orange.
+  // The colours: documents haze, sheets green, slides light rust.
   const colour = (kind: string) => page.locator(`.tab[data-kind="${kind}"] .mark`).evaluate((e) => getComputedStyle(e).backgroundColor);
-  expect(await colour("doc")).toBe("rgb(142, 155, 255)");
-  expect(await colour("sheet")).toBe("rgb(63, 203, 134)");
-  expect(await colour("slides")).toBe("rgb(255, 154, 107)");
+  expect(await colour("doc")).toBe("rgb(140, 203, 234)");
+  expect(await colour("sheet")).toBe("rgb(168, 162, 175)");
+  expect(await colour("slides")).toBe("rgb(201, 142, 98)");
 });
 
 test("the plus makes Home show", async ({ page }) => {

@@ -39,8 +39,8 @@ use super::sound::SoundPort;
 pub const LOCAL_MODEL_FEATURE: &str = "local_model";
 
 pub const EMPTY_KEY: &str = "That key is empty.";
-const BAD_REPLY: &str = "I couldn't understand Pikko's assistant's answer.";
-const ASSISTANT_FAILED: &str = "Pikko's assistant couldn't do that.";
+const BAD_REPLY: &str = "I couldn't understand Plutos's assistant's answer.";
+const ASSISTANT_FAILED: &str = "Plutos's assistant couldn't do that.";
 const BAD_FOLDER: &str = "That isn't a folder I can use.";
 const NO_FOLDER: &str = "That folder isn't in the list any more.";
 const BAD_NAME: &str = "That name isn't allowed.";

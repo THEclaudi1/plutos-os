@@ -31,8 +31,8 @@ import { Button } from "../../lib/components/Button";
 export const GROUP_BY_APP = "Group my windows by app";
 export const SORT_INTO_SPACES = "Sort my windows into spaces";
 export const LOCAL_ONLY = "Only window titles and app names are used, and only on this device.";
-const NOT_RUNNING = "Pikko's assistant isn't running.";
-const TOO_OLD = "Update Pikko's assistant to undo this.";
+const NOT_RUNNING = "Plutos's assistant isn't running.";
+const TOO_OLD = "Update Plutos's assistant to undo this.";
 const ON_DOCK = "Answer on the dock.";
 const ONE_SPACE = "There's only one space. Group my windows by app makes more.";
 

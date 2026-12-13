@@ -88,7 +88,7 @@ class Screens(unittest.TestCase):
         for st in job.STAGES:
             self.assertIn(st, WORDS["stages"])
         self.assertEqual(WORDS["finish"]["body"],
-                         "Restart into Pikko OS. Remove the USB stick when the screen goes dark.")
+                         "Restart into Plutos OS. Remove the USB stick when the screen goes dark.")
 
 
 def sequence_of(path):
@@ -402,7 +402,7 @@ class Job(unittest.TestCase):
     def test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself(self):
         self.assertNotIn("put things back", SCREENS["generic_failure"]["body"])
         self.write_choice(mode="beside", linux_mb=1)
-        words = "The install stopped, so Pikko put the drive back the way it was."
+        words = "The install stopped, so Plutos put the drive back the way it was."
         r = job.run(self.fake_line("CopySystem", 1, {"result": "failed", "words": words}))
         self.assertEqual(r, (SCREENS["generic_failure"]["title"], words))
         r = job.run(self.fake_line("CopySystem", 137, None))

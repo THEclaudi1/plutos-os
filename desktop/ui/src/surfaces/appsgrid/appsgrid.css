@@ -26,7 +26,7 @@ body {
   height: 100%;
   padding: 40px 56px 24px;
   overflow-y: auto;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
 }
 [data-hc] .apps {
   background: var(--ink);
@@ -74,7 +74,7 @@ h2 {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   text-transform: uppercase;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .btn {
@@ -97,7 +97,7 @@ h2 {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-weight: var(--fw-semibold);
 }
 .btn[aria-disabled="true"] {
@@ -140,7 +140,7 @@ h2 {
 .make-note {
   margin: 0;
   min-height: 1.2em;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .grid {
@@ -260,7 +260,7 @@ h2 {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #c9d6e0;
+  color: #d9cdc0;
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
@@ -274,7 +274,7 @@ h2 {
 .empty,
 .notice {
   margin: 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
   min-height: 1.2em;
 }
 

@@ -215,7 +215,7 @@ impl SettingsBackend {
                 let show = self.ai.show_me_how(agent).await?;
                 self.developers.set_ssh(on, show).await
             }
-            _ => Err("That isn't in this preview of Pikko yet.".into()),
+            _ => Err("That isn't in this preview of Plutos yet.".into()),
         }
     }
 
@@ -375,7 +375,7 @@ impl SettingsBackend {
                 self.appearance.remove_photo(&name, &self.prefs)?;
                 Ok(Value::Null)
             }
-            _ => Err("That isn't in this preview of Pikko yet.".into()),
+            _ => Err("That isn't in this preview of Plutos yet.".into()),
         }
     }
 }

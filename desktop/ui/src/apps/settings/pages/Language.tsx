@@ -16,7 +16,7 @@ import "./language.css";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
-export const NEEDS_ADD_ON = "Typing in another language by sound needs the input-method add-on. Ask Pikko to add it.";
+export const NEEDS_ADD_ON = "Typing in another language by sound needs the input-method add-on. Ask Plutos to add it.";
 export const LANGUAGE_NOTE = "Takes effect when you sign in again.";
 
 /** The layouts with the one at `i` moved by `by` places (never off either end). */

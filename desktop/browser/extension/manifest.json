@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Pikko page tools",
+  "name": "Plutos page tools",
   "version": "1.0.0",
-  "description": "Tracker shield count and page summary through Pikko's assistant.",
+  "description": "Tracker shield count and page summary through Plutos's assistant.",
   "browser_specific_settings": {
     "gecko": {
       "id": "browser@pikkoos.org",
@@ -21,7 +21,7 @@
     }
   ],
   "action": {
-    "default_title": "Pikko",
+    "default_title": "Plutos",
     "default_popup": "popup.html"
   }
 }

@@ -66,7 +66,7 @@ export function Storage() {
     setNote(null);
     setBusy(true);
     appCall({ call: "storage_free_up" })
-      .then(() => setNote("I've asked Pikko to look for things you can free up."), fail)
+      .then(() => setNote("I've asked Plutos to look for things you can free up."), fail)
       .finally(() => setBusy(false));
   };
 
@@ -151,7 +151,7 @@ export function Storage() {
             <div class="small-row">
               <span class="small-name">{info.old_desktop.label}</span>
               {info.old_desktop.can_remove ? (
-                <span class="small-value">Pikko will ask first.</span>
+                <span class="small-value">Plutos will ask first.</span>
               ) : null}
             </div>
           ) : null}

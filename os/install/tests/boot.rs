@@ -331,14 +331,14 @@ fn params() -> MenuParams {
 #[test]
 fn menu_lists_pikko_windows_recovery() {
     let c = grub::grub_cfg(&params());
-    assert!(c.contains("menuentry \"Pikko OS\" --id pikko"));
+    assert!(c.contains("menuentry \"Plutos OS\" --id pikko"));
     assert!(c.contains("menuentry \"Windows\" --id windows"));
     assert!(c.contains("chainloader /EFI/Microsoft/Boot/bootmgfw.efi"));
     assert!(
         c.contains("--fs-uuid --set=root AAAA-BBBB"),
         "Windows is found by the ESP's UUID"
     );
-    assert!(c.contains("menuentry \"Pikko recovery\" --id recovery"));
+    assert!(c.contains("menuentry \"Plutos recovery\" --id recovery"));
     assert!(c.contains("systemd.unit=pikko-recovery.target"));
     assert!(
         c.contains("--id fallback"),
@@ -364,7 +364,7 @@ fn no_windows_entry_when_the_esp_has_no_windows() {
     let c = grub::grub_cfg(&p);
     assert!(!c.contains("menuentry \"Windows\""));
     assert!(!c.contains("bootmgfw"));
-    assert!(c.contains("menuentry \"Pikko OS\""));
+    assert!(c.contains("menuentry \"Plutos OS\""));
 }
 
 #[test]
@@ -552,7 +552,9 @@ fn stage_installs_menu_and_entry_and_leaves_windows_alone() {
     }
     // The menu and the stub.
     let cfg = std::fs::read_to_string(t.join("boot/grub/grub.cfg")).unwrap();
-    assert!(cfg.contains("Pikko OS") && cfg.contains("Windows") && cfg.contains("Pikko recovery"));
+    assert!(
+        cfg.contains("Plutos OS") && cfg.contains("Windows") && cfg.contains("Plutos recovery")
+    );
     assert!(cfg.contains("root=UUID=uuid-of-sda5"));
     assert!(cfg.contains("--fs-uuid --set=root uuid-of-sda1"));
     let stub = std::fs::read_to_string(t.join("boot/efi/EFI/pikko/grub.cfg")).unwrap();

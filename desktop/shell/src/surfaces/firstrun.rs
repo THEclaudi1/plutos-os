@@ -25,7 +25,7 @@ pub const NAMESPACE: &str = "pikko-first-run";
 pub const COVER_NAMESPACE: &str = "pikko-first-run-cover";
 
 /// The Model screen's words: information only, no request is made.
-pub const MODEL_NOTE: &str = "The on-device model arrives in an update. Pikko works without it.";
+pub const MODEL_NOTE: &str = "The on-device model arrives in an update. Plutos works without it.";
 /// The chip the dock shows once the screens are over.
 pub const TOUR_CHIP: &str = "Try: make the text bigger";
 /// Where the importer lives; the Bring over screen exists only with it.

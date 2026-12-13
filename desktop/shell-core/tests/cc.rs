@@ -122,7 +122,7 @@ fn the_bar_event_names_the_state_the_headline_and_the_step() {
             step: "Opening Files".into(),
         })
     );
-    assert_eq!(HEADLINE, "Pikko is using your computer");
+    assert_eq!(HEADLINE, "Plutos is using your computer");
     let v = s.apply_bar("paused", "Paused at step 3", now).unwrap();
     assert_eq!(
         bar_event(&v),
@@ -134,13 +134,13 @@ fn the_bar_event_names_the_state_the_headline_and_the_step() {
     );
     // needs_you shows the helper's own text, and has no step.
     let v = s
-        .apply_bar("needs_you", "Pikko needs you to sign in", now)
+        .apply_bar("needs_you", "Plutos needs you to sign in", now)
         .unwrap();
     assert_eq!(
         bar_event(&v),
         Some(Event::CcBar {
             kind: "needs_you".into(),
-            text: "Pikko needs you to sign in".into(),
+            text: "Plutos needs you to sign in".into(),
             step: String::new(),
         })
     );

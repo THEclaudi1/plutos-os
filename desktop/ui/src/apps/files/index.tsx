@@ -28,6 +28,7 @@ import type { SmartFolder } from "../../gen/apps/SmartFolder";
 import type { Where } from "../../gen/Where";
 import { appCall, onAppMenu } from "../../lib/appbridge";
 import { Button } from "../../lib/components/Button";
+import { LogoMark } from "../../lib/components/Logo";
 import { Card } from "../../lib/components/Card";
 import { Menu } from "../../lib/components/Menu";
 import { type AppApi, startApp } from "../_shell";
@@ -1069,7 +1070,9 @@ function Files({ app }: { app: AppApi }) {
       case "pending":
         return (
           <Card kind="working" heading="Thinking…" headingRef={headingRef}>
-            <span class="pulse" aria-hidden="true" />
+            <span class="pulse" aria-hidden="true">
+              <LogoMark size={20} thinking />
+            </span>
           </Card>
         );
       case "error":
@@ -1170,7 +1173,9 @@ function Files({ app }: { app: AppApi }) {
       case "working":
         return (
           <Card kind="working" place={c.place} heading={c.place === "cloud" ? "Working in the cloud…" : c.place === "device" ? "Working on this device…" : "Thinking…"} headingRef={headingRef}>
-            <span class="pulse" aria-hidden="true" />
+            <span class="pulse" aria-hidden="true">
+              <LogoMark size={20} thinking />
+            </span>
           </Card>
         );
       case "done":
@@ -1230,9 +1235,9 @@ function Files({ app }: { app: AppApi }) {
       case "error":
         return frame("error", c.message, null, null, close);
       case "assistant_off":
-        return frame("assistant_off", c.safe_mode ? `Pikko's assistant is off in safe mode: ${c.safe_mode}` : "Pikko's assistant is off.", null, null, close);
+        return frame("assistant_off", c.safe_mode ? `Plutos's assistant is off in safe mode: ${c.safe_mode}` : "Plutos's assistant is off.", null, null, close);
       case "assistant_too_old":
-        return frame("assistant_too_old", "Update Pikko's assistant to use this.", null, null, close);
+        return frame("assistant_too_old", "Update Plutos's assistant to use this.", null, null, close);
     }
   };
 
@@ -1544,8 +1549,8 @@ function Files({ app }: { app: AppApi }) {
               )}
             </div>
             {inBin && moved.length > 0 && (
-              <section class="moved" aria-label="Moved by Pikko">
-                <h2>Moved by Pikko</h2>
+              <section class="moved" aria-label="Moved by Plutos">
+                <h2>Moved by Plutos</h2>
                 <p class="soft">Undo works for 7 days.</p>
                 <ul>
                   {moved.map((m) => (

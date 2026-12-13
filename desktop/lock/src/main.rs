@@ -45,7 +45,7 @@ use session::{Action, GdkMonitors, MonitorEvent, MonitorSource, Sink, reconcile}
 const EXIT_CANNOT_LOCK: u8 = 2;
 // Square corners: a rounded window shows what is behind it at (5,5).
 const CSS: &str =
-    "window.pikko-lock { background-color: #0B1520; border-radius: 0; box-shadow: none; }";
+    "window.pikko-lock { background-color: #16141A; border-radius: 0; box-shadow: none; }";
 
 /// One output's lock window (real, or model-only for a fake test monitor).
 struct Entry {
@@ -161,7 +161,7 @@ impl Lock {
         }
         let Some(socket) = self.agent_socket.clone() else {
             self.show_reply(LockCard::Refused {
-                message: "Pikko's assistant isn't running.".to_owned(),
+                message: "Plutos's assistant isn't running.".to_owned(),
             });
             self.asking.set(false);
             return;
@@ -180,7 +180,7 @@ impl Lock {
             }
             if !answered {
                 lock.show_reply(LockCard::Refused {
-                    message: "Pikko can't answer right now.".to_owned(),
+                    message: "Plutos can't answer right now.".to_owned(),
                 });
             }
             lock.asking.set(false);

@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { hostCall, onHostEvent } from "../../lib/appbridge";
 import type { AppCall } from "../../gen/apps/AppCall";
 import { type AppApi, startApp } from "../_shell";
+import { AppArt } from "../../lib/components/AppIcon";
 import { Home, type RecentFile } from "./Home";
 import * as M from "./model";
 import "./office.css";
@@ -319,7 +320,9 @@ function Office({ app }: { app: AppApi }) {
     <div class="office">
       <header class="bar">
         <span class="brand">
-          <span class="brand-dot" aria-hidden="true" />
+          <span class="brand-dot" aria-hidden="true">
+            <AppArt icon="org.pikkoos.Office" />
+          </span>
           Office
         </span>
         <div class="tabs" role="tablist" aria-label="Open files" onKeyDown={onTabsKey}>

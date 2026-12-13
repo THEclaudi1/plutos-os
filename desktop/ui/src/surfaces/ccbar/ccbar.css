@@ -29,7 +29,7 @@ body {
   padding: 0 6px 0 14px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.7);
   animation: var(--anim-rise-in);
 }
@@ -38,27 +38,15 @@ body {
   border-color: var(--mist);
 }
 
+/* Working: the logo, its moon orbiting; still when it waits or is paused. */
 .pulse {
   flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--coral);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--coral) 28%, transparent);
-  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
+  display: flex;
+  color: var(--coral);
 }
 .pill[data-kind="paused"] .pulse,
 .pill[data-kind="needs_you"] .pulse {
-  animation: none;
-  background: var(--peach);
-}
-.reduce-motion .pulse {
-  animation: none;
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.45;
-  }
+  color: var(--peach);
 }
 
 .words {
@@ -86,7 +74,7 @@ body {
   font-weight: var(--fw-regular);
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .ccb {

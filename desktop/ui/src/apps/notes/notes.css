@@ -1,5 +1,5 @@
 /* Notes, in a 960 x 640 window (board: AppNotes). Ink behind, mist text, coral
-   for the one thing to do, sky for "on this device". Sora for the headings,
+   for the one thing to do, sky for "on this device". Unbounded for the headings,
    Inter for the interface. All type is in rem so the text scale applies. */
 
 .notes {
@@ -8,7 +8,7 @@
   display: grid;
   grid-template-columns: 300px 1fr;
   position: relative;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -76,7 +76,7 @@ textarea:focus-visible {
   font-weight: var(--fw-semibold);
 }
 .primary:hover {
-  background: #ffa085;
+  background: #d4ab8c;
 }
 
 .quiet {
@@ -217,8 +217,8 @@ textarea:focus-visible {
   gap: 12px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(159, 211, 255, 0.12);
-  border: 1px solid rgba(159, 211, 255, 0.4);
+  background: rgba(140, 203, 234, 0.12);
+  border: 1px solid rgba(140, 203, 234, 0.4);
 }
 .banner p {
   flex: 1;
@@ -360,7 +360,7 @@ textarea:focus-visible {
   gap: 14px;
   padding: 8px 10px 8px 16px;
   border-radius: 12px;
-  background: #1b2a3a;
+  background: #2a272e;
   border: 1px solid var(--line);
   color: var(--mist);
   font-family: var(--font-ui);

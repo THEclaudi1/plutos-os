@@ -146,12 +146,12 @@ test("a device-only choice the host refuses goes back, in words", async ({ page 
     replies: {
       net_wifi_list: { ok: WIFI },
       agent_tiers: { ok: TIERS },
-      agent_set_device_only: { err: "Pikko's assistant isn't running." },
+      agent_set_device_only: { err: "Plutos's assistant isn't running." },
     },
   });
   const local = page.getByRole("radio", { name: "This device only" });
   await local.click();
-  await expect(page.getByRole("status")).toHaveText("Pikko's assistant isn't running.");
+  await expect(page.getByRole("status")).toHaveText("Plutos's assistant isn't running.");
   await expect(local).toHaveAttribute("aria-checked", "false");
 });
 
@@ -163,7 +163,7 @@ test("with the assistant off the choice can't be changed", async ({ page }) => {
   // Inert, not hidden: a forced click still reaches it and does nothing.
   await local.click({ force: true });
   expect(await made(page, "agent_set_device_only")).toEqual([]);
-  await expect(page.getByText("Pikko's assistant isn't running, so this can't be changed now.")).toBeVisible();
+  await expect(page.getByText("Plutos's assistant isn't running, so this can't be changed now.")).toBeVisible();
 });
 
 test("tier summary is read-only", async ({ page }) => {
@@ -206,12 +206,12 @@ test("a tile the host refuses goes back, in words", async ({ page }) => {
     replies: {
       net_wifi_list: { ok: WIFI },
       agent_tiers: { ok: TIERS },
-      bt_set_powered: { err: "Pikko couldn't turn Bluetooth off." },
+      bt_set_powered: { err: "Plutos couldn't turn Bluetooth off." },
     },
   });
   const bt = page.getByRole("button", { name: /^Bluetooth/ });
   await bt.click();
-  await expect(page.getByRole("status")).toHaveText("Pikko couldn't turn Bluetooth off.");
+  await expect(page.getByRole("status")).toHaveText("Plutos couldn't turn Bluetooth off.");
   await expect(bt).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -227,7 +227,7 @@ test("no Bluetooth adapter: the tile says so and does nothing", async ({ page })
 
 test("no network service: the Wi-Fi tile says so and does nothing", async ({ page }) => {
   await mount(page, "control", [control()], {
-    replies: { net_wifi_list: { err: "Pikko can't reach the network service." }, agent_tiers: { ok: TIERS } },
+    replies: { net_wifi_list: { err: "Plutos can't reach the network service." }, agent_tiers: { ok: TIERS } },
   });
   const wifi = page.getByRole("button", { name: /^Wi-Fi/ });
   await expect(wifi).toContainText("Not available");

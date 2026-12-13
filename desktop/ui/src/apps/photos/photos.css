@@ -90,7 +90,7 @@
 .ph-key[aria-checked="true"],
 .ph-key[aria-pressed="true"] {
   border-color: var(--sky);
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .ph-go {
   background: var(--coral);
@@ -109,10 +109,10 @@
   gap: 0.5rem;
   margin: 0;
   padding: 0.5rem 0.75rem;
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
 }
 .ph-notice[data-bad="true"] {
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
 }
 .ph-notice span,
 .ph-scan span {
@@ -149,7 +149,7 @@
   background: var(--key);
 }
 .ph-group[aria-current="true"] {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .ph-group img {
   border-radius: 6px;
@@ -266,7 +266,7 @@
   right: 3.75rem;
   margin: 0;
   padding: 0.75rem 1rem;
-  background: rgba(11, 21, 32, 0.92);
+  background: rgba(46, 43, 51, 0.92);
   border: 1px solid var(--line);
   border-radius: 8px;
   display: grid;

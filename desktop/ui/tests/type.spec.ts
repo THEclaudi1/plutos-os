@@ -2,8 +2,9 @@
 // as drawn (computed styles), plus goldens of two pages whose type matters
 // most: Settings (the Wi-Fi page) and first run.
 //   - every text size is one of the seven steps (or the lock/greeter clock);
-//   - Sora only from 20px up;
-//   - weights are 300 (the clocks), 400, 500, 600 or 700;
+//   - Unbounded only from 20px up;
+//   - weights are 300 (the clocks), 400, 500, 600 or 700 (800 only for the
+//     logo's wordmark);
 //   - IBM Plex Mono only where there is code or typed text to line up;
 //   - the page turns Inter 4's features on, and --text-scale moves every step.
 import { expect, test, type Page } from "@playwright/test";
@@ -12,7 +13,7 @@ import type { FirstRunView } from "../src/gen/FirstRunView";
 import { mount, mountApp } from "./harness";
 
 const STEPS_PX = [12, 13, 14, 17, 20, 28, 34];
-const WEIGHTS = [300, 400, 500, 600, 700];
+const WEIGHTS = [300, 400, 500, 600, 700, 800];
 // Where mono is right: code and text previews, formulas, typed keys.
 const CODE = ".p-text, .pane-body, .editor textarea, .formula-input, .input-keys, pre, code, textarea, .text";
 
@@ -36,7 +37,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
         const first = cs.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
         if (!steps.some((s: number) => Math.abs(s - px) < 0.05) && px < 100) out.push({ where: name(el), why: `size ${px}px is not a step` });
         if (!weights.includes(Number(cs.fontWeight))) out.push({ where: name(el), why: `weight ${cs.fontWeight}` });
-        if (/^Sora/.test(first) && px < 19.95) out.push({ where: name(el), why: `Sora at ${px}px` });
+        if (/^Unbounded/.test(first) && px < 19.95) out.push({ where: name(el), why: `Unbounded at ${px}px` });
         if (/Plex Mono|monospace/.test(first) && !el.matches(code)) out.push({ where: name(el), why: "mono outside code" });
       }
       return out;
@@ -118,18 +119,18 @@ test("Apps grid and command bar: sizes, weights, fonts", async ({ page }) => {
 
 test("first run: sizes, weights, fonts, and the body keeps to a readable line", async ({ page }) => {
   await mount(page, "firstrun", [firstRun()]);
-  await expect(page.getByRole("heading", { name: "Where may Pikko's AI run?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where may Plutos's AI run?" })).toBeVisible();
   expect(await audit(page)).toEqual([]);
   const note = page.locator(".choice-note").first();
   // 65ch of 14px Inter is under 600px; the note never runs wider than a book's line.
   expect((await note.boundingBox())!.width).toBeLessThanOrEqual(600);
 });
 
-test("headings are Sora SemiBold, not the ExtraBold that Ubuntu's plain \"Sora\" gives at every weight", async ({ page }) => {
+test("headings are Unbounded, and its one variable file draws every weight (300, 600, 800)", async ({ page }) => {
   await mount(page, "firstrun", [firstRun()]);
-  const title = page.getByRole("heading", { name: "Where may Pikko's AI run?" });
+  const title = page.getByRole("heading", { name: "Where may Plutos's AI run?" });
   await expect(title).toBeVisible();
-  const [real, extra] = await title.evaluate((h) => {
+  const w = await title.evaluate((h) => {
     const width = (family: string, weight: string) => {
       const span = document.createElement("span");
       const cs = getComputedStyle(h);
@@ -140,9 +141,16 @@ test("headings are Sora SemiBold, not the ExtraBold that Ubuntu's plain \"Sora\"
       span.remove();
       return w;
     };
-    return [width(getComputedStyle(h).fontFamily, "600"), width("Sora", "800")];
+    const heading = getComputedStyle(h).fontFamily;
+    return { heading, w300: width("Unbounded", "300"), w600: width("Unbounded", "600"), w800: width("Unbounded", "800"), inter: width("Inter", "600"), used: width(heading, "600") };
   });
-  expect(real).toBeLessThan(extra - 5);
+  // The weights differ (Sora's static files drew ExtraBold at every weight).
+  expect(w.w300).toBeLessThan(w.w600 - 2);
+  expect(w.w600).toBeLessThan(w.w800 - 2);
+  // The heading token is Unbounded at 600, and Unbounded is not Inter.
+  expect(w.heading.startsWith('"Unbounded"') || w.heading.startsWith("Unbounded")).toBe(true);
+  expect(w.used).toBeCloseTo(w.w600, 0);
+  expect(w.w600).toBeGreaterThan(w.inter + 20);
 });
 
 test("golden settings-wifi", async ({ page }) => {
@@ -153,6 +161,6 @@ test("golden settings-wifi", async ({ page }) => {
 
 test("golden firstrun-where", async ({ page }) => {
   await mount(page, "firstrun", [firstRun()]);
-  await expect(page.getByRole("heading", { name: "Where may Pikko's AI run?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Where may Plutos's AI run?" })).toBeVisible();
   await expect(page).toHaveScreenshot("firstrun-where.png");
 });

@@ -25,7 +25,7 @@ body {
   padding: 14px 18px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.75);
 }
 [data-hc] .osd {
@@ -67,7 +67,7 @@ body {
   transition: none;
 }
 .osd[data-kind="muted"] .osd-fill {
-  background: rgba(234, 240, 245, 0.4);
+  background: rgba(244, 230, 210, 0.4);
 }
 .osd-value {
   flex: none;

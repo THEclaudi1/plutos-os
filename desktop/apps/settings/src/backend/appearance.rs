@@ -33,7 +33,7 @@ use super::prefs::Prefs;
 /// The width of a thumbnail the page shows.
 const THUMB_WIDTH: i32 = 320;
 /// The name a pack made here carries.
-const EXPORT_NAME: &str = "My Pikko theme";
+const EXPORT_NAME: &str = "My Plutos theme";
 
 const NOT_A_PICTURE: &str = "I couldn't read that picture. Try a JPEG or PNG.";
 const TOO_BIG: &str = "That picture is too big. Try one under 40 megapixels.";
@@ -165,7 +165,7 @@ impl Appearance {
 fn theme_words(e: &ThemeError) -> String {
     match e {
         ThemeError::TooLarge => "That theme file is too big.".into(),
-        _ => "That isn't a Pikko theme file.".into(),
+        _ => "That isn't a Plutos theme file.".into(),
     }
 }
 

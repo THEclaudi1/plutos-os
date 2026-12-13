@@ -11,7 +11,7 @@
   padding: 12px 14px 14px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   color: var(--mist);
 }
 [data-hc] .note {
@@ -35,7 +35,7 @@
   line-height: var(--lh-caption);
   letter-spacing: 0.02em;
   font-variant-numeric: tabular-nums;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .note:not(.with-app) > .note-open,
 .note:not(.with-app) > .note-text {
@@ -96,7 +96,7 @@
   font-weight: var(--fw-regular);
   line-height: 1.45;
   letter-spacing: var(--ls-footnote);
-  color: #c9d6e0;
+  color: #d9cdc0;
   white-space: pre-line;
   overflow-wrap: anywhere;
 }

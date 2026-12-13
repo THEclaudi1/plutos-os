@@ -1,0 +1,229 @@
+/* The Plutos logo and its motion (components/Logo.tsx). The 1.5 s build, from
+   the brand's LogoMotion board:
+     0-320 ms     the stem of the p rises from the ground
+     180-560 ms   the bowl swells out of the stem and settles
+     380-1180 ms  the moon swings round the bowl and lands on its shoulder
+     480-800 ms   the heart opens in the middle of the p
+     900-1500 ms  "plutos" rises in, one letter every 60 ms
+     1150-1530 ms one heartbeat, then it holds
+   The easing is the shell's enter curve with one small overshoot on the bowl,
+   the heart and the moon. Only scale, rotate and opacity move (and the
+   letters' translate), so the compositor does the work. The keyframe
+   percentages are of --dur-logo-build (1530 ms); the board's were of a 4.2 s
+   loop. Thinking is the same moon and heart, looping.
+   Reduced motion: nothing plays; the finished logo shows. */
+
+.logo {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+.logo-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+  color: inherit;
+}
+.logo-word {
+  display: inline-flex;
+  font-family: var(--font-heading);
+  font-weight: 800;
+  font-size: var(--fs-title);
+  line-height: 1;
+  letter-spacing: -0.03em;
+  text-transform: lowercase;
+}
+.logo-word span {
+  display: inline-block;
+}
+.logo-lockup .logo {
+  margin-inline-end: 0.1em;
+}
+
+/* Where the animations turn about: the p's own boxes, and the bowl's centre. */
+.play .st,
+.play .bw,
+.play .ht,
+.play .mn,
+.think .ht,
+.think .mn {
+  transform-box: fill-box;
+}
+.play .st {
+  transform-origin: 50% 100%;
+}
+.play .bw,
+.play .ht,
+.think .ht,
+.play .mn {
+  transform-origin: 50% 50%;
+}
+.play .ob,
+.think .ob {
+  transform-box: view-box;
+  transform-origin: 60px 45px;
+}
+
+.play .st {
+  animation: logo-stem var(--dur-logo-build) var(--ease-enter) both;
+}
+.play .bw {
+  animation: logo-bowl var(--dur-logo-build) var(--ease-enter) both;
+}
+.play .ht {
+  animation: logo-heart var(--dur-logo-build) var(--ease-enter) both;
+}
+.play .ob {
+  animation: logo-orbit-in var(--dur-logo-build) var(--ease-standard) both;
+}
+.play .mn {
+  animation: logo-moon var(--dur-logo-build) var(--ease-enter) both;
+}
+.play .logo-word span {
+  animation: logo-letter var(--dur-logo-build) var(--ease-enter) both;
+  animation-delay: calc(var(--i, 0) * var(--logo-stagger));
+}
+.logo-word span:nth-child(2) {
+  --i: 1;
+}
+.logo-word span:nth-child(3) {
+  --i: 2;
+}
+.logo-word span:nth-child(4) {
+  --i: 3;
+}
+.logo-word span:nth-child(5) {
+  --i: 4;
+}
+.logo-word span:nth-child(6) {
+  --i: 5;
+}
+
+@keyframes logo-stem {
+  0% {
+    transform: scaleY(0);
+  }
+  20.9%,
+  100% {
+    transform: scaleY(1);
+  }
+}
+@keyframes logo-bowl {
+  0%,
+  11.8% {
+    transform: scale(0);
+  }
+  30.2% {
+    transform: scale(1.06);
+  }
+  36.5%,
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes logo-heart {
+  0%,
+  31.3% {
+    transform: scale(0);
+  }
+  45.3% {
+    transform: scale(1.18);
+  }
+  52.2%,
+  75.2% {
+    transform: scale(1);
+  }
+  82.4% {
+    transform: scale(1.12);
+  }
+  89.5% {
+    transform: scale(1);
+  }
+  94.7% {
+    transform: scale(1.06);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes logo-orbit-in {
+  0%,
+  24.7% {
+    transform: rotate(-220deg);
+  }
+  71.4% {
+    transform: rotate(8deg);
+  }
+  79.6%,
+  100% {
+    transform: rotate(0);
+  }
+}
+@keyframes logo-moon {
+  0%,
+  24.7% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  38.4% {
+    opacity: 1;
+  }
+  60.4%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes logo-letter {
+  0%,
+  58.7% {
+    opacity: 0;
+    translate: 0 0.25em;
+  }
+  82.4%,
+  100% {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+/* Thinking: the moon orbits while the assistant works. */
+.think .ob {
+  animation: logo-spin var(--dur-logo-orbit) var(--ease-orbit) infinite;
+}
+.think .ht {
+  animation: logo-beat var(--dur-logo-orbit) var(--ease-loop) infinite;
+}
+@keyframes logo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes logo-beat {
+  0%,
+  60%,
+  100% {
+    transform: scale(1);
+  }
+  70% {
+    transform: scale(1.12);
+  }
+  80% {
+    transform: scale(1);
+  }
+  88% {
+    transform: scale(1.06);
+  }
+}
+
+/* Reduced motion (the person's setting or the system's): the finished logo. */
+[data-reduce-motion] .logo *,
+[data-reduce-motion] .logo-word span {
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .logo *,
+  .logo-word span {
+    animation: none;
+  }
+}

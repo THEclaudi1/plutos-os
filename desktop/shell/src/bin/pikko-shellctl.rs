@@ -117,8 +117,8 @@ fn focus_ask_bar() -> std::process::ExitCode {
     });
     match result {
         Ok(true) => std::process::ExitCode::SUCCESS,
-        Ok(false) => fail("Pikko's shell isn't running"),
-        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
+        Ok(false) => fail("Plutos's shell isn't running"),
+        Err(e) => fail(&format!("Plutos's shell didn't answer: {e}")),
     }
 }
 
@@ -204,6 +204,6 @@ fn main() -> std::process::ExitCode {
     });
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
+        Err(e) => fail(&format!("Plutos's shell didn't answer: {e}")),
     }
 }

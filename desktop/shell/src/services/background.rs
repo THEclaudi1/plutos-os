@@ -33,7 +33,7 @@ use super::{apps, mpris, sni};
 const GONE: &str = "That isn't in the menu bar any more.";
 const NOT_PLAYING: &str = "Nothing is playing now.";
 const NOT_ALLOWED: &str = "That player doesn't allow that.";
-const BUSY: &str = "Pikko is busy with that app. Try again.";
+const BUSY: &str = "Plutos is busy with that app. Try again.";
 /// A picture the host serves: its bytes and mime type.
 type Picture = (glib::Bytes, &'static str);
 

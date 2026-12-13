@@ -43,9 +43,9 @@ start_ply boot
 wait_until 1.5
 $SHOT grab boot1
 c=$($SHOT hex boot1 3 3)
-coral=$($SHOT near boot1 576 336 128 128 '#FF8A66')
-if [ "$c" = "0B1520" ] && [ "$coral" -gt 200 ]; then pass boot_splash_is_ink_with_mark
-else fail boot_splash_is_ink_with_mark "corner=$c coral=$coral"; fi
+ice=$($SHOT near boot1 576 336 128 128 '#F4E6D2')
+if [ "$c" = "16141A" ] && [ "$ice" -gt 200 ]; then pass boot_splash_is_black_with_mark
+else fail boot_splash_is_black_with_mark "corner=$c ice=$ice"; fi
 
 wait_until 2.5
 $SHOT grab boot2
@@ -62,11 +62,11 @@ xdotool mousemove 640 400
 ( plymouth ask-for-password --prompt="Disk" >"$OUT/answer.txt" 2>&1 ) &
 sleep 1.5
 $SHOT grab pw0
-b0=$($SHOT near pw0 $BOX '#EAF0F5')
+b0=$($SHOT near pw0 $BOX '#F4E6D2')
 for _ in 1 2 3; do xdotool key a; sleep 0.3; done
 sleep 0.7
 $SHOT grab pw3
-b3=$($SHOT near pw3 $BOX '#EAF0F5')
+b3=$($SHOT near pw3 $BOX '#F4E6D2')
 if [ "$b3" -gt $((b0 + 100)) ]; then pass password_prompt_draws_bullets
 else fail password_prompt_draws_bullets "before=$b0 after=$b3"; fi
 

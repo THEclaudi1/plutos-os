@@ -1,43 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">
-  <defs>
-    <path id="sq" d="M60 2C104 2 118 16 118 60S104 118 60 118 2 104 2 60 16 2 60 2Z"/>
-    <radialGradient id="sheen" cx="0.3" cy="0.04" r="0.9">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.42"/>
-      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.06"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0.5" stop-color="#000000" stop-opacity="0"/>
-      <stop offset="1" stop-color="#000000" stop-opacity="0.22"/>
-    </linearGradient>
-    <linearGradient id="gw" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF"/>
-      <stop offset="1" stop-color="#E2EAF3"/>
-    </linearGradient>
-    <filter id="ds" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="3" stdDeviation="3" flood-color="#000000" flood-opacity="0.28"/>
-    </filter>
-    <linearGradient id="b-office" x1="0.15" y1="0" x2="0.85" y2="1">
-      <stop offset="0" stop-color="#5CC8FF"/>
-      <stop offset="1" stop-color="#2346C8"/>
-    </linearGradient>
-    <g id="base-rim">
-      <use href="#sq" fill="url(#floor)"/>
-      <use href="#sq" fill="url(#sheen)"/>
-    </g>
-  </defs>
-  <use href="#sq" fill="url(#b-office)"/>
-  <use href="#base-rim"/>
-  <g filter="url(#ds)">
-    <g transform="rotate(-14 44 62)"><rect x="24" y="36" width="40" height="50" rx="6" fill="#CFF2DF"/><path d="M24 52h40M24 66h40M37 44v42M51 44v42" stroke="#11704A" stroke-opacity="0.3" stroke-width="1.5"/><rect x="54" y="58" width="6" height="22" rx="1.5" fill="#1F9D61"/></g>
-    <g transform="rotate(14 76 62)"><rect x="56" y="36" width="40" height="50" rx="6" fill="#FFE1D3"/><circle cx="76" cy="56" r="9" fill="#FFB89C"/><path d="M76 56v-9a9 9 0 0 1 8.6 11.7z" fill="#E0522F"/></g>
-    <path d="M42 30a6 6 0 0 1 6-6h18l12 12v50a6 6 0 0 1-6 6H48a6 6 0 0 1-6-6z" fill="url(#gw)"/>
-    <path d="M66 24v8a4 4 0 0 0 4 4h8z" fill="#C7D3F6"/>
-    <rect x="49" y="46" width="20" height="4.5" rx="2.25" fill="#2346C8"/>
-    <rect x="49" y="56" width="22" height="4" rx="2" fill="#2346C8" fill-opacity="0.4"/>
-    <rect x="49" y="65" width="22" height="4" rx="2" fill="#2346C8" fill-opacity="0.4"/>
-    <rect x="49" y="74" width="14" height="4" rx="2" fill="#2346C8" fill-opacity="0.4"/>
-    <rect x="65" y="72" width="3.5" height="9" rx="1.75" fill="#FF8A66"/>
-  </g>
-  <use href="#sq" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="1.5"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 64 64">
+  <rect x="2" y="2" width="60" height="60" rx="18" fill="#F4E6D2"/>
+  <path d="M19 13h17l9 9v29H19z" fill="#FFFFFF" stroke="#2E2B33" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M24 29h15M24 35h15M24 41h9" stroke="#8E3B22" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+  <circle cx="45" cy="47" r="6" fill="#2E2B33"/>
+  <circle cx="45" cy="47" r="6" fill="none" stroke="#8CCBEA" stroke-width="2"/>
 </svg>

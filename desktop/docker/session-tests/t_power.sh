@@ -301,9 +301,9 @@ before="$(notes)"
 cp "$SHELL_BIN" "$SHELL_BIN.new"
 mv -f "$SHELL_BIN.new" "$SHELL_BIN"
 rig_wait '[ "$(notes)" = $((before + 1)) ]' 15 || rig_assert_eq "$(notes)" $((before + 1)) "one notification"
-rig_wait 'shell_names | grep -q "Pikko was updated"' 15 || {
+rig_wait 'shell_names | grep -q "Plutos was updated"' 15 || {
   shell_names >&2 || true
-  rig_assert_eq "missing" "Pikko was updated" "the updated banner"
+  rig_assert_eq "missing" "Plutos was updated" "the updated banner"
 }
 # (Its body, "Log out and in to finish.", is plain text with no accessible
 # name of its own: shell-core's power tests pin the words.)

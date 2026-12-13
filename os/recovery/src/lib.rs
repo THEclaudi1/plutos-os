@@ -1,4 +1,4 @@
-//! Pikko recovery: a plain numbered menu on the first console (R7). It must work when the
+//! Plutos recovery: a plain numbered menu on the first console (R7). It must work when the
 //! desktop it repairs does not, so there is no desktop, no WebKit and no root shell here.
 //! Every choice asks for `y` first; anything else leaves the machine as it was.
 pub mod menu;

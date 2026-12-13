@@ -31,7 +31,7 @@ pub const FCITX_UNIT: &str = "pikko-fcitx5.service";
 const UNITS: [&str; 3] = [AGENTD_UNIT, LOCK_UNIT, FCITX_UNIT];
 
 /// The words when the assistant could not be started.
-pub const NOT_STARTED: &str = "Pikko couldn't start its assistant. Try again in a moment.";
+pub const NOT_STARTED: &str = "Plutos couldn't start its assistant. Try again in a moment.";
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";

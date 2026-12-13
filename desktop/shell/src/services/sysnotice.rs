@@ -53,7 +53,7 @@ const RESTART_AFTER: Duration = Duration::from_secs(2);
 /// How many crash notices keep their crash for **Send a report**.
 const KEPT: usize = 32;
 
-const APP_NAME: &str = "Pikko";
+const APP_NAME: &str = "Plutos";
 const REOPEN: (&str, &str) = ("reopen", "Reopen");
 const REPORT: (&str, &str) = ("report", "Send a report");
 const UNNAMED: &str = "An app";

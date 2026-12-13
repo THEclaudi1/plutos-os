@@ -1,6 +1,6 @@
 /* The Calculator, in a 380 x 600 window (board: AppCalculator). Ink behind,
    mist text, coral for "=" and the operators, sky for the scientific keys.
-   Sora for the numbers, Inter for the interface, IBM Plex Mono for labels.
+   Unbounded for the numbers, Inter for the interface, IBM Plex Mono for labels.
    All type is in rem so the text scale applies. */
 
 .calc {
@@ -10,7 +10,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 12px;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -83,7 +83,7 @@
 }
 .hist-btn:hover,
 .hist-btn[aria-expanded="true"] {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
 }
 .worked {
   min-height: 1.125rem;
@@ -178,15 +178,15 @@
   letter-spacing: var(--ls-headline);
 }
 .key.op {
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
   color: #ffc9b8;
   font-size: var(--fs-title);
   line-height: var(--lh-title);
   letter-spacing: 0; /* Inter Display is already drawn tight */
 }
 .key.sci {
-  background: rgba(159, 211, 255, 0.13);
-  color: #cde8ff;
+  background: rgba(140, 203, 234, 0.13);
+  color: #BFE3F3;
   font-family: var(--font-ui);
   font-size: var(--fs-body);
   font-weight: var(--fw-medium);
@@ -198,13 +198,13 @@
   grid-column: 1 / -1;
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-size: var(--fs-large-title);
   line-height: var(--lh-large-title);
   letter-spacing: 0; /* Inter Display is already drawn tight */
 }
 .key.eq:hover {
-  background: #ff9c7c;
+  background: #d2a785;
 }
 
 /* -------------------------------------------------------- history */
@@ -246,7 +246,7 @@
   cursor: pointer;
 }
 .link:hover {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
 }
 .hist-list {
   flex: 1;
@@ -343,7 +343,7 @@
   letter-spacing: 0; /* Inter Display is already drawn tight */
 }
 .num-in.out {
-  background: rgba(255, 138, 102, 0.16);
+  background: rgba(201, 142, 98, 0.16);
   color: #ffd2c4;
 }
 .convert select {

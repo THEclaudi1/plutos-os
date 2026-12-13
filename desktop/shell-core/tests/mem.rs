@@ -99,7 +99,7 @@ fn words_exact_sentence() {
     let s = summarize(&session()[..9], Some(200));
     assert_eq!(
         words(&s),
-        "Pikko's desktop is using 239 MB (screen manager 31 MB, desktop 60 MB, pages 128 MB, \
+        "Plutos's desktop is using 239 MB (screen manager 31 MB, desktop 60 MB, pages 128 MB, \
          network 20 MB). The assistant is using 40 MB."
     );
 }
@@ -165,7 +165,7 @@ fn the_total_is_the_sum_the_sentence_shows() {
     ];
     let s = summarize(&procs, None);
     assert_eq!(s.desktop_mb(), 8);
-    assert!(words(&s).starts_with("Pikko's desktop is using 8 MB (screen manager 2 MB,"));
+    assert!(words(&s).starts_with("Plutos's desktop is using 8 MB (screen manager 2 MB,"));
 }
 
 #[test]

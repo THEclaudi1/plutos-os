@@ -330,7 +330,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Notes => "Notes",
         AppId::Files => "Files",
         AppId::Viewer => "Viewer",
-        AppId::Convert => "Make Pikko your desktop",
+        AppId::Convert => "Make Plutos your desktop",
         AppId::HwCheck => "Hardware check",
         AppId::Store => "App store",
         AppId::Docs => "Docs",

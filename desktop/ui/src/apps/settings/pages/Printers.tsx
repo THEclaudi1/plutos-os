@@ -155,7 +155,7 @@ export function Printers() {
                 Add a printer
               </button>
             </div>
-            <p class="small-note">To add a printer by its model, ask Pikko in the Ask Settings box.</p>
+            <p class="small-note">To add a printer by its model, ask Plutos in the Ask Settings box.</p>
             {looking ? (
               <p class="small-note" role="status">
                 Looking for printers…

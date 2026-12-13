@@ -82,7 +82,7 @@ impl ApprovalError {
             ApprovalError::Shell(_) => {
                 "I couldn't show the question on your dock, so nothing was done."
             }
-            ApprovalError::AgentDown => "Pikko's assistant isn't running.",
+            ApprovalError::AgentDown => "Plutos's assistant isn't running.",
         }
     }
 }

@@ -602,7 +602,7 @@ fn valid_login_rejects_the_live_session_name() {
 fn create_account_refuses_pikko_before_running_anything() {
     let dir = tmp("pikko-login");
     let h = script(|_| (0, String::new()));
-    assert!(create_account(&h, &dir, "pikko", "Pikko", PW).is_err());
+    assert!(create_account(&h, &dir, "pikko", "Plutos", PW).is_err());
     assert!(h.calls().is_empty(), "{:?}", h.calls());
 }
 

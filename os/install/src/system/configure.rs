@@ -24,7 +24,7 @@ pub const SNAPUP_MARKER: &str = "var/lib/pikko/snapup/enabled";
 /// and a small script put in their place. The menu needs no regeneration: kernels are named by
 /// the `vmlinuz` / `initrd.img` links in `/boot/roots/<name>`, which the kernel hook keeps.
 const GRUB_NOOP_WORDS: &str =
-    "Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
+    "Plutos OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
 
 const UPDATE_GRUB_STUB: &str = "#!/bin/sh\n# Pikko OS: replaces update-grub (the original is /usr/sbin/<name>.distrib).\necho \"$(basename \"$0\"): Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.\" >&2\nexit 0\n";
 
@@ -64,7 +64,7 @@ notify() {
   for d in /run/user/*; do
     [ -S "$d/bus" ] || continue
     u=$(id -nu "$(basename "$d")" 2>/dev/null) || continue
-    runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" notify-send "Pikko OS" "$1" || true
+    runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" notify-send "Plutos OS" "$1" || true
   done
 }
 if [ "$mode" = firstboot ]; then

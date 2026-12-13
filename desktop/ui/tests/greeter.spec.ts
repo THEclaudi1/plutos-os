@@ -7,7 +7,7 @@ import { calls, clearCalls, emit, mount } from "./harness";
 
 const FORGOT = [
   "Ask someone who has an administrator account on this computer to set a new password for you in Settings.",
-  "If no one else can, restart, choose Pikko recovery from the start-up menu, open a terminal there, and type passwd followed by your user name.",
+  "If no one else can, restart, choose Plutos recovery from the start-up menu, open a terminal there, and type passwd followed by your user name.",
 ];
 
 const tile = (uid: number, display: string, signed_in = false): UserTile => ({ uid, display, avatar: null, signed_in });
@@ -98,8 +98,8 @@ test("crash notice is a live region", async ({ page }) => {
   const live = page.locator('[data-part="notice"]');
   await expect(live).toHaveAttribute("aria-live", "polite");
   await expect(live).toHaveText("");
-  await emit(page, state({ notice: "Pikko closed unexpectedly last time. Your files are safe." }));
-  await expect(live).toHaveText("Pikko closed unexpectedly last time. Your files are safe.");
+  await emit(page, state({ notice: "Plutos closed unexpectedly last time. Your files are safe." }));
+  await expect(live).toHaveText("Plutos closed unexpectedly last time. Your files are safe.");
   await emit(page, state({ notice: "Someone else is signed in. Shut down anyway from their session first." }));
   await expect(live).toContainText("Someone else is signed in.");
   await emit(page, state());

@@ -26,7 +26,7 @@ const BAR: Event = {
 const MEDIA: MediaView = {
   title: "Blue in Green",
   artist: "Miles Davis",
-  app: "Pikko Music",
+  app: "Plutos Music",
   icon: null,
   state: "playing",
   can_play: true,
@@ -94,11 +94,11 @@ test("the player's popover shows the track and only the buttons the player allow
   await expect(pop).toBeVisible();
   await expect(pop.getByText("Blue in Green")).toBeVisible();
   await expect(pop.getByText("Miles Davis")).toBeVisible();
-  await expect(pop.getByText("Pikko Music", { exact: true })).toBeVisible();
+  await expect(pop.getByText("Plutos Music", { exact: true })).toBeVisible();
   await expect(pop.getByRole("button", { name: "Previous track" })).toBeVisible();
   await expect(pop.getByRole("button", { name: "Pause" })).toBeVisible();
   await expect(pop.getByRole("button", { name: "Next track" })).toBeVisible();
-  await expect(pop.getByRole("button", { name: "Open Pikko Music" })).toBeVisible();
+  await expect(pop.getByRole("button", { name: "Open Plutos Music" })).toBeVisible();
 
   // A player that can't skip or open has no such buttons.
   await emit(page, bg({ ...MEDIA, can_next: false, can_previous: false, can_open: false, state: "paused" }, []));
@@ -118,7 +118,7 @@ test("the popover's buttons call the host with an action and nothing else", asyn
   await page.getByRole("button", { name: "Previous track" }).click();
   await page.getByRole("button", { name: "Pause" }).click();
   await page.getByRole("button", { name: "Next track" }).click();
-  await page.getByRole("button", { name: "Open Pikko Music" }).click();
+  await page.getByRole("button", { name: "Open Plutos Music" }).click();
   const made = (await calls(page)).filter((c) => c.call === "background_media");
   expect(made).toEqual([
     { call: "background_media", args: { action: "previous" } },

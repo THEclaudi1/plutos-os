@@ -137,12 +137,12 @@ fn add_css() {
     let css = gtk4::CssProvider::new();
     css.load_from_string(
         "window.pikko-picker-window { background: transparent; }\n\
-         .pikko-picker { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
+         .pikko-picker { background: rgba(46, 43, 51, 0.96); color: #F4E6D2; \
            border-radius: 16px; padding: 24px; min-width: 380px; font-family: Inter; }\n\
          .pikko-picker .words { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
          .pikko-picker button { border-radius: 10px; padding: 8px 16px; }\n\
-         .pikko-picker button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
-         .pikko-picker *:focus-visible { outline: 2px solid #9FD3FF; }",
+         .pikko-picker button.suggested-action { background: #C98E62; color: #16141A; }\n\
+         .pikko-picker *:focus-visible { outline: 2px solid #8CCBEA; }",
     );
     gtk4::style_context_add_provider_for_display(
         &display,

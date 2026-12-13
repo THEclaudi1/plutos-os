@@ -20,13 +20,14 @@ import type { LockCard } from "../../gen/LockCard";
 import type { SleptCardView } from "../../gen/SleptCardView";
 import { call, on } from "../../lib/bridge";
 import { Button } from "../../lib/components/Button";
+import { Logo } from "../../lib/components/Logo";
 
 // Mirrors pikko-signin-core's words.rs.
 const WORDS = {
   wrong: "That password didn't work. Try again.",
   tooManyTries: "Too many tries. Wait a few minutes and try again.",
   needsNewPassword: "Your password has expired. Ask an administrator to reset it.",
-  unavailable: "Pikko can't check passwords right now.",
+  unavailable: "Plutos can't check passwords right now.",
   caps: "Caps Lock is on.",
 };
 const PLACEHOLDER = "Ask without unlocking: “pause the music”";
@@ -134,6 +135,9 @@ function LockPage() {
       }}
     >
       <h1 class="sr-only">Locked</h1>
+      <div class="brand" data-part="brand">
+        <Logo size={32} wordmark />
+      </div>
       <header class="clock">
         <p class="date" data-part="date">
           {view.date}

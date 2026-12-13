@@ -27,7 +27,7 @@ body {
   height: 100%;
   padding: 48px 56px 24px;
   overflow-y: auto;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
 }
 [data-hc] .overview {
   background: var(--ink);
@@ -72,7 +72,7 @@ h2 {
   letter-spacing: 0.04em;
   font-variant-numeric: tabular-nums;
   text-transform: uppercase;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .privacy,
@@ -81,10 +81,10 @@ h2 {
   padding: 8px 12px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .privacy {
-  background: rgba(159, 211, 255, 0.12);
+  background: rgba(140, 203, 234, 0.12);
 }
 
 .btn {
@@ -107,7 +107,7 @@ h2 {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   font-weight: var(--fw-semibold);
 }
 .btn[aria-disabled="true"] {
@@ -136,7 +136,7 @@ h2 {
   border-color: var(--sky);
 }
 .space[data-over="true"] {
-  background: rgba(159, 211, 255, 0.16);
+  background: rgba(140, 203, 234, 0.16);
 }
 [data-hc] .space {
   border-color: var(--mist);
@@ -179,7 +179,7 @@ h2 {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #c9d6e0;
+  color: #d9cdc0;
   font-family: var(--font-ui);
   font-size: var(--fs-caption);
   font-weight: var(--fw-medium);
@@ -265,11 +265,11 @@ h2 {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .empty {
   margin: 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .strip {
@@ -294,7 +294,7 @@ h2 {
   line-height: var(--lh-caption);
   letter-spacing: var(--ls-caption);
   font-variant-numeric: tabular-nums;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .what {
   display: block;
@@ -321,7 +321,7 @@ button.what:hover {
 .notice {
   min-height: 1.2em;
   margin: 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .veil {

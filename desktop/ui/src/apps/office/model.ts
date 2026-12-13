@@ -14,7 +14,7 @@ export const EDITOR_PAGE: Record<Kind, string> = { doc: "docs", sheet: "sheets",
 export const KIND_NAME: Record<Kind, string> = { doc: "Document", sheet: "Spreadsheet", slides: "Presentation" };
 
 /** A tab's colour: documents blue, sheets green, slides orange. */
-export const KIND_COLOUR: Record<Kind, string> = { doc: "#8E9BFF", sheet: "#3FCB86", slides: "#FF9A6B" };
+export const KIND_COLOUR: Record<Kind, string> = { doc: "#8CCBEA", sheet: "#A8A2AF", slides: "#C98E62" };
 
 /** The most files open at once. Each editor is a page of its own, and the
  * machines this runs on can be small, so the limit is deliberate. */

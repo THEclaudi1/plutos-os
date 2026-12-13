@@ -54,8 +54,8 @@
 }
 
 .glass {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.68);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 16px;
 }
 
@@ -198,4 +198,13 @@
   line-height: 20px;
   letter-spacing: var(--ls-footnote);
   color: var(--grey);
+}
+
+/* The logo, top centre, resting. */
+.brand {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  translate: -50% 0;
+  color: var(--mist);
 }

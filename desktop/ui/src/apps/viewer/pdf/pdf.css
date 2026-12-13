@@ -7,7 +7,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --line: rgba(255, 255, 255, 0.16);
   position: relative;
 }
@@ -167,15 +167,15 @@ input:focus-visible,
   display: contents;
 }
 .textLayer ::selection {
-  background: rgba(159, 211, 255, 0.45);
+  background: rgba(140, 203, 234, 0.45);
 }
 /* Found text: the run is tinted, the current one is stronger. */
 .textLayer .hit {
-  background: rgba(255, 226, 190, 0.55);
+  background: rgba(244, 230, 210, 0.55);
   border-radius: 2px;
 }
 .textLayer .current {
-  background: rgba(255, 138, 102, 0.6);
+  background: rgba(201, 142, 98, 0.6);
 }
 
 /* A link is drawn where the document puts it, and a click does nothing. */

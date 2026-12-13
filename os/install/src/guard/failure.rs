@@ -48,7 +48,7 @@ fn error_text(e: &StageError) -> String {
 
 fn log_text(journal: &InstallJournal, error: &StageError, log: &[String]) -> String {
     let done: Vec<&str> = journal.done.iter().map(|s| s.name()).collect();
-    let mut t = String::from("Pikko OS install log\n");
+    let mut t = String::from("Plutos OS install log\n");
     t += &format!("What went wrong: {}\n", error_text(error));
     t += &format!("Finished steps: {}\n", done.join(", "));
     if let Some((id, units)) = journal.current {
@@ -159,18 +159,20 @@ pub fn failure_report_at(
         RollbackOutcome::NothingToUndo => {
             "The install stopped before it changed anything on the drive.".to_string()
         }
-        RollbackOutcome::RolledBack => "The install stopped, so Pikko put the drive back the way \
+        RollbackOutcome::RolledBack => "The install stopped, so Plutos put the drive back the way \
             it was. Your other system and your files were not changed."
             .to_string(),
         RollbackOutcome::NotAllowed(_) => "The install stopped, and putting the drive back \
-            was not safe from here, so Pikko left the drive as it is and did not remove anything."
+            was not safe from here, so Plutos left the drive as it is and did not remove anything."
             .to_string(),
-        RollbackOutcome::Incomplete(_) => "The install stopped. Pikko began to put the drive back \
-            but could not finish it, so some partitions Pikko made may still be on the drive. \
-            Pikko never removes Windows' own partitions. Next: start the installer again. It \
+        RollbackOutcome::Incomplete(_) => {
+            "The install stopped. Plutos began to put the drive back \
+            but could not finish it, so some partitions Plutos made may still be on the drive. \
+            Plutos never removes Windows' own partitions. Next: start the installer again. It \
             shows which partitions to remove in Windows' Disk Management, or you can choose \
             Replace to use the whole drive, which erases everything on it."
-            .to_string(),
+                .to_string()
+        }
     };
     let second = match &log_on_esp {
         Some(_) if on_drive => " A log of what happened was saved on the drive. You can also \

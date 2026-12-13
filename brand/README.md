@@ -1,42 +1,48 @@
-# Pikko brand
+# Plutos brand (the look is called "Heart")
 
-## The logo: "Ask bubble"
+## The logo: "Heart p"
 
-The mark is a lowercase **p** whose bowl is a speech bubble, with a small spark inside: *you ask, it answers.* It works as a letter, an app icon, and the ask button in the dock.
+A lowercase **p** whose hole is Pluto's heart, with a small haze moon dot beside it for the assistant. It works as a letter, an app icon, and the system menu button.
 
 | File | Use |
 |---|---|
-| `pikko-lockup-on-dark.svg` / `.png` | Mark + wordmark on dark backgrounds (default) |
-| `pikko-lockup-on-light.svg` / `.png` | Mark + wordmark on white or light backgrounds |
-| `pikko-mark.svg` | Mark alone, coral, transparent centre |
-| `pikko-mark-on-dark.svg` | Mark alone with a peach spark, for dark backgrounds |
-| `pikko-mark-ink.svg`, `pikko-mark-white.svg` | One-colour versions for print, stamps and embossing |
-| `pikko-app-icon.svg`, `png/pikko-app-icon-*.png` | App icon at 1024 down to 16 px |
+| `plutos-lockup-on-dark.svg` / `png/plutos-lockup-on-dark.png` | Mark + wordmark on dark backgrounds (ice p) |
+| `plutos-lockup-on-light.svg` / `png/plutos-lockup-on-light.png` | Mark + wordmark on light backgrounds (rust p) |
+| `plutos-mark.svg`, `png/plutos-mark-512.png` | Mark alone, rust, transparent |
+| `plutos-mark-on-dark.svg`, `png/plutos-mark-on-dark-512.png` | Mark alone, ice, transparent |
+| `plutos-mark-ink.svg`, `plutos-mark-white.svg` | One-colour versions for print, stamps and embossing (the moon takes the same colour) |
+| `plutos-app-icon.svg`, `png/plutos-app-icon-*.png` | App icon, 1024 down to 16 px |
 
-The lockup SVGs load the Sora font from Google Fonts. Use the PNGs where fonts can't load, such as email and some slide tools.
+The lockup SVGs name the Unbounded font; use the PNGs where it can't load. The same drawing is the Preact component `desktop/ui/src/lib/components/Logo.tsx`; keep them together. Boot screens (Plymouth, GRUB, the installer) can't run CSS, so they use static PNGs of the finished frame (`os/plymouth/pikko/mark.png`, `os/grub/pikko/logo.png`, `os/calamares/branding/pikko/logo.png`).
+
+### Motion
+
+`desktop/ui/src/lib/logo.css` plays the 1.5 s build once (stem, bowl, moon swing, heart opens, "plutos" rises a letter every 60 ms, one heartbeat) in the greeter, first run and About. A "thinking" state orbits the moon wherever the assistant shows it is working (the dock's working card, the command bar, computer control, Files). Reduced motion shows the finished logo. An animated boot screen is a follow-up.
 
 ## Colours
 
 | Name | Hex | Use |
 |---|---|---|
-| Coral | `#FF8A66` | The mark, primary buttons, highlights |
-| Ink | `#0B1520` | Backgrounds, text on light |
-| Peach | `#FFE2BE` | The spark on dark, warm accents |
-| Sky | `#9FD3FF` | "On this device" signals |
-| Mist | `#EAF0F5` | Text on dark |
+| Rust | `#8E3B22` | The logo on light, fills under ice or white text, one-colour icon accents |
+| Light rust | `#C98E62` | The accent on dark: primary buttons, highlights, text on Moon |
+| Deep rust | `#6B2A17` | Shadows, a second rust |
+| Heart ice | `#F4E6D2` | Text on dark, light grounds |
+| Haze | `#8CCBEA` | The assistant, the moon dot, focus rings, "on this device" |
+| Moon | `#2E2B33` | Dark surfaces |
+| Boot black | `#16141A` | The deepest ground: lock screen, boot, text on light rust |
+
+Contrast: ice on Moon 11.3:1, light rust on Moon 5.0:1, haze on Moon 7.9:1, boot black on light rust 6.6:1. Rust on Moon is 1.9:1, so rust is never text or a line on a dark surface.
 
 ## Type
 
-- **Wordmark and headings:** Sora ExtraBold (800), letter-spacing −0.055em, always lowercase `pikko`.
+- **Wordmark, headings and clocks:** Unbounded (OFL, `desktop/fonts/unbounded`). The wordmark is ExtraBold (800), letter-spacing −0.03em, always lowercase `plutos`.
 - **Interface and body:** Inter.
-- **Labels and numbers:** IBM Plex Mono.
+- **Code:** IBM Plex Mono.
 
 ## Rules
 
-- Keep clear space around the logo equal to the width of the spark's counter (the dark circle).
+- Keep clear space around the logo equal to the moon dot's diameter.
 - Minimum size: mark 16 px; lockup 96 px wide.
 - Don't stretch, rotate, outline, add shadows, or recolour the mark outside the colours above.
-- Don't put the coral mark on coral or orange backgrounds. Use the ink or white version instead.
-- Write the name as **Pikko** in sentences, and **pikko** only in the logo.
-
-A trademark search on the name and mark has not been done yet.
+- Don't put the rust mark on rust or light-rust backgrounds. Use ice or Moon instead.
+- Write the name as **Plutos** in sentences, and **plutos** only in the logo.

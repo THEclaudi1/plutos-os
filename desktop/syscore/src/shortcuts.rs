@@ -190,8 +190,8 @@ impl fmt::Display for KeyError {
         match self {
             Self::Empty => write!(f, "No key was given."),
             Self::EmptyPart => write!(f, "A key combination has an empty part."),
-            Self::UnknownModifier(m) => write!(f, "\"{m}\" is not a key Pikko can combine with."),
-            Self::UnknownKey(k) => write!(f, "\"{k}\" is not a key Pikko knows."),
+            Self::UnknownModifier(m) => write!(f, "\"{m}\" is not a key Plutos can combine with."),
+            Self::UnknownKey(k) => write!(f, "\"{k}\" is not a key Plutos knows."),
             Self::DuplicateModifier(m) => write!(f, "\"{m}\" appears twice."),
             Self::ModifierOnly => write!(f, "Add a key after the modifiers."),
             Self::NeedsModifier => write!(f, "Hold Super, Ctrl or Alt with that key."),

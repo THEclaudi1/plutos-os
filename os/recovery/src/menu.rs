@@ -45,8 +45,8 @@ const REPAIR: Choice = Choice {
 const RESET: Choice = Choice {
     number: 3,
     action: Action::ResetSettings,
-    title: "Reset Pikko's settings",
-    asks: "Set Pikko's settings back to the way they came? The old settings are kept beside them, nothing is deleted.",
+    title: "Reset Plutos's settings",
+    asks: "Set Plutos's settings back to the way they came? The old settings are kept beside them, nothing is deleted.",
 };
 const UBUNTU: Choice = Choice {
     number: 4,

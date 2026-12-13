@@ -191,7 +191,7 @@ rig_assert_eq "$(json_get "$reply" 'j["err"]')" "not allowed: sound" "the menu b
 # "Where the AI may run" belongs to the control centre (agentd isn't
 # running here, so it says that).
 reply="$(call control_centre '{"call":"agent_set_device_only","args":{"on":true}}')"
-rig_assert_eq "$(json_get "$reply" 'j["err"]')" "Pikko's assistant isn't running." "device only without agentd"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" "Plutos's assistant isn't running." "device only without agentd"
 reply="$(call test_page '{"call":"agent_tiers"}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "not allowed: agent" "the test page can't read the tiers"
 

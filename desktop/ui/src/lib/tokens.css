@@ -1,39 +1,56 @@
-/* Pikko's design tokens. Colours and type from the design; fonts come from
-   Ubuntu's packages (fonts-inter, fonts-sora, fonts-ibm-plex), never fetched. */
+/* Plutos's design tokens: the "Heart" brand, Pluto's own colours as the New
+   Horizons probe saw them. Fonts: Inter and IBM Plex from Ubuntu's packages,
+   Unbounded (OFL, desktop/fonts/unbounded) from our own package, never
+   fetched.
+   The old token names (coral, sky, ink, peach, mist) stay so no stylesheet
+   had to change its var(): coral is now light rust, sky is haze (the
+   assistant's and the focus colour), ink is boot black, peach and mist are
+   heart ice. The brand names carry the real values.
+   Contrast (WCAG, against the surfaces they sit on): heart ice on moon
+   11.3:1, light rust on moon 5.0:1, haze on moon 7.9:1, boot black on light
+   rust 6.6:1 (a button) and on haze 10.3:1. Rust (#8E3B22) on moon is 1.9:1,
+   so rust is never text or a line on a dark surface: it is a fill under ice
+   text (6.1:1) or white (7.5:1), or the accent on light paper. */
 :root {
-  --coral: #FF8A66; /* cloud, primary buttons */
-  --sky: #9FD3FF; /* "on this device" */
-  --ink: #0B1520;
-  --peach: #FFE2BE;
-  --mist: #EAF0F5;
-  --grey: #9AA6B2; /* neutral: "Thinking…", the hollow "Assistant off" ring */
+  --rust: #8E3B22;
+  --rust-light: #C98E62;
+  --rust-deep: #6B2A17;
+  --heart-ice: #F4E6D2;
+  --haze: #8CCBEA; /* the assistant, the moon, focus */
+  --moon: #2E2B33;
+  --boot-black: #16141A;
+
+  --coral: #C98E62; /* = --rust-light: cloud, primary buttons */
+  --sky: #8CCBEA; /* = --haze: "on this device", the assistant, focus */
+  --ink: #16141A; /* = --boot-black */
+  --peach: #F4E6D2; /* = --heart-ice */
+  --mist: #F4E6D2; /* = --heart-ice */
+  --grey: #A8A2AF; /* neutral: "Thinking…", the hollow "Assistant off" ring */
 
   /* Fonts. Inter carries all the interface text. Ubuntu's fonts-inter ships
      Inter 4.1 as static cuts, not the variable file, so optical sizing is
      done by hand: "Inter" (the text cut) below 20px, "Inter Display" (drawn
-     tighter, finer and with less space) from 20px up where Inter, not Sora,
-     is set large (the calculator). Sora (a wide display face, static v2.0) is
-     for the three largest steps only (title, large title, display: 20px and
-     up), and only through --font-heading, so a later brand pick is a
-     one-line change here. IBM Plex Mono is for code only (the terminal, code
-     and text previews, formulas), never clocks, numbers or labels: those use
-     Inter with tabular numbers. Scripts Inter does not have fall to Noto
-     Sans for that script. Left to itself, fontconfig picks Lohit Tamil for
-     Tamil and the decorative Noto Kufi for Arabic (checked on Ubuntu 26.04),
-     so those are named. Han is not named: Japanese, Korean and Chinese
-     share code points, so Noto Sans CJK is left to fontconfig, which picks
-     the variant for the person's locale (70-fonts-noto-cjk.conf). */
+     tighter, finer and with less space) from 20px up where Inter, not
+     Unbounded, is set large (the calculator). Unbounded (a wide, round
+     display face, OFL, one variable file with weights 200 to 900) is for the
+     three largest steps only (title, large title, display: 20px and up) and
+     the logo's wordmark, and only through --font-heading and --font-clock,
+     so a later brand pick is a one-line change here. IBM Plex Mono is for
+     code only (the terminal, code and text previews, formulas), never clocks,
+     numbers or labels: those use Inter with tabular numbers. Scripts Inter
+     does not have fall to Noto Sans for that script. Left to itself,
+     fontconfig picks Lohit Tamil for Tamil and the decorative Noto Kufi for
+     Arabic (checked on Ubuntu 26.04), so those are named. Han is not named:
+     Japanese, Korean and Chinese share code points, so Noto Sans CJK is left
+     to fontconfig, which picks the variant for the person's locale
+     (70-fonts-noto-cjk.conf). */
   --font-script: "Noto Sans Tamil", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", "Noto Sans Bengali";
-  /* Ubuntu's fonts-sora is Sora 2.000 as static files that fontconfig
-     mislabels: asked for family "Sora" at any weight from 200 to 800, WebKit
-     draws ExtraBold (checked on the pikko-ui image; 600 even drew heavier
-     with a synthesised bold on top). Each file is reachable under its own
-     family name, so the heading token names the SemiBold file first and
-     the clock token the Light one; "Sora" follows for a correct (variable)
-     build. base.css turns off weight synthesis so the file is drawn as
-     drawn. A later brand pick replaces these two lines. */
-  --font-heading: "Sora SemiBold", "Sora", "Inter", var(--font-script), sans-serif;
-  --font-clock: "Sora Light", "Sora", "Inter", var(--font-script), sans-serif;
+  /* Unbounded is the variable file (desktop/fonts/unbounded), so unlike the
+     Unbounded files this replaces, the plain family name takes every weight:
+     600 draws SemiBold, 300 Light, 800 ExtraBold (the wordmark).
+     tests/type.spec.ts checks that on the Linux runner. */
+  --font-heading: "Unbounded", "Inter", var(--font-script), sans-serif;
+  --font-clock: "Unbounded", "Inter", var(--font-script), sans-serif;
   --font-ui: "Inter", var(--font-script), sans-serif;
   --font-ui-display: "Inter Display", "Inter", var(--font-script), sans-serif;
   --font-mono: "IBM Plex Mono", var(--font-script), monospace;
@@ -49,7 +66,7 @@
        footnote    13  secondary text, list details, fields in dense tools
        body        14  the default: text, buttons, rows
        headline    17  card and panel headings (600)
-       title       20  section and page titles (Sora from here up)
+       title       20  section and page titles (Unbounded from here up)
        large-title 28  a screen's main heading
        display     34  one line a screen is about (a big number or name)
      Deliberate exceptions, annotated "type-exception" where used: the lock
@@ -91,19 +108,19 @@
 
   /* Settings' sidebar tiles: one colour per kind of setting. The glyph on
      each is white. A later brand pick changes these lines only. */
-  --tile-coral: var(--coral);
-  --tile-purple: #8a3fb8;
-  --tile-blue: #2d7ff9;
-  --tile-slate: #5e6b78;
-  --tile-indigo: #4b4fc4;
-  --tile-orange: #e0522f;
+  --tile-coral: var(--rust);
+  --tile-purple: var(--rust-deep);
+  --tile-blue: #4F7D96;
+  --tile-slate: #5B5663;
+  --tile-indigo: #3E3A46;
+  --tile-orange: #A8532E;
   --tile-green: #1f9d61;
-  --tile-magenta: #b0225b;
+  --tile-magenta: #8A2F45;
   --tile-amber: #e8920f;
-  --tile-teal: #0f7c8c;
-  --tile-navy: #3a4a5c;
+  --tile-teal: #7A5C48;
+  --tile-navy: #4A4553;
 
-  --focus-ring: 2px solid var(--sky);
+  --focus-ring: 2px solid var(--haze);
   /* Over windows: a solid tint at about 88% opacity instead of blur. */
   --tint-opacity: 0.88;
   --titlebar-height: 40px;
@@ -139,6 +156,13 @@
   --dur-loop: 1400ms;
   --ease-loop: ease-in-out;
   --ease-spring: cubic-bezier(0.34, 1.25, 0.64, 1);
+  /* The logo (logo.css): it builds in 1.5 s (the last letter lands 1530 ms
+     in, a letter every 60 ms), and while the assistant works the moon goes
+     round once every 1.6 s at a steady pace. */
+  --dur-logo-build: 1530ms;
+  --dur-logo-orbit: 1600ms;
+  --logo-stagger: 60ms;
+  --ease-orbit: linear;
   /* How far things move: a small pop grows from 96%, a big panel from 98%,
      and a card rises 8px. Reduced motion zeroes all three (below). */
   --m-scale: 0.96;

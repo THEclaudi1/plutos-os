@@ -371,7 +371,7 @@ pub fn resume_verdict(j: &InstallJournal, now: &DiskFacts) -> Resume {
     let no = |w: &str| Resume::Refuse(w.to_string());
     if j.rollback_incomplete {
         return no(
-            "The install stopped and Pikko could not finish putting the drive back, so it \
+            "The install stopped and Plutos could not finish putting the drive back, so it \
             won't carry on from where it was.",
         );
     }

@@ -37,7 +37,7 @@ fn clean(s: &str) -> String {
         .collect()
 }
 
-/// The menu: Pikko OS, Windows (when found), Pikko recovery, and the
+/// The menu: Pikko OS, Windows (when found), Plutos recovery, and the
 /// previous-version fallback (only when an update left one).
 pub fn grub_cfg(p: &MenuParams) -> String {
     let rootdir = if p.boot_separate {
@@ -97,7 +97,7 @@ function pikko_paths {{\n\
         boot = clean(&p.boot_uuid),
     ));
     c.push_str(&format!(
-        "menuentry \"Pikko OS\" --id pikko {{\n\
+        "menuentry \"Plutos OS\" --id pikko {{\n\
   pikko_paths $boot_root\n\
   linux $pk_kernel {cmd} $pk_flags pikko.root=$boot_root {extra}\n\
   initrd $pk_initrd\n\
@@ -113,13 +113,13 @@ function pikko_paths {{\n\
         ));
     }
     c.push_str(&format!(
-        "menuentry \"Pikko recovery\" --id recovery {{\n\
+        "menuentry \"Plutos recovery\" --id recovery {{\n\
   pikko_paths $good_root\n\
   linux $pk_kernel {cmd} $pk_flags pikko.root=$good_root systemd.unit=pikko-recovery.target {extra}\n\
   initrd $pk_initrd\n\
 }}\n\
 if [ -n \"$prev_good_root\" ]; then\n\
-  menuentry \"Pikko OS (previous version)\" --id fallback {{\n\
+  menuentry \"Plutos OS (previous version)\" --id fallback {{\n\
     pikko_paths $prev_good_root\n\
     linux $pk_kernel {cmd} $pk_flags pikko.root=$prev_good_root {extra}\n\
     initrd $pk_initrd\n\

@@ -4328,7 +4328,7 @@ const NOT_OPEN: &str = "This surface isn't open.";
 /// An app's menu is chosen from in the menu bar only.
 const NOT_FROM_MENU_BAR: &str = "That choice is in the menu bar.";
 /// The screens' calls in a shell that doesn't arrange them (test builds).
-const NOT_ARRANGING: &str = "Pikko isn't arranging the screens here.";
+const NOT_ARRANGING: &str = "Plutos isn't arranging the screens here.";
 /// A Displays call from anything but the first-plug card that is open, or
 /// about another monitor than the card's.
 const NO_CARD: &str = "That card is closed.";
@@ -4395,22 +4395,22 @@ const NO_CLOSE: &str = "First-run closes when its steps are done.";
 /// The Settings and App store apps the Pikko menu opens.
 const SETTINGS_APP: &str = "org.pikkoos.Settings.desktop";
 const APP_STORE_APP: &str = "org.pikkoos.AppStore.desktop";
-const FORCE_QUIT_FAILED: &str = "Pikko couldn't force quit that app. Try again.";
-const NOT_YET: &str = "That isn't in this preview of Pikko yet.";
+const FORCE_QUIT_FAILED: &str = "Plutos couldn't force quit that app. Try again.";
+const NOT_YET: &str = "That isn't in this preview of Plutos yet.";
 /// A setting GSettings refused to write.
 const NOT_SAVED: &str = "That couldn't be saved. Try again.";
 /// A Wi-Fi token that isn't in the surface's latest list.
 const STALE_WIFI_LIST: &str = "That list of networks is out of date. Look again.";
 /// "Where the AI may run" is the control centre's.
 const NOT_IN_CONTROL_CENTRE: &str = "That choice is in the control centre.";
-const NOT_SWITCHED_AI: &str = "Pikko couldn't change where the AI may run. Try again.";
-const NO_TIERS: &str = "Pikko couldn't read what the AI does without asking.";
+const NOT_SWITCHED_AI: &str = "Plutos couldn't change where the AI may run. Try again.";
+const NO_TIERS: &str = "Plutos couldn't read what the AI does without asking.";
 /// An action on a notification that closed, or that it doesn't have.
 const NOTIFICATION_GONE: &str = "That notification is gone.";
 /// `surface_menu` from a surface whose menus the host doesn't follow.
 const NO_MENU: &str = "Only the command bar tells the shell about its menus.";
 /// The compositor gives the shell no data control (or the worker ended).
-const NO_CLIPBOARD: &str = "Pikko can't see the clipboard right now.";
+const NO_CLIPBOARD: &str = "Plutos can't see the clipboard right now.";
 /// A search in AI chat mode (the page asks with agent_ask instead).
 const ASK_WITH_ENTER: &str = "In AI chat, press Enter to ask.";
 

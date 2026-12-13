@@ -144,7 +144,7 @@ reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"shell_open","args":{"ta
 rig_assert_eq "$(json_get "$reply" 'j["id"]')" 1 "shell_open from the menu bar is answered"
 # About: the preview's name and the version.
 reply="$(shell_call_as menu_bar '{"id":2,"body":{"call":"shell_open","args":{"target":"about"}}}')"
-rig_assert_eq "$(json_get "$reply" 'j["ok"]["name"]')" "Pikko OS preview on Ubuntu 26.04 LTS" "About names the preview"
+rig_assert_eq "$(json_get "$reply" 'j["ok"]["name"]')" "Plutos OS preview on Ubuntu 26.04 LTS" "About names the preview"
 rig_assert_eq "$(json_get "$reply" 'bool(j["ok"]["version"])')" True "About has a version"
 # The menu bar may not ask the assistant.
 reply="$(shell_call_as menu_bar '{"id":3,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"

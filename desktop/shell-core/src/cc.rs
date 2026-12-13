@@ -220,7 +220,7 @@ impl CcState {
 }
 
 /// What the bar says about itself in `working` and `paused`.
-pub const HEADLINE: &str = "Pikko is using your computer";
+pub const HEADLINE: &str = "Plutos is using your computer";
 
 /// The `cc_bar` event for the bar's page, or `None` when no bar shows
 /// (`hidden`, `looking`: the page is freed). In `needs_you` the helper's
