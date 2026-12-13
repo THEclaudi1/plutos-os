@@ -104,8 +104,13 @@ pub async fn handle(link: &Link, v: &Value) -> Value {
             link.pair_cancel();
             ok(json!({}))
         }
+        "status" => ok(json!({
+            "connected": link.connected_names(),
+            "paired": link.phones().len(),
+        })),
         "phones" => ok(json!({"phones": link.phones().into_iter().map(|p| json!({
             "id": p.id, "name": p.name, "level": p.level, "paired_unix": p.paired_unix,
+            "connected": link.is_connected(&p.id),
         })).collect::<Vec<_>>()})),
         "set_level" => match (v["id"].as_str(), v["level"].as_str().and_then(level_of)) {
             (Some(id), Some(level)) if link.set_level(id, level) => ok(json!({})),
