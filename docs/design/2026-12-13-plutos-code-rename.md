@@ -7,7 +7,7 @@ Status: **approved by the founder 13 December 2026.** The decision to rename the
 - **Reverse-DNS prefix:** `org.plutos.*` (question 2).
 - **Timing:** as planned. The compatibility layer ships in 0.4.0, the new names in 0.5.0, and the old names are removed in 0.7.0 at the earliest (question 5).
 - **Question 11 is answered:** PR #52 already moves the apt source file, README, release check (updater URL) and release workflow to the new addresses, and the Mac updater runs the bare `brew upgrade pikko`, which works from either tap.
-- The other questions take the recommended answer. The founder has been asked to hold the old `pikkoos` organisation name (question 3).
+- The other questions take the recommended answer. The founder chose not to hold the old `pikkoos` organisation name (question 3): the project's home is plutos-operating-system and https://plutos-operating-system.github.io. So installed Macs must not depend on `pikkoos` redirects: the 0.4.0 compatibility layer repoints an old `pikkoos/tap` clone at plutos-operating-system/homebrew-plutos.
 Builds on: `2026-11-29-auto-updates.md` (how installed PCs and Macs update), `2026-11-30-pikko-desktop-core.md` (the session, units and D-Bus names), `2026-12-13-agent-mode.md` (the product is already called Plutos in prose).
 
 This PR changes no code. It only adds this file.
