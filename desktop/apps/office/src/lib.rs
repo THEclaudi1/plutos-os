@@ -18,6 +18,7 @@ pub mod docs;
 pub mod onlyoffice;
 pub mod sheets;
 pub mod slides;
+pub mod watch;
 
 pub use docs::{DocsModule, MakeStart, Waiter};
 use pikko_app_bridge::OfficeTemplate;

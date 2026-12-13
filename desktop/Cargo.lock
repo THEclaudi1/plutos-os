@@ -2385,6 +2385,7 @@ dependencies = [
  "pikko-ipc",
  "pikko-shell-core",
  "serde_json",
+ "tempfile",
  "tokio",
  "uuid",
  "zbus",

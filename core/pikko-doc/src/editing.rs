@@ -42,6 +42,11 @@ fn mtime_ns(meta: &fs::Metadata) -> u128 {
         .unwrap_or(0)
 }
 
+/// The file's modification time in nanoseconds, if it can be read.
+pub fn mtime_of(path: &Path) -> Option<u128> {
+    fs::metadata(path).ok().map(|m| mtime_ns(&m))
+}
+
 impl Stamp {
     /// Reads the file and hashes it.
     pub fn read(path: &Path) -> io::Result<Stamp> {
@@ -55,6 +60,17 @@ impl Stamp {
             len: bytes.len() as u64,
             hash: hex(&bytes),
         })
+    }
+
+    /// The stamp of bytes just read from a file whose time was taken (with [`mtime_of`]) just
+    /// before the read: a change that lands in between shows up as a time that differs, never
+    /// as a stamp that wrongly agrees with the new bytes.
+    pub fn of_read(mtime_ns: u128, bytes: &[u8]) -> Stamp {
+        Stamp {
+            mtime_ns,
+            len: bytes.len() as u64,
+            hash: hex(bytes),
+        }
     }
 
     /// The stamp of bytes this process has just written to `path`.
