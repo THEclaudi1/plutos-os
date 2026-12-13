@@ -422,7 +422,10 @@ impl Configure {
                 .unwrap_or_else(|| default.to_string())
         };
         let (uri, key) = (
-            field("URIs", "https://plutos-operating-system.github.io/plutos-os"),
+            field(
+                "URIs",
+                "https://plutos-operating-system.github.io/plutos-os",
+            ),
             field("Signed-By", "/etc/apt/keyrings/pikko.gpg"),
         );
         put(
