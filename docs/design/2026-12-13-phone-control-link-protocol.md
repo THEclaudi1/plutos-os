@@ -25,10 +25,11 @@ One WebSocket binary message is one frame:
 
 ```
 byte 0     frame type: 0x01 handshake, 0x02 transport
-bytes 1..  a Noise message (at most 65,535 bytes)
+bytes 1..  handshake: kind, step, then a Noise message; transport: a Noise message
+           (a Noise message is at most 65,535 bytes)
 ```
 
-- **Handshake** frames are the Noise handshake messages of section 3 of the keys record, in order. The first handshake frame from the phone also names its kind in byte 1: `0x00` for pairing (`XXpsk3`), `0x01` for a normal connection (`IK`); the rest is the Noise message. A handshake frame that arrives at any time restarts the handshake state on the computer (the relay can do that anyway; it is a denial of service at worst).
+- **Handshake** frames are `[0x01][kind][step][Noise message]`: `kind` is `0x00` for pairing (`XXpsk3`) or `0x01` for a normal connection (`IK`), and `step` is the number of the Noise message in the handshake (a phone sends step 1 and, when pairing, step 3; the computer answers with step 2). A frame for a step 1 that arrives at any time restarts the handshake state on the computer (the relay can do that anyway; it is a denial of service at worst). A pairing frame in a phone's own room, or an ordinary connection in the pairing room, is ignored.
 - **Transport** frames carry application data, encrypted. One application message may not fit in one Noise message, so the decrypted plaintext of each transport frame is `[flag][bytes]`: `flag` 0 means "last piece", 1 means "more follow". The pieces of one message arrive in order and are joined; the whole message is at most **1 MiB**, else the connection is closed.
 
 ## 3. Application messages
@@ -95,5 +96,5 @@ Replies pass through a second filter: `done` text and `needs_approval` and `sess
 ## 7. The link service's other doors
 
 - **agentd:** the Unix socket, as the person. Subscribes once and fans events out to the phones that asked.
-- **Local control socket** (0600, in the person's own runtime folder, `pikko/link.sock`): start and cancel pairing, show the pairing request and its compare code, Allow or Deny, list phones, set a phone's level, remove one or all. Used by Settings and the `pikko` command later; **never reachable from a phone**.
+- **Local control socket** (0600, in the person's own runtime folder, `pikko/link.sock`; JSON lines such as `{"cmd":"pair_start"}`, which answers with the QR link's `#` part: `v=1&r=<room>&k=<computer key>&s=<secret>&u=<relay url>`): start and cancel pairing, show the pairing request and its compare code, Allow or Deny, list phones, set a phone's level, remove one or all. Used by Settings and the `pikko` command later; **never reachable from a phone**.
 - **Switch:** the service does nothing unless the file `~/.config/pikko/phone-control-on` exists. The systemd unit is shipped but not enabled.
