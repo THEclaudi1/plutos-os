@@ -319,6 +319,8 @@ test("the live session offers Install Plutos OS and an installed one does not", 
   await mount(page, "home", [ASSISTANT, { event: "home_install", data: { available: true } }]);
   await expect(page.getByRole("button", { name: "Install Plutos OS" })).toBeVisible();
   await expect(page).toHaveScreenshot("home-install.png");
+  const r = await new AxeBuilder({ page }).analyze();
+  expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
   await clearCalls(page);
   await page.getByRole("button", { name: "Install Plutos OS" }).click();
   expect(await calls(page)).toContainEqual({ call: "apps_launch", args: { desktop_id: "pikko-install.desktop" } });
