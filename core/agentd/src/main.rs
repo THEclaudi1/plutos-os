@@ -769,7 +769,12 @@ async fn main() -> std::process::ExitCode {
     let mut exit = std::process::ExitCode::SUCCESS;
     loop {
         tokio::select! {
-            _ = expiry.tick() => service.executor.sweep_expired(),
+            _ = expiry.tick() => {
+                service.executor.sweep_expired();
+                if let Some(computer) = &service.computer {
+                    computer.sweep_expired();
+                }
+            }
             _ = daily.tick() => {
                 if service.journal.is_some() {
                     let svc = service.clone();

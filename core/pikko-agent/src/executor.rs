@@ -72,6 +72,8 @@ pub struct HistoryEntry {
     /// The run (a standing job's run, or an ask) that made this change, when
     /// it was made for one. Every change made for a run carries it.
     pub run: Option<Uuid>,
+    /// Who asked, when it was a phone (its name). `None` for the person at the computer.
+    pub by: Option<String>,
 }
 
 impl HistoryEntry {
@@ -174,6 +176,8 @@ struct Pending {
     /// The run this call was proposed for, so the change lands in its review
     /// whenever the person answers.
     run: Option<RunCtx>,
+    /// The phone that asked for it, if one did.
+    asked_by: Option<String>,
 }
 
 /// Runs `fut` as part of `run`, if there is one.
@@ -260,6 +264,8 @@ impl Executor {
             result,
             change_id,
         });
+        // Whoever else is looking at this question (a phone) can put it away.
+        self.events.publish(Response::QuestionClosed { id, how });
     }
 
     pub fn tool_schemas(&self) -> Vec<Value> {
@@ -278,6 +284,7 @@ impl Executor {
                 snapshot: Some(snap),
                 change_id: Uuid::new_v4(),
                 run: None,
+                by: None,
             })
             .collect();
         loaded.append(&mut history);
@@ -345,6 +352,22 @@ impl Executor {
             .unwrap()
             .get(&id)
             .map(|p| p.call.clone())
+    }
+
+    /// The question waiting under this id, as the person is asked it.
+    pub fn pending_question(&self, id: Uuid) -> Option<crate::ipc::PendingQuestion> {
+        self.purge_expired();
+        self.pending
+            .lock()
+            .unwrap()
+            .get(&id)
+            .map(|p| crate::ipc::PendingQuestion {
+                id,
+                summary: p.plan.summary.clone(),
+                details: p.plan.details.clone(),
+                approve_label: p.plan.approve_label.clone(),
+                place: None,
+            })
     }
 
     pub fn has_tool(&self, tool: &str) -> bool {
@@ -464,8 +487,18 @@ impl Executor {
                 plan: plan.clone(),
                 created: self.now(),
                 run,
+                asked_by: crate::asker::current(),
             },
         );
+        // Only the short sentence: the details can name files, and events
+        // never carry those (`QuestionDetails` asks for them).
+        self.events.publish(Response::Question {
+            id,
+            summary: plan.summary.clone(),
+            approve_label: plan.approve_label.clone(),
+            place: None,
+            expires_in_secs: self.ttl.as_secs(),
+        });
         Submit::NeedsApproval { id, plan }
     }
 
@@ -483,7 +516,10 @@ impl Executor {
         let res = if self.now().saturating_duration_since(pending.created) > self.ttl {
             Err(ExecError::Expired)
         } else {
-            self.run_approved(pending).await
+            // Whoever approves is who it is recorded under; with no remote
+            // approver it stays with whoever asked.
+            let who = crate::asker::current().or_else(|| pending.asked_by.clone());
+            crate::asker::scope(who, self.run_approved(pending)).await
         };
         match &res {
             Ok((Outcome::Done { message, result }, change_id)) => {
@@ -813,6 +849,7 @@ impl Executor {
             kind: change_kind(&plan.action, snapshot.as_ref()),
             snapshot,
             change_id: Uuid::new_v4(),
+            by: crate::asker::current(),
         };
         let undo_id = entry.undo_id();
         let summary = entry.summary.clone();
