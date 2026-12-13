@@ -620,12 +620,10 @@ impl Pastes {
             if n >= max {
                 return None;
             }
-            match self.in_flight.compare_exchange_weak(
-                n,
-                n + 1,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            ) {
+            match self
+                .in_flight
+                .compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
                 Ok(_) => break,
                 Err(seen) => n = seen,
             }
