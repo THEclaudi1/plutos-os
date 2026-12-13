@@ -52,7 +52,7 @@ feels slower than what the person did. Every exit is `--dur-fast`.
 | Wallpaper picker | panel grow, 280 ms | 120 ms |
 | Apps grid, overview | the whole-screen tint fades (a full-screen element is never scaled: its edges would show), the icons lift 8 px | fade, 120 ms |
 | Screenshot bar | pop from the bottom centre | pop out |
-| Dialogs (first-plug, power) | land on the spring, 280 ms | pop out, 120 ms, when the host asks for the exit before it closes the window (the page's CSS is ready; the host does not ask yet, see "Left") |
+| Dialogs (first-plug, power) | land on the spring, 280 ms | pop out, 120 ms, when the host asks for the exit before it closes the window (the host asks first: `close_with_exit`) |
 | Toasts | lift in (bottom) or rise in (top), 200 ms | lift or rise back out, 120 ms, on the same ask |
 | Banners (notifications) | rise 8 px, 200 ms | fade 120 ms, and the cards below glide up (FLIP, `translate`) |
 | Menus and popovers (cmdbar Actions, menu bar menu, app menus, keyboard layout picker and About) | pop from the corner they hang from, 200 ms | pop out in 120 ms (`usePresence`), then removed; none under reduced motion |
@@ -228,7 +228,7 @@ Slider drag, 3000 moves each followed by a layout read: `width`/`left` 90 ms, `t
 ## Left
 
 - The menu bar's menu, app menus, keyboard layout picker and About popup have an exit (`usePresence`). Force quit and the notice have no enter, so no exit.
-- Dialogs and toasts (the dialog surface) have the exit in CSS, but the host still closes their window at once: it must call `__pikkoMotion("exit")` and wait `panel::EXIT` first, as it does for panels (Rust, `desktop/shell`). The computer-control pill, the dock's approval cards and the host-freed surfaces are the same: the page never learns it is going.
+- Dialogs, toasts and the computer-control bar play their exit before the host closes their window (`Host::close_with_exit`: ask the page, close after `panel::EXIT`; at once under reduced motion). The dock's approval cards are page content with no exit yet.
 - Settings is a single scrolling page of sections today, so there is no page switch to animate; the switches' knobs are done.
 - The dock's Ask bar is untouched, to stay out of #21.
 - Window open and close need the `pikko-labwc` patch set (see above).
