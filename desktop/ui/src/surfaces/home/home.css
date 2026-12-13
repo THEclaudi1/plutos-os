@@ -294,14 +294,15 @@ kbd {
 /* ------------------------------------------------------------ the thread */
 
 .thread-col {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  display: flex;
+  flex-direction: column;
   min-height: 0;
   min-width: 0;
   background: var(--ice-page);
 }
 
 .thread {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
   display: flex;
@@ -643,7 +644,7 @@ kbd {
 /* ------------------------------------------------------------ the composer */
 
 .composer {
-  justify-self: center;
+  align-self: center;
   width: min(760px, calc(100% - 48px));
   box-sizing: border-box;
   margin: 12px 0 22px;
