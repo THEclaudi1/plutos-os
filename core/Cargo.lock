@@ -3226,7 +3226,7 @@ dependencies = [
 [[package]]
 name = "plutos-relay"
 version = "0.1.0"
-source = "git+https://github.com/pikkoos/plutos-relay?tag=v0.1.0#8acecf4d2e7a5562b1fe5e374981386635561862"
+source = "git+https://github.com/plutos-operating-system/plutos-relay?tag=v0.1.0#8acecf4d2e7a5562b1fe5e374981386635561862"
 dependencies = [
  "futures-util",
  "tokio",
