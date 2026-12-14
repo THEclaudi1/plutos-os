@@ -1,6 +1,6 @@
 [package]
 name = "pikko-app-bridge"
-description = "The typed bridge between Pikko's built-in app pages and their host, with per-app permissions, tokens and roots."
+description = "The typed bridge between Plutos's built-in app pages and their host, with per-app permissions, tokens and roots."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

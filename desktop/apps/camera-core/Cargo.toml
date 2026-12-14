@@ -1,6 +1,6 @@
 [package]
 name = "pikko-camera-core"
-description = "Pikko Camera: document scan geometry and PDF assembly (GTK-free)."
+description = "Plutos Camera: document scan geometry and PDF assembly (GTK-free)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

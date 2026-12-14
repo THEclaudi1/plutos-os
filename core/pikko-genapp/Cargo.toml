@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Folders for apps Pikko made for a person: kept versions, a static scan and a launcher"
+description = "Folders for apps Plutos made for a person: kept versions, a static scan and a launcher"
 
 [dependencies]
 pikko-ipc = { path = "../pikko-ipc" }

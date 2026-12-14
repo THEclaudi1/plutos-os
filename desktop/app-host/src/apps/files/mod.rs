@@ -128,12 +128,12 @@ impl Files {
                 .thread_name("pikko-agent")
                 .enable_all()
                 .build()
-                .map_err(|_| "I couldn't reach Pikko's assistant.".to_owned())?;
+                .map_err(|_| "I couldn't reach Plutos's assistant.".to_owned())?;
             let _ = self.runtime.set(rt);
         }
         self.runtime
             .get()
-            .ok_or_else(|| "I couldn't reach Pikko's assistant.".to_owned())
+            .ok_or_else(|| "I couldn't reach Plutos's assistant.".to_owned())
     }
 
     /// Asks agentd for files and turns its answer into what Files shows.

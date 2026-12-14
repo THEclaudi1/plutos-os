@@ -9,6 +9,7 @@
 // are shown as a diff, and Apply is one undo step.
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SheetFormat } from "../../gen/apps/SheetFormat";
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
 import { type AppApi, startApp } from "../_shell";
@@ -44,6 +45,11 @@ interface Step {
   back: { row: number; col: number; input: string }[];
 }
 
+/** How often a visible window compares its file with the disk. */
+export const LOOK_MS = 2000;
+/** What a save says (its start) when the file changed from outside and was not answered. */
+export const CHANGED_OUTSIDE = "changed_outside";
+
 const report = (what: string, e: unknown): void => console.log(`sheets: ${what} failed: ${words(e)}`);
 const two = (n: number): string => String(n).padStart(2, "0");
 const clock = (d: Date): string => `${two(d.getHours())}:${two(d.getMinutes())}`;
@@ -68,6 +74,8 @@ function Sheets({ app }: { app: AppApi }) {
   const [draftAt, setDraftAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  /** The file changed from outside while this window holds unsaved edits (`ask`), or is gone. */
+  const [outside, setOutside] = useState<"ask" | "gone" | null>(null);
 
   const cells = useRef(new Map<string, CellData>());
   const fetched = useRef(new Set<string>());
@@ -76,7 +84,7 @@ function Sheets({ app }: { app: AppApi }) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const view = useRef<View>({ row0: 0, rows: 0, col0: 0, cols: 0 });
   // What handlers must see now, not as of the render that made them.
-  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false });
+  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false, goneSaid: false });
   cur.current.sheet = sheet;
   cur.current.row = sel.row;
   cur.current.col = sel.col;
@@ -179,7 +187,8 @@ function Sheets({ app }: { app: AppApi }) {
     setCharts([]);
     setAutosaveOff(null);
     setDraftAt(null);
-    setNotice(null);
+    setNotice(r.notice ? { text: r.notice, bad: false } : null);
+    setOutside(null);
     bump();
     // Fetch what is in view in the new workbook.
     view.current = { ...view.current };
@@ -211,7 +220,7 @@ function Sheets({ app }: { app: AppApi }) {
       };
       if (r.unsupported) {
         // The text stays in the bar: nothing is lost.
-        setMessage(r.message ?? `Pikko Sheets doesn't know ${r.unsupported} yet`);
+        setMessage(r.message ?? `Plutos Sheets doesn't know ${r.unsupported} yet`);
         return false;
       }
       put(r.cells ?? []);
@@ -354,7 +363,8 @@ function Sheets({ app }: { app: AppApi }) {
       return true;
     } catch (e) {
       report("save", e);
-      setNotice({ text: words(e), bad: true });
+      if (words(e).startsWith(CHANGED_OUTSIDE)) setOutside("ask");
+      else setNotice({ text: words(e), bad: true });
       return false;
     } finally {
       cur.current.saving = false;
@@ -437,6 +447,69 @@ function Sheets({ app }: { app: AppApi }) {
     return () => window.clearInterval(timer);
   }, []);
 
+  // ---- the file changing underneath this window --------------------------------------
+  // On every focus and every 2 seconds while visible the host compares the file with what this
+  // window last read or saved. Nothing unsaved: it reloads, with a quiet note. Unsaved edits:
+  // the person chooses. With agent mode off the host says `off` and this stops asking.
+
+  useEffect(() => {
+    let off = false;
+    let looking = false;
+    const look = async () => {
+      // Not while a cell is being typed in or a save runs: a reload would take the text away.
+      if (off || looking || document.hidden || cur.current.saving || cur.current.draft !== null) return;
+      looking = true;
+      try {
+        const r = (await appCall({ call: "sheets_look" })) as BookInfo;
+        if (r.state === "off") off = true;
+        else if (r.state === "reloaded") show(r);
+        else if (r.state === "ask") setOutside("ask");
+        else if (r.state === "gone") {
+          if (!cur.current.goneSaid) setOutside("gone");
+        } else if (r.state === "same") {
+          cur.current.goneSaid = false;
+          setOutside((o) => (o === "gone" ? null : o));
+        }
+      } catch (e) {
+        report("sheets_look", e);
+      } finally {
+        looking = false;
+      }
+    };
+    const timer = window.setInterval(() => void look(), LOOK_MS);
+    const onShow = () => void look();
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onShow);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+    // Made once; `show` and `cur` are read when they run.
+  }, []);
+
+  const keepMine = async () => {
+    try {
+      await appCall({ call: "sheets_keep_mine" });
+      setOutside(null);
+      setNotice({ text: "Kept your version. Saving will replace the other one.", bad: false });
+    } catch (e) {
+      report("sheets_keep_mine", e);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const takeTheirs = async () => {
+    try {
+      if (show((await appCall({ call: "sheets_take_theirs" })) as BookInfo)) {
+        setNotice({ text: "Opened the other version. Your unsaved changes were not kept.", bad: false });
+      }
+    } catch (e) {
+      report("sheets_take_theirs", e);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
   // ---- the assistant -----------------------------------------------------------------
 
   const askAssistant = async (instruction: string) => {
@@ -509,9 +582,10 @@ function Sheets({ app }: { app: AppApi }) {
           show(now);
           cur.current.dirty = now.dirty === true;
         } else {
-          const launch = app.launch as { open?: string[] } | null;
+          const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
           const token = launch?.open?.[0];
           if (token) await openToken(token);
+          else if (launch?.template) show((await appCall({ call: "sheets_new_from_template", args: { template: launch.template } })) as BookInfo);
           else show((await appCall({ call: "sheets_new" })) as BookInfo);
         }
       } catch (e) {
@@ -676,6 +750,32 @@ function Sheets({ app }: { app: AppApi }) {
           </button>
           <button type="button" class="quiet" onClick={() => void dropRecovered()}>
             Throw it away
+          </button>
+        </div>
+      )}
+      {outside === "ask" && (
+        <div class="banner bad" role="alert" data-testid="outside-ask">
+          <p>This file was changed by something else while you were editing. Which do you want to keep?</p>
+          <button type="button" class="primary" onClick={() => void keepMine()}>
+            Keep mine
+          </button>
+          <button type="button" class="quiet" onClick={() => void takeTheirs()}>
+            Use the other version
+          </button>
+        </div>
+      )}
+      {outside === "gone" && (
+        <div class="banner" role="status" data-testid="outside-gone">
+          <p>This file isn't there any more. What you see stays here until you save it again.</p>
+          <button
+            type="button"
+            class="quiet"
+            onClick={() => {
+              cur.current.goneSaid = true;
+              setOutside(null);
+            }}
+          >
+            OK
           </button>
         </div>
       )}

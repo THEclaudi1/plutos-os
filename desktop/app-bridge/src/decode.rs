@@ -79,6 +79,16 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     if raw.len() > MAX_MESSAGE_BYTES && !matches!(env.body, AppCall::MadeDataSet { .. }) {
         return Err(AppError::TooLarge);
     }
+    if let Some(t) = env.tab
+        && (a != AppId::Office || t >= crate::call::MAX_OFFICE_TABS)
+    {
+        return Err(AppError::Malformed("no such tab".into()));
+    }
+    if let AppCall::OfficeDirty { count } = &env.body
+        && *count > crate::call::MAX_OFFICE_TABS
+    {
+        return Err(AppError::Malformed("too many tabs".into()));
+    }
     let ns = env.body.namespace();
     if !allowed(a, ns) {
         return Err(AppError::NotAllowed(ns));
@@ -102,6 +112,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_music(&env.body)?;
     check_prefs(&env.body)?;
     check_ai(&env.body)?;
+    check_phone(&env.body)?;
     check_notify(&env.body)?;
     check_input(&env.body)?;
     check_accounts(&env.body)?;
@@ -225,6 +236,25 @@ fn check_ai(call: &AppCall) -> Result<(), AppError> {
                 return bad("app id too long");
             }
             Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The Phone calls: the code is the four digits on screen, an id is a short
+/// token the link service made.
+fn check_phone(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    match call {
+        AppCall::PhoneAllow { code }
+            if code.len() != 4 || !code.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            bad("code")
+        }
+        AppCall::PhoneRemove { id }
+            if id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric()) =>
+        {
+            bad("phone id")
         }
         _ => Ok(()),
     }

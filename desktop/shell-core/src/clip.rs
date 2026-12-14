@@ -138,7 +138,7 @@ impl ClipError {
     pub fn words(&self) -> &'static str {
         match self {
             ClipError::Gone => "That item is no longer in the clipboard history.",
-            ClipError::NotSaved => "Pikko couldn't save your pinned items.",
+            ClipError::NotSaved => "Plutos couldn't save your pinned items.",
         }
     }
 }
@@ -612,11 +612,22 @@ impl Pastes {
         max: usize,
     ) -> Option<JoinHandle<io::Result<()>>> {
         content.bytes_for(mime)?;
-        self.in_flight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n < max).then_some(n + 1)
-            })
-            .ok()?;
+        // Take a slot unless `max` are taken. A plain compare-exchange loop:
+        // `fetch_update` is deprecated on newer toolchains and its
+        // replacement (`try_update`) is not in the pinned one.
+        let mut n = self.in_flight.load(Ordering::SeqCst);
+        loop {
+            if n >= max {
+                return None;
+            }
+            match self
+                .in_flight
+                .compare_exchange_weak(n, n + 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => break,
+                Err(seen) => n = seen,
+            }
+        }
         // Given back however the writer ends (a panic included), or at
         // once if no thread starts (the closure holding it is dropped).
         let permit = Permit(self.in_flight.clone());

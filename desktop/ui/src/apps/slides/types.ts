@@ -5,7 +5,7 @@ import type { Run } from "../docs/schema";
 
 export type Theme = "Pikko" | "Plain" | "Dark";
 export const THEMES: readonly Theme[] = ["Pikko", "Plain", "Dark"];
-export const THEME_LABEL: Record<Theme, string> = { Pikko: "Pikko", Plain: "Plain", Dark: "Dark" };
+export const THEME_LABEL: Record<Theme, string> = { Pikko: "Plutos", Plain: "Plain", Dark: "Dark" };
 
 export type Layout = "Title" | "TitleBody" | "TwoColumn" | "Section" | "Picture";
 export const LAYOUTS: readonly Layout[] = ["Title", "TitleBody", "TwoColumn", "Section", "Picture"];
@@ -78,7 +78,7 @@ export const assetUrl = (id: string): string => `pikko://app/slides/asset/${id}`
 
 /** The colours of a theme (as the exported file uses them). */
 export const PALETTE: Record<Theme, { bg: string; ink: string; accent: string }> = {
-  Pikko: { bg: "#ffffff", ink: "#0b1220", accent: "#ff6b57" },
+  Pikko: { bg: "#ffffff", ink: "#16141a", accent: "#8e3b22" },
   Plain: { bg: "#ffffff", ink: "#111111", accent: "#444444" },
-  Dark: { bg: "#0b1220", ink: "#f2f6fa", accent: "#7cc4f0" },
+  Dark: { bg: "#16141a", ink: "#F4E6D2", accent: "#8ccbea" },
 };

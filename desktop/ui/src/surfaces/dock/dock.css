@@ -2,21 +2,25 @@
    The dock is a glass pill over this screen's blurred wallpaper strip,
    16 px above the bottom; it and its 8 px gap make the 96 px the surface
    reserves. Cards, chips and notices float above it, over windows, so they
-   are a solid ink tint (no blur there). Type: Inter for the interface, Sora
+   are a solid ink tint (no blur there). Type: Inter for the interface, Unbounded
    for card headings, IBM Plex Mono for the where-tag and labels. */
 
 :root {
   --dock-height: 96px;
   --pill-height: 72px;
   --pill-bottom: 16px;
-  --card-tint: rgba(11, 21, 32, var(--tint-opacity));
+  --card-tint: rgba(46, 43, 51, var(--tint-opacity));
   --line: rgba(255, 255, 255, 0.12);
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
 }
 
 body {
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 .sr-only {
@@ -47,6 +51,46 @@ body {
   max-width: calc(100vw - 32px);
 }
 
+/* Auto-hide: out of sight, the dock sits below the screen's edge, clear.
+   It comes up over --dur-base (--ease-enter) and goes over --dur-fast
+   (--ease-exit), by `translate` and opacity only (`transform` stays the
+   centring); `visibility` only waits for the fade to end so nothing hidden
+   can be focused or read out. The page starts in the state it is in (no
+   animation on load). */
+.dock[data-autohide="true"] {
+  transition:
+    translate var(--dur-fast) var(--ease-exit),
+    opacity var(--dur-fast) var(--ease-exit),
+    visibility 0s var(--ease-exit) var(--dur-fast);
+}
+.dock[data-autohide="true"][data-shown="false"] {
+  translate: 0 calc(100% + var(--pill-bottom) + 24px);
+  opacity: 0;
+  visibility: hidden;
+}
+.dock[data-autohide="true"][data-shown="true"] {
+  transition:
+    translate var(--dur-base) var(--ease-enter),
+    opacity var(--dur-base) var(--ease-enter),
+    visibility 0s;
+}
+/* Reduced motion: no slide, a plain fade. */
+@media (prefers-reduced-motion: reduce) {
+  .dock[data-autohide="true"] {
+    transition:
+      opacity var(--dur-fast) var(--ease-standard),
+      visibility 0s var(--ease-standard) var(--dur-fast);
+  }
+  .dock[data-autohide="true"][data-shown="true"] {
+    transition:
+      opacity var(--dur-fast) var(--ease-standard),
+      visibility 0s;
+  }
+  .dock[data-autohide="true"][data-shown="false"] {
+    translate: none;
+  }
+}
+
 .dock .glass {
   position: absolute;
   inset: 0;
@@ -60,7 +104,7 @@ body {
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background: rgba(10, 20, 30, 0.62);
+  background: rgba(22, 20, 26, 0.62);
 }
 [data-hc] .dock .glass::after {
   background: var(--ink);
@@ -91,7 +135,7 @@ body {
   height: 40px;
   border-radius: 12px;
   background: var(--coral);
-  color: #1a0e09;
+  color: #16141a;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -105,11 +149,15 @@ body {
   outline: none;
   background: transparent;
   color: var(--mist);
-  font: 400 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   caret-color: var(--coral);
 }
 .ask input::placeholder {
-  color: #a9b8c4;
+  color: #c5b8a8;
   opacity: 1;
 }
 /* The ring is on the whole field, not the bare text box. */
@@ -185,7 +233,11 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--ink);
-  font: 600 0.9375rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .tile.sky {
   background: var(--sky);
@@ -209,7 +261,7 @@ body {
   height: 4px;
   margin-left: -2px;
   border-radius: 50%;
-  background: rgba(234, 240, 245, 0.7);
+  background: rgba(244, 230, 210, 0.7);
 }
 .app[data-active="true"] .dot {
   width: 12px;
@@ -246,7 +298,11 @@ body {
   border-radius: 999px;
   background: var(--card-tint);
   border: 1px solid var(--line);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .chips {
@@ -262,7 +318,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--card-tint);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .chip:hover {
   border-color: var(--coral);
@@ -275,6 +335,7 @@ body {
 /* ------------------------------------------------------------- cards */
 
 .card {
+  animation: var(--anim-land-in);
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -300,7 +361,7 @@ body {
 /* A card agentd raised by itself: said in the shell's words, in peach,
    with a peach edge, so it never passes for the answer to an ask. */
 .card.pushed {
-  border-color: rgba(255, 226, 190, 0.55);
+  border-color: rgba(244, 230, 210, 0.55);
   box-shadow:
     inset 3px 0 0 var(--peach),
     0 30px 80px -20px rgba(0, 0, 0, 0.7);
@@ -311,9 +372,13 @@ body {
   gap: 6px;
   padding: 3px 10px;
   border-radius: 6px;
-  background: rgba(255, 226, 190, 0.16);
+  background: rgba(244, 230, 210, 0.16);
   color: var(--peach);
-  font: 600 0.75rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .asker::before {
   content: "";
@@ -327,21 +392,30 @@ body {
   align-self: flex-start;
   padding: 3px 10px;
   border-radius: 6px;
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .where.device {
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .where.cloud {
-  background: rgba(255, 138, 102, 0.14);
+  background: rgba(201, 142, 98, 0.14);
   color: var(--coral);
 }
 
 .card-heading {
   margin: 0;
   flex: none;
-  font: 600 1.1875rem/1.3 var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: var(--ls-title);
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
@@ -354,14 +428,18 @@ body {
   align-items: center;
 }
 .card[data-kind="working"] .card-heading {
-  font: 500 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 .card-body,
 .card-note {
   margin: 0;
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
   line-height: 1.5;
 }
 .card-note {
@@ -389,7 +467,7 @@ body {
   padding: 0;
   list-style: none;
   overflow-y: auto;
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
   font-variant-numeric: tabular-nums;
   border-radius: 6px;
 }
@@ -420,7 +498,12 @@ body {
   flex: none;
   margin: -6px 0 0;
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .not-run {
   flex: none;
@@ -434,12 +517,17 @@ body {
 .not-run .label {
   margin: 0 0 2px;
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .not-run li {
   padding: 6px 0;
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
 }
 
 .card-actions {
@@ -457,7 +545,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .btn:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -465,11 +557,11 @@ body {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
-  font-weight: 600;
+  color: #16141a;
+  font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
-  background: #ff9c7d;
+  background: #d2a786;
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;
@@ -477,7 +569,7 @@ body {
 /* A new card's buttons, before they take clicks. */
 .btn.arming {
   opacity: 0.45;
-  transition: opacity 0.2s;
+  transition: opacity var(--dur-base) var(--ease-standard);
 }
 [data-reduce-motion] .btn.arming {
   transition: none;
@@ -490,36 +582,25 @@ body {
   background: var(--card-tint);
   border: 1px solid var(--line);
   color: var(--soft);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Working: a dot pulsing in the colour of where it runs. */
+/* Working: the logo with its moon orbiting, in the colour of where it runs. */
 .pulse {
   flex: none;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--grey);
-  animation: pulse 1.4s ease-in-out infinite;
+  display: flex;
+  color: var(--grey);
 }
 .pulse.device {
-  background: var(--sky);
+  color: var(--sky);
 }
 .pulse.cloud {
-  background: var(--coral);
-}
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
-}
-[data-reduce-motion] .pulse {
-  animation: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .pulse {
-    animation: none;
-  }
+  color: var(--coral);
 }
 
 /* The tour (first-run): one chip above the ask bar with a pointer down at
@@ -545,7 +626,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.14);
   background: var(--card-tint);
   color: var(--mist);
-  font: 500 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   cursor: pointer;
 }
 .tour-x:hover {

@@ -1,20 +1,207 @@
-/* Pikko's design tokens. Colours and type from the design; fonts come from
-   Ubuntu's packages (fonts-inter, fonts-sora, fonts-ibm-plex), never fetched. */
+/* Plutos's design tokens: the "Heart" brand, Pluto's own colours as the New
+   Horizons probe saw them. Fonts: Inter and IBM Plex from Ubuntu's packages,
+   Unbounded (OFL, desktop/fonts/unbounded) from our own package, never
+   fetched.
+   The old token names (coral, sky, ink, peach, mist) stay so no stylesheet
+   had to change its var(): coral is now light rust, sky is haze (the
+   assistant's and the focus colour), ink is boot black, peach and mist are
+   heart ice. The brand names carry the real values.
+   Contrast (WCAG, against the surfaces they sit on): heart ice on moon
+   11.3:1, light rust on moon 5.0:1, haze on moon 7.9:1, boot black on light
+   rust 6.6:1 (a button) and on haze 10.3:1. Rust (#8E3B22) on moon is 1.9:1,
+   so rust is never text or a line on a dark surface: it is a fill under ice
+   text (6.1:1) or white (7.5:1), or the accent on light paper. */
 :root {
-  --coral: #FF8A66; /* cloud, primary buttons */
-  --sky: #9FD3FF; /* "on this device" */
-  --ink: #0B1520;
-  --peach: #FFE2BE;
-  --mist: #EAF0F5;
-  --grey: #9AA6B2; /* neutral: "Thinking…", the hollow "Assistant off" ring */
+  --rust: #8E3B22;
+  --rust-light: #C98E62;
+  --rust-deep: #6B2A17;
+  --heart-ice: #F4E6D2;
+  --haze: #8CCBEA; /* the assistant, the moon, focus */
+  --moon: #2E2B33;
+  --boot-black: #16141A;
 
-  --font-heading: "Sora", "Inter", sans-serif;
-  --font-ui: "Inter", sans-serif;
-  --font-mono: "IBM Plex Mono", monospace;
+  --coral: #C98E62; /* = --rust-light: cloud, primary buttons */
+  --sky: #8CCBEA; /* = --haze: "on this device", the assistant, focus */
+  --ink: #16141A; /* = --boot-black */
+  --peach: #F4E6D2; /* = --heart-ice */
+  --mist: #F4E6D2; /* = --heart-ice */
+  --grey: #A8A2AF; /* neutral: "Thinking…", the hollow "Assistant off" ring */
 
-  --focus-ring: 2px solid var(--sky);
+  /* Fonts. Inter carries all the interface text. Ubuntu's fonts-inter ships
+     Inter 4.1 as static cuts, not the variable file, so optical sizing is
+     done by hand: "Inter" (the text cut) below 20px, "Inter Display" (drawn
+     tighter, finer and with less space) from 20px up where Inter, not
+     Unbounded, is set large (the calculator). Unbounded (a wide, round
+     display face, OFL, one variable file with weights 200 to 900) is for the
+     three largest steps only (title, large title, display: 20px and up) and
+     the logo's wordmark, and only through --font-heading and --font-clock,
+     so a later brand pick is a one-line change here. IBM Plex Mono is for
+     code only (the terminal, code and text previews, formulas), never clocks,
+     numbers or labels: those use Inter with tabular numbers. Scripts Inter
+     does not have fall to Noto Sans for that script. Left to itself,
+     fontconfig picks Lohit Tamil for Tamil and the decorative Noto Kufi for
+     Arabic (checked on Ubuntu 26.04), so those are named. Han is not named:
+     Japanese, Korean and Chinese share code points, so Noto Sans CJK is left
+     to fontconfig, which picks the variant for the person's locale
+     (70-fonts-noto-cjk.conf). */
+  --font-script: "Noto Sans Tamil", "Noto Sans Arabic", "Noto Sans Hebrew", "Noto Sans Devanagari", "Noto Sans Bengali";
+  /* Unbounded is the variable file (desktop/fonts/unbounded), so unlike the
+     Unbounded files this replaces, the plain family name takes every weight:
+     600 draws SemiBold, 300 Light, 800 ExtraBold (the wordmark).
+     tests/type.spec.ts checks that on the Linux runner. */
+  --font-heading: "Unbounded", "Inter", var(--font-script), sans-serif;
+  --font-clock: "Unbounded", "Inter", var(--font-script), sans-serif;
+  --font-ui: "Inter", var(--font-script), sans-serif;
+  --font-ui-display: "Inter Display", "Inter", var(--font-script), sans-serif;
+  --font-mono: "IBM Plex Mono", var(--font-script), monospace;
+
+  /* The type scale: seven steps, in rem so the text size setting (a11y.ts,
+     --text-scale) moves all of them together. Line heights are unitless
+     (they follow the size); tracking follows Inter's dynamic metrics,
+     -0.0223 + 0.185 * e^(-0.1745 * px) em, rounded: open at 12px, tighter
+     as the size grows. Sizes map to macOS's own steps (13 / 15 / 17 / 20 /
+     28 / 34) with one half-step for a 14px body, which Inter wants more than
+     13px on a 1x screen.
+       caption     12  small labels, hints, timestamps, key caps
+       footnote    13  secondary text, list details, fields in dense tools
+       body        14  the default: text, buttons, rows
+       headline    17  card and panel headings (600)
+       title       20  section and page titles (Unbounded from here up)
+       large-title 28  a screen's main heading
+       display     34  one line a screen is about (a big number or name)
+     Deliberate exceptions, annotated "type-exception" where used: the lock
+     and greeter clocks, the calculator's display, Slides content, document
+     text, and pdf.js's text layer. */
+  --fs-caption: 0.75rem;
+  --lh-caption: 1.3333;
+  --ls-caption: 0.01em;
+  --fs-footnote: 0.8125rem;
+  --lh-footnote: 1.3846;
+  --ls-footnote: -0.003em;
+  --fs-body: 0.875rem;
+  --lh-body: 1.4286;
+  --ls-body: -0.006em;
+  --fs-headline: 1.0625rem;
+  --lh-headline: 1.2941;
+  --ls-headline: -0.013em;
+  --fs-title: 1.25rem;
+  --lh-title: 1.25;
+  --ls-title: -0.017em;
+  --fs-large-title: 1.75rem;
+  --lh-large-title: 1.2143;
+  --ls-large-title: -0.021em;
+  --fs-display: 2.125rem;
+  --lh-display: 1.1765;
+  --ls-display: -0.022em;
+  /* Code: a little more air between lines, no tracking. */
+  --lh-code: 1.5;
+  --ls-code: 0;
+
+  /* Weights: four, and no others (300 only for the lock and greeter clocks). */
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+
+  /* Reading width: body text blocks stop at about 65 characters. */
+  --measure: 65ch;
+
+  /* Settings' sidebar tiles: one colour per kind of setting. The glyph on
+     each is white. A later brand pick changes these lines only. */
+  --tile-coral: var(--rust);
+  --tile-purple: var(--rust-deep);
+  --tile-blue: #4F7D96;
+  --tile-slate: #5B5663;
+  --tile-indigo: #3E3A46;
+  --tile-orange: #A8532E;
+  --tile-green: #1f9d61;
+  --tile-magenta: #8A2F45;
+  --tile-amber: #e8920f;
+  --tile-teal: #7A5C48;
+  --tile-navy: #4A4553;
+
+  --focus-ring: 2px solid var(--haze);
   /* Over windows: a solid tint at about 88% opacity instead of blur. */
   --tint-opacity: 0.88;
   --titlebar-height: 40px;
   --menubar-height: 32px;
+
+  /* Motion: three durations, four easings, one set of distances. Calm means
+     short, soft at the end, and the same everywhere. A surface or panel
+     that appears grows a little from where it came from (scale and
+     opacity); one that goes away is quicker than it came. Only `transform`
+     (also as the individual `scale` and `translate` properties, which leave
+     a `transform` that centres an element alone) and `opacity` are animated,
+     so every frame is a compositor frame and no layout runs; see
+     docs/design/2026-12-12-motion-and-smoothness.md. Raw durations and
+     easings in a stylesheet are flagged by scripts/lint-check.mjs; a
+     deliberate one carries "motion-exception: why".
+       fast  120  hover and press, small state changes, every exit
+       base  200  menus, popovers, cards, toasts, page switches (enter)
+       slow  280  the big surfaces: command bar, control centre, dialogs
+     EXIT_MS in desktop/shell/src/host/mod.rs is the fast step plus a
+     frame: change them together (tests/motion.spec.ts checks the first).
+       standard  state changes that stay put (colour, a knob sliding)
+       enter     things arriving: starts quick, settles softly
+       exit      things leaving: starts gently, ends quickly
+       spring    a dialog or card that lands: one small overshoot, no more */
+  --dur-fast: 120ms;
+  --dur-base: 200ms;
+  --dur-slow: 280ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
+  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  /* The one slow breath of a working dot (opacity only; it stops under
+     reduced motion, each place says so). */
+  --dur-loop: 1400ms;
+  --ease-loop: ease-in-out;
+  --ease-spring: cubic-bezier(0.34, 1.25, 0.64, 1);
+  /* The logo (logo.css): it builds in 1.5 s (the last letter lands 1530 ms
+     in, a letter every 60 ms), and while the assistant works the moon goes
+     round once every 1.6 s at a steady pace. */
+  --dur-logo-build: 1530ms;
+  --dur-logo-orbit: 1600ms;
+  --logo-stagger: 60ms;
+  --ease-orbit: linear;
+  /* How far things move: a small pop grows from 96%, a big panel from 98%,
+     and a card rises 8px. Reduced motion zeroes all three (below). */
+  --m-scale: 0.96;
+  --m-scale-lg: 0.98;
+  --m-rise: 8px;
+  /* The ready-made `animation` values (keyframes in motion.css). A page with
+     host-driven open and close (a panel) plays these under
+     [data-motion="enter"] and [data-motion="exit"] (motion.ts); an element
+     that appears inside a page plays its -in value when it is drawn. */
+  --anim-pop-in: m-pop-in var(--dur-base) var(--ease-enter) both;
+  --anim-pop-out: m-pop-out var(--dur-fast) var(--ease-exit) both;
+  --anim-panel-in: m-panel-in var(--dur-slow) var(--ease-enter) both;
+  --anim-panel-out: m-panel-out var(--dur-fast) var(--ease-exit) both;
+  --anim-rise-in: m-rise-in var(--dur-base) var(--ease-enter) both;
+  --anim-rise-out: m-rise-out var(--dur-fast) var(--ease-exit) both;
+  --anim-lift-in: m-lift-in var(--dur-base) var(--ease-enter) both;
+  --anim-lift-out: m-lift-out var(--dur-fast) var(--ease-exit) both;
+  --anim-land-in: m-pop-in var(--dur-slow) var(--ease-spring) both;
+  --anim-fade-in: m-fade-in var(--dur-slow) var(--ease-standard) both;
+  --anim-fade-out: m-fade-out var(--dur-fast) var(--ease-exit) both;
+}
+
+/* Reduced motion, from the person's Pikko setting (a11y.ts sets
+   data-reduce-motion) or the system's preference: nothing travels and
+   nothing grows; a surface that appears or goes still fades, quickly, so it
+   does not blink. Anything else that moves is stopped (hc.css). */
+[data-reduce-motion] {
+  --m-scale: 1;
+  --m-scale-lg: 1;
+  --m-rise: 0px;
+  --dur-base: var(--dur-fast);
+  --dur-slow: var(--dur-fast);
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --m-scale: 1;
+    --m-scale-lg: 1;
+    --m-rise: 0px;
+    --dur-base: var(--dur-fast);
+    --dur-slow: var(--dur-fast);
+  }
 }

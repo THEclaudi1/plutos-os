@@ -45,7 +45,7 @@ const NO_LAYOUTS: &str = "I can't list keyboard layouts on this computer.";
 const NEED_ONE: &str = "Keep at least one keyboard layout.";
 const NOT_AN_IM: &str = "That way of typing isn't installed on this computer.";
 const NO_FCITX: &str =
-    "Typing in another language needs the input-method add-on. Ask Pikko to add it.";
+    "Typing in another language needs the input-method add-on. Ask Plutos to add it.";
 const NOT_APPLIED: &str =
     "Saved, but the desktop hasn't picked it up yet. It will after you sign in again.";
 const NO_ACCOUNTS: &str = "I can't reach your account to change the language.";

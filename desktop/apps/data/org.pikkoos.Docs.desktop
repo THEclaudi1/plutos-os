@@ -3,12 +3,16 @@ Type=Application
 Name=Docs
 Comment=Write documents
 Exec=pikko-app docs %U
-Icon=x-office-document
+Icon=org.pikkoos.Office
 Terminal=false
+# Kept so shortcuts, pinned dock items, xdg-open and MIME defaults that name
+# this app still work: it runs Office (docs/design/2026-12-12-office-app.md),
+# and the Apps grid shows only Office.
+NoDisplay=true
 Categories=Office;WordProcessor;
 Keywords=document;word;write;letter;
 MimeType=application/x-pikko-doc;
 StartupNotify=true
-StartupWMClass=org.pikkoos.Docs
+StartupWMClass=org.pikkoos.Office
 DBusActivatable=false
 X-Pikko-Builtin=true

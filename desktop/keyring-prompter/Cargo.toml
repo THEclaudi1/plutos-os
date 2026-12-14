@@ -1,6 +1,6 @@
 [package]
 name = "pikko-keyring-prompter"
-description = "Pikko sign-in work: owns gnome-keyring's prompter names on the session bus and hands each request to the shell's own card."
+description = "Plutos sign-in work: owns gnome-keyring's prompter names on the session bus and hands each request to the shell's own card."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

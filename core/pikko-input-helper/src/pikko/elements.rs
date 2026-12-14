@@ -40,8 +40,8 @@ pub const PROMPT_BUNDLE: &str = "org.pikkoos.shell.prompt";
 
 const LOCKED: &str = "Your screen is locked, so I stopped.";
 const SHARED: &str = "Your screen is being shared with someone else, so I stopped.";
-const NO_ANSWER: &str = "I couldn't ask the Pikko desktop whether this is safe, so I stopped.";
-const NO_SHELL: &str = "I can't reach the Pikko desktop's guard, so I stopped.";
+const NO_ANSWER: &str = "I couldn't ask the Plutos desktop whether this is safe, so I stopped.";
+const NO_SHELL: &str = "I can't reach the Plutos desktop's guard, so I stopped.";
 
 const NODE_BUDGET: usize = 20_000;
 const READ_TIME: Duration = Duration::from_secs(5);
@@ -635,7 +635,7 @@ pub async fn focused_after_guard(
             bare(
                 "shell:focus".into(),
                 "AXGroup",
-                "Pikko",
+                "Plutos",
                 union(screens),
                 SHELL_BUNDLE,
                 "",

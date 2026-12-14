@@ -15,6 +15,7 @@ pub mod language;
 pub mod net;
 pub mod net_sys;
 pub mod notifications;
+pub mod phone;
 pub mod power;
 pub mod power_sys;
 pub mod prefs;
@@ -24,6 +25,7 @@ pub mod sound;
 pub mod sound_sys;
 pub mod storage;
 pub mod time;
+pub mod update_channel;
 pub mod updates;
 
 /// Where a backend's events go: the window's page. The host implements this

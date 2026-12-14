@@ -107,7 +107,7 @@ print("\n".join(walk(json.load(sys.stdin), False)))'
 calls_of() { grep -c "CALL $1 " "$CALLS" || true; }
 windows() { shell_json 'len(s["toplevels"])'; }
 notes() { shell_json 's["notifications"]'; }
-# The coral button on screen (the dialog's going-ahead one): "x y left top".
+# The accent button on screen (light rust #C98E62, the dialog's .btn.go) (the dialog's going-ahead one): "x y left top".
 coral_button() {
   rig_shot coral
   python3 - "$RIG_OUT/coral.png" <<'PY'
@@ -116,7 +116,7 @@ from PIL import Image
 
 im = Image.open(sys.argv[1]).convert("RGB")
 w, h = im.size
-pts = [(x, y) for x in range(0, w, 2) for y in range(0, h, 2) if im.getpixel((x, y)) == (0xFF, 0x8A, 0x66)]
+pts = [(x, y) for x in range(0, w, 2) for y in range(0, h, 2) if im.getpixel((x, y)) == (0xC9, 0x8E, 0x62)]
 if len(pts) < 50:
     sys.exit(1)
 xs, ys = [p[0] for p in pts], [p[1] for p in pts]
@@ -301,9 +301,9 @@ before="$(notes)"
 cp "$SHELL_BIN" "$SHELL_BIN.new"
 mv -f "$SHELL_BIN.new" "$SHELL_BIN"
 rig_wait '[ "$(notes)" = $((before + 1)) ]' 15 || rig_assert_eq "$(notes)" $((before + 1)) "one notification"
-rig_wait 'shell_names | grep -q "Pikko was updated"' 15 || {
+rig_wait 'shell_names | grep -q "Plutos was updated"' 15 || {
   shell_names >&2 || true
-  rig_assert_eq "missing" "Pikko was updated" "the updated banner"
+  rig_assert_eq "missing" "Plutos was updated" "the updated banner"
 }
 # (Its body, "Log out and in to finish.", is plain text with no accessible
 # name of its own: shell-core's power tests pin the words.)

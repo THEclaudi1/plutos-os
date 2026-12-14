@@ -17,7 +17,7 @@ pikko --help >/dev/null || fail "pikko --help"
 CODE=0
 HOUT=$(env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE pikko-input-helper --selftest 2>&1) || CODE=$?
 [ "$CODE" = 1 ] || fail "pikko-input-helper --selftest exited $CODE, not 1: $HOUT"
-echo "$HOUT" | grep -q "I need the Pikko desktop session" || fail "selftest without a display did not say what it needs: $HOUT"
+echo "$HOUT" | grep -q "I need the Plutos desktop session" || fail "selftest without a display did not say what it needs: $HOUT"
 [ "$(ls /lib/systemd/system /usr/lib/systemd/user | grep -c input-helper)" = 0 ] || fail "the helper shipped a unit or socket"
 [ "$(dpkg-deb -c "$DEB" | grep -c -E ' \./home/| home/')" = 0 ] || fail "the deb has a file under /home"
 # R25: no test seam in a shipped binary.
@@ -27,6 +27,16 @@ for bin in /usr/bin/pikko-input-helper /usr/bin/agentd; do
     done
 done
 [ "$(systemctl --global is-enabled pikko-agentd.service 2>/dev/null)" = "enabled" ] || fail "user service not enabled"
+
+# The phone link ships off: a unit that is not enabled and does nothing until
+# phone control is switched on, and no test seam in its binary.
+[ -x /usr/bin/pikko-linkd ] || fail "pikko-linkd missing"
+[ -f /usr/lib/systemd/user/pikko-linkd.service ] || fail "the phone link unit is missing"
+[ "$(systemctl --global is-enabled pikko-linkd.service 2>/dev/null || true)" != "enabled" ] || fail "the phone link is enabled by default"
+grep -q "^ConditionPathExists=%E/pikko/phone-control-on" /usr/lib/systemd/user/pikko-linkd.service || fail "the phone link unit has no switch"
+! strings -a /usr/bin/pikko-linkd | grep -q -- "PIKKO_LINK_SECRET_FILE" || fail "pikko-linkd contains the test seam PIKKO_LINK_SECRET_FILE"
+LOUT=$(env XDG_CONFIG_HOME=/nonexistent pikko-linkd 2>&1) || fail "pikko-linkd with the switch off did not exit cleanly: $LOUT"
+echo "$LOUT" | grep -q "Phone control is off" || fail "pikko-linkd with the switch off did not say so: $LOUT"
 
 useradd -m tester
 as_tester() { su tester -c "$1"; }
@@ -82,7 +92,7 @@ BEFORE=$(cd /home/tester && find .local/share/pikko .config/pikko -type f 2>/dev
 apt-get purge -y -qq pikko >/dev/null 2>&1 || fail "purge"
 AFTER=$(cd /home/tester && find .local/share/pikko .config/pikko -type f 2>/dev/null -exec sha256sum {} + | sort)
 [ "$BEFORE" = "$AFTER" ] || fail "purge changed user data"
-[ ! -e /usr/bin/agentd ] && [ ! -e /usr/bin/pikko ] && [ ! -e /usr/bin/pikko-input-helper ] || fail "binaries left after purge"
+[ ! -e /usr/bin/agentd ] && [ ! -e /usr/bin/pikko ] && [ ! -e /usr/bin/pikko-input-helper ] && [ ! -e /usr/bin/pikko-linkd ] || fail "binaries left after purge"
 [ ! -e "$DROPIN" ] && [ ! -e "$DROPIN.disabled" ] || fail "purge left the auto-updates drop-in"
 
 # Without brightnessctl and with real tools, the answer is plain words, not a crash.

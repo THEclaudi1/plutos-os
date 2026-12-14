@@ -28,7 +28,7 @@
 use std::time::{Duration, Instant};
 
 /// The card's words, exactly.
-pub const COPY: &str = "Pikko's desktop keeps stopping. Your apps and files are safe.";
+pub const COPY: &str = "Plutos's desktop keeps stopping. Your apps and files are safe.";
 
 /// The shell's unit, the only one the card starts.
 pub const SHELL_UNIT: &str = "pikko-shell.service";
@@ -44,10 +44,10 @@ pub const NAMESPACE: &str = "pikko-safe";
 pub const ARMED_AFTER: Duration = Duration::from_millis(600);
 
 /// What the card says when a button didn't work (the card stays).
-pub const NOT_RESTARTED: &str = "Pikko couldn't restart the desktop. Try again in a moment.";
-pub const NO_TERMINAL: &str = "Pikko couldn't open a terminal.";
-pub const NOT_LOGGED_OUT: &str = "Pikko couldn't log you out. Try again.";
-pub const NOT_GONE_BACK: &str = "Pikko couldn't start going back to the Ubuntu desktop.";
+pub const NOT_RESTARTED: &str = "Plutos couldn't restart the desktop. Try again in a moment.";
+pub const NO_TERMINAL: &str = "Plutos couldn't open a terminal.";
+pub const NOT_LOGGED_OUT: &str = "Plutos couldn't log you out. Try again.";
+pub const NOT_GONE_BACK: &str = "Plutos couldn't start going back to the Ubuntu desktop.";
 
 /// What tells the card whether going back is possible: fixed argv, its
 /// stdout is JSON with a `can_undo` boolean (`pikko-convert --status --json`).

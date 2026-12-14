@@ -14,6 +14,8 @@ use vte4::prelude::*;
 use crate::app::{Ctx, resolve_shell};
 use crate::ask::{self, Outcome};
 use crate::danger_bar::{BarAction, BarKind, DangerBar};
+use crate::fix_card::FixCard;
+use crate::input_bar::{self, InputBar, InputMode};
 use crate::integration::{Channel, LINE_REPORT_KEYS};
 use crate::marks_ui::{MarkState, Phase};
 use crate::paste::paste_warning;
@@ -42,7 +44,9 @@ pub struct Pane {
     /// What the tab places in its tree: the terminal now, bars under it later.
     pub root: gtk4::Box,
     pub term: vte4::Terminal,
-    ctx: Rc<Ctx>,
+    pub(crate) ctx: Rc<Ctx>,
+    /// This pane, as a weak handle for widgets made later (the block headers).
+    pub(crate) me: RefCell<std::rc::Weak<Pane>>,
     profile_id: String,
     pid: Cell<i32>,
     integration: Cell<bool>,
@@ -54,6 +58,10 @@ pub struct Pane {
     pub bar: Rc<DangerBar>,
     /// The card under the pane for a `#` ask (suggest only, never run).
     pub card: Rc<SuggestCard>,
+    /// The card under a failed command (only while the assistant is on).
+    pub fix: Rc<FixCard>,
+    /// The strip with the folder and branch chips and the Command / Ask switch.
+    pub input: Rc<InputBar>,
     /// Which ask the card is waiting for; an older answer is dropped.
     ask_gen: Cell<u32>,
     /// True while the Enter guard waits for the shell's `line` event.
@@ -126,14 +134,28 @@ impl Pane {
         let body = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
         body.set_hexpand(true);
         body.set_vexpand(true);
-        body.append(&marks.gutter);
+        input_bar::install_css();
+        body.append(&marks.spacer);
         body.append(&term);
-        root.append(&body);
-        root.append(&marks.footer);
-        let bar = DangerBar::new();
-        root.append(&bar.root);
+        // Blocks are drawn over the terminal by a layer that never takes a click or a key,
+        // the selected block's actions have a row of their own.
+        let overlay = gtk4::Overlay::new();
+        overlay.set_child(Some(&body));
+        overlay.add_overlay(&marks.layer);
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
+        root.append(&overlay);
+        let fix = FixCard::new();
+        root.append(&fix.root);
         let card = SuggestCard::new();
         root.append(&card.root);
+        let bar = DangerBar::new();
+        root.append(&bar.root);
+        // The block actions sit in their own row, so they never cover another block.
+        root.append(&marks.toolbar);
+        let input = InputBar::new();
+        root.append(&input.root);
+        root.append(&marks.footer);
         {
             let term = term.clone();
             card.set_on_close(move || {
@@ -145,6 +167,7 @@ impl Pane {
             root,
             term,
             ctx: ctx.clone(),
+            me: RefCell::new(std::rc::Weak::new()),
             profile_id: profile.id.clone(),
             pid: Cell::new(0),
             integration: Cell::new(false),
@@ -152,6 +175,8 @@ impl Pane {
             marks,
             bar,
             card,
+            fix,
+            input,
             ask_gen: Cell::new(0),
             guard_waiting: Cell::new(false),
             guard_gen: Cell::new(0),
@@ -160,6 +185,7 @@ impl Pane {
             zoom: Cell::new(zoom.clamp(ZOOM_MIN, ZOOM_MAX)),
             on_exit: RefCell::new(None),
         });
+        *pane.me.borrow_mut() = Rc::downgrade(&pane);
         pane.apply_look();
         pane.wire_links();
         pane.wire_copy_on_select();
@@ -187,14 +213,21 @@ impl Pane {
         } else {
             p.font.trim()
         };
+        // "Monospace" is the fallback family: if the named font is missing, VTE still gets a
+        // fixed-width one (a proportional fallback makes the cells as wide as its widest letter).
         self.term
             .set_font(Some(&pango::FontDescription::from_string(&format!(
-                "{font} {size}"
+                "{font}, Monospace {size}"
             ))));
         self.term.set_font_scale(self.zoom.get());
         let pal = self.ctx.system.palette(p.scheme);
         let colors: Vec<&gdk::RGBA> = pal.colors.iter().collect();
         self.term.set_colors(Some(&pal.fg), Some(&pal.bg), &colors);
+        self.marks.bg.set((
+            f64::from(pal.bg.red()),
+            f64::from(pal.bg.green()),
+            f64::from(pal.bg.blue()),
+        ));
     }
 
     pub fn set_zoom(&self, z: f64) {
@@ -421,6 +454,14 @@ impl Pane {
                 p.request_paste(false);
                 return glib::Propagation::Stop;
             }
+            // Right arrow or Tab takes the grey suggestion, when there is one.
+            if mods.is_empty()
+                && matches!(k, Key::Right | Key::KP_Right | Key::Tab)
+                && p.accept_ghost()
+            {
+                return glib::Propagation::Stop;
+            }
+            p.note_key();
             // Return, keypad Enter, Ctrl+J and Ctrl+M all end a line.
             let enter = (matches!(k, Key::Return | Key::KP_Enter | Key::ISO_Enter)
                 && !mods.intersects(M::ALT_MASK | M::SUPER_MASK | M::META_MASK))
@@ -466,6 +507,11 @@ impl Pane {
             p.request_paste(true);
         });
         self.term.add_controller(click);
+    }
+
+    /// True while broadcast has this pane typing into others.
+    pub(crate) fn peers_now_pub(&self) -> bool {
+        !self.peers_now().is_empty()
     }
 
     fn peers_now(&self) -> Vec<Rc<Pane>> {
@@ -593,6 +639,22 @@ impl Pane {
             }
             return;
         }
+        // Ask mode: the line is a question, never a command. It is cleared from the prompt
+        // (Ctrl+E, Ctrl+U) and sent as a `#` question would be; a line too long to ask stays
+        // typed and nothing runs.
+        if self.input.mode() == InputMode::Ask && !line.trim().is_empty() {
+            match parse_ask(&format!("# {}", line.trim())) {
+                Some(q) => {
+                    self.feed_child(&[0x05, 0x15]);
+                    if self.peers_now().is_empty() || self.term.has_focus() || self.term.is_focus()
+                    {
+                        self.start_ask(q);
+                    }
+                }
+                None => self.say("That question is too long to ask (500 characters at most)."),
+            }
+            return;
+        }
         match pikko_apps_core::term::danger::classify(line) {
             None => self.feed_child(b"\r"),
             Some(w) => {
@@ -650,7 +712,7 @@ impl Pane {
 
     /// Sends a `#` question to agentd and shows the card. A newer ask or a
     /// closed card makes an older answer be dropped.
-    fn start_ask(self: &Rc<Self>, question: String) {
+    pub(crate) fn start_ask(self: &Rc<Self>, question: String) {
         let gen_ = self.ask_gen.get().wrapping_add(1);
         self.ask_gen.set(gen_);
         self.card.show_working();
@@ -675,7 +737,7 @@ impl Pane {
 
     /// Types a checked suggestion at the prompt: Ctrl+E, Ctrl+U clear what is
     /// there, then the command's own text. Never a Return, never a newline.
-    fn put_at_prompt(&self, cmd: &str) {
+    pub(crate) fn put_at_prompt(&self, cmd: &str) {
         // The last check before the bytes: one plain line only.
         let Ok(cmd) = validate_suggestion(cmd) else {
             return;

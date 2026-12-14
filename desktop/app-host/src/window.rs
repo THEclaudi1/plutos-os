@@ -15,13 +15,14 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
-use pikko_app_bridge::{AppCall, AppEnvelope, AppId, Reply, decode};
+use pikko_app_bridge::{AppCall, AppEnvelope, AppId, AppNs, Reply, decode};
 use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme;
 use pikko_web_host::view::{self, ShellViews, bridge_attach_raw, refused_with};
 use serde_json::{Value, json};
 use webkit6::prelude::*;
 
+use crate::apps::office::{self, Kind};
 use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::cli::Place;
 use crate::events::{self, EventLog};
@@ -37,9 +38,20 @@ pub struct WindowHandle {
     window: glib::WeakRef<gtk4::ApplicationWindow>,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
     events: Rc<EventLog>,
+    /// Office: the tab this handle answers for. Its events carry `"tab": n`,
+    /// which the page hands on to that tab's editor.
+    tab: Option<u8>,
 }
 
 impl WindowHandle {
+    /// The same window, as one Office tab's editor sees it.
+    pub fn for_tab(&self, tab: Option<u8>) -> WindowHandle {
+        WindowHandle {
+            tab,
+            ..self.clone()
+        }
+    }
+
     /// Closes the window once the current call has been answered.
     pub fn close(&self) {
         let window = self.window.clone();
@@ -66,7 +78,25 @@ impl WindowHandle {
     /// name, a node id) that the test log keeps beside the event's name. The
     /// payload itself is never logged.
     pub fn emit_tagged(&self, tag: &str, json: &str) {
-        events::emit(&self.events, self.view.borrow().as_ref(), json, tag);
+        match self.tab {
+            Some(tab) => {
+                let tagged = tab_tagged(json, tab);
+                events::emit(&self.events, self.view.borrow().as_ref(), &tagged, tag);
+            }
+            None => events::emit(&self.events, self.view.borrow().as_ref(), json, tag),
+        }
+    }
+}
+
+/// `json` (an event object) with `"tab": tab` added; an event that is not an
+/// object is sent as it is.
+fn tab_tagged(json: &str, tab: u8) -> String {
+    match serde_json::from_str::<Value>(json) {
+        Ok(Value::Object(mut o)) => {
+            o.insert("tab".into(), json!(tab));
+            Value::Object(o).to_string()
+        }
+        _ => json.to_owned(),
     }
 }
 
@@ -81,6 +111,9 @@ pub struct Launch {
     pub detail: Option<pikko_appsrc::AppRef>,
     /// `made <id>`: the made app this window runs.
     pub made: Option<String>,
+    /// Office: the kind of blank file to start (`pikko-app docs` and the
+    /// other old words).
+    pub new_kind: Option<Kind>,
 }
 
 /// Everything one `pikko-app` process shares.
@@ -185,6 +218,12 @@ impl AppEnv {
             launch,
             events: self.events.clone(),
             shown: Cell::new(false),
+            page_ready: Cell::new(false),
+            pending_open: RefCell::new(Vec::new()),
+            tab_ns: RefCell::new(std::collections::HashMap::new()),
+            dirty: Cell::new(0),
+            close_asked: Cell::new(None),
+            force_close: Cell::new(false),
         });
         // The page owns the keyboard: whenever the window becomes active (or
         // Esc has moved focus off the page) focus goes back to the view.
@@ -204,6 +243,12 @@ impl AppEnv {
         let weak = Rc::downgrade(&win);
         win.window.connect_close_request(move |_| {
             if let (Some(env), Some(win)) = (env.upgrade(), weak.upgrade()) {
+                // Office: tabs with unsaved changes are the page's to ask
+                // about. It is asked once; if it does not answer within a few
+                // seconds (it is stuck) the window closes, as any would.
+                if win.must_ask_before_closing(env.app) {
+                    return glib::Propagation::Stop;
+                }
                 win.release_view(false);
                 env.windows.borrow_mut().retain(|w| !Rc::ptr_eq(w, &win));
                 // What was typed is kept; with no window left, so is the
@@ -285,7 +330,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Notes => "Notes",
         AppId::Files => "Files",
         AppId::Viewer => "Viewer",
-        AppId::Convert => "Make Pikko your desktop",
+        AppId::Convert => "Make Plutos your desktop",
         AppId::HwCheck => "Hardware check",
         AppId::Store => "App store",
         AppId::Docs => "Docs",
@@ -296,6 +341,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::MadeApp => "App",
         AppId::Camera => "Camera",
         AppId::Settings => "Settings",
+        AppId::Office => "Office",
     }
 }
 
@@ -323,6 +369,22 @@ pub struct AppWindow {
     pub launch: Launch,
     events: Rc<EventLog>,
     shown: Cell<bool>,
+    /// Office: the page is listening for events (its first `office_dirty`
+    /// since its view was made).
+    page_ready: Cell<bool>,
+    /// Office: files asked for (a second launch) while the page could not hear
+    /// them; its first `office_dirty` (it is listening) gets them.
+    pending_open: RefCell<Vec<Value>>,
+    /// Office: the editor each tab is bound to (the namespace of the first
+    /// editor call it made).
+    tab_ns: RefCell<std::collections::HashMap<u8, AppNs>>,
+    /// Office: how many tabs have unsaved changes (what the page last said).
+    dirty: Cell<u8>,
+    /// Office: when the window was last asked to close with unsaved changes
+    /// and the page was asked what to do.
+    close_asked: Cell<Option<std::time::Instant>>,
+    /// Office: the page has answered; close without asking again.
+    force_close: Cell<bool>,
     /// When the page's web process last died (a second death within
     /// [`CRASH_LOOP_WINDOW`] shows the error page instead of reloading).
     last_death: Cell<Option<std::time::Instant>>,
@@ -331,17 +393,57 @@ pub struct AppWindow {
 /// Two web-process deaths within this show the error page, not another reload.
 const CRASH_LOOP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// How long Office's page has to answer a close request that has unsaved tabs.
+const CLOSE_ASK_PATIENCE: std::time::Duration = std::time::Duration::from_secs(4);
+
 impl AppWindow {
     pub fn handle(&self) -> WindowHandle {
         WindowHandle {
             window: self.window.downgrade(),
             view: self.view.clone(),
             events: self.events.clone(),
+            tab: None,
         }
     }
 
     pub fn has_view(&self) -> bool {
         self.view.borrow().is_some()
+    }
+
+    /// Office: with unsaved tabs and a page that can answer, asks the page
+    /// (the `close_requested` event) and says the window should stay open.
+    fn must_ask_before_closing(&self, app: AppId) -> bool {
+        if app != AppId::Office
+            || self.force_close.get()
+            || self.dirty.get() == 0
+            || !self.page_ready.get()
+            || !self.has_view()
+        {
+            return false;
+        }
+        if let Some(t) = self.close_asked.get()
+            && t.elapsed() > CLOSE_ASK_PATIENCE
+        {
+            return false;
+        }
+        self.close_asked.set(Some(std::time::Instant::now()));
+        self.handle().emit(
+            &json!({"event": "close_requested", "data": {"unsaved": self.dirty.get()}}).to_string(),
+        );
+        true
+    }
+
+    /// Office: a second launch asked for these files (or a blank one). The
+    /// page opens them as tabs, or shows the tab that has them; a page that
+    /// cannot hear yet gets them with its `app_ready`.
+    pub fn office_forward(&self, launch: &Launch) {
+        let view = office::launch_view(launch, &mut self.tokens.borrow_mut());
+        if self.page_ready.get() && self.has_view() {
+            self.handle()
+                .emit(&json!({"event": "office_open", "data": view}).to_string());
+        } else {
+            self.pending_open.borrow_mut().push(view);
+        }
     }
 
     pub fn focus_page(&self) {
@@ -356,6 +458,7 @@ impl AppWindow {
             return;
         }
         let prefix = scheme::app_prefix(&self.page);
+        self.page_ready.set(false);
         let web = env.views.borrow_mut().create_in(prefix.clone());
         let weak_env = Rc::downgrade(env);
         let weak_win = Rc::downgrade(self);
@@ -460,6 +563,7 @@ impl AppWindow {
     /// app is going (the app is hidden), so the shared web process is ended
     /// now instead of when the last view's last reference is dropped.
     fn release_view(&self, terminate: bool) {
+        self.page_ready.set(false);
         self.window.set_child(None::<&gtk4::Widget>);
         if let Some(v) = self.view.borrow_mut().take()
             && terminate
@@ -478,7 +582,7 @@ pub async fn handle_message(
     as_app: AppId,
     raw: &str,
 ) -> Reply {
-    let AppEnvelope { id, body } = match decode(as_app, raw) {
+    let AppEnvelope { id, body, tab } = match decode(as_app, raw) {
         Ok(e) => e,
         Err(e) => {
             glib::g_debug!("pikko-app", "refused: {e}");
@@ -502,6 +606,8 @@ pub async fn handle_message(
             // Docs, Sheets and Slides learn the file they were asked to open (a command-line
             // argument or Files' hand-off) as a token, never a path. The
             // token is checked against the roots when `docs_open` resolves it.
+            // (They run inside Office's tabs now; the Office page hands each
+            // its own file, so this serves only a process built to run one.)
             if matches!(env.app, AppId::Docs | AppId::Sheets | AppId::Slides) {
                 let open: Vec<String> = win
                     .launch
@@ -512,6 +618,14 @@ pub async fn handle_message(
                     .map(|t| win.tokens.borrow_mut().issue(t.clone()))
                     .collect();
                 reply["launch"] = json!({ "open": open });
+            }
+            // Office learns the files it was asked to open (tokens, kinds,
+            // names) and what a second launch asked for while it was away.
+            if env.app == AppId::Office {
+                // The page cannot hear events yet: it says so with its first
+                // `office_dirty`, and what was asked for in between comes then.
+                reply["launch"] = office::launch_view(&win.launch, &mut win.tokens.borrow_mut());
+                win.page_ready.set(false);
             }
             // Settings learns which page it was asked to open on, by id (a
             // page asked for since then, while this view was released, wins).
@@ -525,6 +639,10 @@ pub async fn handle_message(
             Reply::ok(id, Value::Null)
         }
         AppCall::AppRequestClose => {
+            // Office: the page has asked the person and the answer is to go.
+            if env.app == AppId::Office && tab.is_none() {
+                win.force_close.set(true);
+            }
             win.handle().close();
             Reply::ok(id, Value::Null)
         }
@@ -532,10 +650,48 @@ pub async fn handle_message(
             *win.state.borrow_mut() = Some(state);
             Reply::ok(id, Value::Null)
         }
+        AppCall::OfficeDirty { count } => {
+            // Only the page itself (Home's side), never a tab's editor.
+            if tab.is_some() {
+                return Reply::err(id, "This tab can't do that.".to_owned());
+            }
+            win.dirty.set(count);
+            // Its first one says the page is listening: what a second launch
+            // asked for while it was starting comes now.
+            if !win.page_ready.replace(true) {
+                let waiting: Vec<Value> = win.pending_open.borrow_mut().drain(..).collect();
+                for view in waiting {
+                    win.handle()
+                        .emit(&json!({"event": "office_open", "data": view}).to_string());
+                }
+            }
+            // The page has decided (or the count changed): a close asked
+            // about before is asked about afresh.
+            win.close_asked.set(None);
+            Reply::ok(id, Value::Null)
+        }
         other => {
+            // Office: every call has a tab or is Home's; a tab is held to the
+            // one editor it first used, and has a session of its own.
+            let mut session = win.id;
+            let mut handle = win.handle();
+            if env.app == AppId::Office {
+                let bound = tab.and_then(|t| win.tab_ns.borrow().get(&t).copied());
+                match office::tab_allows(tab, other.namespace(), bound, &other) {
+                    Ok(Some(ns)) => {
+                        if let Some(t) = tab {
+                            win.tab_ns.borrow_mut().insert(t, ns);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(why) => return Reply::err(id, why.to_owned()),
+                }
+                session = office::session_id(win.id, tab);
+                handle = handle.for_tab(tab);
+            }
             let ctx = AppCtx {
-                window: win.handle(),
-                win_id: win.id,
+                window: handle,
+                win_id: session,
                 tokens: win.tokens.clone(),
                 shared: env.shared.clone(),
                 // Home, plus the drives and network folders that are open now.

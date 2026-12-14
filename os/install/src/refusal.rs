@@ -52,8 +52,8 @@ impl Refusal {
                     .into()
             }
             Refusal::IntelRst => "This computer's drive is set to a mode (Intel RST/RAID) that \
-                Pikko OS can't see yet. Changing it can stop Windows from starting, so we have \
-                not touched anything. You can still try Pikko OS from this stick."
+                Plutos OS can't see yet. Changing it can stop Windows from starting, so we have \
+                not touched anything. You can still try Plutos OS from this stick."
                 .into(),
             Refusal::DiskErrors => "The drive reports errors, so we won't write to it. Back up \
                 what matters and have the drive checked. Nothing was changed."
@@ -74,20 +74,20 @@ impl Refusal {
                 None => "Plug in the charger before installing.".into(),
             },
             Refusal::NotEnoughSpace { need_mb, have_mb } => format!(
-                "There isn't enough free space beside Windows. Pikko OS needs {} and the largest \
-                 free gap on this drive is {}. Pikko never shrinks Windows itself. To make room: \
+                "There isn't enough free space beside Windows. Plutos OS needs {} and the largest \
+                 free gap on this drive is {}. Plutos never shrinks Windows itself. To make room: \
                  start Windows, open Disk Management, right-click the C: drive and choose \
-                 \"Shrink Volume\", or run the Pikko Windows assistant, which does it for you. \
+                 \"Shrink Volume\", or run the Plutos Windows assistant, which does it for you. \
                  Then start the installer again. Or choose Replace to use the whole drive, which \
                  erases everything on it.",
                 gb(*need_mb),
                 gb(*have_mb)
             ),
-            Refusal::BiosBoot => "This computer starts in an older way. Pikko OS can't be \
+            Refusal::BiosBoot => "This computer starts in an older way. Plutos OS can't be \
                 installed on it yet. You can still try it."
                 .into(),
             Refusal::NoUefiWindows => "Windows on this computer starts in an older way, so \
-                Pikko OS can't be installed beside it. You can still replace the whole drive, or \
+                Plutos OS can't be installed beside it. You can still replace the whole drive, or \
                 set things up yourself with Advanced."
                 .into(),
             Refusal::DiskNameMismatch => "The name you typed doesn't match the drive's name \
@@ -97,9 +97,9 @@ impl Refusal {
                 leftover_mb,
                 replace_started: false,
             } => format!(
-                "An earlier install of Pikko OS on this drive stopped part way, and the drive \
+                "An earlier install of Plutos OS on this drive stopped part way, and the drive \
                  has changed since, so it can't carry on. It left new partitions of about {} \
-                 right after Windows, which have no drive letter. Pikko won't remove them by \
+                 right after Windows, which have no drive letter. Plutos won't remove them by \
                  itself, because a mistake there could harm Windows. To keep Windows: start \
                  Windows, open Disk Management, delete only the partitions with no drive \
                  letter that add up to about {}, then start the installer again. Or choose \
@@ -111,7 +111,7 @@ impl Refusal {
                 leftover_mb,
                 replace_started: true,
             } => format!(
-                "An earlier install of Pikko OS was replacing everything on this drive and \
+                "An earlier install of Plutos OS was replacing everything on this drive and \
                  stopped part way, so what was on the drive before is already gone. The drive \
                  has changed since, so that install can't carry on. It left about {} of new \
                  partitions. Choose Replace to start again on the whole drive; it erases \
@@ -120,7 +120,7 @@ impl Refusal {
             ),
             Refusal::UnsupportedLayout(why) => format!(
                 "This drive is set up in a way the installer doesn't handle yet ({why}). Nothing \
-                 was changed. You can still try Pikko OS."
+                 was changed. You can still try Plutos OS."
             ),
         }
     }

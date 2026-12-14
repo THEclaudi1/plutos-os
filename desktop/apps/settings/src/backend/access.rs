@@ -3,8 +3,9 @@
 //! sliders (pointer size, magnification step) are plain `PrefsSet` calls; the
 //! shell follows `screen-reader-enabled` and `screen-keyboard-enabled` itself
 //! (`services::orca`, `services::osk`) and SP1 follows high contrast, motion
-//! and text size. This module does what the compositor needs after three of
-//! them change (magnifier step, pointer size, sticky keys):
+//! and text size. This module does what the compositor needs after some of
+//! them change (magnifier step, pointer size, sticky keys, reduce motion, which
+//! turns the compositor's window animations off):
 //!
 //! 1. the magnifier step is written to `~/.config/pikko/rc.override.xml`
 //!    (`<magnifier><initScale>`), keeping whatever else that file holds;
@@ -44,6 +45,7 @@ pub fn needs_compositor(k: PrefKey) -> bool {
         PrefKey::MagnifierScale
             | PrefKey::CursorSize
             | PrefKey::StickyKeys
+            | PrefKey::ReduceMotion
             | PrefKey::MouseSpeed
             | PrefKey::TouchpadSpeed
             | PrefKey::MouseNaturalScroll

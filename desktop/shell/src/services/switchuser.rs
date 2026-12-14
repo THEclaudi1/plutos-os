@@ -49,9 +49,9 @@ impl SwitchError {
     pub fn words(&self) -> &'static str {
         match self {
             SwitchError::NotLocked => {
-                "Pikko couldn't lock the screen, so it didn't switch. Try again."
+                "Plutos couldn't lock the screen, so it didn't switch. Try again."
             }
-            SwitchError::NotStarted(_) => "Pikko couldn't switch user. Try again.",
+            SwitchError::NotStarted(_) => "Plutos couldn't switch user. Try again.",
         }
     }
 }

@@ -1,4 +1,4 @@
-# Headless test rig for the Pikko desktop: labwc on the wlroots headless
+# Headless test rig for the Plutos desktop: labwc on the wlroots headless
 # backend, GTK 4 + gtk4-layer-shell + WebKitGTK 6, grim, wtype, wlr-randr,
 # wl-clipboard, swaylock, wl-mirror, AT-SPI and python3-dbusmock. No GPU and
 # no screen.
@@ -108,7 +108,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 # The lock screen stopgap (SP1 Task 23): the shell runs swaylock with
-# Pikko's colours; tests unlock it with SIGUSR1, swaylock's own unlock.
+# Plutos's colours; tests unlock it with SIGUSR1, swaylock's own unlock.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends swaylock \
  && rm -rf /var/lib/apt/lists/*

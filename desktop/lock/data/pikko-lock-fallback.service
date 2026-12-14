@@ -4,7 +4,7 @@
 # also works). Started by pikko-lock.service's OnFailure=, nothing else.
 [Unit]
 Description=Pikko lock screen fallback: end the session
-Documentation=https://github.com/pikkoos/pikko-os
+Documentation=https://github.com/plutos-operating-system/plutos-os
 
 [Service]
 Type=oneshot

@@ -100,9 +100,9 @@ function HwCheck() {
   return (
     <section class="hw-screen" tabIndex={0}>
       <h1 ref={heading} tabIndex={-1} class="hw-h">
-        Will Pikko work on this computer?
+        Will Plutos work on this computer?
       </h1>
-      <p class="hw-lead">Pikko has looked at each part of this computer and says what to expect.</p>
+      <p class="hw-lead">Plutos has looked at each part of this computer and says what to expect.</p>
       <div role="status" aria-live="polite" class="hw-status">
         {run.kind === "running" && (
           <p>{run.sleep ? "Testing sleep and wake. The screen goes dark for a few seconds." : "Looking at this computer…"}</p>

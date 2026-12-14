@@ -12,7 +12,7 @@ use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Surface;
 use pikko_shell_core::notify::HoldReason;
-use pikko_shell_core::test_state::{NightLightInfo, ProtectedInfo, ShellTestState};
+use pikko_shell_core::test_state::{NightLightInfo, PrivacyInfo, ProtectedInfo, ShellTestState};
 
 use crate::host::layer::{Edges, LayerSpec};
 use crate::host::{Host, view};
@@ -140,6 +140,14 @@ fn state(host: &Host) -> ShellTestState {
             let (on, kelvin) = host.night_light_state();
             NightLightInfo { on, kelvin }
         },
+        privacy: {
+            let p = host.privacy_now();
+            PrivacyInfo {
+                camera: p.camera,
+                microphone: p.microphone,
+            }
+        },
+        phones: host.phones_now(),
         idle: idle::state(),
         first_run: host.first_run_info(),
     }

@@ -22,7 +22,7 @@ use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
 use crate::power::Profile;
 use crate::sound::AlertSound;
-use crate::updates::UpdateMode;
+use crate::updates::{UpdateChannel, UpdateMode};
 use pikko_syscore::shortcuts::ShortcutId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -55,6 +55,10 @@ pub enum AppId {
     Camera,
     /// Settings (the backend library is `pikko-settings`).
     Settings,
+    /// Office: one window with a Home page and a tab per open document,
+    /// spreadsheet or presentation (`pikko-app office`). `pikko-app docs`,
+    /// `sheets` and `slides` are aliases that run this app.
+    Office,
 }
 
 impl AppId {
@@ -76,6 +80,7 @@ impl AppId {
             AppId::MadeApp => "org.pikkoos.MadeApp",
             AppId::Camera => "org.pikkoos.Camera",
             AppId::Settings => "org.pikkoos.Settings",
+            AppId::Office => "org.pikkoos.Office",
         }
     }
 }
@@ -114,7 +119,16 @@ pub struct AppEnvelope {
     /// Chosen by the page; the reply carries it back.
     pub id: u32,
     pub body: AppCall,
+    /// Office only: which tab's editor sent this (the Office page relays its
+    /// editors' calls and says whose they are). No other app may send it. At most [`MAX_OFFICE_TABS`] tabs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tab: Option<u8>,
 }
+
+/// The most editor tabs one Office window may have. A tab is an editor with
+/// its own session in the host, so this bounds memory on small machines too.
+pub const MAX_OFFICE_TABS: u8 = 24;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(
@@ -399,6 +413,12 @@ pub enum AppCall {
     },
     /// Docs: a new, blank, unsaved document (the same reply as `DocsOpen`).
     DocsNew,
+    /// Docs: a new, unsaved document that starts from one of the templates
+    /// shipped with Plutos (the same reply as `DocsOpen`; Save asks where to
+    /// keep it). A template that is not a document is refused.
+    DocsNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Docs: start sending the editor's `Document` JSON up in chunks (the
     /// bridge cap is 64 KB; a chunk is at most 48 KB). `total` is the exact
     /// byte length of the whole text. The reply is `{ upload }`. Over 5 MiB is
@@ -433,6 +453,18 @@ pub enum AppCall {
     DocsRecoverTake,
     /// Docs: throw the kept text away (the person said so).
     DocsRecoverDrop,
+    /// Docs: the page's turn to check its file against the disk (on focus and every two
+    /// seconds while visible). `unsaved` is whether the page holds edits the file does not.
+    /// The reply's `state` is `off`, `same`, `reloaded` (with the document, as `DocsOpen`),
+    /// `ask` or `gone` (agent mode design 3.3).
+    DocsLook {
+        unsaved: bool,
+    },
+    /// Docs: the person chose to keep their edits over the file's change.
+    DocsKeepMine,
+    /// Docs: the person chose the file as it now is over their unsaved edits (the reply is
+    /// as `DocsOpen`).
+    DocsTakeTheirs,
     /// Docs: the native Save As dialog. The place chosen is kept by the host
     /// for the next `DocsSaveEnd`; the reply is `{ name }` or `{ cancelled }`.
     DocsSaveAs,
@@ -477,6 +509,12 @@ pub enum AppCall {
     },
     /// Sheets: a new, blank, unsaved workbook (the same reply as `SheetsOpen`).
     SheetsNew,
+    /// Sheets: a new, unsaved workbook that starts from one of the templates
+    /// shipped with Plutos (the same reply as `SheetsNew`). A template that
+    /// is not a workbook is refused.
+    SheetsNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Sheets: the workbook this window already holds, when the page started
     /// again after being hidden (`{ open: false }` when there is none).
     SheetsCurrent,
@@ -518,6 +556,15 @@ pub enum AppCall {
     SheetsPickOpen,
     /// Sheets: keep the unsaved workbook in this window's draft slot.
     SheetsAutosave,
+    /// Sheets: the page's turn to check its file against the disk (on focus and every two
+    /// seconds while visible). The reply's `state` is `off`, `same`, `reloaded` (with the
+    /// workbook, as `SheetsOpen`), `ask` or `gone` (agent mode design 3.3).
+    SheetsLook,
+    /// Sheets: the person chose to keep their edits over the file's change.
+    SheetsKeepMine,
+    /// Sheets: the person chose the file as it now is over their unsaved edits (the reply is
+    /// as `SheetsOpen`).
+    SheetsTakeTheirs,
     /// Sheets: was a workbook kept from an earlier run (`{ found }`)?
     SheetsRecoverFind,
     /// Sheets: open the kept workbook as a new, unsaved one.
@@ -575,6 +622,12 @@ pub enum AppCall {
     },
     /// Slides: a new, blank, unsaved deck (the same reply as `SlidesOpen`).
     SlidesNew,
+    /// Slides: a new, unsaved deck that starts from one of the templates
+    /// shipped with Plutos (the same reply as `SlidesOpen`). A template that
+    /// is not a deck is refused.
+    SlidesNewFromTemplate {
+        template: OfficeTemplate,
+    },
     /// Slides: start sending the editor's `Deck` JSON up in chunks (a chunk is
     /// at most 48 KB). `total` is the exact byte length of the whole text. The
     /// reply is `{ upload }`; over 5 MiB is refused in plain words.
@@ -631,6 +684,21 @@ pub enum AppCall {
     },
     /// Slides: the slideshow is over (the shell is told `SetPresenting(false)`).
     SlidesEndPresent,
+    /// Office Home: the recent Pikko documents, spreadsheets and
+    /// presentations (newest first, at most 24), each with a token for the file
+    /// and its kind. The reply is `{ files: [{ token, name, kind, modified }] }`
+    /// (`kind` is `doc`, `sheet` or `slides`; `modified` is Unix seconds).
+    OfficeRecent,
+    /// Office Home: the open dialog for any file Office opens. The reply is
+    /// `{ token, name, kind }` (`kind` is `doc`, `sheet`, `slides` or null for
+    /// a file Office doesn't open), or `{ cancelled: true }`.
+    OfficePickOpen,
+    /// Office: how many tabs have unsaved changes. While it is above 0 the
+    /// host asks the page before it closes the window (the `close_requested`
+    /// event) instead of closing it.
+    OfficeDirty {
+        count: u8,
+    },
     /// Photos: the library's groups, newest or biggest first (`{ groups: [{
     /// key, title, count, cover }], scan }`). `by` is place or month; a place
     /// group holds only photos with GPS near a known city, named from the
@@ -978,6 +1046,28 @@ pub enum AppCall {
     /// The cloud log and what is using the camera and microphone now (an
     /// [`AiPrivacyReply`](crate::ai::AiPrivacyReply)).
     AiPrivacyDashboard,
+    /// "Control from your phone": the switch, the paired phones and where a
+    /// pairing is (a [`PhoneInfoReply`](crate::phone::PhoneInfoReply)).
+    PhoneInfo,
+    /// The switch. Turning it on needs a relay and a phone page to be set up.
+    PhoneSetOn {
+        on: bool,
+    },
+    /// Starts a pairing: a new QR, good for five minutes (a
+    /// [`PhoneQrReply`](crate::phone::PhoneQrReply)). Any earlier QR is dead.
+    PhonePairStart,
+    PhonePairCancel,
+    /// The person taps Allow on the computer, for the code on screen.
+    PhoneAllow {
+        code: String,
+    },
+    /// Deny the phone that is asking (or let the two minutes run out).
+    PhoneDeny,
+    PhoneRemove {
+        id: String,
+    },
+    /// Removes every phone and replaces the computer's key.
+    PhoneRemoveAll,
     /// Settings, Notifications & Focus: the apps that can have a rule and
     /// each one's rule (a [`NotifyRulesReply`](crate::notify::NotifyRulesReply)):
     /// installed apps that have posted this session, pinned apps, and apps
@@ -1150,6 +1240,19 @@ pub enum AppCall {
     UpdatesRollback {
         id: String,
     },
+    /// Settings, Updates & recovery: which channel this computer follows and
+    /// the installed version (an `UpdateChannelReply`).
+    UpdatesChannelInfo,
+    /// Follows the stable or the testing channel, as `pikko updates channel`
+    /// does (the system asks for the person's password). Replies with an
+    /// `UpdateChannelReply`.
+    UpdatesSetChannel {
+        channel: UpdateChannel,
+    },
+    /// Looks for updates and installs what is waiting, as `pikko updates
+    /// now` does (the system asks for the person's password). Replies with
+    /// an `UpdateChannelReply` whose `words` say what happened.
+    UpdatesNow,
     /// Settings, Accounts: the people on this computer (an
     /// `AccountsListReply`).
     AccountsList,
@@ -1198,6 +1301,57 @@ pub enum ExportFormat {
 pub enum SlideExportFormat {
     Pptx,
     Pdf,
+}
+
+/// The templates Office's Home offers under "From a template". The page names
+/// one and nothing else: the files are Plutos's own, in the package, so no
+/// path ever comes from a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum OfficeTemplate {
+    /// A spreadsheet: a week of study blocks.
+    RevisionTimetable,
+    /// A document: aim, method, results, conclusion.
+    LabReport,
+    /// A document: introduction, arguments, conclusion.
+    Essay,
+    /// A spreadsheet: money in, money out, what is left.
+    Budget,
+    /// A slide deck: a short talk to the class.
+    ClassPresentation,
+}
+
+impl OfficeTemplate {
+    pub const ALL: [OfficeTemplate; 5] = [
+        OfficeTemplate::RevisionTimetable,
+        OfficeTemplate::LabReport,
+        OfficeTemplate::Essay,
+        OfficeTemplate::Budget,
+        OfficeTemplate::ClassPresentation,
+    ];
+
+    /// The template's file name in the package's templates folder.
+    pub fn file_name(self) -> &'static str {
+        match self {
+            OfficeTemplate::RevisionTimetable => "revision-timetable.pikkosheet",
+            OfficeTemplate::LabReport => "lab-report.pikkodoc",
+            OfficeTemplate::Essay => "essay.pikkodoc",
+            OfficeTemplate::Budget => "budget.pikkosheet",
+            OfficeTemplate::ClassPresentation => "class-presentation.pikkoslides",
+        }
+    }
+
+    /// What the new file is called until it is saved.
+    pub fn title(self) -> &'static str {
+        match self {
+            OfficeTemplate::RevisionTimetable => "Revision timetable",
+            OfficeTemplate::LabReport => "Lab report",
+            OfficeTemplate::Essay => "Essay",
+            OfficeTemplate::Budget => "Budget",
+            OfficeTemplate::ClassPresentation => "Class presentation",
+        }
+    }
 }
 
 /// The steps of the OnlyOffice hand-off. The page names a step and nothing
@@ -1683,6 +1837,9 @@ pub enum AppNs {
     Docs,
     Sheets,
     Slides,
+    /// Office's own calls: the Home page's recent files and the window's
+    /// unsaved count. Its editors' calls stay in `Docs`, `Sheets`, `Slides`.
+    Office,
     Photos,
     Music,
     MadeApp,
@@ -1802,11 +1959,15 @@ impl AppCall {
             | AppCall::StoreMadeRemove { .. } => AppNs::Store,
             AppCall::DocsOpen { .. }
             | AppCall::DocsNew
+            | AppCall::DocsNewFromTemplate { .. }
             | AppCall::DocsSaveBegin { .. }
             | AppCall::DocsSaveChunk { .. }
             | AppCall::DocsSaveEnd { .. }
             | AppCall::DocsDraftEnd { .. }
             | AppCall::DocsDraftClear
+            | AppCall::DocsLook { .. }
+            | AppCall::DocsKeepMine
+            | AppCall::DocsTakeTheirs
             | AppCall::DocsRecoverFind
             | AppCall::DocsRecoverTake
             | AppCall::DocsRecoverDrop
@@ -1820,6 +1981,7 @@ impl AppCall {
             | AppCall::DocsMakeFromPrompt { .. } => AppNs::Docs,
             AppCall::SheetsOpen { .. }
             | AppCall::SheetsNew
+            | AppCall::SheetsNewFromTemplate { .. }
             | AppCall::SheetsCurrent
             | AppCall::SheetsSetCell { .. }
             | AppCall::SheetsSetFormat { .. }
@@ -1828,6 +1990,9 @@ impl AppCall {
             | AppCall::SheetsSaveAs
             | AppCall::SheetsPickOpen
             | AppCall::SheetsAutosave
+            | AppCall::SheetsLook
+            | AppCall::SheetsKeepMine
+            | AppCall::SheetsTakeTheirs
             | AppCall::SheetsRecoverFind
             | AppCall::SheetsRecoverTake
             | AppCall::SheetsRecoverDrop
@@ -1839,6 +2004,7 @@ impl AppCall {
             | AppCall::SheetsChartAdd { .. } => AppNs::Sheets,
             AppCall::SlidesOpen { .. }
             | AppCall::SlidesNew
+            | AppCall::SlidesNewFromTemplate { .. }
             | AppCall::SlidesSaveBegin { .. }
             | AppCall::SlidesSaveChunk { .. }
             | AppCall::SlidesSaveEnd { .. }
@@ -1851,6 +2017,9 @@ impl AppCall {
             | AppCall::SlidesFromDocument { .. }
             | AppCall::SlidesPresent { .. }
             | AppCall::SlidesEndPresent => AppNs::Slides,
+            AppCall::OfficeRecent | AppCall::OfficePickOpen | AppCall::OfficeDirty { .. } => {
+                AppNs::Office
+            }
             AppCall::PhotosGroups { .. }
             | AppCall::PhotosList { .. }
             | AppCall::PhotosOpen { .. }
@@ -1942,7 +2111,15 @@ impl AppCall {
             | AppCall::AiRemoveCloudFolder { .. }
             | AppCall::AiNeverShowList
             | AppCall::AiNeverShowSet { .. }
-            | AppCall::AiPrivacyDashboard => AppNs::Ai,
+            | AppCall::AiPrivacyDashboard
+            | AppCall::PhoneInfo
+            | AppCall::PhoneSetOn { .. }
+            | AppCall::PhonePairStart
+            | AppCall::PhonePairCancel
+            | AppCall::PhoneAllow { .. }
+            | AppCall::PhoneDeny
+            | AppCall::PhoneRemove { .. }
+            | AppCall::PhoneRemoveAll => AppNs::Ai,
             AppCall::AppsDefaultsList
             | AppCall::AppsDefaultSet { .. }
             | AppCall::AppsStartupList
@@ -1968,7 +2145,10 @@ impl AppCall {
             | AppCall::UpdatesInfo
             | AppCall::UpdatesSetMode { .. }
             | AppCall::UpdatesSetWindow { .. }
-            | AppCall::UpdatesRollback { .. } => AppNs::Sys,
+            | AppCall::UpdatesRollback { .. }
+            | AppCall::UpdatesChannelInfo
+            | AppCall::UpdatesSetChannel { .. }
+            | AppCall::UpdatesNow => AppNs::Sys,
             AppCall::AccountsList
             | AppCall::AccountsSetName { .. }
             | AppCall::AccountsPickPicture
@@ -2014,6 +2194,13 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         AppId::Docs => matches!(ns, AppNs::App | AppNs::Docs),
         AppId::Sheets => matches!(ns, AppNs::App | AppNs::Sheets),
         AppId::Slides => matches!(ns, AppNs::App | AppNs::Slides),
+        // Office is the union of Docs, Sheets and Slides and its own calls:
+        // nothing else, and still no `Agent`. (The host further holds each
+        // tab to the one editor namespace it first used.)
+        AppId::Office => matches!(
+            ns,
+            AppNs::App | AppNs::Office | AppNs::Docs | AppNs::Sheets | AppNs::Slides
+        ),
         AppId::Photos => matches!(ns, AppNs::App | AppNs::Photos),
         AppId::Music => matches!(ns, AppNs::App | AppNs::Music),
         AppId::MadeApp => matches!(ns, AppNs::App | AppNs::MadeApp),

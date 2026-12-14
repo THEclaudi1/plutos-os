@@ -19,11 +19,13 @@ type Props = {
   /** The card is a protected element (banners): computer control never
    * touches it. */
   protect?: boolean;
+  /** The card has just been dropped and is fading out. */
+  leaving?: boolean;
   onAction: (id: number, action: string) => void;
   onDismiss: (id: number) => void;
 };
 
-export function Notification({ n, showApp, protect, onAction, onDismiss }: Props) {
+export function Notification({ n, showApp, protect, leaving, onAction, onDismiss }: Props) {
   const summaryId = useId();
   const text = (
     <>
@@ -39,7 +41,7 @@ export function Notification({ n, showApp, protect, onAction, onDismiss }: Props
   );
   return (
     <article
-      class={showApp ? "note with-app" : "note"}
+      class={`${showApp ? "note with-app" : "note"}${leaving ? " leaving" : ""}`}
       aria-labelledby={summaryId}
       data-pikko-protected={protect ? "" : undefined}
     >

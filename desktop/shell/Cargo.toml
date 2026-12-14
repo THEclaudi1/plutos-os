@@ -1,6 +1,6 @@
 [package]
 name = "pikko-shell"
-description = "Pikko's shell host: one process owning every shell surface, with embedded web UI on layer-shell surfaces."
+description = "Plutos's shell host: one process owning every shell surface, with embedded web UI on layer-shell surfaces."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -66,12 +66,12 @@ copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog"
 extended-description = """\
-The Pikko (preview) session for Ubuntu's login screen: labwc with Pikko's \
+The Plutos (preview) session for Ubuntu's login screen: labwc with Plutos's \
 shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, libgcr-base-3-1, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, librsvg2-common"
+depends = "$auto, pikko (>= 0.3.0), labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, libgcr-base-3-1, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, gnome-keyring, wl-mirror, wireplumber, pipewire-bin, fonts-inter, fonts-sora, fonts-ibm-plex, fonts-noto-core, librsvg2-common"
 recommends = "network-manager, upower, ptyxis | gnome-terminal | foot, wf-recorder, systemd-coredump, orca, speech-dispatcher, espeak-ng, wvkbd"
 assets = [
   ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-desktop/THIRD-PARTY-NOTICES.txt", "644"],
@@ -102,6 +102,7 @@ assets = [
   ["../session/data/schemas/org.pikkoos.shell.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/schemas/org.pikkoos.privacy.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/schema-overrides/90_pikko.gschema.override", "usr/share/glib-2.0/schemas/", "644"],
+  ["../session/data/fontconfig/52-pikko-rendering.conf", "etc/fonts/conf.d/", "644"],
   ["../session/data/journald/50-pikko.conf", "usr/lib/systemd/journald.conf.d/", "644"],
   ["../session/data/xdpw/Pikko", "etc/xdg/xdg-desktop-portal-wlr/", "644"],
   ["../session/data/portals/pikko-portals.conf", "usr/share/xdg-desktop-portal/", "644"],

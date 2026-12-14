@@ -241,7 +241,7 @@ fn status_over_the_socket() {
     c.send(r#"{"type":"status"}"#);
     let s = c.line();
     assert_eq!(s["type"], "status", "{s}");
-    assert_eq!(s["data"]["protocol"], 3);
+    assert_eq!(s["data"]["protocol"], 4);
     assert_eq!(s["data"]["version"], env!("CARGO_PKG_VERSION"));
     // The same connection keeps answering requests.
     c.send(r#"{"type":"history"}"#);
@@ -258,7 +258,7 @@ fn subscriber_gets_status_first() {
     sub.send(r#"{"type":"subscribe"}"#);
     let first = sub.line();
     assert_eq!(first["type"], "status", "{first}");
-    assert_eq!(first["data"]["protocol"], 3);
+    assert_eq!(first["data"]["protocol"], 4);
     assert_eq!(first["data"]["cloud_configured"], false);
     // The pretend system never uses the cloud.
     assert_eq!(first["data"]["device_only"], true);
@@ -280,14 +280,89 @@ fn subscriber_gets_status_first() {
         .to_string();
     other.send(&format!(r#"{{"type":"approve","id":"{id}"}}"#));
     let done = other.line();
-    let changed = sub.line();
-    assert_eq!(changed["type"], "changed", "{changed}");
+    let mut seen = Vec::new();
+    let changed = loop {
+        let l = sub.line();
+        seen.push(l.to_string());
+        if l["type"] == "changed" {
+            break l;
+        }
+    };
     assert_eq!(changed["data"]["change_id"], done["data"]["change_id"]);
-    let text = changed.to_string();
+    // The question was announced (by its short sentence) before the change.
+    assert!(
+        seen.iter().any(|l| l.contains(r#""type":"question""#)),
+        "{seen:?}"
+    );
+    let text = seen.join("\n");
     assert!(
         !text.contains("setup.deb") && !text.contains("fake-home"),
         "no file names: {text}"
     );
+}
+
+#[test]
+fn phone_control_additions_over_the_socket() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn(&socket));
+    wait_for(&socket);
+    let mut sub = Conn::open(&socket);
+    sub.send(r#"{"type":"subscribe"}"#);
+    assert_eq!(sub.line()["type"], "status");
+    // A phone's request, wrapped with its name: the same approval path.
+    let mut link = Conn::open(&socket);
+    link.send(
+        r#"{"type":"on_behalf","from":"Pixel 8","request":{"type":"ask","text":"free up space"}}"#,
+    );
+    let ask = link.line();
+    let id = ask["data"]["id"]
+        .as_str()
+        .expect("needs approval")
+        .to_string();
+    // The question event has the sentence, never the file names ...
+    let q = sub.line();
+    assert_eq!(q["type"], "question", "{q}");
+    assert_eq!(q["data"]["id"], id);
+    assert!(!q.to_string().contains("setup.deb"), "{q}");
+    // ... which the full text request gives to whoever asks.
+    link.send(&format!(r#"{{"type":"question_details","id":"{id}"}}"#));
+    let full = link.line();
+    assert_eq!(full["type"], "pending", "{full}");
+    assert!(full.to_string().contains("setup.deb"), "{full}");
+    // Approved from the phone: History says who.
+    link.send(&format!(
+        r#"{{"type":"on_behalf","from":"Pixel 8","request":{{"type":"approve","id":"{id}"}}}}"#
+    ));
+    assert_eq!(link.line()["type"], "done");
+    let mut closed = None;
+    for _ in 0..10 {
+        let l = sub.line();
+        if l["type"] == "question_closed" {
+            closed = Some(l);
+            break;
+        }
+    }
+    let closed = closed.expect("question_closed");
+    assert_eq!(closed["data"]["id"], id);
+    assert_eq!(closed["data"]["how"], "approved");
+    link.send(r#"{"type":"history"}"#);
+    let h = link.line();
+    assert_eq!(h["data"][0]["by"], "Pixel 8", "{h}");
+    // Gone once answered.
+    link.send(&format!(r#"{{"type":"question_details","id":"{id}"}}"#));
+    assert_eq!(link.line()["data"], serde_json::json!([]));
+    // A wrapper never wraps a wrapper.
+    link.send(r#"{"type":"on_behalf","from":"a","request":{"type":"on_behalf","from":"b","request":{"type":"status"}}}"#);
+    assert_eq!(link.line()["type"], "refused");
+    // No screen access in the pretend system: no picture.
+    link.send(r#"{"type":"snapshot"}"#);
+    assert_eq!(link.line()["type"], "refused");
+    // The label is cleaned and cut.
+    link.send(
+        r#"{"type":"on_behalf","from":"\u202eEvil\u0007 name","request":{"type":"history"}}"#,
+    );
+    assert_eq!(link.line()["type"], "history");
 }
 
 #[test]
@@ -543,7 +618,10 @@ fn fake_local_groups_answer_window_grouping_and_list_local_model() {
             "spend",
             "window_groups",
             "suggest",
+            "snapshot",
+            "phone_events",
             "file_results",
+            "standing_jobs",
             "local_model"
         ])
     );
@@ -629,5 +707,67 @@ fn socket_answers_file_results_when_accepted_and_text_when_not() {
     assert!(
         feats.contains(&"suggest") && feats.contains(&"file_results"),
         "{s}"
+    );
+}
+
+#[test]
+fn socket_keeps_standing_jobs() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("agentd.sock");
+    let _d = Guard(spawn_with(&socket, &["--fake-system"]));
+    wait_for(&socket);
+    let mut c = Conn::open(&socket);
+    c.send(r#"{"type":"job_list"}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "jobs", "{r}");
+    let jobs = r["data"].as_array().unwrap();
+    assert_eq!(jobs.len(), 1, "only the morning brief: {r}");
+    assert_eq!(jobs[0]["builtin"], "brief");
+    assert_eq!(
+        jobs[0]["state"], "idle",
+        "the pretend system starts no scheduler: {r}"
+    );
+
+    c.send(
+        r#"{"type":"job_create","job":{"name":"Assignments","what":"Check the portal.","schedule":{"kind":"weekly","day":"sun","at":"18:00"},"looks_at":["files"]}}"#,
+    );
+    let r = c.line();
+    assert_eq!(r["type"], "jobs", "{r}");
+    let made = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["name"] == "Assignments")
+        .unwrap()
+        .clone();
+    let id = made["id"].as_str().unwrap().to_string();
+    assert!(made["next_run_unix"].is_u64(), "{made}");
+
+    c.send(&format!(r#"{{"type":"job_pause","id":"{id}"}}"#));
+    let r = c.line();
+    let paused = r["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|j| j["id"] == id.as_str())
+        .unwrap()
+        .clone();
+    assert_eq!(paused["state"], "paused");
+
+    // The brief is turned off, never deleted.
+    c.send(r#"{"type":"job_delete","id":"504c5554-4f53-0000-0000-000000000001"}"#);
+    let r = c.line();
+    assert_eq!(r["type"], "refused", "{r}");
+
+    c.send(&format!(r#"{{"type":"job_delete","id":"{id}"}}"#));
+    let r = c.line();
+    assert_eq!(r["type"], "jobs");
+    assert_eq!(r["data"].as_array().unwrap().len(), 1);
+    // And the file is private.
+    let file = dir.path().join("jobs.json");
+    assert!(
+        file.exists(),
+        "{:?}",
+        std::fs::read_dir(dir.path()).unwrap().collect::<Vec<_>>()
     );
 }

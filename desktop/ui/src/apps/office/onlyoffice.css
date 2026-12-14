@@ -10,6 +10,6 @@
   flex-wrap: wrap;
 }
 .onlyoffice-text {
-  font-size: 0.9em;
+  font-size: 0.9em; /* type-exception: relative to the text it sits in */
   max-width: 36em;
 }

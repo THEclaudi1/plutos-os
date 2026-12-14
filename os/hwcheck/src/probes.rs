@@ -121,7 +121,7 @@ fn cpu(s: &dyn Sys) -> PartResult {
     } else {
         no(
             Part::Cpu,
-            "This is an older 32-bit processor. Pikko OS needs a 64-bit one.",
+            "This is an older 32-bit processor. Plutos OS needs a 64-bit one.",
         )
     }
 }
@@ -143,7 +143,7 @@ fn memory(s: &dyn Sys) -> PartResult {
     } else {
         no(
             Part::Memory,
-            format!("This computer has {gb:.1} GB of memory. Pikko OS needs at least 8 GB."),
+            format!("This computer has {gb:.1} GB of memory. Plutos OS needs at least 8 GB."),
         )
     }
 }
@@ -212,7 +212,7 @@ fn wifi(s: &dyn Sys) -> PartResult {
         PartResult::new(
             Part::Wifi,
             Verdict::WorksAfterFix(Fix::NewerKernel),
-            "There is a Wi-Fi chip, but it needs newer system software. Pikko OS can fetch it while installing, if you connect with a cable.",
+            "There is a Wi-Fi chip, but it needs newer system software. Plutos OS can fetch it while installing, if you connect with a cable.",
         )
     } else {
         no(Part::Wifi, "No Wi-Fi found. A cable still works.")
@@ -285,7 +285,7 @@ fn bluetooth(s: &dyn Sys) -> PartResult {
         return PartResult::new(
             Part::Bluetooth,
             Verdict::WorksAfterFix(Fix::NewerKernel),
-            "There is a Bluetooth chip, but it isn't starting. It may need newer system software, which Pikko OS can fetch while installing.",
+            "There is a Bluetooth chip, but it isn't starting. It may need newer system software, which Plutos OS can fetch while installing.",
         );
     }
     no(Part::Bluetooth, "No Bluetooth found.")
@@ -359,7 +359,7 @@ fn graphics(s: &dyn Sys) -> PartResult {
         PartResult::new(
             Part::Graphics,
             Verdict::WorksAfterFix(Fix::NvidiaDriver),
-            "NVIDIA graphics. It works as it is, and runs best with NVIDIA's own driver, which Pikko OS can add while installing.",
+            "NVIDIA graphics. It works as it is, and runs best with NVIDIA's own driver, which Plutos OS can add while installing.",
         )
     } else {
         ok(Part::Graphics, "Graphics found. Works.")
@@ -443,12 +443,12 @@ fn secure_boot(s: &dyn Sys) -> PartResult {
     if t.contains("enabled") {
         ok(
             Part::SecureBoot,
-            "Secure Boot is on. Pikko OS works with it on.",
+            "Secure Boot is on. Plutos OS works with it on.",
         )
     } else if t.contains("disabled") {
         ok(
             Part::SecureBoot,
-            "Secure Boot is off. Pikko OS works either way. You can turn it on in the computer's settings for extra safety.",
+            "Secure Boot is off. Plutos OS works either way. You can turn it on in the computer's settings for extra safety.",
         )
     } else {
         ok(Part::SecureBoot, "This computer doesn't use Secure Boot.")
@@ -467,12 +467,12 @@ fn firmware(s: &dyn Sys) -> PartResult {
         0 => ok(Part::FirmwareUpdates, "Nothing to update."),
         1 => ok(
             Part::FirmwareUpdates,
-            "1 update is available. Pikko OS offers it once you are installed and plugged in.",
+            "1 update is available. Plutos OS offers it once you are installed and plugged in.",
         ),
         n => ok(
             Part::FirmwareUpdates,
             format!(
-                "{n} updates are available. Pikko OS offers them once you are installed and plugged in."
+                "{n} updates are available. Plutos OS offers them once you are installed and plugged in."
             ),
         ),
     }
@@ -488,7 +488,7 @@ pub(crate) fn verdict_label(v: Verdict) -> &'static str {
 
 /// Plain text for "Save results".
 pub fn results_text(r: &[PartResult]) -> String {
-    let mut out = String::from("Pikko OS hardware check\n\n");
+    let mut out = String::from("Plutos OS hardware check\n\n");
     for x in r {
         out.push_str(&format!(
             "{}: {}\n  {}\n",

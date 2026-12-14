@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./ccbar.css";
 import { call, on } from "../../lib/bridge";
+import { LogoMark } from "../../lib/components/Logo";
 import type { Event } from "../../gen/Event";
 import type { Rect } from "../../gen/Rect";
 
@@ -81,7 +82,9 @@ function Bar() {
   const paused = bar.kind === "paused";
   return (
     <div class="pill" ref={pill} data-kind={bar.kind} role="group" aria-label="Computer control">
-      <span class="pulse" aria-hidden="true" />
+      <span class="pulse" aria-hidden="true">
+        <LogoMark size={20} thinking={!waiting && !paused} />
+      </span>
       <div class="words" role="status" aria-live="polite" aria-atomic="true">
         <span class="headline">{bar.text}</span>
         {bar.step !== "" && <span class="step">{bar.step}</span>}

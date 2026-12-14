@@ -26,7 +26,7 @@
 #   PIKKO_APT_GPG_KEY_ID    key in the local keyring (default: "Pikko OS Archive Signing Key")
 #   PIKKO_IMAGE_KEY_FILE    unencrypted minisign secret key (default ~/.config/pikko/pikko-image.key);
 #                           also needs os/keys/pikko-image.pub in the repo. Missing: ISO is skipped.
-#   PIKKO_RELEASE_REPO      default pikkoos/pikko-os
+#   PIKKO_RELEASE_REPO      default plutos-operating-system/plutos-os
 #
 # Publishing (--publish only; asks you to type the tag first):
 #   1. apt site -> branch gh-pages of the repo (one orphan commit, force-pushed), served by GitHub Pages
@@ -38,7 +38,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 RELDIR="$REPO/core/packaging/release"
 SLOT="${PIKKO_LOCAL_SLOT:-$HOME/code/pikko-remote-tests/tools/local-slot.sh}"
-SLUG="${PIKKO_RELEASE_REPO:-pikkoos/pikko-os}"
+SLUG="${PIKKO_RELEASE_REPO:-plutos-operating-system/plutos-os}"
 KEY_NAME="${PIKKO_APT_GPG_KEY_ID:-Pikko OS Archive Signing Key}"
 IMG_KEY_FILE="${PIKKO_IMAGE_KEY_FILE:-$HOME/.config/pikko/pikko-image.key}"
 TOOLS=pikko-release-tools
@@ -101,7 +101,7 @@ if [ "$REPHASE" = 0 ]; then
   elif [ "$NOKEYRING" = 1 ]; then
     echo "WARNING: no keyring committed; pikko-os-image will ship its apt source disabled. Dry run only."
   else
-    die "$KEYRING_REL is missing: a full release's pikko-os-image would ship with its apt source off (see KEYRING-PLACEHOLDER.md)."
+    die "$KEYRING_REL is missing: a full release's pikko-os-image would ship with its apt source off (commit the public keyring published on the apt site)."
   fi
 fi
 
@@ -241,7 +241,7 @@ build_iso() {
   ISO_BUILT=1
 }
 
-NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install pikkoos/tap/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
+NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Plutos AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Plutos OS at one version; it changes nothing until you run pikko-convert. Plutos now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
 NOTES_PRE="Pre-release for testing: not in the apt repository or the Homebrew tap, and never installed automatically."
 
 ISO_BUILT=0
@@ -323,6 +323,6 @@ if [ "$REPHASE" = 0 ]; then
     git -C "$REPO" branch -r --contains HEAD | grep -q . || die "HEAD is not on the remote; push your branch first (the tag needs a commit GitHub has)"
     target=(--target "$(git -C "$REPO" rev-parse HEAD)")
   fi
-  gh release create "$TAG" "${ASSETS[@]}" --repo "$SLUG" --title "Pikko $TAG" "$KIND" ${target[@]+"${target[@]}"} --notes "$NOTES"
+  gh release create "$TAG" "${ASSETS[@]}" --repo "$SLUG" --title "Plutos $TAG" "$KIND" ${target[@]+"${target[@]}"} --notes "$NOTES"
 fi
 say "Published."

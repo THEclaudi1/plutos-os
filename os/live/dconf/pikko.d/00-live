@@ -3,7 +3,7 @@
 # (desktop/session/data/schemas/org.pikkoos.shell.gschema.xml) with pikko-install.desktop in
 # front. Ids that are not installed are skipped by the dock.
 [org/pikkoos/shell]
-pinned-apps=['pikko-install.desktop', 'org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Calculator.desktop']
+pinned-apps=['pikko-install.desktop', 'org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Office.desktop', 'org.pikkoos.Calculator.desktop']
 
 # The live session has no password, so it never locks: not on idle, not before sleep.
 # (idle-lock-after-off 0 means never; the screens may still turn off.)

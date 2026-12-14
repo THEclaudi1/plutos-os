@@ -445,7 +445,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        250,
+        273,
         "{call_inline}"
     );
 
@@ -643,4 +643,155 @@ fn notes_may_not_call_the_agent_or_files() {
         decode(AppId::Notes, &raw),
         Err(AppError::NotAllowed(AppNs::Agent))
     );
+}
+
+// ---- Office: the union of Docs, Sheets and Slides, and nothing more ----------
+
+#[test]
+fn office_is_the_union_of_its_editors_and_never_the_agent() {
+    use AppNs::*;
+    assert_eq!(AppId::Office.app_id(), "org.pikkoos.Office");
+    let want = [App, Office, Docs, Sheets, Slides];
+    for ns in [
+        App, Calc, Notes, Files, Viewer, Agent, Convert, HwCheck, Store, Docs, Sheets, Slides,
+        Office, Photos, Music, MadeApp, Camera, Settings, Prefs, Net, Bt, Sound, Display, Power,
+        Notify, Apps, Lang, Wallpaper, Ai, Print, Storage, Account, Sys,
+    ] {
+        assert_eq!(allowed(AppId::Office, ns), want.contains(&ns), "{ns:?}");
+    }
+    // Nobody else may make an Office call, and the editors' own apps are not widened.
+    for app in [
+        AppId::Docs,
+        AppId::Sheets,
+        AppId::Slides,
+        AppId::Notes,
+        AppId::Files,
+    ] {
+        assert!(!allowed(app, Office), "{app:?}");
+    }
+    assert!(!allowed(AppId::Docs, Sheets) && !allowed(AppId::Sheets, Slides));
+}
+
+#[test]
+fn office_calls_decode_and_are_bounded() {
+    let recent = decode(AppId::Office, r#"{"id":1,"body":{"call":"office_recent"}}"#)
+        .or_else(|_| {
+            decode(
+                AppId::Office,
+                r#"{"id":1,"body":{"call":"office_recent","args":null}}"#,
+            )
+        })
+        .unwrap();
+    assert_eq!(recent.body.namespace(), AppNs::Office);
+    assert!(decode(AppId::Office, &call("office_dirty", r#"{"count":3}"#)).is_ok());
+    assert!(decode(AppId::Office, &call("office_dirty", r#"{"count":200}"#)).is_err());
+    assert!(decode(AppId::Docs, &call("office_dirty", r#"{"count":1}"#)).is_err());
+}
+
+#[test]
+fn only_office_may_name_a_tab_and_only_a_real_one() {
+    let with_tab = |tab: u32| format!(r#"{{"id":7,"tab":{tab},"body":{{"call":"docs_new"}}}}"#);
+    let with_tab_null =
+        |tab: u32| format!(r#"{{"id":7,"tab":{tab},"body":{{"call":"docs_new","args":null}}}}"#);
+    let ok = |t: u32| {
+        decode(AppId::Office, &with_tab(t)).is_ok()
+            || decode(AppId::Office, &with_tab_null(t)).is_ok()
+    };
+    assert!(ok(0) && ok(23));
+    assert!(!ok(24) && !ok(255) && !ok(256));
+    assert!(decode(AppId::Docs, &with_tab(0)).is_err());
+    assert!(decode(AppId::Notes, &with_tab_null(0)).is_err());
+    // No tab at all is the usual message.
+    assert!(decode(AppId::Office, &call("app_set_title", r#"{"title":"x"}"#)).is_ok());
+}
+
+#[test]
+fn a_template_is_named_never_a_path() {
+    // Each editor starts a file from a template by its name from the closed list.
+    for (editor, id, name) in [
+        (AppId::Docs, "docs_new_from_template", "lab_report"),
+        (AppId::Docs, "docs_new_from_template", "essay"),
+        (
+            AppId::Sheets,
+            "sheets_new_from_template",
+            "revision_timetable",
+        ),
+        (AppId::Sheets, "sheets_new_from_template", "budget"),
+        (
+            AppId::Slides,
+            "slides_new_from_template",
+            "class_presentation",
+        ),
+    ] {
+        let args = format!(r#"{{"template":"{name}"}}"#);
+        assert!(decode(editor, &call(id, &args)).is_ok(), "{id} {name}");
+    }
+    // Office's own tabs may too (a tab is one of the editors).
+    let tab =
+        r#"{"id":7,"tab":2,"body":{"call":"docs_new_from_template","args":{"template":"essay"}}}"#;
+    assert!(decode(AppId::Office, tab).is_ok());
+    // A path, a made-up name, an extra field, or another app is refused.
+    for bad in [
+        r#"{"template":"/etc/passwd"}"#,
+        r#"{"template":"../essay"}"#,
+        r#"{"template":"poem"}"#,
+        r#"{"template":"essay","path":"/tmp/x"}"#,
+        r#"{}"#,
+    ] {
+        assert!(
+            decode(AppId::Docs, &call("docs_new_from_template", bad)).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(
+        decode(
+            AppId::Notes,
+            &call("docs_new_from_template", r#"{"template":"essay"}"#)
+        )
+        .is_err()
+    );
+}
+
+// ---- Settings: Control from your phone ---------------------------------------
+
+#[test]
+fn the_phone_calls_belong_to_settings_alone() {
+    for raw in [
+        call("phone_info", "null"),
+        call("phone_set_on", r#"{"on":true}"#),
+        call("phone_pair_start", "null"),
+        call("phone_pair_cancel", "null"),
+        call("phone_allow", r#"{"code":"4821"}"#),
+        call("phone_deny", "null"),
+        call(
+            "phone_remove",
+            r#"{"id":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}"#,
+        ),
+        call("phone_remove_all", "null"),
+    ] {
+        let env = decode(AppId::Settings, &raw)
+            .or_else(|_| decode(AppId::Settings, &raw.replace(r#","args":null"#, "")))
+            .unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body.namespace(), AppNs::Ai, "{raw}");
+        for other in [AppId::Notes, AppId::Files, AppId::Calculator, AppId::Office] {
+            assert!(decode(other, &raw).is_err(), "{other:?} {raw}");
+        }
+    }
+}
+
+#[test]
+fn the_phone_calls_are_bounded() {
+    let bad = [
+        call("phone_allow", r#"{"code":"48211"}"#),
+        call("phone_allow", r#"{"code":"48a1"}"#),
+        call("phone_allow", r#"{"code":""}"#),
+        call("phone_remove", &format!(r#"{{"id":"{}"}}"#, "a".repeat(65))),
+        call("phone_remove", r#"{"id":""}"#),
+        call("phone_set_on", r#"{"on":"yes"}"#),
+        call("phone_set_on", r#"{"on":true,"relay":"wss://x"}"#),
+        call("phone_pair_start", r#"{"relay":"wss://elsewhere"}"#),
+    ];
+    for raw in &bad {
+        assert!(decode(AppId::Settings, raw).is_err(), "{raw}");
+    }
 }

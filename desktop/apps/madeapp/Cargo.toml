@@ -1,6 +1,6 @@
 [package]
 name = "pikko-madeapp"
-description = "The runtime half of apps Pikko made for a person: read-only content, a data-only capability API and no network (GTK-free)."
+description = "The runtime half of apps Plutos made for a person: read-only content, a data-only capability API and no network (GTK-free)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

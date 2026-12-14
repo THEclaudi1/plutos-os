@@ -31,7 +31,7 @@ use pikko_bridge::KeyboardLayoutView;
 pub const SCHEMA: &str = "org.gnome.desktop.input-sources";
 const KEY: &str = "sources";
 
-pub const NOT_SWITCHED: &str = "Pikko couldn't switch the keyboard layout. Try again.";
+pub const NOT_SWITCHED: &str = "Plutos couldn't switch the keyboard layout. Try again.";
 const GONE: &str = "That keyboard layout isn't in your list any more.";
 
 /// The short name a layout shows in the menu bar ("EN", "TA", "AR") from its

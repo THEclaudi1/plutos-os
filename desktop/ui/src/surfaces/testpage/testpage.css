@@ -3,7 +3,10 @@
   inset: 0;
   background: var(--peach);
   color: var(--ink);
-  font: 0.75rem var(--font-mono);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .testpage.ready {
   background: var(--ink);

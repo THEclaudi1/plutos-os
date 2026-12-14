@@ -1,6 +1,6 @@
 /* The menu bar (boards: Main, Screens): dark glass over this screen's
-   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Sora, the
-   clock and battery in IBM Plex Mono. Popups below it are a solid ink tint
+   blurred wallpaper slice, 32 px, Inter 13 px; the app name in Unbounded, the
+   clock and battery in Inter with tabular figures. Popups below it are a solid ink tint
    (they float over windows, where there is no blur). */
 
 .bar {
@@ -12,9 +12,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 8px 0 6px;
+  padding: 0 6px;
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   white-space: nowrap;
 }
 
@@ -29,7 +33,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background: rgba(10, 20, 30, 0.62);
+  background: rgba(22, 20, 26, 0.62);
 }
 [data-hc] .bar .glass::after {
   background: var(--ink);
@@ -45,11 +49,12 @@
   min-width: 0;
 }
 .side.left {
-  gap: 4px;
+  gap: 2px;
   flex: 1 1 auto;
 }
 .side.right {
   gap: 2px;
+  font-variant-numeric: tabular-nums;
   flex: none;
   padding-left: 16px;
 }
@@ -59,8 +64,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 4px 8px;
+  min-height: 24px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
@@ -78,23 +83,38 @@
 .mb[aria-expanded="true"] {
   background: rgba(255, 255, 255, 0.12);
 }
-.mb:active {
+/* High contrast: a solid inverted pill, not a tint. */
+[data-hc] .mb:hover,
+[data-hc] .mb[aria-expanded="true"],
+[data-hc] .mb:active {
+  background: var(--mist);
+  color: var(--ink);
+}
+.mb:active,
+.mb[aria-expanded="true"]:active {
   background: rgba(255, 255, 255, 0.18);
+}
+/* Icon-only buttons: square-ish, like a Mac's status items. */
+.mb.ask,
+.mb.wifi,
+.mb.wired,
+.mb.linked {
+  padding: 0 7px;
 }
 .mb.mark {
   padding: 3px 5px;
 }
-.pikko-mark {
-  display: block;
-  flex: none;
-}
 
 .front {
-  margin: 0 8px 0 4px;
+  margin: 0 6px 0 4px;
   max-width: 280px;
   overflow: hidden;
   text-overflow: ellipsis;
-  font: 600 0.8125rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   unicode-bidi: isolate;
 }
 
@@ -112,7 +132,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 8px;
+  padding: 0 8px;
+}
+/* Resting kinds: the dot alone (its label is the title and accessible name). */
+.indicator.compact {
+  padding: 0 7px;
 }
 .indicator-dot {
   width: 7px;
@@ -132,12 +156,12 @@
 /* Pulsing sky: working on this device. */
 .indicator-dot.working_device {
   background-color: var(--sky);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 /* Pulsing coral: the cloud is in use (the host holds it 3 s after). */
 .indicator-dot.using_cloud {
   background-color: var(--coral);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 /* Grey: thinking, before agentd names the route. */
 .indicator-dot.thinking {
@@ -174,11 +198,11 @@
   opacity: 0.6;
 }
 .wifi.off {
-  color: #C9D6E0;
+  color: #D9CDC0;
 }
 /* Joining a network: the icon breathes until it is in use. */
 .wifi.connecting .icon {
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: pulse var(--dur-loop) var(--ease-loop) infinite;
 }
 [data-reduce-motion] .wifi.connecting .icon {
   animation: none;
@@ -194,18 +218,47 @@
 .battery {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px 8px;
-  font: 400 0.75rem var(--font-mono);
+  gap: 4px;
+  padding: 0 8px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+}
+.battery .icon-bolt {
+  margin-inline-end: -2px;
+}
+.battery .icon-battery {
+  margin-inline-start: 1px;
 }
 
 .layout {
-  font: 600 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  font-variant-numeric: tabular-nums;
   letter-spacing: 0.04em;
 }
 
+.jobs {
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  color: var(--haze);
+  white-space: nowrap;
+}
+
 .clock {
-  font: 400 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
   white-space: pre;
 }
 
@@ -224,29 +277,64 @@
   margin: 0;
   padding: 10px 14px;
   border-radius: 12px;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   white-space: normal;
 }
 .menu,
-.about {
+.about,
+.forcequit,
+.privacy-card {
   box-sizing: border-box;
   border-radius: 14px;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.menu,
+.about {
+  /* Grows from the corner under the button that opened it. The popup's
+     wrapper (what the page measures for the host) does not move: only this
+     child scales, so the input region is the final one from the first frame. */
+  transform-origin: 0 0;
+  animation: var(--anim-pop-in);
+}
+.popup.end .menu,
+.popup.end .about {
+  transform-origin: 100% 0;
+}
+/* The exit: the wrapper stays (and keeps its size, so the window does not
+   shrink under it) while the child shrinks back to its corner. */
+.menu.leaving,
+.about.leaving {
+  animation: var(--anim-pop-out);
+  pointer-events: none;
 }
 .menu {
   width: 220px;
   padding: 6px;
 }
+#pikko-menu {
+  width: 264px;
+}
 .menu-item {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
   width: 100%;
   height: 36px;
   padding: 0 12px;
@@ -263,12 +351,6 @@
   min-width: 220px;
   max-width: 360px;
 }
-.app-menu .menu-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-}
 .app-menu .menu-item[aria-disabled="true"] {
   opacity: 0.45;
 }
@@ -281,7 +363,12 @@
 .menu-key {
   flex: none;
   color: var(--mist-dim, rgba(255, 255, 255, 0.6));
-  font: 500 0.75rem var(--font-mono, var(--font-ui));
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .menu-sep {
   height: 1px;
@@ -304,13 +391,21 @@
 }
 .about-name {
   margin: 4px 0 0;
-  font: 600 0.9375rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-body);
   line-height: 1.35;
 }
 .about-version {
   margin: 0;
-  font: 400 0.75rem var(--font-mono);
-  color: #C9D6E0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: #D9CDC0;
 }
 .about-done {
   margin-top: 8px;
@@ -320,11 +415,87 @@
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   cursor: default;
 }
 .about-done:hover {
   background: rgba(255, 255, 255, 0.1);
+}
+
+/* Privacy dots: the camera is haze (10.3:1 on the bar), the microphone light
+ * rust (6.6:1), and they differ in shape as well as colour (a circle and a
+ * rounded square), so neither needs colour alone. Never hidden by reduced
+ * motion: they do not move. */
+.mb.privacy {
+  padding: 0 7px;
+}
+.privacy-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 35%, transparent);
+}
+[data-capture="camera"] .privacy-dot {
+  border-radius: 50%;
+  background: var(--haze);
+  color: var(--haze);
+}
+[data-capture="microphone"] .privacy-dot {
+  border-radius: 2px;
+  background: var(--coral);
+  color: var(--coral);
+}
+.privacy-card {
+  width: 260px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.privacy-title {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-body);
+  line-height: 1.35;
+}
+.privacy-by {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: #D9CDC0;
+}
+.privacy-apps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.privacy-apps li {
+  overflow-wrap: anywhere;
+}
+.privacy-card .about-done {
+  align-self: flex-end;
 }
 
 /* Computer control is looking at the screen: a small dot, never hidden by
@@ -344,4 +515,148 @@
   position: fixed;
   inset: 0;
   background: transparent;
+}
+
+/* Force quit an app…: the dialog dropped from the bar. */
+.forcequit {
+  width: 340px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fq-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-body);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.fq-note {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  color: #d9cdc0;
+}
+.fq-list {
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 264px;
+  overflow-y: auto;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+}
+.fq-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+}
+.fq-row:hover,
+.fq-row:focus-visible {
+  background: rgba(255, 255, 255, 0.12);
+}
+.fq-row[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.2);
+  outline: 1px solid rgba(255, 255, 255, 0.5);
+}
+.fq-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.fq-icon.sky {
+  background: var(--sky);
+}
+.fq-icon.coral {
+  background: var(--coral);
+}
+.fq-icon.peach {
+  background: var(--peach);
+}
+.fq-icon.mist {
+  background: var(--mist);
+}
+.fq-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+.fq-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fq-button {
+  min-height: 36px;
+  padding: 0 18px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: default;
+}
+.fq-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+.fq-button:disabled {
+  opacity: 0.45;
+}
+.fq-button.danger:not(:disabled) {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: var(--ink);
+  font-weight: var(--fw-semibold);
+}
+
+/* Agent mode: the jobs item as a button keeps the quiet look of the text. */
+.mb.jobs {
+  color: var(--haze);
+}
+
+/* A phone is connected through the phone link: a small upright rounded
+ * rectangle (a phone's shape, unlike the camera's circle and the microphone's
+ * square), light on the bar. Not a button: it only says so. */
+.phone-dot {
+  display: inline-block;
+  width: 7px;
+  height: 11px;
+  flex: none;
+  margin: 0 7px;
+  border-radius: 2px;
+  background: var(--haze);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--haze) 35%, transparent);
 }

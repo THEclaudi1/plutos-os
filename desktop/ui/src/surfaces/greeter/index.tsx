@@ -13,6 +13,7 @@ import type { GreeterState } from "../../gen/GreeterState";
 import type { LockAuthState } from "../../gen/LockAuthState";
 import { call, on } from "../../lib/bridge";
 import { Button } from "../../lib/components/Button";
+import { Logo } from "../../lib/components/Logo";
 
 // Mirrors pikko-signin-core's words.rs.
 const WRONG = "That password didn't work. Try again.";
@@ -42,7 +43,7 @@ function say(s: LockAuthState): string {
     case "needs_new_password":
       return "Your password has expired. Ask an administrator to reset it.";
     case "unavailable":
-      return "Pikko can't check passwords right now.";
+      return "Plutos can't check passwords right now.";
     case "checking":
       return "Checking…";
     default:
@@ -280,6 +281,9 @@ function GreeterPage() {
   return (
     <main class="greeter">
       <h1 class="sr-only">Sign in</h1>
+      <div class="brand" data-part="brand">
+        <Logo size={36} wordmark play />
+      </div>
       <header class="top">
         <span class="status" data-part="status">
           {s.wifi ? `Wi-Fi: ${s.wifi.ssid}` : ""}

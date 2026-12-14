@@ -1,6 +1,6 @@
-// The menu bar, one per screen: the Pikko menu, the app in front, "Ask to
-// change", then the AI indicator, Wi-Fi, battery, clock and the control
-// centre. The host sends its state (`menu_bar`, `indicator`, `a11y`,
+// The menu bar, one per screen: the Pikko menu, the app in front and its
+// menus; at the right (a Mac's order) the AI indicator, keyboard layout,
+// network, battery, Ask (a magnifier), the control centre and the clock. The host sends its state (`menu_bar`, `indicator`, `a11y`,
 // `present` events) once this page says it is ready; names of apps,
 // windows and networks are outside text and go into the page as text nodes
 // only. While two screens extend the desktop the Pikko menu has "Present"
@@ -8,6 +8,14 @@
 // into "Stop presenting". With more than one keyboard layout set, a short
 // name (EN, TA, AR) shows the one typing now and opens a list to pick from
 // (`keyboard_layout` events; Alt+Shift switches in the compositor).
+//
+// The Pikko menu is a Mac's apple menu: About this computer; Settings… (Ctrl ,)
+// and App store (apps the host starts); Force quit an app… (Ctrl Alt Esc: a
+// dialog of the running apps, one confirmation, then the host stops that
+// app's units); Sleep, Restart…, Shut down…; Lock screen (Super L) and Log
+// out {name}… (an ellipsis: a question follows). The keys shown are the ones
+// labwc's rc.xml binds; Ctrl Alt Esc has the host give the bar the keyboard
+// and send `force_quit_open`.
 //
 // The surface is 32 px tall. While the menu or the About card is open it
 // asks the host for room below the bar and takes clicks only on the bar and
@@ -30,12 +38,16 @@ import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
 import type { Rect } from "../../gen/Rect";
 import type { ShellTarget } from "../../gen/ShellTarget";
 import { INDICATOR_OFF, Indicator } from "../../lib/components/Indicator";
-import { Icon, PikkoMark, WifiIcon } from "../../lib/components/Icon";
+import { BatteryIcon, Icon, WifiIcon } from "../../lib/components/Icon";
+import { Logo } from "../../lib/components/Logo";
 import { Menu } from "../../lib/components/Menu";
 import { MenuButton } from "../../lib/components/MenuButton";
 import type { MenuGroup } from "../../gen/MenuGroup";
 import type { MenuItem } from "../../gen/MenuItem";
 import { AppMenuList } from "./AppMenuList";
+import { ForceQuit, type QuitApp } from "./ForceQuit";
+import { BackgroundItems } from "./BackgroundItems";
+import { usePresence } from "../../lib/presence";
 
 type BarState = Extract<Event, { event: "menu_bar" }>["data"];
 type Popup =
@@ -44,19 +56,39 @@ type Popup =
    * its name in the bar, at `left` px. */
   | { kind: "appmenu"; index: number; start: "first" | "last"; left: number }
   | { kind: "about"; name: string; version: string }
+  /** Force quit an app…: the apps open now. */
+  | { kind: "forcequit"; apps: QuitApp[] }
   /** The keyboard layout picker. */
   | { kind: "layouts" }
+  /** Which apps are using the camera or the microphone. */
+  | { kind: "privacy"; which: Capture }
+  /** Agent mode: the jobs item's menu ("Stop all jobs"). */
+  | { kind: "jobs" }
   /** The host's refusal, in its own plain words. */
   | { kind: "notice"; text: string };
 
+/** What a privacy dot is about. */
+type Capture = "camera" | "microphone";
+const CAPTURES: readonly Capture[] = ["camera", "microphone"];
+const CAPTURE_NAME: Record<Capture, string> = { camera: "Camera", microphone: "Microphone" };
+const NO_PRIVACY: Record<Capture, string[]> = { camera: [], microphone: [] };
+
 const BAR_HEIGHT = 32;
+/** Tapping Super (labwc's rc.xml) gives the keyboard to the ask bar. */
+const ASK_LABEL = "Ask Plutos (Super)";
 /** The most room asked for while holding the keyboard (the host limits it
  * to the screen). */
 const ALL_THE_ROOM = 4096;
 /** How long a refusal stays on screen. */
 const NOTICE_MS = 5000;
 const MENU_ID = "pikko-menu";
+/** The Pikko menu's bound shortcuts (labwc's rc.xml): Super+L locks, Ctrl+,
+ * opens Settings and Ctrl+Alt+Esc opens Force quit. */
+const LOCK_KEYS = { hint: "Super L", keys: "Meta+L" };
+const SETTINGS_KEYS = { hint: "Ctrl ,", keys: "Control+Comma" };
+const FORCE_QUIT_KEYS = { hint: "Ctrl Alt Esc", keys: "Control+Alt+Escape" };
 const LAYOUT_MENU_ID = "pikko-layout-menu";
+const JOBS_MENU_ID = "pikko-jobs-menu";
 
 /** No layouts known (or only one): the bar shows no indicator. */
 const NO_LAYOUTS: KeyboardLayoutView = { names: [], labels: [], current: 0 };
@@ -100,16 +132,35 @@ function settle(p: Promise<unknown>): Promise<Outcome> {
 function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
+  /** Standing jobs: how many run, how many wait for the person. */
+  const [jobs, setJobs] = useState<{ running: number; waiting: number; stoppable?: boolean }>({ running: 0, waiting: 0 });
   const [popup, setPopup] = useState<Popup | null>(null);
+  // The Pikko menu, the app menus, the keyboard layout picker and the About
+  // card leave with an exit: they stay drawn (as `leaving`) for its length
+  // after `popup` goes null.
+  const exits =
+    popup?.kind === "menu" || popup?.kind === "appmenu" || popup?.kind === "layouts" || popup?.kind === "about" || popup?.kind === "jobs";
+  const presence = usePresence(exits);
+  const kept = useRef<Popup | null>(null);
+  if (exits) kept.current = popup;
+  const leavingPopup = popup === null && presence.leaving ? kept.current : null;
+  const shown = popup ?? leavingPopup;
   const [appMenus, setAppMenus] = useState<AppMenus>(NO_MENUS);
   const groupRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [glassVersion, setGlassVersion] = useState(0);
   const [present, setPresent] = useState({ available: false, on: false });
+  /** The apps using the camera and the microphone now (the host reads PipeWire). */
+  const [privacy, setPrivacy] = useState(NO_PRIVACY);
+  /** The phones connected through the phone link now (names; none, no dot). */
+  const [phones, setPhones] = useState<string[]>([]);
   const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
   /** The host's Switch user item (null: hidden, fewer than two people). */
   const [switchLabel, setSwitchLabel] = useState<string | null>(null);
+  /** The person's name for "Log out {name}…" (null: not known). */
+  const [userName, setUserName] = useState<string | null>(null);
   const markRef = useRef<HTMLButtonElement>(null);
   const layoutRef = useRef<HTMLButtonElement>(null);
+  const jobsRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
   /** The host gave the bar the keyboard; it must be given back. */
@@ -122,15 +173,21 @@ function MenuBar() {
     const offs = [
       on("menu_bar", setBar),
       on("indicator", (d) => setIndicator(d.state)),
+      on("jobs_running", (d) => setJobs(d)),
       on("app_menu", (d) => setAppMenus({ appId: d.app_id, groups: d.groups })),
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
       on("keyboard_layout", setLayouts),
+      on("phone", (d) => setPhones(d.names)),
+      on("privacy", (d) => setPrivacy({ camera: d.camera, microphone: d.microphone })),
       on("keyboard_focus", () => {
         engagedRef.current = true;
         setEngaged(true);
         markRef.current?.focus();
       }),
+      // Ctrl+Alt+Esc: the host has given the bar the keyboard (above), and the
+      // Force quit dialog opens, as if chosen from the menu.
+      on("force_quit_open", () => void forceQuitRef.current()),
       // The host took the keyboard back (Esc, seen there first; Super+M
       // again): an open menu goes too, so the Esc that follows finds
       // nothing to close and focus stays off the bar.
@@ -188,12 +245,32 @@ function MenuBar() {
       grown.current = true;
       void call({ call: "surface_request_height", args: { px: Math.ceil(r.bottom) + 16 } }).catch(() => undefined);
       void call({ call: "surface_set_input_rects", args: { rects: [barRect, popupRect] } }).catch(() => undefined);
+    } else if (leavingPopup && el) {
+      // Leaving: the clicks go back to the bar now, the room stays until the
+      // exit has played.
+      void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
     } else if (grown.current) {
       grown.current = false;
       void call({ call: "surface_set_input_rects", args: { rects: [barRect] } }).catch(() => undefined);
       void call({ call: "surface_request_height", args: { px: BAR_HEIGHT } }).catch(() => undefined);
     }
-  }, [popup, engaged, viewHeight]);
+  }, [popup, engaged, viewHeight, leavingPopup !== null]);
+
+  // The jobs menu goes with the jobs.
+  useEffect(() => {
+    if (popup?.kind === "jobs" && (jobs.stoppable !== true || jobs.running + jobs.waiting === 0)) {
+      setPopup(null);
+      if (engagedRef.current) release();
+    }
+  }, [jobs, popup]);
+
+  // A privacy card goes with its dot when that use stops.
+  useEffect(() => {
+    if (popup?.kind === "privacy" && privacy[popup.which].length === 0) {
+      setPopup(null);
+      if (engagedRef.current) release();
+    }
+  }, [privacy, popup]);
 
   // A click anywhere else on the bar, Escape, or the surface losing focus
   // closes it. Set up as soon as it is drawn, so no key slips past.
@@ -204,7 +281,9 @@ function MenuBar() {
       // The app's menu names toggle their own menu (a click on the open one
       // closes it).
       const onName = t instanceof Element && t.closest(".appmenus") !== null;
-      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !onName) {
+      // A privacy dot toggles its own card, as the app menus' names do.
+      const onDot = t instanceof Element && t.closest(".privacy") !== null;
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !jobsRef.current?.contains(t) && !onName && !onDot) {
         setPopup(null);
       }
     };
@@ -309,6 +388,41 @@ function MenuBar() {
     }
   };
 
+  // Settings… and App store start those apps (the host starts them as the
+  // dock does).
+  const openApp = async (target: "settings" | "app_store") => {
+    setPopup(null);
+    await open(target);
+  };
+
+  // Force quit an app…: like About, the menu stays until the host's list is
+  // here, then turns into the dialog (the surface never shrinks and grows
+  // again in between).
+  const forceQuit = async () => {
+    const token = ++menuToken.current;
+    const r = await settle(call({ call: "power_force_quit_list" }));
+    if (token !== menuToken.current) return;
+    if ("err" in r) {
+      setPopup(null);
+      release();
+      notice(r.err);
+      return;
+    }
+    setPopup({ kind: "forcequit", apps: quitApps(r.ok) });
+  };
+
+  const forceQuitRef = useRef(forceQuit);
+  forceQuitRef.current = forceQuit;
+
+  /** The host's force quit on app `id`; the dialog closes either way, a
+   * refusal in words. */
+  const forceQuitApp = async (id: string) => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "power_force_quit", args: { id } }));
+    if ("err" in r) notice(r.err);
+  };
+
   const lock = async () => {
     setPopup(null);
     release();
@@ -325,7 +439,7 @@ function MenuBar() {
 
   // Log out, Restart and Shut down: the host asks apps to close first and
   // lists the ones still open; the page only names the action.
-  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user") => {
+  const power = async (action: "log_out" | "restart" | "shut_down" | "switch_user" | "sleep") => {
     setPopup(null);
     release();
     const r = await settle(call({ call: "power_request", args: { action } }));
@@ -339,6 +453,21 @@ function MenuBar() {
     release();
     const r = await settle(call({ call: "keyboard_layout_set", args: { index } }));
     if ("err" in r) notice(r.err);
+  };
+
+  // "Stop all jobs": the menu closes first; the host asks agentd, which
+  // pauses every job, stops every run and undoes nothing. What it did is said
+  // in words, and a refusal is shown, never swallowed.
+  const stopJobs = async () => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "shell_stop_jobs" }));
+    if ("err" in r) {
+      notice(r.err);
+      return;
+    }
+    const n = (r.ok as { jobs?: number } | null)?.jobs ?? 0;
+    notice(`Stopped all ${n} ${n === 1 ? "job" : "jobs"}. Nothing was undone.`);
   };
 
   const onMarkKey = (e: KeyboardEvent) => {
@@ -416,6 +545,20 @@ function MenuBar() {
       if (!live) return;
       const item = "ok" in r ? (r.ok as { label?: unknown } | null) : null;
       setSwitchLabel(typeof item?.label === "string" ? item.label : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [menuOpen]);
+  // The person's name for Log out, asked each time the menu opens too.
+  useEffect(() => {
+    if (!menuOpen) return;
+    let live = true;
+    setUserName(null);
+    void settle(call({ call: "power_user_name" })).then((r) => {
+      if (!live) return;
+      const who = "ok" in r ? (r.ok as { name?: unknown } | null) : null;
+      setUserName(typeof who?.name === "string" && who.name !== "" ? who.name : null);
     });
     return () => {
       live = false;
@@ -500,14 +643,14 @@ function MenuBar() {
           <MenuButton
             class="mark"
             btnRef={markRef}
-            aria-label="Pikko menu"
+            aria-label="Plutos menu"
             aria-haspopup="menu"
             aria-expanded={menuOpen ? "true" : "false"}
             aria-controls={menuOpen ? MENU_ID : undefined}
             onClick={() => setPopup(menuOpen ? null : { kind: "menu", start: "first" })}
             onKeyDown={onMarkKey}
           >
-            <PikkoMark />
+            <Logo size={22} />
           </MenuButton>
           <h1 class="front" data-part="front-app" dir="auto" title={bar.front_detail ?? undefined}>
             {front}
@@ -534,12 +677,56 @@ function MenuBar() {
               })}
             </nav>
           )}
-          <MenuButton onClick={() => void open("ask_bar")}>Ask to change</MenuButton>
         </div>
         <div class="side right">
+          <BackgroundItems />
           {bar.looking && (
-            <span class="looking" data-part="looking" role="img" aria-label="Pikko is looking at your screen" title="Pikko is looking at your screen" />
+            <span class="looking" data-part="looking" role="img" aria-label="Plutos is looking at your screen" title="Plutos is looking at your screen" />
           )}
+          {phones.length > 0 && (
+            <span
+              class="phone-dot"
+              data-part="phone"
+              role="img"
+              aria-label={`Connected from your phone: ${phones.join(", ")}`}
+              title={`Connected from your phone: ${phones.join(", ")}`}
+            />
+          )}
+          {CAPTURES.map((which) =>
+            privacy[which].length > 0 ? (
+              <MenuButton
+                key={which}
+                class="privacy"
+                data-part={`privacy-${which}`}
+                data-capture={which}
+                aria-label={`${CAPTURE_NAME[which]} is in use by ${privacy[which].join(", ")}`}
+                title={`${CAPTURE_NAME[which]} is in use`}
+                aria-haspopup="dialog"
+                aria-expanded={popup?.kind === "privacy" && popup.which === which ? "true" : "false"}
+                onClick={() => setPopup(popup?.kind === "privacy" && popup.which === which ? null : { kind: "privacy", which })}
+              >
+                <span class="privacy-dot" aria-hidden="true" />
+              </MenuButton>
+            ) : null,
+          )}
+          {jobs.running + jobs.waiting > 0 &&
+            (jobs.stoppable === true ? (
+              <MenuButton
+                class="jobs"
+                btnRef={jobsRef}
+                data-part="jobs"
+                aria-haspopup="menu"
+                aria-expanded={popup?.kind === "jobs" ? "true" : "false"}
+                aria-controls={popup?.kind === "jobs" ? JOBS_MENU_ID : undefined}
+                onClick={() => setPopup(popup?.kind === "jobs" ? null : { kind: "jobs" })}
+              >
+                {jobsText(jobs)}
+              </MenuButton>
+            ) : (
+              <span class="jobs" data-part="jobs" role="status">
+                {jobsText(jobs)}
+              </span>
+            ))}
           <Indicator state={indicator} />
           {layouts.names.length > 1 && (
             <MenuButton
@@ -566,31 +753,52 @@ function MenuBar() {
             >
               {bar.battery.charging && <Icon name="bolt" size={12} />}
               {`${bar.battery.percent}%`}
+              <BatteryIcon percent={bar.battery.percent} />
             </span>
           )}
-          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
-            {bar.clock}
+          <MenuButton class="ask" data-part="ask" aria-label={ASK_LABEL} title={ASK_LABEL} onClick={() => void open("ask_bar")}>
+            <Icon name="search" />
           </MenuButton>
           <MenuButton aria-label="Control centre" onClick={() => void open("control_centre")}>
             <Icon name="control" />
           </MenuButton>
+          <MenuButton class="clock" aria-label={`${bar.clock}, notifications`} onClick={() => void open("notifications")}>
+            {bar.clock}
+          </MenuButton>
         </div>
       </header>
-      {popup && (
+      {shown && (
         <div
-          class={popup.kind === "notice" || popup.kind === "layouts" ? "popup end" : "popup"}
+          key={presence.opens}
+          class={shown.kind === "notice" || shown.kind === "layouts" || shown.kind === "privacy" || shown.kind === "jobs" ? "popup end" : "popup"}
           ref={popupRef}
-          style={popup.kind === "appmenu" ? { left: `${popup.left}px` } : undefined}
+          style={shown.kind === "appmenu" ? { left: `${shown.left}px` } : undefined}
         >
-          {popup.kind === "notice" ? (
+          {shown.kind === "notice" ? (
             <p class="notice" role="alert">
-              {popup.text}
+              {shown.text}
             </p>
-          ) : popup.kind === "layouts" ? (
+          ) : shown.kind === "privacy" ? (
+            <PrivacyCard which={shown.which} apps={privacy[shown.which]} onClose={close} />
+          ) : shown.kind === "jobs" ? (
+            <Menu
+              id={JOBS_MENU_ID}
+              label="Jobs"
+              start="first"
+              leaving={leavingPopup !== null}
+              onClose={(key) => {
+                setPopup(null);
+                if (engagedRef.current && key === "Escape") release();
+                else jobsRef.current?.focus();
+              }}
+              items={[{ label: "Stop all jobs", onSelect: () => void stopJobs() }]}
+            />
+          ) : shown.kind === "layouts" ? (
             <Menu
               id={LAYOUT_MENU_ID}
               label="Keyboard layout"
               start="first"
+              leaving={leavingPopup !== null}
               onClose={(key) => {
                 setPopup(null);
                 if (engagedRef.current && key === "Escape") release();
@@ -601,26 +809,31 @@ function MenuBar() {
                 onSelect: () => void pickLayout(i),
               }))}
             />
-          ) : popup.kind === "appmenu" ? (
-            appMenus.groups[popup.index] ? (
+          ) : shown.kind === "appmenu" ? (
+            appMenus.groups[shown.index] ? (
               <AppMenuList
-                key={popup.index}
-                id={`app-menu-${popup.index}`}
-                group={appMenus.groups[popup.index] as MenuGroup}
-                start={popup.start}
+                key={shown.index}
+                id={`app-menu-${shown.index}`}
+                group={appMenus.groups[shown.index] as MenuGroup}
+                start={shown.start}
+                leaving={leavingPopup !== null}
                 onChoose={(item) => void chooseItem(item)}
-                onSide={(by) => sideGroup(popup.index, by)}
+                onSide={(by) => sideGroup(shown.index, by)}
                 onClose={closeAppMenu}
               />
             ) : null
-          ) : popup.kind === "menu" ? (
+          ) : shown.kind === "menu" ? (
             <Menu
               id={MENU_ID}
-              label="Pikko menu"
-              start={popup.start}
+              label="Plutos menu"
+              start={shown.start}
+              leaving={leavingPopup !== null}
               onClose={closeMenu}
               items={[
-                { label: "About", onSelect: () => void about() },
+                { label: "About this computer", onSelect: () => void about() },
+                { label: "Settings\u2026", separatorBefore: true, ...SETTINGS_KEYS, onSelect: () => void openApp("settings") },
+                { label: "App store", onSelect: () => void openApp("app_store") },
+                { label: "Force quit an app\u2026", separatorBefore: true, ...FORCE_QUIT_KEYS, onSelect: () => void forceQuit() },
                 ...(present.available
                   ? [
                       present.on
@@ -628,17 +841,23 @@ function MenuBar() {
                         : { label: "Present", onSelect: () => void presentSet(true) },
                     ]
                   : []),
-                { label: "Lock", onSelect: () => void lock() },
+                { label: "Sleep", separatorBefore: true, onSelect: () => void power("sleep") },
+                { label: "Restart\u2026", onSelect: () => void power("restart") },
+                { label: "Shut down\u2026", onSelect: () => void power("shut_down") },
+                { label: "Lock screen", separatorBefore: true, ...LOCK_KEYS, onSelect: () => void lock() },
                 ...(switchLabel
                   ? [{ label: switchLabel, onSelect: () => void power("switch_user") }]
                   : []),
-                { label: "Log out", onSelect: () => void power("log_out") },
-                { label: "Restart", onSelect: () => void power("restart") },
-                { label: "Shut down", onSelect: () => void power("shut_down") },
+                {
+                  label: userName ? `Log out ${userName}\u2026` : "Log out\u2026",
+                  onSelect: () => void power("log_out"),
+                },
               ]}
             />
+          ) : shown.kind === "forcequit" ? (
+            <ForceQuit apps={shown.apps} onQuit={(id) => void forceQuitApp(id)} onClose={close} />
           ) : (
-            <AboutCard name={popup.name} version={popup.version} onClose={close} />
+            <AboutCard name={shown.name} version={shown.version} leaving={leavingPopup !== null} onClose={close} />
           )}
         </div>
       )}
@@ -646,7 +865,18 @@ function MenuBar() {
   );
 }
 
-function AboutCard({ name, version, onClose }: { name: string; version: string; onClose(): void }) {
+/** The host's list of running apps, whatever it sent: rows with an id and a
+ * name only (outside text; the dialog shows names as text nodes). */
+function quitApps(v: unknown): QuitApp[] {
+  const list = (v as { apps?: unknown } | null)?.apps;
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((a: unknown) => {
+    const { id, name } = (a ?? {}) as { id?: unknown; name?: unknown };
+    return typeof id === "string" && typeof name === "string" ? [{ id, name }] : [];
+  });
+}
+
+function AboutCard({ name, version, leaving, onClose }: { name: string; version: string; leaving: boolean; onClose(): void }) {
   const done = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => done.current?.focus(), []);
   const onKeyDown = (e: KeyboardEvent) => {
@@ -656,10 +886,49 @@ function AboutCard({ name, version, onClose }: { name: string; version: string; 
     }
   };
   return (
-    <div class="about" role="dialog" aria-label="About Pikko OS" onKeyDown={onKeyDown}>
-      <PikkoMark size={40} />
+    <div class={leaving ? "about leaving" : "about"} inert={leaving} role="dialog" aria-label="About Plutos OS" onKeyDown={onKeyDown}>
+      <Logo size={40} wordmark play />
       <p class="about-name">{name}</p>
       <p class="about-version">{`Version ${version}`}</p>
+      <button type="button" class="about-done" ref={done} onClick={onClose}>
+        Done
+      </button>
+    </div>
+  );
+}
+
+/** What the jobs item says: how many run, or how many wait for the person. */
+function jobsText(jobs: { running: number; waiting: number }): string {
+  return jobs.running > 0
+    ? `${jobs.running} ${jobs.running === 1 ? "job" : "jobs"} running`
+    : `${jobs.waiting} ${jobs.waiting === 1 ? "job needs" : "jobs need"} you`;
+}
+
+/** Which apps are using the camera or the microphone: app names as text
+ * nodes. It goes by itself when the use stops (the dot goes, and the card
+ * with it). */
+function PrivacyCard({ which, apps, onClose }: { which: Capture; apps: string[]; onClose(): void }) {
+  const done = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => done.current?.focus(), []);
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onClose();
+    }
+  };
+  const label = CAPTURE_NAME[which];
+  return (
+    <div class="privacy-card" data-capture={which} role="dialog" aria-label={`${label} is in use`} onKeyDown={onKeyDown}>
+      <p class="privacy-title">
+        <span class="privacy-dot" aria-hidden="true" />
+        {`${label} is on`}
+      </p>
+      <p class="privacy-by">{apps.length === 1 ? "Being used by" : "Being used by these apps"}</p>
+      <ul class="privacy-apps" aria-label="Apps">
+        {apps.map((a) => (
+          <li dir="auto">{a}</li>
+        ))}
+      </ul>
       <button type="button" class="about-done" ref={done} onClick={onClose}>
         Done
       </button>

@@ -352,7 +352,7 @@ async fn pdf_or_docx_source_refused_in_plain_words() {
             .unwrap_err();
         assert_eq!(
             err.to_string(),
-            "I can read Pikko documents and plain text for now.",
+            "I can read Plutos documents and plain text for now.",
             "{name}"
         );
     }

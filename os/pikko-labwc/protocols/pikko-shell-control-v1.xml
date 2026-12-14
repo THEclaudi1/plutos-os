@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="pikko_shell_control_v1">
   <copyright>
-    Copyright 2026 Pikko OS contributors.
+    Copyright 2026 Plutos OS contributors.
     Licensed under the GNU General Public License, version 2 only, as labwc is.
   </copyright>
 
-  <description summary="window actions for Pikko's shell">
-    Lets Pikko's shell and computer control place a window: snap it to a half
+  <description summary="window actions for Plutos's shell">
+    Lets Plutos's shell and computer control place a window: snap it to a half
     or a third of its output, centre it, or send it to another output. It is
     advertised only to clients on the trusted socket; clients with a security
     context never see it. Each action runs the compositor's own placement

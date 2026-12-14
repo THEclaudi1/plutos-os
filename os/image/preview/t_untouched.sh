@@ -117,5 +117,5 @@ if [ "$MODE" = negative ]; then
   exit 1
 fi
 [ -z "$touched" ] || { echo "UNTOUCHED FAILED:$touched"; exit 1; }
-[ "$session" = yes ] || { echo "UNTOUCHED FAILED: the Pikko shell was not running"; exit 1; }
-echo "UNTOUCHED OK: both disks byte-identical, no swap or mount on them, Pikko session up"
+[ "$session" = yes ] || { echo "UNTOUCHED FAILED: the Plutos shell was not running"; exit 1; }
+echo "UNTOUCHED OK: both disks byte-identical, no swap or mount on them, Plutos session up"

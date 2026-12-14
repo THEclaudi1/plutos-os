@@ -39,7 +39,7 @@ export function powerTitle(v: PowerView): string {
 }
 
 /** What the question says below its title. */
-export const ASK_NOTE = "Pikko asks each app to close first. Apps with unsaved work can ask you to save it.";
+export const ASK_NOTE = "Plutos asks each app to close first. Apps with unsaved work can ask you to save it.";
 
 /** "Update and shut down" restarts to install first; it says so. */
 function updateLabel(action: PowerAction): string {

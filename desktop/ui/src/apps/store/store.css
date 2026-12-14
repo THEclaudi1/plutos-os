@@ -1,5 +1,5 @@
 /* The App store, in a 1000 x 680 window. Ink behind, mist text, coral for the
-   one thing to do, sky for the source. Sora for headings, Inter for the
+   one thing to do, sky for the source. Unbounded for headings, Inter for the
    interface. All type is in rem so the text scale applies. */
 
 .store {
@@ -9,7 +9,7 @@
   flex-direction: column;
   gap: 10px;
   padding: 16px 20px 0;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -22,18 +22,27 @@
   font-family: var(--font-heading);
   color: var(--mist);
 }
+.store h3 {
+  font-family: var(--font-ui); /* 14px: below Unbounded's floor */
+}
 .store h1 {
-  font-size: 1.375rem;
-  font-weight: 600;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+  font-weight: var(--fw-semibold);
 }
 .store h2 {
-  font-size: 1.25rem;
-  font-weight: 600;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+  font-weight: var(--fw-semibold);
 }
 .store h3 {
   margin-top: 14px;
-  font-size: 0.9375rem;
-  font-weight: 600;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  font-weight: var(--fw-semibold);
 }
 
 .top {
@@ -64,7 +73,11 @@
 }
 
 button {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
   cursor: pointer;
   user-select: none;
@@ -95,7 +108,7 @@ input:focus-visible {
   background: var(--coral);
   border-color: transparent;
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .store [aria-disabled="true"] {
   opacity: 0.55;
@@ -106,7 +119,11 @@ input[type="search"],
 input[type="text"] {
   flex: 1;
   min-width: 0;
-  font: 400 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid var(--line);
@@ -136,7 +153,7 @@ input[type="text"] {
 }
 .store .seg[aria-checked="true"] {
   background: var(--key-hover);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 
 .chip {
@@ -144,7 +161,9 @@ input[type="text"] {
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 4px 12px;
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .chip:hover {
   background: var(--key-hover);
@@ -164,12 +183,14 @@ input[type="text"] {
 .note {
   margin: 8px 0;
   color: var(--soft);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .note {
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(159, 211, 255, 0.12);
+  background: rgba(140, 203, 234, 0.12);
   color: var(--sky);
 }
 .notice {
@@ -181,7 +202,7 @@ input[type="text"] {
 .error,
 .notice.error {
   color: var(--peach);
-  background: rgba(255, 138, 102, 0.16);
+  background: rgba(201, 142, 98, 0.16);
 }
 .error {
   margin: 8px 0;
@@ -227,14 +248,20 @@ input[type="text"] {
   gap: 2px;
 }
 .row-name {
-  font: 600 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .row-sum {
   color: var(--soft);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -243,12 +270,22 @@ input[type="text"] {
   display: flex;
   gap: 10px;
   align-items: center;
-  font: 400 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   color: var(--grey);
 }
 .source {
   color: var(--sky);
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   margin: 0;
 }
 .verified {
@@ -264,7 +301,9 @@ input[type="text"] {
 }
 .also-label {
   color: var(--grey);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .app-icon {
   flex: none;
@@ -304,7 +343,12 @@ input[type="text"] {
   display: flex;
   gap: 16px;
   margin: 0;
-  font: 400 0.8125rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
   color: var(--soft);
 }
 .perms {
@@ -320,21 +364,23 @@ input[type="text"] {
   padding: 7px 12px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .perm.strong {
-  background: rgba(255, 138, 102, 0.2);
+  background: rgba(201, 142, 98, 0.2);
   color: var(--peach);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .perm.notice {
-  background: rgba(255, 226, 190, 0.12);
+  background: rgba(244, 230, 210, 0.12);
 }
 .snapd {
   margin: 0;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(159, 211, 255, 0.14);
+  background: rgba(140, 203, 234, 0.14);
   color: var(--sky);
 }
 .actions {
@@ -345,12 +391,14 @@ input[type="text"] {
 }
 .installed-mark {
   color: var(--sky);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .waiting {
   margin: 0;
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 /* Websites. */

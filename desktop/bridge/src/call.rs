@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
+use crate::event::MediaAction;
+use crate::home::{HomeConflict, HomeJobAct, HomeJobSpec, HomeOpenWith};
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -118,6 +120,65 @@ pub enum Call {
     AgentTiers,
     AgentHistory,
 
+    /// The saved conversation, as JSON text (the reply). The host swaps each
+    /// file's path for a token it keeps; a thread that doesn't read starts
+    /// over.
+    HomeThreadLoad,
+    /// Saves the conversation: the page's JSON text, at most 512 KB. The host
+    /// checks its envelope and size, swaps the tokens back, and writes it.
+    HomeThreadSave {
+        json: String,
+    },
+    /// "Clear conversation": deletes the saved thread.
+    HomeThreadClear,
+    /// Asks the assistant from the composer. The answer comes as events
+    /// (`agent_card`, `home_files`), not as the reply.
+    HomeAsk {
+        text: String,
+    },
+    /// Opens a file card's file, by a token the host issued; anything else is
+    /// refused.
+    HomeOpenFile {
+        token: String,
+        with: HomeOpenWith,
+    },
+    /// The standing jobs, as `Event::HomeJobs` (also the reply).
+    HomeJobs,
+    /// "Start job": makes a standing job from the confirmed card.
+    HomeJobCreate {
+        job: HomeJobSpec,
+    },
+    /// Pause, resume, delete or run once a job in the rail.
+    HomeJobAct {
+        id: Uuid,
+        act: HomeJobAct,
+    },
+    /// Agent mode: a run's review, as `HomeReview`. Also what the card reads
+    /// again after a restart.
+    ReviewOpen {
+        run: Uuid,
+    },
+    /// Put back one change (`line`) or, with no line, every change the run
+    /// made. Replies with the review. A line whose undo reaches later
+    /// changes comes back with `ask` and nothing changed until `confirm`.
+    ReviewUndo {
+        run: Uuid,
+        line: Option<Uuid>,
+        #[serde(default)]
+        confirm: bool,
+        #[serde(default)]
+        choice: Option<HomeConflict>,
+    },
+    /// Accept all: the card closes and the 30-day clock starts.
+    ReviewAccept {
+        run: Uuid,
+    },
+    /// Put the conversation back to full width (`on: false`) or at the side
+    /// of the app that was opened (`on: true`).
+    HomeSidePanel {
+        on: bool,
+    },
+
     /// Open (or focus) one of the shell's own things. `AskBar` from the menu
     /// bar's "Ask to change": the host names the front app in the ask bar's
     /// placeholder itself; the app's name is never part of the call.
@@ -130,6 +191,32 @@ pub enum Call {
     ShellAppMenuActivate {
         item: String,
     },
+    /// Agent mode: "Stop all jobs" in the menu bar's jobs menu (menu bar
+    /// only). It names no job; agentd pauses every job, stops every run and
+    /// declines what jobs wait on, and the reply says how many.
+    ShellStopJobs,
+
+    /// A button of the now-playing popover (menu bar only). The host acts
+    /// on the player it chose for the bar; the call names no player.
+    BackgroundMedia {
+        action: MediaAction,
+    },
+    /// A tray icon was clicked (menu bar only): the app's own Activate.
+    /// `id` is one from the `Background` event.
+    BackgroundTrayActivate {
+        id: String,
+    },
+    /// A tray icon's menu was asked for (right-click, or its arrow key):
+    /// answered with the rows (`TrayMenuRow`), made plain by the host.
+    BackgroundTrayMenu {
+        id: String,
+    },
+    /// A row of the menu last sent for that tray icon was chosen: the host
+    /// sends the app a "clicked" for it, and only for a row it sent.
+    BackgroundTrayChoose {
+        id: String,
+        row: i32,
+    },
 
     /// Log out, lock, restart, shut down or sleep. The host decides how
     /// (confirmations, apps asked to close); the page only names the action.
@@ -140,6 +227,22 @@ pub enum Call {
     /// user** (or **Log out to switch**) and in which words. The host
     /// answers `null` (fewer than two people) or `{ label, closes_apps }`.
     PowerSwitchItem,
+    /// The Pikko menu asks, each time it opens, for the person's name for
+    /// **Log out {name}…**. The host answers `{ name }`, `name` being plain
+    /// text or `null` when it doesn't know one (the menu then says "Log
+    /// out…"). Only the menu bar asks.
+    PowerUserName,
+    /// **Force quit an app…**: the apps running now, as
+    /// `{ apps: [{ id, name }] }` (`id` is an opaque handle for
+    /// [`Call::PowerForceQuit`]), from the host's own reading of the user
+    /// manager's app units. Only the menu bar asks.
+    PowerForceQuitList,
+    /// "Force quit" on that dialog, after its one confirmation: the host
+    /// stops every unit of the app `id` (one of the list's, else refused),
+    /// and never the shell, the session, agentd or the greeter.
+    PowerForceQuit {
+        id: String,
+    },
     /// "Shut down anyway" (or "Restart anyway", "Log out anyway") on the
     /// shut-down dialog: once per dialog. The host takes it only from the
     /// dialog it opened for the flow under way.
@@ -558,7 +661,6 @@ pub enum SearchMode {
     Clipboard,
     Snippets,
     Windows,
-    AiChat,
 }
 
 /// What [`Call::SearchAction`] does to a result. `OpenWith` names an app
@@ -637,6 +739,10 @@ pub enum ShellTarget {
     WallpaperPicker,
     Overview,
     AppsGrid,
+    /// The Settings app (the Pikko menu's **Settings…**).
+    Settings,
+    /// The App store (the Pikko menu's **App store**).
+    AppStore,
 }
 
 /// What [`Call::PowerRequest`] may ask for.
@@ -683,9 +789,30 @@ impl Call {
             | Call::AgentSetDeviceOnly { .. }
             | Call::AgentTiers
             | Call::AgentHistory => Namespace::Agent,
-            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
+            Call::HomeThreadLoad
+            | Call::HomeThreadSave { .. }
+            | Call::HomeThreadClear
+            | Call::HomeAsk { .. }
+            | Call::HomeOpenFile { .. }
+            | Call::HomeJobs
+            | Call::HomeJobCreate { .. }
+            | Call::HomeJobAct { .. }
+            | Call::ReviewOpen { .. }
+            | Call::ReviewUndo { .. }
+            | Call::ReviewAccept { .. }
+            | Call::HomeSidePanel { .. } => Namespace::Home,
+            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } | Call::ShellStopJobs => {
+                Namespace::Shell
+            }
+            Call::BackgroundMedia { .. }
+            | Call::BackgroundTrayActivate { .. }
+            | Call::BackgroundTrayMenu { .. }
+            | Call::BackgroundTrayChoose { .. } => Namespace::Background,
             Call::PowerRequest { .. }
             | Call::PowerSwitchItem
+            | Call::PowerUserName
+            | Call::PowerForceQuitList
+            | Call::PowerForceQuit { .. }
             | Call::PowerConfirm
             | Call::PowerCancel
             | Call::PowerUpdateAnd { .. }

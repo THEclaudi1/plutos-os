@@ -24,13 +24,16 @@ COPY desktop/ desktop/
 # The shell reads the labwc protocol files; the app host links the os crates.
 COPY os/ os/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
-RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-cli -p pikko-input-helper -p pikko-export -p pikko-appsrc-helper -p pikko-browser-host \
+RUN cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-link -p pikko-cli -p pikko-input-helper -p pikko-export -p pikko-appsrc-helper -p pikko-browser-host \
  && cargo deb --manifest-path core/Cargo.toml -p agentd --no-build --output /out/
 # The shipped crates only: never rig-probe, never the test-hooks feature.
-# The shell's and the app host's build.rs build the UI (npm ci, node build.mjs)
-# and embed it.
+# The UI is built once (npm ci, node build.mjs); the shell, the app host and the
+# Camera embed it, and their build.rs scripts would otherwise run npm in the
+# same folder at once.
+RUN cd desktop/ui && npm ci && node build.mjs
+ENV PIKKO_UI_DIST=/src/desktop/ui/dist
 RUN cargo build --release --locked --manifest-path desktop/Cargo.toml \
-      -p pikko-shell -p pikko-session -p pikko-app-host -p pikko-terminal -p pikko-camera-core \
+      -p pikko-shell -p pikko-session -p pikko-app-host -p pikko-terminal -p pikko-camera -p pikko-camera-core \
  && cargo deb --manifest-path desktop/Cargo.toml -p pikko-shell --no-build --output /out/ \
  && cargo deb --manifest-path desktop/Cargo.toml -p pikko-app-host --no-build --output /out/
 # pikko-browser: the add-ons, the Firefox policy and the native-messaging host
@@ -41,7 +44,7 @@ FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da0
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      binutils desktop-file-utils libglib2.0-bin lintian procps python3 \
+      binutils desktop-file-utils gstreamer1.0-tools libglib2.0-bin lintian procps python3 xxd \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /debs/
 COPY desktop/docker/apps-package-test.sh /apps-package-test.sh

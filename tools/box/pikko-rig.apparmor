@@ -1,7 +1,7 @@
 abi <abi/4.0>,
 include <tunables/global>
 
-# Pikko's test containers on the test box (tools/box-apparmor.sh loads it;
+# Plutos's test containers on the test box (tools/box-apparmor.sh loads it;
 # full-test.sh runs the rig with --security-opt apparmor=pikko-rig).
 # Unconfined like a plain process, plus user namespaces, which Ubuntu 24.04
 # otherwise denies to unconfined programs: WebKit's bubblewrap sandbox needs

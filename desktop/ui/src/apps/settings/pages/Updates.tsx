@@ -6,7 +6,14 @@
 // updates are safe here, and a bigger upgrade when one is on offer. Going back
 // to the Ubuntu desktop is not offered here. All text comes from the computer
 // and is shown as plain text.
+//
+// Above all of that, whenever this computer gets its updates from Plutos: which
+// channel it follows (Stable, or Test builds for people helping to test) and
+// "Update now". Changing the channel or updating asks for the person's password
+// through the system's own prompt; the page only shows what the host answers.
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { UpdateChannel } from "../../../gen/apps/UpdateChannel";
+import type { UpdateChannelReply } from "../../../gen/apps/UpdateChannelReply";
 import type { UpdateMode } from "../../../gen/apps/UpdateMode";
 import type { UpdateRecordView } from "../../../gen/apps/UpdateRecordView";
 import type { UpdatesReply } from "../../../gen/apps/UpdatesReply";
@@ -20,8 +27,17 @@ const ROLLBACK_ASK =
 
 const MODES: { id: UpdateMode; label: string; note: string }[] = [
   { id: "automatic", label: "Automatic", note: "Updates install by themselves overnight." },
-  { id: "tell_me", label: "Tell me first", note: "Pikko finds updates and waits for you to say go." },
-  { id: "manual", label: "Manual", note: "Pikko looks for updates only when you ask." },
+  { id: "tell_me", label: "Tell me first", note: "Plutos finds updates and waits for you to say go." },
+  { id: "manual", label: "Manual", note: "Plutos looks for updates only when you ask." },
+];
+
+const CHANNELS: { id: UpdateChannel; label: string; note: string }[] = [
+  { id: "stable", label: "Stable", note: "Only finished releases of Plutos. Best for most people." },
+  {
+    id: "testing",
+    label: "Test builds",
+    note: "Each new build of the next Plutos, within hours of it being made, before anyone else. For people helping to test Plutos; it may have rough edges.",
+  },
 ];
 
 /** "1 AM", "12 PM", "11 PM". */
@@ -88,6 +104,10 @@ export function Updates() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
+  const [chan, setChan] = useState<UpdateChannelReply | null>(null);
+  // What the person is waiting for, and what the host said last.
+  const [working, setWorking] = useState<"channel" | "now" | null>(null);
+  const [said, setSaid] = useState("");
 
   const fail = useCallback((e: unknown) => setError(words(e)), []);
 
@@ -104,7 +124,35 @@ export function Updates() {
 
   useEffect(() => {
     void send({ call: "updates_info" });
-  }, [send]);
+    appCall({ call: "updates_channel_info" }).then((r) => setChan(r as UpdateChannelReply), fail);
+  }, [send, fail]);
+
+  // The channel and "Update now" take a moment and ask for a password, so the
+  // page shows what it is doing; a refusal (or a dismissed prompt) is shown in
+  // the host's own words and leaves everything as it was.
+  const channelCall = (call: Parameters<typeof appCall>[0], doing: "channel" | "now", wait: string) => {
+    setError(null);
+    setSaid(wait);
+    setWorking(doing);
+    appCall(call)
+      .then(
+        (r) => {
+          const reply = r as UpdateChannelReply;
+          setChan(reply);
+          setSaid(reply.words);
+        },
+        (e) => {
+          setSaid("");
+          fail(e);
+        },
+      )
+      .finally(() => {
+        setWorking(null);
+        // The list of waiting updates may have changed. (Not through send(),
+        // which would clear the refusal just shown.)
+        appCall({ call: "updates_info" }).then((r) => setInfo(r as UpdatesReply), () => undefined);
+      });
+  };
 
   useEffect(() => {
     if (ask) keep.current?.focus();
@@ -129,6 +177,52 @@ export function Updates() {
         <p class="small-error" role="alert">
           {error}
         </p>
+      ) : null}
+      {chan?.available ? (
+        <section aria-labelledby="updates-channel-h">
+          <h2 id="updates-channel-h">Which updates this computer gets</h2>
+          {chan.version ? <p class="small-note">Plutos version {chan.version}</p> : null}
+          <div role="radiogroup" aria-labelledby="updates-channel-h">
+            {CHANNELS.map((c) => (
+              <label key={c.id} class="small-row">
+                <input
+                  type="radio"
+                  name="update-channel"
+                  checked={chan.channel === c.id}
+                  disabled={working !== null}
+                  onChange={() =>
+                    channelCall(
+                      { call: "updates_set_channel", args: { channel: c.id } },
+                      "channel",
+                      "Changing this needs your password.",
+                    )
+                  }
+                />
+                <span class="small-name">{c.label}</span>
+                <span class="small-value">{c.note}</span>
+              </label>
+            ))}
+          </div>
+          <div class="small-buttons">
+            <button
+              type="button"
+              class="small-button"
+              disabled={working !== null}
+              onClick={() =>
+                channelCall(
+                  { call: "updates_now" },
+                  "now",
+                  "Looking for updates. This can take a few minutes, and it needs your password.",
+                )
+              }
+            >
+              Update now
+            </button>
+          </div>
+          <p class="small-note" role="status" aria-live="polite">
+            {said}
+          </p>
+        </section>
       ) : null}
       {info && !info.available ? (
         <section aria-labelledby="updates-h">

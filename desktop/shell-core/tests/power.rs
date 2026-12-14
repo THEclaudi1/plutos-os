@@ -217,7 +217,7 @@ fn an_upgraded_binary_reads_deleted() {
     let n = pikko_shell_core::power::updated_notification();
     assert_eq!(
         format!("{}. {}", n.summary, n.body),
-        "Pikko was updated. Log out and in to finish."
+        "Plutos was updated. Log out and in to finish."
     );
     assert!(n.actions.is_empty(), "nothing to do but log out and in");
     assert!(exe_was_replaced("/usr/bin/pikko-shell (deleted)".as_ref()));

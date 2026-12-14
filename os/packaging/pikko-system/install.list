@@ -6,6 +6,8 @@ packaging/pikko-system/README usr/share/doc/pikko-system/README 644
 ../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-system/THIRD-PARTY-NOTICES.txt 644
 target/release/pikko-bootctl usr/bin/pikko-bootctl 755
 packaging/pikko-os/org.pikkoos.bootctl.policy usr/share/polkit-1/actions/org.pikkoos.bootctl.policy 644
+# Settings' update channel and "Update now" run `pkexec /usr/bin/pikko updates ...`.
+packaging/pikko-os/org.pikkoos.updates.policy usr/share/polkit-1/actions/org.pikkoos.updates.policy 644
 target/release/pikko-recovery usr/bin/pikko-recovery 755
 recovery/data/pikko-recovery.target usr/lib/systemd/system/pikko-recovery.target 644
 recovery/data/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.service 644
@@ -43,3 +45,6 @@ snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/emergency.servi
 snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/rescue.service.d/pikko-fallback.conf 644
 # A watchdog device for RuntimeWatchdogSec (pikko-watchdog.conf) on machines without a hardware one.
 snapup/data/pikko-softdog.conf usr/lib/modules-load.d/pikko-softdog.conf 644
+# Unbounded, the heading and clock face (OFL; Ubuntu has no package for it).
+../desktop/fonts/unbounded/Unbounded-VF.ttf usr/share/fonts/truetype/unbounded/Unbounded-VF.ttf 644
+../desktop/fonts/unbounded/OFL.txt usr/share/doc/pikko-system/Unbounded-OFL.txt 644

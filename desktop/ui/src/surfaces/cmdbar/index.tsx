@@ -15,12 +15,11 @@
 //   question.
 // - Windows: the app windows open (Switch to, Maximise, Minimise, Close, and on
 //   Pikko's compositor a "Place" group: halves, thirds, centre, next screen).
-// - AI chat: a thread of asks to Pikko's assistant, each reply with where it
-//   ran. Only what is typed in this mode is sent; the thread lives in this
-//   page only, so it goes when the shell frees the view.
+// Asking the assistant is the dock's Ask field alone (Super, or the menu
+// bar's magnifier, puts the keyboard there); this bar only searches.
 //
 // Keys: the field keeps the keyboard. Up and Down move the selection (it
-// wraps), Enter does the selected result's first action (in AI chat, asks),
+// wraps), Enter does the selected result's first action,
 // Ctrl+K opens its Actions menu (arrows, Enter; Esc closes the menu and
 // gives focus back to the field), Esc anywhere else closes the editor, then
 // the bar. A click outside the bar closes it too. The page tells the host
@@ -29,16 +28,17 @@
 // page doesn't answer, so a hung page never keeps the keyboard.
 //
 // What is typed goes to the host only (`search_query`, the lists), never to
-// the assistant, except in AI chat. query_id 0 comes when the bar closes:
+// the assistant. query_id 0 comes when the bar closes:
 // the field empties and All mode comes back. Results are opened only by the
 // tokens or ids in the latest lists. Names, folders, clipboard text,
 // snippets, window titles and replies are text nodes only.
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
+import { usePresence } from "../../lib/presence";
 import "./cmdbar.css";
 import { call, on } from "../../lib/bridge";
-import type { AgentCard } from "../../gen/AgentCard";
 import type { ClipView } from "../../gen/ClipView";
 import type { ResultAction } from "../../gen/ResultAction";
 import type { ResultGroup } from "../../gen/ResultGroup";
@@ -46,10 +46,9 @@ import type { ResultItem } from "../../gen/ResultItem";
 import type { ResultKind } from "../../gen/ResultKind";
 import type { SearchMode } from "../../gen/SearchMode";
 import type { SnippetView } from "../../gen/SnippetView";
-import type { Where } from "../../gen/Where";
 import type { WindowAction } from "../../gen/WindowAction";
 import type { WindowView } from "../../gen/WindowView";
-import { WHERE_TAG } from "../../lib/components/Card";
+import { AppIcon, appIconKey, letterTile, TONES } from "../../lib/components/AppIcon";
 import { Menu, type MenuItem } from "../../lib/components/Menu";
 
 /** How long typing rests before the host is asked. */
@@ -57,8 +56,6 @@ const QUERY_MS = 60;
 const PINNED = "Pinned to the dock.";
 const COPIED = "Copied. Press Ctrl+V to paste.";
 const PASSWORD_NOTE = "Don’t save from password managers";
-const NEEDS_OK = "Pikko needs your OK first. Answer on the dock.";
-const STILL_ANSWERING = "Pikko is still answering.";
 export const DELETE_SNIPPET_ASK = "Delete snippet? It can't be undone.";
 /** How long the delete question is up before Delete takes a click. */
 const ARM_MS = 600;
@@ -102,7 +99,6 @@ const MODES: { mode: SearchMode; label: string }[] = [
   { mode: "clipboard", label: "Clipboard" },
   { mode: "snippets", label: "Snippets" },
   { mode: "windows", label: "Windows" },
-  { mode: "ai_chat", label: "AI chat" },
 ];
 /** The field's name and placeholder, by mode. */
 const FIELD: Record<SearchMode, { label: string; placeholder: string }> = {
@@ -110,17 +106,14 @@ const FIELD: Record<SearchMode, { label: string; placeholder: string }> = {
   clipboard: { label: "Search the clipboard", placeholder: "Search the clipboard" },
   snippets: { label: "Search snippets", placeholder: "Search snippets" },
   windows: { label: "Search windows", placeholder: "Search windows" },
-  ai_chat: { label: "Ask Pikko", placeholder: "Ask Pikko to change something" },
 };
 const EMPTY: Record<SearchMode, string> = {
   all: "Type to search apps, files, settings and commands.",
   clipboard: "Nothing copied yet.",
   snippets: "No snippets yet. Make one with New snippet.",
   windows: "No windows are open.",
-  ai_chat: "",
 };
-const TILES = ["sky", "coral", "peach", "mist"] as const;
-type Tone = (typeof TILES)[number] | "plain";
+type Tone = (typeof TONES)[number] | "plain";
 
 /** One result as the list, the pane and the footer show it, whatever the mode. */
 type Row = {
@@ -129,6 +122,8 @@ type Row = {
   detail: string;
   glyph: string;
   tone: Tone;
+  /** A built-in app's drawn icon (appIconKey), shown instead of the glyph. */
+  icon?: string | null;
   /** What the detail pane calls it. */
   kind: string;
   /** The detail pane's longer text (clipboard text, a snippet). */
@@ -141,57 +136,21 @@ type Row = {
 type Group = { key: string; title: string; rows: Row[] };
 
 type Editor = { id: number | null; short: string; text: string };
-type Turn =
-  | { key: number; who: "you"; text: string }
-  | {
-      key: number;
-      who: "pikko";
-      pending: boolean;
-      place: Where | null;
-      text: string;
-      note?: string;
-      changeId?: string | null;
-    };
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
 /** A name's tile: its first character on a colour from the name. */
-function tile(name: string): { letter: string; tone: (typeof TILES)[number] } {
-  const first = new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(name)[Symbol.iterator]().next();
-  const letter = first.done ? "?" : first.value.segment.toLocaleUpperCase();
-  let h = 0;
-  for (const c of name) h = (h * 31 + (c.codePointAt(0) ?? 0)) >>> 0;
-  return { letter, tone: TILES[h % TILES.length]! };
-}
+const tile = letterTile;
 
 function Tile({ row, big }: { row: Row; big?: boolean }) {
+  if (row.icon) return <AppIcon class={`tile${big ? " big" : ""}`} name={row.title} icon={row.icon} />;
   return (
     <span class={`tile ${row.tone}${big ? " big" : ""}`} aria-hidden="true">
       {row.glyph}
     </span>
   );
-}
-
-/** A reply card as one turn of the thread (agentd's words, as text). */
-function replyTurn(key: number, card: AgentCard): Turn {
-  const turn = { key, who: "pikko" as const, pending: false, place: null as Where | null };
-  switch (card.kind) {
-    case "done":
-      return { ...turn, place: card.place, text: card.message, changeId: card.change_id };
-    case "needs_approval":
-      return { ...turn, place: card.place, text: card.summary, note: NEEDS_OK };
-    case "refused":
-    case "error":
-      return { ...turn, text: card.message };
-    case "assistant_off":
-      return { ...turn, text: card.safe_mode ?? "Pikko's assistant isn't running." };
-    case "assistant_too_old":
-      return { ...turn, text: "Update Pikko's assistant to use this." };
-    case "working":
-      return { ...turn, text: "Pikko couldn't answer. Try again." };
-  }
 }
 
 /** Snippet Delete's question: Keep it has the keyboard (Enter keeps, as
@@ -263,17 +222,14 @@ function CommandBar() {
   /** The snippet Delete is asking about. */
   const [deleting, setDeleting] = useState<{ id: number; short: string } | null>(null);
   const [notice, setNotice] = useState("");
-  const [turns, setTurns] = useState<Turn[]>([]);
   const fieldRef = useRef<HTMLInputElement>(null);
   const shortRef = useRef<HTMLInputElement>(null);
-  const threadRef = useRef<HTMLDivElement>(null);
   const lastId = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   /** The mode shown now, and the number of the latest list asked for. */
   const modeRef = useRef<SearchMode>("all");
   modeRef.current = mode;
   const listSeq = useRef(0);
-  const turnKey = useRef(0);
 
   const focusField = () => fieldRef.current?.focus();
   const close = () => void call({ call: "surface_close" }).catch(() => undefined);
@@ -318,8 +274,6 @@ function CommandBar() {
       case "all":
         call({ call: "search_query", args: { text: value, mode: "all" } }).catch(() => undefined);
         break;
-      case "ai_chat":
-        break;
     }
   };
 
@@ -330,8 +284,7 @@ function CommandBar() {
     const offs = [
       on("results", (d) => {
         if (d.query_id === 0) {
-          // Closed: start empty, in All mode, next time. The AI chat
-          // thread stays while the page lives.
+          // Closed: start empty, in All mode, next time.
           window.clearTimeout(timer.current);
           setText("");
           setNotice("");
@@ -361,11 +314,6 @@ function CommandBar() {
           setWindows(d.windows);
           setCanPlace(d.place);
         }
-      }),
-      on("agent_card", (card) => {
-        // agentd named where the pending ask runs.
-        if (card.kind !== "working" || card.place === null) return;
-        setTurns((ts) => ts.map((t) => (t.who === "pikko" && t.pending ? { ...t, place: card.place } : t)));
       }),
     ];
     focusField();
@@ -419,6 +367,7 @@ function CommandBar() {
       detail: item.detail,
       glyph: kind === "calculator" ? "=" : kind === "commands" ? "›" : t.letter,
       tone: kind === "apps" ? t.tone : "plain",
+      icon: kind === "apps" ? appIconKey(null, item.title) : null,
       kind: KIND_LABELS[kind],
       openLabel: OPEN_LABELS[kind],
       open: () => {
@@ -515,6 +464,7 @@ function CommandBar() {
       detail: [w.app, ...states].join(" · "),
       glyph: t.letter,
       tone: t.tone,
+      icon: appIconKey(null, w.app),
       kind: w.active ? "Window · In front" : "Window",
       openLabel: "Switch to",
       open: () => winAct("activate"),
@@ -542,12 +492,11 @@ function CommandBar() {
         return snippets.length > 0 ? [{ key: "snippets", title: "Snippets", rows: snippets.map(snippetRow) }] : [];
       case "windows":
         return windows.length > 0 ? [{ key: "windows", title: "Windows", rows: windows.map(windowRow) }] : [];
-      case "ai_chat":
-        return [];
     }
   })();
   const rows: Row[] = shown.flatMap((g) => g.rows);
   const current: Row | undefined = rows[Math.min(sel, rows.length - 1)];
+  const actions = usePresence(menuOpen && current !== undefined);
 
   // ------------------------------------------------------------- keys
 
@@ -617,11 +566,6 @@ function CommandBar() {
     if (editor !== null) shortRef.current?.focus();
   }, [editor === null]);
 
-  useLayoutEffect(() => {
-    const t = threadRef.current;
-    if (t) t.scrollTop = t.scrollHeight;
-  }, [turns, mode]);
-
   const switchMode = (m: SearchMode) => {
     window.clearTimeout(timer.current);
     setMode(m);
@@ -639,50 +583,13 @@ function CommandBar() {
   const query = (value: string) => {
     setText(value);
     setNotice("");
-    if (mode === "ai_chat") return;
     window.clearTimeout(timer.current);
     const m = mode;
     timer.current = window.setTimeout(() => list(m, value), QUERY_MS);
     if (m !== "all") setSel(0);
   };
 
-  const ask = () => {
-    const q = text.trim();
-    if (q === "") return;
-    if (turns.some((t) => t.who === "pikko" && t.pending)) {
-      setNotice(STILL_ANSWERING);
-      return;
-    }
-    setText("");
-    setNotice("");
-    const you = ++turnKey.current;
-    const reply = ++turnKey.current;
-    setTurns((ts) => [
-      ...ts,
-      { key: you, who: "you", text: q },
-      { key: reply, who: "pikko", pending: true, place: null, text: "" },
-    ]);
-    const settle = (t: Turn) => setTurns((ts) => ts.map((x) => (x.key === reply ? t : x)));
-    call({ call: "agent_ask", args: { text: q } })
-      .then((ok) => settle(replyTurn(reply, ok as AgentCard)))
-      .catch((e: unknown) => settle({ key: reply, who: "pikko", pending: false, place: null, text: message(e) }));
-  };
-
-  const undo = (changeId: string, from: number) => {
-    setTurns((ts) => ts.map((t) => (t.key === from && t.who === "pikko" ? { ...t, changeId: null } : t)));
-    call({ call: "agent_undo", args: { change_id: changeId } })
-      .then((ok) => setTurns((ts) => [...ts, replyTurn(++turnKey.current, ok as AgentCard)]))
-      .catch((e: unknown) => setNotice(message(e)));
-    focusField();
-  };
-
   const onFieldKey = (e: KeyboardEvent) => {
-    if (mode === "ai_chat") {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      ask();
-      return;
-    }
     const n = rows.length;
     switch (e.key) {
       case "ArrowDown":
@@ -716,7 +623,6 @@ function CommandBar() {
 
   const optionId = (i: number) => `result-${i}`;
   let index = -1;
-  const chat = mode === "ai_chat";
   const field = FIELD[mode];
 
   return (
@@ -738,11 +644,11 @@ function CommandBar() {
             id="q"
             ref={fieldRef}
             type="text"
-            role={chat ? undefined : "combobox"}
+            role="combobox"
             aria-label={field.label}
-            aria-autocomplete={chat ? undefined : "list"}
-            aria-expanded={chat ? undefined : rows.length > 0 ? "true" : "false"}
-            aria-controls={chat ? "thread" : "results"}
+            aria-autocomplete="list"
+            aria-expanded={rows.length > 0 ? "true" : "false"}
+            aria-controls="results"
             aria-activedescendant={current ? optionId(rows.indexOf(current)) : undefined}
             autocomplete="off"
             spellcheck={false}
@@ -776,40 +682,7 @@ function CommandBar() {
           )}
         </div>
         <div class="body">
-          {chat ? (
-            <div class="thread" id="thread" ref={threadRef} role="log" aria-label="Conversation">
-              {turns.length === 0 && (
-                <p class="thread-empty">Ask Pikko to change something on this computer. Only what you type here is sent.</p>
-              )}
-              {turns.map((t) =>
-                t.who === "you" ? (
-                  <p key={t.key} class="turn you" dir="auto">
-                    {t.text}
-                  </p>
-                ) : (
-                  <div key={t.key} class="turn pikko">
-                    {t.pending && t.place === null ? (
-                      <span class="where thinking">Thinking…</span>
-                    ) : (
-                      t.place !== null && <span class={`where ${t.place}`}>{WHERE_TAG[t.place]}</span>
-                    )}
-                    {t.text !== "" && (
-                      <p class="said" dir="auto">
-                        {t.text}
-                      </p>
-                    )}
-                    {t.note && <p class="said-note">{t.note}</p>}
-                    {t.changeId && (
-                      <button type="button" class="undo" onClick={() => undo(t.changeId!, t.key)}>
-                        Undo
-                      </button>
-                    )}
-                  </div>
-                ),
-              )}
-            </div>
-          ) : (
-            <div class="list" id="results" role="listbox" aria-label="Results">
+          <div class="list" id="results" role="listbox" aria-label="Results">
               {shown.map((g) => (
                 <div key={g.key} class="group" role="group" aria-labelledby={`group-${g.key}`}>
                   <div class="group-title" id={`group-${g.key}`} role="presentation">
@@ -847,9 +720,8 @@ function CommandBar() {
                   })}
                 </div>
               ))}
-            </div>
-          )}
-          {!chat && rows.length === 0 && (
+          </div>
+          {rows.length === 0 && (
             <p class="empty">{text.trim() === "" ? EMPTY[mode] : "No results."}</p>
           )}
           {deleting !== null ? (
@@ -907,7 +779,6 @@ function CommandBar() {
               </div>
             </form>
           ) : (
-            !chat &&
             current && (
               <aside class="pane" aria-label="Details">
                 <Tile row={current} big />
@@ -931,11 +802,6 @@ function CommandBar() {
           <p class="notice" role="status">
             {notice}
           </p>
-          {chat && (
-            <span class="hint">
-              <kbd>Enter</kbd> Ask
-            </span>
-          )}
           {mode === "snippets" && (
             <button
               type="button"
@@ -946,7 +812,7 @@ function CommandBar() {
               New snippet
             </button>
           )}
-          {!chat && current && (
+          {current && (
             <>
               <span class="hint">
                 <kbd>Enter</kbd> {current.openLabel}
@@ -965,8 +831,10 @@ function CommandBar() {
             </>
           )}
         </div>
-        {menuOpen && current && (
+        {actions.mounted && current && (
           <Menu
+            key={actions.opens}
+            leaving={actions.leaving}
             id="actions-menu"
             label="Actions"
             items={current.menu()}
@@ -982,6 +850,8 @@ function CommandBar() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) {
   render(<CommandBar />, root);

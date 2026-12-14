@@ -285,7 +285,7 @@ impl Cam {
     // ----- one message from the page -----
 
     async fn message(self: &Rc<Self>, raw: &str) -> Reply {
-        let AppEnvelope { id, body } = match decode(AppId::Camera, raw) {
+        let AppEnvelope { id, body, .. } = match decode(AppId::Camera, raw) {
             Ok(e) => e,
             Err(e) => {
                 glib::g_debug!("pikko-camera", "refused: {e}");

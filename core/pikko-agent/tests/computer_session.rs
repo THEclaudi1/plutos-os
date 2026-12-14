@@ -633,7 +633,7 @@ async fn permission_missing_ends_with_plain_steps() {
         "Accessibility",
         "System Settings",
         "Privacy & Security",
-        "Pikko",
+        "Plutos",
     ] {
         assert!(reason.contains(want), "{want} missing from: {reason}");
     }

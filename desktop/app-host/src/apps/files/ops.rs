@@ -97,7 +97,7 @@ pub async fn open(ctx: &AppCtx, token: &str) -> Result<OpenReply, String> {
     }
     gio::AppInfo::launch_default_for_uri_future(&uri_of(&p), None::<&gio::AppLaunchContext>)
         .await
-        .map_err(|_| "Pikko couldn't find a program to open that.".to_owned())?;
+        .map_err(|_| "Plutos couldn't find a program to open that.".to_owned())?;
     Ok(OpenReply::Opened)
 }
 
@@ -622,7 +622,7 @@ pub async fn trash(files: &Files, ctx: &AppCtx, tokens: &[String]) -> Result<Fil
             }
             Err(TrashError::Failed(_)) => {
                 failed += 1;
-                why.get_or_insert("Pikko couldn't move that to the Bin.".into());
+                why.get_or_insert("Plutos couldn't move that to the Bin.".into());
             }
         }
     }
@@ -755,7 +755,7 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
             }
             for r in files.trash.trash(&present).await {
                 if r.is_err() {
-                    return Err("Pikko couldn't move the copies to the Bin.".into());
+                    return Err("Plutos couldn't move the copies to the Bin.".into());
                 }
             }
             Ok(())

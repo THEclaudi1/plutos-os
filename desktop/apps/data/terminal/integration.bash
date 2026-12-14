@@ -1,4 +1,4 @@
-# Pikko Terminal shell integration for bash. Sourced last by ./bashrc.
+# Plutos Terminal shell integration for bash. Sourced last by ./bashrc.
 #
 # Talks to the Terminal only through the FIFO named by PIKKO_TERMINAL_FIFO,
 # with the pane's nonce on every line. The command text is never sent, only
@@ -48,6 +48,45 @@ __pikko_osc7() {
   printf '\033]7;file://%s%s\a' "${HOSTNAME:-localhost}" "$out"
 }
 
+# The git branch of the working folder, found by walking up to a `.git` and reading
+# its `HEAD` file: no `git` is run, so a huge repository costs nothing and nothing can
+# hang on one. Only a plain-file HEAD is read. Sent as `git <branch>` or `git -`.
+__pikko_git() {
+  local d=$PWD i=0 head="" line b=-
+  while ((i < 40)); do
+    if [ -d "$d/.git" ]; then
+      head="$d/.git/HEAD"
+      break
+    elif [ -f "$d/.git" ]; then
+      # A worktree or submodule: ".git" is a file naming the real folder.
+      IFS= read -r line <"$d/.git" 2>/dev/null
+      case $line in
+        "gitdir: "/*) head="${line#gitdir: }/HEAD" ;;
+        "gitdir: "*) head="$d/${line#gitdir: }/HEAD" ;;
+      esac
+      break
+    fi
+    [ "$d" = / ] && break
+    d=${d%/*}
+    [ -n "$d" ] || d=/
+    i=$((i + 1))
+  done
+  if [ -n "$head" ] && [ -f "$head" ]; then
+    line=""
+    IFS= read -r line <"$head" 2>/dev/null
+    case $line in
+      "ref: refs/heads/"*) b=${line#ref: refs/heads/} ;;
+      '' | *[!0-9a-f]*) b=- ;;
+      *) b=${line:0:7} ;;
+    esac
+    case $b in
+      '' | *[!A-Za-z0-9._/+@-]*) b=- ;;
+    esac
+    ((${#b} > 100)) && b=-
+  fi
+  __pikko_send "git $b"
+}
+
 __pikko_ran=0
 __pikko_armed=0
 __pikko_started=0
@@ -67,6 +106,7 @@ __pikko_precmd() {
   fi
   __pikko_send "cwd $(printf %s "$PWD" | base64 -w0 2>/dev/null)"
   __pikko_osc7
+  __pikko_git
   __pikko_send "prompt"
   return "$ec"
 }
@@ -83,8 +123,10 @@ __pikko_arm() {
 __pikko_debug() {
   # $1 is the length of the command about to run, taken in the trap itself.
   # $2 is the command text, used only to skip our own prompt hook (the trap
-  # fires on the __pikko_precmd call itself, before it can disarm).
-  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ] && [ "${2-}" != __pikko_precmd ]; then
+  # fires on the __pikko_precmd call itself, before it can disarm). The typed-line report
+  # (bind -x) is skipped too: it is not a command, and reporting it would show a command
+  # that never ran whenever the Enter check holds a line back.
+  if [ "$__pikko_armed" = 1 ] && [ -z "${COMP_LINE-}" ] && [ "${2-}" != __pikko_precmd ] && [ "${2-}" != __pikko_line ]; then
     __pikko_armed=0
     __pikko_ran=1
     __pikko_now_ms

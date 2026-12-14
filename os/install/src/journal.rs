@@ -30,6 +30,10 @@ pub struct Answers {
     /// Install the graphics and Wi-Fi drivers this computer needs (`ubuntu-drivers install`).
     #[serde(default)]
     pub drivers: bool,
+    /// Follow the testing update channel (test builds of the next release), for people who
+    /// help test Plutos OS. Off unless the person ticked "Get test builds".
+    #[serde(default)]
+    pub testing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

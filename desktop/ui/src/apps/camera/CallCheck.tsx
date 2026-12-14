@@ -32,7 +32,7 @@ export function CallCheck({ ready }: { ready: boolean }) {
           aria-valuenow={percent}
           aria-valuetext={`${percent} percent`}
         >
-          <div class="cam-meter-fill" style={{ width: `${percent}%` }} />
+          <div class="cam-meter-fill" style={{ translate: `${percent - 100}% 0` }} />
         </div>
       </div>
       <p class="cam-hint" role="status">

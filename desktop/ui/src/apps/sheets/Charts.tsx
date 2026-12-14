@@ -4,7 +4,7 @@
 import { useState } from "preact/hooks";
 import type { ChartData } from "./types";
 
-const PALETTE = ["#9fd3ff", "#ff8a66", "#ffc6a8", "#7ad7b0", "#c9b6ff", "#f2e27a"];
+const PALETTE = ["#8ccbea", "#c98e62", "#debea5", "#8E3B22", "#6B8FA8", "#f2e27a"];
 const W = 320;
 const H = 180;
 const PAD = 24;

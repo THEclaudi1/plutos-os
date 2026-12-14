@@ -13,7 +13,7 @@ pub use verify::{VerifyError, verify};
 pub use write::{Confirm, WriteError, write};
 
 pub const LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/pikkoos/pikko-os/releases/latest";
+    "https://api.github.com/repos/plutos-operating-system/plutos-os/releases/latest";
 
 /// The User-Agent: the program and its version, nothing else.
 pub fn user_agent() -> String {

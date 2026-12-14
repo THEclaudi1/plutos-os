@@ -8,4 +8,9 @@ export type AppEnvelope = {
 /**
  * Chosen by the page; the reply carries it back.
  */
-id: number, body: AppCall, };
+id: number, body: AppCall, 
+/**
+ * Office only: which tab's editor sent this (the Office page relays its
+ * editors' calls and says whose they are). No other app may send it. At most [`MAX_OFFICE_TABS`] tabs.
+ */
+tab?: number, };

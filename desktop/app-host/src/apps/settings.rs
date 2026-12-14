@@ -14,7 +14,7 @@ use futures_util::StreamExt;
 use gtk4::glib;
 use pikko_app_bridge::{AiEvent, AppCall, AppId, SettingsEvent};
 use pikko_ipc::{Request, Response};
-use pikko_settings::{AgentPort, Ai, Appearance, EventSink, Ports, SettingsBackend};
+use pikko_settings::{AgentPort, Ai, Appearance, EventSink, LinkPort, Ports, SettingsBackend};
 use pikko_shell_core::agent::{AgentClient, AgentSignal};
 use pikko_web_host::scheme::Dynamic;
 use serde_json::Value;
@@ -80,7 +80,36 @@ impl AgentPort for HostAgent {
     }
 }
 
-const AGENT_FAILED: &str = "I couldn't reach Pikko's assistant.";
+/// The phone link service, for the "Control from your phone" card: its local
+/// control socket, beside agentd's, on this app's own runtime.
+struct HostLink {
+    client: pikko_shell_core::phonelink::LinkClient,
+    rt: tokio::runtime::Handle,
+}
+
+#[async_trait(?Send)]
+impl LinkPort for HostLink {
+    async fn call(&self, cmd: Value) -> Result<Value, String> {
+        let client = self.client.clone();
+        self.rt
+            .spawn(async move { client.call(cmd).await })
+            .await
+            .map_err(|_| pikko_shell_core::phonelink::NOT_RUNNING.to_owned())?
+    }
+
+    fn start_service(&self) {
+        // The unit only runs while the switch file is there. Best effort: the
+        // card keeps asking until the service answers.
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "start", "pikko-linkd.service"])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+const AGENT_FAILED: &str = "I couldn't reach Plutos's assistant.";
 
 pub struct Settings {
     inner: SettingsBackend,
@@ -121,6 +150,13 @@ impl Settings {
             let _ = self.runtime.set(rt);
         }
         self.runtime.get().ok_or_else(|| AGENT_FAILED.to_owned())
+    }
+
+    fn link(&self, ctx: &AppCtx) -> Result<HostLink, String> {
+        Ok(HostLink {
+            client: pikko_shell_core::phonelink::LinkClient::beside(ctx.agent.socket()),
+            rt: self.rt()?.handle().clone(),
+        })
     }
 
     fn agent(&self, ctx: &AppCtx) -> Result<HostAgent, String> {
@@ -292,6 +328,14 @@ impl AppBackend for Settings {
             | AppCall::AiPrivacyDashboard
             | AppCall::DevInfo
             | AppCall::DevSetSsh { .. }) => self.inner.handle_ai(c, &self.agent(ctx)?).await,
+            c @ (AppCall::PhoneInfo
+            | AppCall::PhoneSetOn { .. }
+            | AppCall::PhonePairStart
+            | AppCall::PhonePairCancel
+            | AppCall::PhoneAllow { .. }
+            | AppCall::PhoneDeny
+            | AppCall::PhoneRemove { .. }
+            | AppCall::PhoneRemoveAll) => self.inner.handle_phone(c, &self.link(ctx)?).await,
             // The picture, the save place and the theme file are chosen in
             // the host's own dialogs; the page never names a path.
             AppCall::WallpaperPickPhoto => {

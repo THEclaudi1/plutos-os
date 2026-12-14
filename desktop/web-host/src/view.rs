@@ -12,8 +12,9 @@ use pikko_bridge::{
 use serde_json::Value;
 use webkit6::prelude::*;
 use webkit6::{
-    CacheModel, MemoryPressureSettings, NavigationPolicyDecision, NetworkSession,
-    PolicyDecisionType, Settings, UserContentManager, WebContext, WebView, javascriptcore,
+    CacheModel, HardwareAccelerationPolicy, MemoryPressureSettings, NavigationPolicyDecision,
+    NetworkSession, PolicyDecisionType, Settings, UserContentManager, WebContext, WebView,
+    javascriptcore,
 };
 
 use crate::scheme::surface_prefix;
@@ -233,7 +234,26 @@ pub fn view_settings() -> Settings {
     // deprecated no-op in WebKitGTK 2.52 (it only logs a warning), and pings
     // are requests that `connect-src 'none'` refuses.
     s.set_enable_site_specific_quirks(false);
+    // Left alone unless asked (see `acceleration_policy`).
+    if let Some(policy) = acceleration_policy(std::env::var("PIKKO_WEBKIT_ACCEL").ok().as_deref()) {
+        s.set_hardware_acceleration_policy(policy);
+    }
     s
+}
+
+/// WebKit's compositing policy, by name, for trying it on real hardware
+/// without a rebuild: `PIKKO_WEBKIT_ACCEL=always` composites every page from
+/// its first frame (no switch into accelerated mode when the first
+/// animation starts), `never` is software; unset leaves WebKit's default. (WebKitGTK no longer
+/// has the old on-demand policy: the binding offers only these two.)
+/// Unset or anything else changes nothing. A measured choice for the
+/// default is in docs/design/2026-12-12-motion-and-smoothness.md.
+pub fn acceleration_policy(name: Option<&str>) -> Option<HardwareAccelerationPolicy> {
+    match name? {
+        "always" => Some(HardwareAccelerationPolicy::Always),
+        "never" => Some(HardwareAccelerationPolicy::Never),
+        _ => None,
+    }
 }
 
 /// The loading rules: navigation stays inside the view's own surface folder
@@ -407,6 +427,38 @@ pub fn emit(view: &WebView, ev: &Event) {
     emit_json(view, &json);
 }
 
+/// What a panel's page is asked to play: `window.__pikkoMotion(state)`
+/// (ui/src/lib/motion.ts), which sets `data-motion` on the page so its CSS
+/// plays the enter or the exit. A page that doesn't have it ignores this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    Enter,
+    Exit,
+}
+
+/// Asks `view`'s page to play `motion`. The state is passed as data, never
+/// spliced into the script.
+pub fn motion(view: &WebView, motion: Motion) {
+    let state = match motion {
+        Motion::Enter => "enter",
+        Motion::Exit => "exit",
+    };
+    let args = glib::VariantDict::new(None);
+    args.insert_value("s", &state.to_variant());
+    view.call_async_javascript_function(
+        "if (window.__pikkoMotion) { window.__pikkoMotion(s); }",
+        Some(&args.end()),
+        None,
+        None,
+        gio::Cancellable::NONE,
+        |result| {
+            if let Err(e) = result {
+                glib::g_debug!("pikko-web-host", "motion not delivered: {e}");
+            }
+        },
+    );
+}
+
 /// [`emit`] for an event already written as JSON text.
 pub fn emit_json(view: &WebView, json: &str) {
     let args = glib::VariantDict::new(None);
@@ -428,6 +480,23 @@ pub fn emit_json(view: &WebView, json: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_acceleration_policy_is_only_changed_by_name() {
+        assert_eq!(acceleration_policy(None), None);
+        assert_eq!(acceleration_policy(Some("")), None);
+        assert_eq!(acceleration_policy(Some("ALWAYS")), None);
+        assert_eq!(
+            acceleration_policy(Some("always")),
+            Some(HardwareAccelerationPolicy::Always)
+        );
+        assert_eq!(
+            acceleration_policy(Some("never")),
+            Some(HardwareAccelerationPolicy::Never)
+        );
+        // The binding has no on-demand policy any more (WebKitGTK dropped it).
+        assert_eq!(acceleration_policy(Some("on-demand")), None);
+    }
 
     #[test]
     fn inspector_variables_are_refused_without_test_hooks() {

@@ -65,7 +65,7 @@ impl fmt::Display for CaptureError {
             CaptureError::Connect(e) => write!(f, "no Wayland connection: {e}"),
             CaptureError::NoScreencopy => write!(f, "the compositor offers no screencopy"),
             CaptureError::NoOutput => write!(f, "no such screen"),
-            CaptureError::Format => write!(f, "no buffer format Pikko can read"),
+            CaptureError::Format => write!(f, "no buffer format Plutos can read"),
             CaptureError::Failed(e) => write!(f, "the copy failed: {e}"),
             CaptureError::Encode => write!(f, "the picture couldn't be encoded"),
             CaptureError::Nothing => write!(f, "nothing in the chosen area"),

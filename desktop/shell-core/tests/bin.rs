@@ -181,6 +181,7 @@ fn moved_by_pikko_only_files_kind_within_7_days() {
         undoable,
         change_id: Some(Uuid::new_v4()),
         kind,
+        by: None,
     };
     let history = vec![
         item(Some(ChangeKind::Files), true, 3 * DAY, "Moved old.iso"),
@@ -601,7 +602,10 @@ fn the_list_names_items_plainly_with_tokens() {
     assert_eq!(items[0].goes_in_days, Some(28));
     assert_eq!(items[1].name, "old.iso");
     assert_eq!(items[1].place, "~/Downloads");
-    assert_eq!(items[1].goes_in_days, None, "from before Pikko: never goes");
+    assert_eq!(
+        items[1].goes_in_days, None,
+        "from before Plutos: never goes"
+    );
     let (dir, name) = tokens.resolve(&items[0].token).unwrap();
     assert_eq!(dir.root, t.root);
     assert_eq!(name, "x.txt");

@@ -170,6 +170,7 @@ export function Appearance() {
   const photo = usePref<string>("wallpaper_photo");
   const minutes = usePref<number>("slideshow_minutes");
   const icons = usePref<boolean>("desktop_icons");
+  const dockHides = usePref<boolean>("dock_autohide");
   const lockClock = usePref<string>("lock_clock_style");
 
   const [photos, setPhotos] = useState<string[]>([]);
@@ -401,7 +402,7 @@ export function Appearance() {
             </button>
             <Err pref={photo} />
             <p class="appearance-note">
-              Pikko keeps its own copy of each photo, so the original can move or go.
+              Plutos keeps its own copy of each photo, so the original can move or go.
             </p>
           </div>
         ) : null}
@@ -410,6 +411,7 @@ export function Appearance() {
       <section aria-labelledby="appearance-desktop-h">
         <h2 id="appearance-desktop-h">Desktop</h2>
         <Switch id="appearance-icons" label="Show icons on the desktop" pref={icons} />
+        <Switch id="appearance-dock-hide" label="Automatically hide and show the dock" pref={dockHides} />
       </section>
 
       {LOCK_OPTIONS ? (
@@ -437,7 +439,7 @@ export function Appearance() {
       <section aria-labelledby="appearance-theme-h">
         <h2 id="appearance-theme-h">Themes</h2>
         <div class="appearance-row">
-          <span class="appearance-name">Share how Pikko looks, or use a theme file</span>
+          <span class="appearance-name">Share how Plutos looks, or use a theme file</span>
           <button type="button" class="appearance-small" onClick={exportTheme}>
             Save theme…
           </button>

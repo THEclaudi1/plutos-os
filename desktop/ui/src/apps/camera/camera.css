@@ -16,7 +16,11 @@
 }
 .camera button,
 .camera select {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .camera button {
@@ -42,7 +46,9 @@
 .cam-device {
   margin-inline-start: auto;
   color: var(--sky);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .cam-tabs {
   display: flex;
@@ -61,7 +67,7 @@
 }
 .cam-key[aria-selected="true"] {
   border-color: var(--sky);
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .cam-shutter {
   background: var(--coral);
@@ -70,7 +76,7 @@
   min-height: 2.5rem;
   padding: 0.5rem 1.5rem;
   color: var(--ink) !important;
-  font-weight: 700 !important;
+  font-weight: var(--fw-bold) !important;
 }
 .cam-shutter:hover:not([disabled]) {
   filter: brightness(1.08);
@@ -97,7 +103,9 @@
 .cam-hint {
   margin: 0.25rem 0 0;
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .cam-body {
   display: flex;
@@ -114,9 +122,10 @@
   background: var(--key);
 }
 .cam-meter-fill {
+  /* As wide as the meter and slid in from the left (the meter clips it). */
   height: 100%;
   background: var(--sky);
-  transition: width 0.1s linear;
+  transition: translate var(--dur-fast) var(--ease-standard);
 }
 .cam-card,
 .cam-notice {
@@ -126,9 +135,11 @@
   margin: 0;
   padding: 0.5rem 0.75rem;
   border-radius: 8px;
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
   color: var(--mist);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .cam-card p,
 .cam-notice span {

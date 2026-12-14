@@ -465,7 +465,7 @@ pub(crate) fn rollback_detailed(
     }
     if setup.advanced() {
         return Err(before(fail(
-            "Advanced installs have no rollback; nothing was planned by Pikko.",
+            "Advanced installs have no rollback; nothing was planned by Plutos.",
         )));
     }
     let disk = setup.disk.as_str();

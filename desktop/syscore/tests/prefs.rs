@@ -140,3 +140,11 @@ fn no_key_is_a_path_or_command() {
         Ok(())
     );
 }
+
+#[test]
+fn the_dock_hides_itself_unless_told_not_to() {
+    assert_eq!(
+        PrefKey::DockAutohide.default_value(),
+        Some(PrefValue::Bool(true))
+    );
+}

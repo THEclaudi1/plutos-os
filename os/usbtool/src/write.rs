@@ -40,11 +40,11 @@ impl fmt::Display for WriteError {
         match self {
             WriteError::SystemDisk => write!(
                 f,
-                "This is the disk the computer runs from. Pikko never writes to it."
+                "This is the disk the computer runs from. Plutos never writes to it."
             ),
             WriteError::NotRemovable => write!(
                 f,
-                "This is not a USB stick or other removable disk, so Pikko will not write to it."
+                "This is not a USB stick or other removable disk, so Plutos will not write to it."
             ),
             WriteError::NameMismatch => write!(
                 f,

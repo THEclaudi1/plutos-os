@@ -16,6 +16,7 @@ use std::time::Duration;
 use gtk4::glib;
 use gtk4::prelude::*;
 use pikko_bridge::{AppGridItem, Call, Event, Surface};
+use pikko_shell_core::dock::canonical_pin;
 use serde_json::{Value, json};
 
 use super::Host;
@@ -41,8 +42,16 @@ fn view(items: Vec<AppItem>) -> Vec<AppGridItem> {
 
 impl Host {
     fn appsgrid_source(&self) -> Installed {
+        // An old pin of Docs, Sheets or Slides is Office's pin: the dock
+        // shows it as Office, so the grid does too.
         Installed {
-            pinned: self.dock.borrow().pinned(),
+            pinned: self
+                .dock
+                .borrow()
+                .pinned()
+                .iter()
+                .map(|id| canonical_pin(id).to_owned())
+                .collect(),
         }
     }
 

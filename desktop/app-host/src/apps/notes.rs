@@ -44,8 +44,8 @@ pub const IDLE_COMMIT: Duration = Duration::from_secs(2);
 pub const GONE: &str = "That note isn't there any more.";
 pub const EMPTY_SUMMARY: &str = "There is nothing to summarise yet.";
 pub const STOPPED: &str =
-    "Pikko wanted to do something instead of summarising, so I stopped. Nothing was changed.";
-pub const SUMMARY_FAILED: &str = "Pikko couldn't summarise this note.";
+    "Plutos wanted to do something instead of summarising, so I stopped. Nothing was changed.";
+pub const SUMMARY_FAILED: &str = "Plutos couldn't summarise this note.";
 /// The first line agentd's router recognises (exactly, at the very start) as
 /// "the user pressed Summarise": that one note goes to the cloud. Equal to
 /// `SUMMARISE_NOTE_MARKER` in core/pikko-agent/src/router.rs.
@@ -924,7 +924,7 @@ mod tests {
         assert_eq!(
             rt.block_on(summarise_via(&rt, &none, "x")),
             NotesSummary::Down {
-                message: "Pikko's assistant isn't running.".into()
+                message: "Plutos's assistant isn't running.".into()
             }
         );
     }

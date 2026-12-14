@@ -27,7 +27,7 @@ use gtk4::gio;
 /// Said when a call from this page was not a `convert` call (the bridge
 /// refuses those first; this is the second lock).
 const NOT_A_CONVERT_CALL: &str = "This app can't do that.";
-const NO_ANSWER: &str = "Pikko could not answer just now. Please try again.";
+const NO_ANSWER: &str = "Plutos could not answer just now. Please try again.";
 
 pub struct Convert;
 

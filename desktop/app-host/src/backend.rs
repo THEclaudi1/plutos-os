@@ -22,6 +22,7 @@ use crate::apps::hwcheck::HwCheck;
 use crate::apps::madeapp::MadeApp;
 use crate::apps::music::MusicApp;
 use crate::apps::notes::Notes;
+use crate::apps::office::OfficeApp;
 use crate::apps::photos::PhotosApp;
 use crate::apps::settings::Settings;
 use crate::apps::sheets::SheetsApp;
@@ -156,7 +157,7 @@ impl AppBackend for NoCalls {
         Err(self
             .1
             .clone()
-            .unwrap_or_else(|| "That isn't in this preview of Pikko yet.".into()))
+            .unwrap_or_else(|| "That isn't in this preview of Plutos yet.".into()))
     }
 }
 
@@ -180,6 +181,7 @@ pub fn backend_for(app: AppId, made: Option<&str>) -> Rc<dyn AppBackend> {
             Ok(s) => Rc::new(s) as Rc<dyn AppBackend>,
             Err(e) => Rc::new(NoCalls::because(AppId::Store, e)) as Rc<dyn AppBackend>,
         },
+        AppId::Office => Rc::new(OfficeApp::new()),
         AppId::Docs => match DocsApp::new() {
             Ok(d) => Rc::new(d) as Rc<dyn AppBackend>,
             Err(e) => Rc::new(NoCalls::because(AppId::Docs, e)) as Rc<dyn AppBackend>,

@@ -245,7 +245,7 @@ fn build(app: &gtk4::Application) -> Rc<Card> {
     add_css();
     let window = gtk4::Window::builder()
         .application(app)
-        .title("Pikko safe desktop")
+        .title("Plutos safe desktop")
         .css_classes(["pikko-safe-window"])
         .build();
     window.init_layer_shell();
@@ -592,15 +592,15 @@ fn add_css() {
     let css = gtk4::CssProvider::new();
     css.load_from_string(
         "window.pikko-safe-window { background: transparent; }\n\
-         .pikko-safe { background: rgba(11, 21, 32, 0.96); color: #EAF0F5; \
+         .pikko-safe { background: rgba(46, 43, 51, 0.96); color: #F4E6D2; \
            border-radius: 16px; padding: 24px; min-width: 420px; font-family: Inter; }\n\
          .pikko-safe .words { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
-         .pikko-safe .status, .pikko-safe .question { color: #FFE2BE; }\n\
+         .pikko-safe .status, .pikko-safe .question { color: #F4E6D2; }\n\
          .pikko-safe button { border-radius: 10px; padding: 6px 16px; }\n\
-         .pikko-safe button.suggested-action { background: #FF8A66; color: #0B1520; }\n\
-         .pikko-safe *:focus-visible { outline: 2px solid #9FD3FF; }\n\
-         .pikko-hc .pikko-safe { background: #0B1520; color: #FFFFFF; \
-           border: 2px solid #EAF0F5; }\n\
+         .pikko-safe button.suggested-action { background: #C98E62; color: #16141A; }\n\
+         .pikko-safe *:focus-visible { outline: 2px solid #8CCBEA; }\n\
+         .pikko-hc .pikko-safe { background: #16141A; color: #FFFFFF; \
+           border: 2px solid #F4E6D2; }\n\
          .pikko-hc .pikko-safe .status, .pikko-hc .pikko-safe .question { color: #FFFFFF; }",
     );
     gtk4::style_context_add_provider_for_display(

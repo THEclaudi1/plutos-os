@@ -5,15 +5,15 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use pikko_bridge::{
-    AccessSetting, AccessView, AgentCard, AppGroup, BatteryView, BinItem, BridgeError, Call,
-    ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event, FirstPlugView,
-    GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState, LockCard,
-    MAX_MESSAGE_BYTES, MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction,
-    NotificationView, OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply,
-    ResultAction, ResultGroup, ResultItem, ResultKind, SearchMode, ShellTarget, Side,
-    SleptCardView, SleptKind, SnippetView, SoundOutput, Surface, TextScale, TierGroup, TierKind,
-    ToastChoice, UserTile, WallpaperScreen, WifiNet, WifiView, WindowAction, WindowView, allowed,
-    decode,
+    AccessSetting, AccessView, AgentCard, AppGroup, BackgroundView, BatteryView, BinItem,
+    BridgeError, Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
+    FirstPlugView, GreeterPowerAction, GreeterState, HomeReview, IndicatorKind, IndicatorView,
+    LockAuthState, LockCard, MAX_MESSAGE_BYTES, MediaAction, MediaState, MediaView, MovedItem,
+    Namespace, NativeSlot, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind,
+    PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction, ResultGroup, ResultItem,
+    ResultKind, SearchMode, ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput,
+    Surface, TextScale, TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen,
+    WifiNet, WifiView, WindowAction, WindowView, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -35,7 +35,7 @@ const ALL_SURFACES: [Surface; 14] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 22] = [
+const ALL_NAMESPACES: [Namespace; 24] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -58,6 +58,8 @@ const ALL_NAMESPACES: [Namespace; 22] = [
     Namespace::Greeter,
     Namespace::FirstRun,
     Namespace::Present,
+    Namespace::Background,
+    Namespace::Home,
 ];
 
 fn ask(text: &str) -> String {
@@ -210,6 +212,21 @@ fn body(call: serde_json::Value) -> String {
     serde_json::json!({ "id": 9, "body": call }).to_string()
 }
 
+/// Agent mode: the menu bar's "Stop all jobs" is one call with no arguments
+/// (it names no job and no path). The host answers only the menu bar.
+#[test]
+fn the_menu_bar_can_ask_to_stop_all_jobs_with_no_arguments() {
+    let stop = body(serde_json::json!({"call":"shell_stop_jobs"}));
+    assert_eq!(
+        decode(Surface::MenuBar, &stop).unwrap().body,
+        Call::ShellStopJobs
+    );
+    assert_eq!(Call::ShellStopJobs.namespace(), Namespace::Shell);
+    // Arguments are refused, not ignored.
+    let with_args = body(serde_json::json!({"call":"shell_stop_jobs","args":{"id":"x"}}));
+    assert!(decode(Surface::MenuBar, &with_args).is_err());
+}
+
 /// The menu bar opens shell things and asks to log out; it never reaches
 /// the assistant. The dock may open things but has no power over the session.
 #[test]
@@ -334,7 +351,7 @@ fn dock_events_have_the_documented_shape() {
     let firefox = DockApp {
         desktop_id: Some("firefox.desktop".into()),
         name: "Firefox".into(),
-        detail: Some("firefox · Pikko OS".into()),
+        detail: Some("firefox · Plutos OS".into()),
         windows: vec![3, 9],
         active_window: Some(9),
     };
@@ -360,7 +377,7 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(&ev).unwrap(),
         serde_json::json!({"event":"dock","data":{
             "pinned":[
-                {"desktop_id":"firefox.desktop","name":"Firefox","detail":"firefox · Pikko OS",
+                {"desktop_id":"firefox.desktop","name":"Firefox","detail":"firefox · Plutos OS",
                  "windows":[3,9],"active_window":9},
                 {"desktop_id":"org.gnome.Nautilus.desktop","name":"Files","detail":null,
                  "windows":[],"active_window":null}],
@@ -379,11 +396,38 @@ fn dock_events_have_the_documented_shape() {
         serde_json::to_value(Event::KeyboardReleased).unwrap(),
         serde_json::json!({"event":"keyboard_released"})
     );
+    // The dock hides itself, or doesn't (Settings).
+    assert_eq!(
+        serde_json::to_value(Event::DockAutohide { on: true }).unwrap(),
+        serde_json::json!({"event":"dock_autohide","data":{"on":true}})
+    );
     // Super+M (menu bar) and Super+D (dock): the host gave the surface the
     // keyboard, and the page puts it on its first control.
     assert_eq!(
         serde_json::to_value(Event::KeyboardFocus).unwrap(),
         serde_json::json!({"event":"keyboard_focus"})
+    );
+    // Ctrl+Alt+Esc: the menu bar opens its Force quit dialog.
+    assert_eq!(
+        serde_json::to_value(Event::ForceQuitOpen).unwrap(),
+        serde_json::json!({"event":"force_quit_open"})
+    );
+    // The privacy dots: app names only, both lists empty for no dot.
+    assert_eq!(
+        serde_json::to_value(Event::Privacy {
+            camera: vec!["Camera".into()],
+            microphone: vec![]
+        })
+        .unwrap(),
+        serde_json::json!({"event":"privacy","data":{"camera":["Camera"],"microphone":[]}})
+    );
+    // The phone dot: the names of the phones connected now, none for no dot.
+    assert_eq!(
+        serde_json::to_value(Event::Phone {
+            names: vec!["Pixel 8".into()]
+        })
+        .unwrap(),
+        serde_json::json!({"event":"phone","data":{"names":["Pixel 8"]}})
     );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
@@ -783,13 +827,6 @@ fn only_the_command_bar_searches() {
             },
         ),
         (
-            serde_json::json!({"call":"search_query","args":{"text":"","mode":"ai_chat"}}),
-            Call::SearchQuery {
-                text: String::new(),
-                mode: SearchMode::AiChat,
-            },
-        ),
-        (
             serde_json::json!({"call":"search_open","args":{"token":"r1"}}),
             Call::SearchOpen { token: "r1".into() },
         ),
@@ -872,7 +909,7 @@ fn only_the_command_bar_searches() {
     };
     assert_eq!(
         wire(SearchMode::inline(&Config::new())),
-        ["ai_chat", "all", "clipboard", "snippets", "windows"]
+        ["all", "clipboard", "snippets", "windows"]
     );
     assert_eq!(
         wire(ResultKind::inline(&Config::new())),
@@ -1160,6 +1197,7 @@ fn shell_targets_and_power_actions_are_closed_sets() {
         wire(ShellTarget::inline(&Config::new())),
         [
             "about",
+            "app_store",
             "apps_grid",
             "ask_bar",
             "bin_window",
@@ -1167,6 +1205,7 @@ fn shell_targets_and_power_actions_are_closed_sets() {
             "control_centre",
             "notifications",
             "overview",
+            "settings",
             "wallpaper_picker"
         ]
     );
@@ -1534,10 +1573,10 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 14] = [
+    let table: [(Surface, &[Namespace]); 15] = [
         (
             Surface::MenuBar,
-            &[N::Surface, N::Shell, N::Power, N::Present],
+            &[N::Surface, N::Shell, N::Power, N::Present, N::Background],
         ),
         (
             Surface::Dock,
@@ -1586,6 +1625,10 @@ fn permission_table_matches_spec_7_4() {
         (Surface::Lock, &[N::Surface, N::Lock]),
         (Surface::Greeter, &[N::Surface, N::Greeter]),
         (Surface::FirstRun, &[N::Surface, N::FirstRun]),
+        (
+            Surface::Home,
+            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows, N::Home],
+        ),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -1752,6 +1795,37 @@ fn every_call_decodes_and_names_its_namespace() {
             serde_json::json!({"call":"power_request","args":{"action":"log_out"}}),
             Call::PowerRequest {
                 action: PowerAction::LogOut,
+            },
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"shell_open","args":{"target":"settings"}}),
+            Call::ShellOpen {
+                target: ShellTarget::Settings,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"shell_open","args":{"target":"app_store"}}),
+            Call::ShellOpen {
+                target: ShellTarget::AppStore,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"power_user_name"}),
+            Call::PowerUserName,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_force_quit_list"}),
+            Call::PowerForceQuitList,
+            Namespace::Power,
+        ),
+        (
+            serde_json::json!({"call":"power_force_quit","args":{"id":"org.pikkoos.Notes.desktop"}}),
+            Call::PowerForceQuit {
+                id: "org.pikkoos.Notes.desktop".into(),
             },
             Namespace::Power,
         ),
@@ -1951,6 +2025,31 @@ fn every_call_decodes_and_names_its_namespace() {
             Namespace::Present,
         ),
         (
+            serde_json::json!({"call":"background_media","args":{"action":"play_pause"}}),
+            Call::BackgroundMedia {
+                action: MediaAction::PlayPause,
+            },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_activate","args":{"id":"t1"}}),
+            Call::BackgroundTrayActivate { id: "t1".into() },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_menu","args":{"id":"t1"}}),
+            Call::BackgroundTrayMenu { id: "t1".into() },
+            Namespace::Background,
+        ),
+        (
+            serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":3}}),
+            Call::BackgroundTrayChoose {
+                id: "t1".into(),
+                row: 3,
+            },
+            Namespace::Background,
+        ),
+        (
             serde_json::json!({"call":"wallpaper_set","args":{"name":"night","output":"HEADLESS-2"}}),
             Call::WallpaperSet {
                 name: "night".into(),
@@ -2014,7 +2113,7 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::ComputerControlBar
         } else if ns == Namespace::Displays {
             Surface::Dialog
-        } else if ns == Namespace::Present {
+        } else if matches!(ns, Namespace::Present | Namespace::Background) {
             Surface::MenuBar
         } else if ns == Namespace::Wallpaper {
             Surface::WallpaperPicker
@@ -2161,7 +2260,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 90, "{call_inline}");
+    assert_eq!(variants, 110, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2442,7 +2541,7 @@ fn events_have_the_documented_shape() {
 fn menu_bar_event_has_the_documented_shape() {
     let ev = Event::MenuBar {
         front_app: Some("Firefox".into()),
-        front_detail: Some("org.mozilla.firefox · Pikko OS".into()),
+        front_detail: Some("org.mozilla.firefox · Plutos OS".into()),
         clock: "Fri 27 Nov  10:42".into(),
         wifi: Some(WifiView {
             ssid: "Home".into(),
@@ -2458,7 +2557,7 @@ fn menu_bar_event_has_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(&ev).unwrap(),
         serde_json::json!({"event":"menu_bar","data":{
-            "front_app":"Firefox","front_detail":"org.mozilla.firefox · Pikko OS",
+            "front_app":"Firefox","front_detail":"org.mozilla.firefox · Plutos OS",
             "clock":"Fri 27 Nov  10:42",
             "wifi":{"ssid":"Home","strength":74},"network":"wifi",
             "battery":{"percent":82,"charging":false},"looking":true}})
@@ -2645,6 +2744,10 @@ fn bindings_are_current() {
     // The Bin's rows (the shell-core Bin rules still build them).
     BinItem::export_all(&cfg).unwrap();
     MovedItem::export_all(&cfg).unwrap();
+    // The tray menu's rows (a reply to `background_tray_menu`).
+    TrayMenuRow::export_all(&cfg).unwrap();
+    // A run's review (the reply to the three `review_*` calls).
+    HomeReview::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -2981,11 +3084,290 @@ fn only_the_computer_control_bar_may_call_cc() {
 fn the_bar_event_carries_kind_text_and_step() {
     let v = serde_json::to_value(Event::CcBar {
         kind: "working".into(),
-        text: "Pikko is using your computer".into(),
+        text: "Plutos is using your computer".into(),
         step: "Opening Files".into(),
     })
     .unwrap();
     assert_eq!(v["event"], "cc_bar");
     assert_eq!(v["data"]["kind"], "working");
     assert_eq!(v["data"]["step"], "Opening Files");
+}
+
+/// The background items are the menu bar's alone: no other surface may
+/// press the player's buttons or click a tray icon, and a call that names
+/// a bus name, a path or an unknown action is refused.
+#[test]
+fn only_the_menu_bar_reaches_the_background_items() {
+    let call = |v: serde_json::Value| serde_json::json!({"id": 1, "body": v}).to_string();
+    let ok = call(serde_json::json!({"call":"background_tray_activate","args":{"id":"t1"}}));
+    assert!(decode(Surface::MenuBar, &ok).is_ok());
+    for s in ALL_SURFACES {
+        if s == Surface::MenuBar {
+            continue;
+        }
+        assert_eq!(
+            decode(s, &ok).map(|e| e.body),
+            Err(BridgeError::NotAllowed(Namespace::Background)),
+            "{s:?}"
+        );
+    }
+    for bad in [
+        serde_json::json!({"call":"background_media","args":{"action":"quit"}}),
+        serde_json::json!({"call":"background_media","args":{"action":"play_pause","player":"org.mpris.MediaPlayer2.x"}}),
+        serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":"3"}}),
+        serde_json::json!({"call":"background_tray_choose","args":{"id":"t1","row":3,"path":"/x"}}),
+        serde_json::json!({"call":"background_tray_menu"}),
+    ] {
+        assert!(
+            decode(Surface::MenuBar, &call(bad.clone())).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_background_event_has_the_documented_shape() {
+    let v = BackgroundView {
+        media: Some(MediaView {
+            title: "Song".into(),
+            artist: "Band".into(),
+            app: "Plutos Music".into(),
+            icon: None,
+            state: MediaState::Paused,
+            can_play: true,
+            can_pause: true,
+            can_next: false,
+            can_previous: false,
+            can_open: true,
+        }),
+        tray: vec![],
+    };
+    let got = serde_json::to_value(Event::Background(v)).unwrap();
+    assert_eq!(got["event"], "background");
+    assert_eq!(got["data"]["media"]["state"], "paused");
+    assert_eq!(got["data"]["tray"], serde_json::json!([]));
+}
+
+// ------------------------------------------------------------ the home
+
+mod home {
+    use super::*;
+    use pikko_bridge::{
+        HomeDay, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec, HomeJobState, HomeOpenWith,
+        HomeSchedule, HomeScope,
+    };
+
+    fn msg(call: serde_json::Value) -> String {
+        serde_json::json!({ "id": 3, "body": call }).to_string()
+    }
+
+    #[test]
+    fn only_the_home_reaches_its_namespace() {
+        let calls = [
+            serde_json::json!({"call":"home_thread_load"}),
+            serde_json::json!({"call":"home_thread_save","args":{"json":"{}"}}),
+            serde_json::json!({"call":"home_thread_clear"}),
+            serde_json::json!({"call":"home_ask","args":{"text":"hi"}}),
+            serde_json::json!({"call":"home_open_file","args":{"token":"f1","with":"default"}}),
+            serde_json::json!({"call":"home_jobs"}),
+            serde_json::json!({"call":"home_job_act","args":{"id":Uuid::nil(),"act":"run_now"}}),
+            serde_json::json!({"call":"home_side_panel","args":{"on":true}}),
+            serde_json::json!({"call":"review_open","args":{"run":Uuid::nil()}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":Uuid::nil(),"confirm":true,"choice":"keep_mine"}}),
+            serde_json::json!({"call":"review_accept","args":{"run":Uuid::nil()}}),
+        ];
+        for c in calls {
+            let raw = msg(c);
+            let env = decode(Surface::Home, &raw).unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+            assert_eq!(env.body.namespace(), Namespace::Home);
+            for s in ALL_SURFACES {
+                if s != Surface::Home {
+                    assert_eq!(
+                        decode(s, &raw),
+                        Err(BridgeError::NotAllowed(Namespace::Home)),
+                        "{s:?} {raw}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_job_card_decodes_and_unknown_fields_are_refused() {
+        let ok = msg(serde_json::json!({"call":"home_job_create","args":{"job":{
+            "name":"Assignment watch","what":"Check the portal.",
+            "schedule":{"kind":"weekly","day":"sun","at":"18:00"},
+            "looks_at":["files"],"does":"","asks_first":[],"never":[]}}}));
+        let env = decode(Surface::Home, &ok).unwrap();
+        match env.body {
+            Call::HomeJobCreate { job } => {
+                assert_eq!(
+                    job.schedule,
+                    HomeSchedule::Weekly {
+                        day: HomeDay::Sun,
+                        at: "18:00".into()
+                    }
+                );
+                assert_eq!(job.looks_at, vec![HomeScope::Files]);
+            }
+            other => panic!("{other:?}"),
+        }
+        // A job names no command or path: an unknown field is refused.
+        let bad = msg(serde_json::json!({"call":"home_job_create","args":{"job":{
+            "name":"n","what":"w","schedule":{"kind":"manual"},"looks_at":[],"does":"",
+            "asks_first":[],"never":[],"command":"rm -rf ~"}}}));
+        assert_eq!(decode(Surface::Home, &bad), Err(BridgeError::Malformed));
+        let _ = (HomeJobAct::Pause, HomeOpenWith::Files);
+    }
+
+    #[test]
+    fn the_review_calls_name_a_run_and_nothing_else() {
+        let ok = msg(
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false}}),
+        );
+        match decode(Surface::Home, &ok).unwrap().body {
+            Call::ReviewUndo {
+                line,
+                confirm,
+                choice,
+                ..
+            } => assert!(line.is_none() && !confirm && choice.is_none()),
+            other => panic!("{other:?}"),
+        }
+        // A path is not a thing the page can name; neither is a made-up choice.
+        for bad in [
+            serde_json::json!({"call":"review_open","args":{"run":"/etc/passwd"}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false,"choice":"delete_it"}}),
+            serde_json::json!({"call":"review_accept","args":{}}),
+        ] {
+            assert_eq!(
+                decode(Surface::Home, &msg(bad)),
+                Err(BridgeError::Malformed)
+            );
+        }
+    }
+
+    /// The review's enums are agentd's, by name, both ways.
+    #[test]
+    fn the_review_enums_match_agentds() {
+        use pikko_bridge::{HomeChange, HomeConflict, HomeLineState, HomeReviewState};
+        use pikko_ipc as ipc;
+        fn same<A: serde::Serialize, B: serde::de::DeserializeOwned + serde::Serialize>(a: A) {
+            let j = serde_json::to_value(a).unwrap();
+            let b: B = serde_json::from_value(j.clone()).unwrap();
+            assert_eq!(serde_json::to_value(b).unwrap(), j);
+        }
+        for s in [
+            ipc::ReviewStatus::Open,
+            ipc::ReviewStatus::Accepted,
+            ipc::ReviewStatus::PartlyUndone,
+            ipc::ReviewStatus::AllUndone,
+            ipc::ReviewStatus::ClosedKept,
+        ] {
+            same::<_, HomeReviewState>(s);
+        }
+        for w in [
+            ipc::ChangeWhat::Created,
+            ipc::ChangeWhat::Edited,
+            ipc::ChangeWhat::Moved,
+            ipc::ChangeWhat::Ran,
+            ipc::ChangeWhat::Screen,
+            ipc::ChangeWhat::Drafted,
+            ipc::ChangeWhat::Scheduled,
+            ipc::ChangeWhat::Trashed,
+        ] {
+            same::<_, HomeChange>(w);
+        }
+        for s in [
+            ipc::LineState::Kept,
+            ipc::LineState::Undone,
+            ipc::LineState::FailedToUndo,
+            ipc::LineState::Conflict,
+        ] {
+            same::<_, HomeLineState>(s);
+        }
+        for c in [
+            ipc::ConflictChoice::KeepMine,
+            ipc::ConflictChoice::PutOriginalBack,
+        ] {
+            same::<_, HomeConflict>(c);
+        }
+        same::<_, HomeJobEventKind>(ipc::JobEventKind::Review);
+    }
+
+    /// The page's job types and agentd's are the same JSON, both ways, so
+    /// the host can convert with serde_json alone.
+    #[test]
+    fn the_job_types_match_agentds() {
+        let spec = HomeJobSpec {
+            name: "n".into(),
+            what: "w".into(),
+            schedule: HomeSchedule::Daily { at: "08:00".into() },
+            looks_at: vec![HomeScope::Documents, HomeScope::Storage],
+            does: "d".into(),
+            asks_first: vec!["a".into()],
+            never: vec!["b".into()],
+        };
+        let json = serde_json::to_value(&spec).unwrap();
+        let ipc: pikko_ipc::JobSpec = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&ipc).unwrap(), json);
+        for s in [
+            HomeSchedule::Manual,
+            HomeSchedule::Weekly {
+                day: HomeDay::Mon,
+                at: "09:30".into(),
+            },
+        ] {
+            let v = serde_json::to_value(&s).unwrap();
+            let back: pikko_ipc::JobSchedule = serde_json::from_value(v.clone()).unwrap();
+            assert_eq!(serde_json::to_value(&back).unwrap(), v);
+        }
+        // A job as agentd lists it reads as the rail's job, extra fields and all.
+        let view = pikko_ipc::JobView {
+            id: Uuid::nil(),
+            spec: ipc,
+            builtin: Some("brief".into()),
+            state: pikko_ipc::JobState::Waiting,
+            step: Some(1),
+            of: Some(3),
+            status: "Waiting for your OK".into(),
+            last_run_unix: Some(5),
+            next_run_unix: None,
+            runs_today: 2,
+        };
+        let mut v = serde_json::to_value(&view).unwrap();
+        v.as_object_mut().unwrap().remove("runs_today");
+        let home: HomeJob = serde_json::from_value(
+            v.as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .chain([("next_run_unix".to_string(), serde_json::Value::Null)])
+                .collect::<serde_json::Map<_, _>>()
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(home.state, HomeJobState::Waiting);
+        assert_eq!(home.builtin.as_deref(), Some("brief"));
+        for (k, h) in [
+            (pikko_ipc::JobEventKind::Started, HomeJobEventKind::Started),
+            (
+                pikko_ipc::JobEventKind::Progress,
+                HomeJobEventKind::Progress,
+            ),
+            (pikko_ipc::JobEventKind::Result, HomeJobEventKind::Result),
+            (
+                pikko_ipc::JobEventKind::Question,
+                HomeJobEventKind::Question,
+            ),
+            (pikko_ipc::JobEventKind::Failed, HomeJobEventKind::Failed),
+            (pikko_ipc::JobEventKind::Brief, HomeJobEventKind::Brief),
+        ] {
+            assert_eq!(
+                serde_json::to_value(k).unwrap(),
+                serde_json::to_value(h).unwrap()
+            );
+        }
+    }
 }

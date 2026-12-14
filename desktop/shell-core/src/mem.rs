@@ -183,7 +183,7 @@ pub fn summarize(procs: &[ProcMem], shell_pid: Option<u32>) -> MemSummary {
 /// The summary in plain words.
 pub fn words(s: &MemSummary) -> String {
     let mut out = format!(
-        "Pikko's desktop is using {} MB (screen manager {} MB, desktop {} MB, pages {} MB, \
+        "Plutos's desktop is using {} MB (screen manager {} MB, desktop {} MB, pages {} MB, \
          network {} MB). The assistant is using {} MB.",
         s.desktop_mb(),
         s.mb(Group::Compositor),
@@ -276,7 +276,7 @@ pub fn gate_system(used_mb: Option<u64>, limit_mb: u64) -> Result<(), String> {
 /// pass on nothing).
 pub fn gate(s: &MemSummary, limit_mb: u64) -> Result<(), String> {
     if s.kb(Group::Shell) == 0 {
-        return Err("No Pikko shell is running, so there is nothing to measure.".into());
+        return Err("No Plutos shell is running, so there is nothing to measure.".into());
     }
     if s.kb(Group::Compositor) == 0 {
         return Err("No screen manager (labwc) is running, so there is nothing to measure.".into());

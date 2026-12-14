@@ -1,5 +1,5 @@
 // pikko-choices: Try / Install beside / Replace / Advanced, in plain words. The slider is limited
-// to the free space already on the disk (Pikko never shrinks Windows, so there is nothing to
+// to the free space already on the disk (Plutos never shrinks Windows, so there is nothing to
 // grow). Not enough room shows the not_enough_space screen with the steps and offers Replace.
 // Replace stays disabled until the drive's name is typed exactly. The choice is handed to
 // Advanced (ruling P32) is a separate Calamares run with its own partition and mount modules: its
@@ -48,7 +48,7 @@ Item {
     readonly property bool nameOk: nameField.text === disk.name && disk.name !== ""
 
     Settings { id: choice; location: "file:///run/pikko-installer/choice.ini"; category: "pikko"
-        property string mode: "none"; property int linux_mb: 0; property string typed_name: ""; property string disk_id: ""; property bool drivers: false }
+        property string mode: "none"; property int linux_mb: 0; property string typed_name: ""; property string disk_id: ""; property bool drivers: false; property bool testing: false }
 
     function save() {
         var m = root.selected
@@ -59,6 +59,8 @@ Item {
         choice.typed_name = m === "replace" ? nameField.text : ""
         choice.disk_id = disk.id
         choice.drivers = driversBox.checked
+        // Off by default, and never part of the Try choice (nothing is installed there).
+        choice.testing = root.selected !== "try" && testingBox.checked
         choice.sync()
     }
     onSelectedChanged: save()
@@ -135,7 +137,17 @@ Item {
                         Accessible.name: text
                         contentItem: Text { text: driversBox.text; leftPadding: driversBox.indicator.width + 10; wrapMode: Text.WordWrap; color: P.mist; font: driversBox.font; verticalAlignment: Text.AlignVCenter }
                     },
-                    Words { text: root.w.drivers_body }
+                    Words { text: root.w.drivers_body },
+                    CheckBox {
+                        id: testingBox
+                        text: root.w.testing_label
+                        checked: false
+                        onToggled: root.save()
+                        font { family: P.font_body; pixelSize: 16; weight: Font.DemiBold }
+                        Accessible.name: text
+                        contentItem: Text { text: testingBox.text; leftPadding: testingBox.indicator.width + 10; wrapMode: Text.WordWrap; color: P.mist; font: testingBox.font; verticalAlignment: Text.AlignVCenter }
+                    },
+                    Words { text: root.w.testing_body }
                 ]
             }
             Card {

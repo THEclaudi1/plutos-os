@@ -94,11 +94,25 @@ function initScript(): string {
   return `${mockScript}\n${wallpaper}`;
 }
 
+/** Every animation and transition takes no time (a constructed style sheet,
+ * which the CSP allows: it is the CSSOM, not markup). Animations still start
+ * and end, and show their last frame. */
+const NO_MOTION = `
+  document.addEventListener("DOMContentLoaded", () => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("*, *::before, *::after { animation-duration: 0s !important; animation-delay: 0s !important; transition-duration: 0s !important; transition-delay: 0s !important; }");
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });`;
+
 export interface MountOptions {
   /** Canned answers by call name (see MockReply). */
   replies?: Record<string, MockReply>;
   /** Query string for the page, e.g. "?output=HEADLESS-1". */
   query?: string;
+  /** Let the page's own motion run (tests/motion.spec.ts). By default every
+   * animation and transition is made instant, so a test never measures or
+   * screenshots a surface half way through its enter. */
+  motion?: boolean;
 }
 
 /**
@@ -109,6 +123,11 @@ export async function mount(page: Page, surface: string, events: Event[] = [], o
   const base = await serve();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript({ content: initScript() });
+  if (!opts.motion) await page.addInitScript({ content: NO_MOTION });
+  // Answers a page asks for as it starts (the home reads its thread first).
+  if (opts.replies) {
+    await page.addInitScript((r) => Object.assign(window.__mockBridge!.replies, r), opts.replies);
+  }
   await page.goto(`${base}/${surface}/index.html${opts.query ?? ""}`);
   await page.evaluate((replies) => {
     Object.assign(window.__mockBridge!.replies, replies);
@@ -162,6 +181,12 @@ export interface MountAppOptions {
   recovered?: unknown[];
   /** Canned host answers by call name (Settings' pages); `{ err }` refuses. */
   replies?: Record<string, unknown>;
+  /** Settings: the page the host launches it on (`app_ready`'s `launch.page`). */
+  page?: string;
+  /** Settings: a fragment already in the URL ("sound" for `#sound`). */
+  hash?: string;
+  /** Settings: the window's size; the default is 900x900. */
+  size?: { width: number; height: number };
 }
 
 /**
@@ -180,7 +205,13 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
     target: "es2023",
   }).outputFiles[0]!.text;
   await page.setViewportSize(
-    app === "notes" ? { width: 960, height: 640 } : app === "settings" ? { width: 900, height: 900 } : { width: 380, height: 600 },
+    app === "notes"
+      ? { width: 960, height: 640 }
+      : app === "office"
+        ? { width: 1200, height: 720 }
+        : app === "settings"
+          ? (opts.size ?? { width: 900, height: 900 })
+          : { width: 380, height: 600 },
   );
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
@@ -196,10 +227,10 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       saved: opts.saved ?? null,
       notes: opts.notes ?? [],
       recovered: opts.recovered ?? [],
-      replies: opts.replies ?? {},
+      replies: opts.page ? { app_ready: { state: null, launch: { page: opts.page } }, ...opts.replies } : (opts.replies ?? {}),
     },
   );
-  await page.goto(`${base}/apps/${app}/index.html`);
+  await page.goto(`${base}/apps/${app}/index.html${opts.hash ? `#${opts.hash}` : ""}`);
   await page.waitForFunction(() => window.__mockApp!.calls.some((c) => c.call === "app_ready"));
   if (app === "notes") {
     await page.getByRole("button", { name: "New note" }).waitFor();
@@ -232,4 +263,9 @@ export function emitApp(page: Page, event: unknown) {
 /** The calls an app page made so far (bodies, in order). */
 export function appCalls(page: Page) {
   return page.evaluate(() => [...window.__mockApp!.calls]);
+}
+
+/** The tab each call named (Office), in the order the page made the calls. */
+export function appCallTabs(page: Page) {
+  return page.evaluate(() => [...window.__mockApp!.tabs]);
 }

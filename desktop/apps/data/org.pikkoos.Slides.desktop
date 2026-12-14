@@ -3,12 +3,16 @@ Type=Application
 Name=Slides
 Comment=Make a presentation
 Exec=pikko-app slides %U
-Icon=x-office-presentation
+Icon=org.pikkoos.Office
 Terminal=false
+# Kept so shortcuts, pinned dock items, xdg-open and MIME defaults that name
+# this app still work: it runs Office (docs/design/2026-12-12-office-app.md),
+# and the Apps grid shows only Office.
+NoDisplay=true
 Categories=Office;Presentation;
 Keywords=presentation;powerpoint;deck;
 MimeType=application/x-pikko-slides;
 StartupNotify=true
-StartupWMClass=org.pikkoos.Slides
+StartupWMClass=org.pikkoos.Office
 DBusActivatable=false
 X-Pikko-Builtin=true

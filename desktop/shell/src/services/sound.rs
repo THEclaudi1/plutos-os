@@ -23,7 +23,7 @@ use pikko_shell_core::control::{
     set_default_args, set_volume_args,
 };
 
-pub const NOT_SET: &str = "Pikko couldn't change the sound. Try again.";
+pub const NOT_SET: &str = "Plutos couldn't change the sound. Try again.";
 pub const NOT_LISTED: &str = "That sound output isn't there any more.";
 
 /// How long a sound tool may take before it is stopped.
@@ -70,6 +70,12 @@ async fn run(name: &str, args: &[&str]) -> Option<String> {
     }
     let out = out.map(|s| s.to_string()).unwrap_or_default();
     (out.len() <= MAX_OUTPUT).then_some(out)
+}
+
+/// `pw-dump`'s JSON (the whole graph), for the privacy dots; `None` when it
+/// could not be read.
+pub async fn graph_json() -> Option<String> {
+    run("pw-dump", &PW_DUMP_ARGS).await
 }
 
 /// The volume of the output in use, 0 to 100; `None` without sound.

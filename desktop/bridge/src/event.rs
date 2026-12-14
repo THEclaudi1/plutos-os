@@ -5,6 +5,7 @@ use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
+use crate::home::{HomeAssistantMode, HomeFile, HomeJob, HomeJobEventKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -236,6 +237,95 @@ pub struct MenuItem {
     pub enabled: bool,
     pub checked: Option<bool>,
     pub separator: bool,
+}
+
+/// Whether the player in the bar is playing or paused (a stopped player
+/// has no item).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum MediaState {
+    Playing,
+    Paused,
+}
+
+/// The player the bar's music-note item stands for (MPRIS). Every text is
+/// outside text, already made plain and short by the host; the page shows
+/// it as text nodes only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MediaView {
+    pub title: String,
+    pub artist: String,
+    /// The player's name as the desktop shows it ("Plutos Music").
+    pub app: String,
+    /// The player's icon as a host-served picture
+    /// (`bgicon/<n>.png`), when the host could draw one.
+    pub icon: Option<String>,
+    pub state: MediaState,
+    pub can_play: bool,
+    pub can_pause: bool,
+    pub can_next: bool,
+    pub can_previous: bool,
+    /// "Open <app>" works (the player can be raised, or has an app entry).
+    pub can_open: bool,
+}
+
+/// One tray icon an app keeps in the bar (StatusNotifierItem). `id` is the
+/// host's own handle for it (never the app's bus name or path); the texts
+/// are outside text, made plain and short by the host.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TrayView {
+    pub id: String,
+    pub title: String,
+    pub tooltip: String,
+    /// A host-served picture (`bgicon/<n>.png`), when the item had a usable
+    /// icon; else the bar draws the title's first letter.
+    pub icon: Option<String>,
+    /// The item asks for attention (a small dot).
+    pub attention: bool,
+    /// The item publishes a menu the bar can show.
+    pub has_menu: bool,
+}
+
+/// Everything apps keep running in the background, for the menu bar: the
+/// player (at most one) and the tray icons, in a stable order. Later phases
+/// add more kinds (privacy dots, a connected phone) as more fields.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct BackgroundView {
+    pub media: Option<MediaView>,
+    pub tray: Vec<TrayView>,
+}
+
+/// What a button of the player's popover does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum MediaAction {
+    Previous,
+    PlayPause,
+    Next,
+    /// "Open <app>".
+    Open,
+}
+
+/// One row of a tray item's menu (dbusmenu), flattened: a submenu is a
+/// `heading` row followed by its rows one `depth` deeper. `id` is the
+/// dbusmenu's own number for it, valid only for the menu it came in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct TrayMenuRow {
+    pub id: i32,
+    pub label: String,
+    pub separator: bool,
+    pub enabled: bool,
+    /// A toggle: its state; `None` for a plain item.
+    pub checked: Option<bool>,
+    /// A submenu's name (not clickable); its rows follow.
+    pub heading: bool,
+    pub depth: u8,
 }
 
 /// The Wi-Fi network in use, for the menu bar. `ssid` is outside text (any
@@ -517,6 +607,68 @@ pub enum Event {
     },
     /// The answer to the user's own ask (or the work on it).
     AgentCard(AgentCard),
+    /// The standing jobs, whole (sent when the home is ready and on every
+    /// change).
+    HomeJobs {
+        jobs: Vec<HomeJob>,
+    },
+    /// A job's run reports. `run` is one run's id; the page drops a run it
+    /// already has. `approval` is with `question`: the id of the approval
+    /// card that comes as `agent_card_pushed`.
+    HomeJobEvent {
+        id: Uuid,
+        run: Uuid,
+        kind: HomeJobEventKind,
+        text: String,
+        lines: Vec<String>,
+        step: Option<u32>,
+        of: Option<u32>,
+        approval: Option<Uuid>,
+    },
+    /// Files found by an ask (the answer to `home_ask`).
+    HomeFiles {
+        message: String,
+        files: Vec<HomeFile>,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
+    /// How the assistant runs, for the composer, and whether the computer is
+    /// online.
+    HomeAssistant {
+        mode: HomeAssistantMode,
+        /// The name the person gave the assistant.
+        name: String,
+        /// The connected provider's name, made from the configured model id
+        /// (empty when none is connected).
+        provider: String,
+        /// The person's first name, for the greeting (empty when unknown).
+        person: String,
+        cloud_configured: bool,
+        online: bool,
+    },
+
+    /// The conversation is full width (`panel: false`) or a side panel next
+    /// to an app the person opened from a card.
+    HomeLayout {
+        panel: bool,
+    },
+    /// Whether this is the live session from the install medium
+    /// (`boot=casper`), where the home offers "Install Plutos OS".
+    HomeInstall {
+        available: bool,
+    },
+    /// How many jobs are running, and how many wait for the person (the
+    /// menu bar's "3 jobs running", the home's heading).
+    JobsRunning {
+        running: u32,
+        waiting: u32,
+        /// Agent mode only: the menu bar's jobs item opens a menu with "Stop
+        /// all jobs". Left out when agent mode is off, so the event is
+        /// exactly what it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stoppable: Option<bool>,
+    },
     /// A card of agentd's own: an approval it asks for by itself (computer
     /// control), safe mode, or an agentd too old. The dock queues these, so
     /// they never replace the answer to the user's ask, nor it them.
@@ -545,8 +697,8 @@ pub enum Event {
         wifi: Option<WifiView>,
         network: NetworkKind,
         battery: Option<BatteryView>,
-        /// Pikko is looking at the screen (computer control): the bar
-        /// shows a small dot labelled "Pikko is looking at your screen".
+        /// Plutos is looking at the screen (computer control): the bar
+        /// shows a small dot labelled "Plutos is looking at your screen".
         looking: bool,
     },
     /// The menus of the app in front, when it has published some (the
@@ -585,6 +737,14 @@ pub enum Event {
     /// The host took back the keyboard it gave the dock (Esc, a second
     /// Super tap): the page stops holding it.
     KeyboardReleased,
+    /// Whether the dock hides itself (Settings, Appearance: "Automatically
+    /// hide and show the dock"). Sent to the dock once it is ready and
+    /// again on each change. While it is on the host reserves no room for
+    /// the dock and the page keeps it out of sight, taking pointer events
+    /// only on a thin strip at the bottom edge until the pointer rests there.
+    DockAutohide {
+        on: bool,
+    },
     /// What the lock screen's password check is doing or came to. It never
     /// says why a password was wrong, and never carries the text.
     LockAuth {
@@ -623,6 +783,25 @@ pub enum Event {
     /// once something is chosen. The host takes it back itself on Esc or a
     /// second press (`keyboard_released`).
     KeyboardFocus,
+    /// Ctrl+Alt+Esc: open the Force quit dialog (the menu bar's; the
+    /// keyboard has just been given to it, as for `KeyboardFocus`).
+    ForceQuitOpen,
+    /// Who is using the camera and the microphone now, for the menu bar's
+    /// privacy dots (the shell reads PipeWire; these are app names, plain
+    /// text, at most six each, and nothing else about what is captured).
+    /// Both lists empty means no dot. Sent to the menu bar when its page is
+    /// ready and on every change.
+    Privacy {
+        camera: Vec<String>,
+        microphone: Vec<String>,
+    },
+    /// The phones connected now through the phone link, for the menu bar's
+    /// phone dot: their names, plain text, at most six, and nothing else.
+    /// Empty means no dot. Sent to the menu bar when its page is ready and on
+    /// every change.
+    Phone {
+        names: Vec<String>,
+    },
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {
@@ -708,6 +887,9 @@ pub enum Event {
         available: bool,
         on: bool,
     },
+    /// What apps keep running in the background (now playing, tray
+    /// icons). Sent when a menu bar's page is ready and on every change.
+    Background(BackgroundView),
     /// The menu bar's keyboard layout indicator: the person's layouts in
     /// the order Settings shows them, and which one types now. The bar shows
     /// the indicator only when there is more than one.
@@ -970,7 +1152,7 @@ pub struct PowerView {
 /// list only); `name` and `place` (the folder it came from, from `~`
 /// inside home) are outside text, made plain and short by the host;
 /// `deleted` says when it was binned; `goes_in_days` is how long until it
-/// is deleted for good, only for items binned since Pikko first started
+/// is deleted for good, only for items binned since Plutos first started
 /// (`None`: kept until the Bin is emptied).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -982,7 +1164,7 @@ pub struct BinItem {
     pub goes_in_days: Option<u32>,
 }
 
-/// One change "Moved by Pikko": agentd's change id (what Put back sends
+/// One change "Moved by Plutos": agentd's change id (what Put back sends
 /// with `agent_undo`), its summary (agentd's words, made plain and short)
 /// and when ("Today", "3 days ago").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

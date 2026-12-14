@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  labwc menus for the Pikko (preview) session. The root menu: Terminal and
+  labwc menus for the Plutos (preview) session. The root menu: Terminal and
   Log out. Terminal is the safe desktop's fallback, working even when the
   shell is dead: it runs only /usr/bin/pikko-shellctl open-terminal (it
   starts a terminal on the apps' socket, never the real one). Log out runs

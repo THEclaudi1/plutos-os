@@ -1,4 +1,4 @@
-"""pikko-job: the one Calamares job of the Pikko installer (plan Task 30, R1, R11).
+"""pikko-job: the one Calamares job of the Plutos installer (plan Task 30, R1, R11).
 
 A thin shim. It runs `pikko-install stage <id>` once per stage, in the engine's fixed order,
 with FIXED argv (`stage <id>`, plus `--target DIR` for MountTarget in Advanced only, where DIR
@@ -7,7 +7,7 @@ is the rootMountPoint Calamares's own mount module made and must be a mount poin
 its own partition and mount modules, ruling P32). Everything else goes on STDIN as one JSON document, never
 argv, env or a file:
   {"mode": "beside"|"replace"|"advanced", "linux_mb": N, "disk_id": "...", "typed_name": "...",
-   "answers": {locale, keyboard, timezone, hostname, login, full_name, picture, encrypt, drivers},
+   "answers": {locale, keyboard, timezone, hostname, login, full_name, picture, encrypt, drivers, testing},
    "secrets": {"account_password": "..."}}
 The account password is read from the global storage the `users` VIEW filled and exists only in
 this process's memory and the child's stdin. Exit codes of `pikko-install stage` (plan Task 30A):
@@ -37,11 +37,11 @@ MODES = ("beside", "replace", "advanced")
 
 
 def pretty_name():
-    return "Installing Pikko OS"
+    return "Installing Plutos OS"
 
 
 def pretty_status_message():
-    return "Installing Pikko OS"
+    return "Installing Plutos OS"
 
 
 def stages_for(mode):
@@ -200,6 +200,8 @@ def run(install=None):
         password = libcalamares.utils.obscure(gs.value("password"))
     answers = answers_from(gs)
     answers["drivers"] = choice.get("drivers") == "true"
+    # "Get test builds (for testing Plutos)": off unless the box was ticked.
+    answers["testing"] = choice.get("testing") == "true"
     payload = payload_for(choice, answers, password)
     stages = stages_for(mode)
     for i, stage in enumerate(stages):

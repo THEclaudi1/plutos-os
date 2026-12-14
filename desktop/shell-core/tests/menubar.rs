@@ -160,12 +160,12 @@ fn every_connection_type_has_an_honest_kind() {
 
 #[test]
 fn front_app_names_the_matched_entry_and_details_the_window() {
-    let w = win(3, "firefox", "Pikko OS \u{202e}txt.exe", true);
+    let w = win(3, "firefox", "Plutos OS \u{202e}txt.exe", true);
     let f = front_app(&w, &firefox()).unwrap();
     assert_eq!(f.name, "Firefox");
     // The real app id and title, for hover: an app id that borrowed a name
     // can still be seen for what it is.
-    assert_eq!(f.detail, "firefox · Pikko OS txt.exe");
+    assert_eq!(f.detail, "firefox · Plutos OS txt.exe");
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn battery_view_only_for_a_present_battery() {
 
 #[test]
 fn about_names_the_preview() {
-    assert_eq!(ABOUT_NAME, "Pikko OS preview on Ubuntu 26.04 LTS");
+    assert_eq!(ABOUT_NAME, "Plutos OS preview on Ubuntu 26.04 LTS");
 }
 
 #[test]

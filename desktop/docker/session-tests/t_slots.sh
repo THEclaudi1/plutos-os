@@ -21,7 +21,7 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/session-tests/shell.sh
 trap rig_down EXIT
 
-INK="#0B1520"
+INK="#16141A"
 # The slot rect the test page reports is x=40 y=100 300x40 (desktop/ui/src/surfaces/testpage).
 
 shell_build

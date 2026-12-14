@@ -6,7 +6,10 @@
   inset: 0;
   background: var(--ink);
   color: var(--mist);
-  font: 16px/1.4 var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: 1.4;
+  letter-spacing: var(--ls-headline);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -30,22 +33,29 @@
 }
 .date {
   margin: 0;
-  font: 500 18px/24px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: 24px;
+  letter-spacing: var(--ls-headline);
   color: var(--peach);
   min-height: 24px;
 }
 .time {
   margin: 0;
-  font: 300 168px/168px var(--font-heading);
-  font-variation-settings: "wght" 300;
+  /* type-exception: the lock clock is a picture of the time, not text. */
+  font-family: var(--font-clock);
+  font-size: 168px; /* type-exception: a picture of the time */
+  font-weight: 300;
+  line-height: 168px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   min-height: 168px;
 }
 
 .glass {
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.68);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 16px;
 }
 
@@ -64,19 +74,31 @@
 }
 .label {
   margin: 0 0 6px;
-  font: 400 11px/16px var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: 16px;
   letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
   color: var(--sky);
 }
 .slept-card {
   margin: 0;
-  font: 400 15px/22px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
 }
 .held {
   margin: 0;
   padding: 0 4px;
-  font: 400 14px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
   color: var(--peach);
 }
 
@@ -89,7 +111,11 @@
   margin: 0;
   width: 440px;
   min-height: 22px;
-  font: 400 14px/22px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
   text-align: center;
 }
 .say {
@@ -115,7 +141,11 @@
   background: transparent;
   border: 0;
   color: var(--mist);
-  font: 400 15px/24px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 24px;
+  letter-spacing: var(--ls-body);
   padding: 8px 0;
 }
 .ask::placeholder {
@@ -147,7 +177,11 @@
   width: 440px;
   min-height: 24px;
   text-align: center;
-  font: 400 15px/24px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 24px;
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 
@@ -158,6 +192,19 @@
   bottom: 32px;
   margin: 0;
   text-align: center;
-  font: 400 13px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-footnote);
   color: var(--grey);
+}
+
+/* The logo, top centre, resting. */
+.brand {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  translate: -50% 0;
+  color: var(--mist);
 }

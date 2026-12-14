@@ -33,6 +33,8 @@ pub const XML: &str = r#"<node>
     <method name="LogOut"/>
     <method name="FocusDesktop"/>
     <method name="FocusCard"/>
+    <method name="OpenSettings"/>
+    <method name="ForceQuit"/>
     <method name="ShowApproval">
       <arg name="json" type="s" direction="in"/>
     </method>
@@ -178,6 +180,12 @@ pub enum Shell1 {
     ToggleOverview,
     /// Shift+Print: the screenshot bar opens, or closes when it is open.
     ScreenshotBar,
+    /// Ctrl+Comma: the Settings app opens (or comes to the front).
+    OpenSettings,
+    /// Ctrl+Alt+Esc: the menu bar's Force quit dialog opens, on the main
+    /// screen. The dialog is the same one the Plutos menu opens, and what it
+    /// ends is decided there (app units only, never the shell).
+    ForceQuit,
 }
 
 impl Shell1 {
@@ -202,6 +210,8 @@ impl Shell1 {
             Shell1::FocusCard => "FocusCard",
             Shell1::ToggleOverview => "ToggleOverview",
             Shell1::ScreenshotBar => "ScreenshotBar",
+            Shell1::OpenSettings => "OpenSettings",
+            Shell1::ForceQuit => "ForceQuit",
         }
     }
 
@@ -237,6 +247,8 @@ impl Shell1 {
             ("FocusCard", None) => Some(Shell1::FocusCard),
             ("ToggleOverview", None) => Some(Shell1::ToggleOverview),
             ("ScreenshotBar", None) => Some(Shell1::ScreenshotBar),
+            ("OpenSettings", None) => Some(Shell1::OpenSettings),
+            ("ForceQuit", None) => Some(Shell1::ForceQuit),
             _ => None,
         }
     }
@@ -282,6 +294,10 @@ pub enum Verb {
     ToggleOverview,
     /// Shift+Print.
     ScreenshotBar,
+    /// Ctrl+Comma.
+    OpenSettings,
+    /// Ctrl+Alt+Esc.
+    ForceQuit,
 }
 
 impl Verb {
@@ -306,6 +322,8 @@ impl Verb {
         Verb::FocusCard,
         Verb::ToggleOverview,
         Verb::ScreenshotBar,
+        Verb::OpenSettings,
+        Verb::ForceQuit,
     ];
 
     /// The verb as typed.
@@ -331,6 +349,8 @@ impl Verb {
             Verb::FocusCard => "focus-card",
             Verb::ToggleOverview => "toggle-overview",
             Verb::ScreenshotBar => "screenshot-bar",
+            Verb::OpenSettings => "open-settings",
+            Verb::ForceQuit => "force-quit",
         }
     }
 
@@ -357,6 +377,8 @@ impl Verb {
             Verb::FocusCard => Shell1::FocusCard,
             Verb::ToggleOverview => Shell1::ToggleOverview,
             Verb::ScreenshotBar => Shell1::ScreenshotBar,
+            Verb::OpenSettings => Shell1::OpenSettings,
+            Verb::ForceQuit => Shell1::ForceQuit,
         }
     }
 

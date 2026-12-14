@@ -1196,7 +1196,16 @@ async fn status_lists_features() {
     let svc = plain_settings_svc(dir.path());
     assert_eq!(
         svc.status().await.features,
-        vec!["prefs", "spend", "window_groups", "suggest", "file_results"]
+        vec![
+            "prefs",
+            "spend",
+            "window_groups",
+            "suggest",
+            "snapshot",
+            "phone_events",
+            "file_results",
+            "standing_jobs"
+        ]
     );
     assert_eq!(
         svc.status().await.protocol,
@@ -1216,7 +1225,10 @@ async fn status_lists_features() {
             "spend",
             "window_groups",
             "suggest",
+            "snapshot",
+            "phone_events",
             "file_results",
+            "standing_jobs",
             "local_model"
         ]
     );

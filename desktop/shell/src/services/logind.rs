@@ -26,8 +26,8 @@ const LOGIND: &str = "org.freedesktop.login1";
 const SESSION: &str = "org.freedesktop.login1.Session";
 
 /// Why logging out didn't start, in plain words for the page.
-pub const NO_SESSION: &str = "Pikko can't tell which session to end.";
-pub const NOT_ENDED: &str = "Pikko couldn't log you out. Try again.";
+pub const NO_SESSION: &str = "Plutos can't tell which session to end.";
+pub const NOT_ENDED: &str = "Plutos couldn't log you out. Try again.";
 
 /// Ends this session through logind. Only the shell's Log out flow calls
 /// it, once it goes ahead.
@@ -55,7 +55,7 @@ pub async fn log_out() -> Result<(), &'static str> {
     Ok(())
 }
 
-pub const NOT_ASLEEP: &str = "Pikko couldn't put the computer to sleep. Try again.";
+pub const NOT_ASLEEP: &str = "Plutos couldn't put the computer to sleep. Try again.";
 
 /// Turns the computer off (`PowerOff(true)`), or restarts it
 /// (`Reboot(true)`): interactive, so polkit asks when something holds it

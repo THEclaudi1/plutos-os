@@ -71,7 +71,7 @@ fn main() {
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
-        .with_title("Pikko OS: move to Pikko")
+        .with_title("Plutos OS: move to Plutos")
         .with_inner_size(LogicalSize::new(960.0, 700.0))
         .with_min_inner_size(LogicalSize::new(720.0, 560.0))
         .build(&event_loop)
@@ -152,7 +152,7 @@ fn webview2_missing() {
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
     use windows::core::HSTRING;
     unsafe {
-        MessageBoxW(None, &HSTRING::from(WEBVIEW2_WORDS), &HSTRING::from("Pikko OS"), MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(None, &HSTRING::from(WEBVIEW2_WORDS), &HSTRING::from("Plutos OS"), MB_OK | MB_ICONINFORMATION);
     }
 }
 

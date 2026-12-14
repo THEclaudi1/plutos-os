@@ -216,6 +216,16 @@ pub fn register(
                     host.toggle_shotbar();
                     invocation.return_value(None);
                 }
+                // Ctrl+Comma: the Settings app, started as the dock starts it.
+                Some(Shell1::OpenSettings) => {
+                    host.open_settings();
+                    invocation.return_value(None);
+                }
+                // Ctrl+Alt+Esc: the menu bar's Force quit dialog.
+                Some(Shell1::ForceQuit) => {
+                    host.force_quit_dialog();
+                    invocation.return_value(None);
+                }
                 // Super+L: the lock manager.
                 Some(Shell1::Lock) => {
                     lock::lock_now();

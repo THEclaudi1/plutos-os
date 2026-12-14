@@ -9,23 +9,32 @@
   max-width: 44rem;
 }
 .access h2 {
-  font-family: var(--font-heading);
-  font-size: 1.125rem;
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.5rem;
 }
 .access-note {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   margin: 0.25rem 0.75rem 0.5rem;
 }
 .access-note-inline {
   display: block;
   color: var(--grey);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .access-error {
   color: var(--peach);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .access-row {
   display: flex;
@@ -35,7 +44,7 @@
   min-height: 2.75rem;
   padding: 0.25rem 0.75rem;
   border-radius: 0.5rem;
-  background: rgba(234, 240, 245, 0.06);
+  background: rgba(244, 230, 210, 0.06);
   margin-bottom: 0.25rem;
 }
 .access-name {
@@ -47,7 +56,9 @@
   min-width: 3.5rem;
   text-align: right;
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .access input[type="checkbox"],
 .access input[type="range"] {

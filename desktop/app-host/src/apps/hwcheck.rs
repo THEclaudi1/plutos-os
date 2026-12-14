@@ -34,7 +34,7 @@ use gtk4::prelude::*;
 /// Said when a call from this page was not a `hw_check` call (the bridge
 /// refuses those first; this is the second lock).
 const NOT_A_HWCHECK_CALL: &str = "This app can't do that.";
-const NO_ANSWER: &str = "Pikko could not answer just now. Please try again.";
+const NO_ANSWER: &str = "Plutos could not answer just now. Please try again.";
 const NOT_SAVED: &str = "The results could not be saved there. Please pick another place.";
 
 /// A part that has not answered by now is reported as "Couldn't check", so

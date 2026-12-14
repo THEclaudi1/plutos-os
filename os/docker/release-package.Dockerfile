@@ -1,4 +1,4 @@
-# Builds every Pikko package at one version inside Ubuntu 26.04, then installs
+# Builds every Plutos package at one version inside Ubuntu 26.04, then installs
 # them in a clean ubuntu:26.04 and runs the package tests (plan Task 15). From
 # the repository root, on the build machine of each architecture:
 #   docker build -f os/docker/release-package.Dockerfile \
@@ -10,17 +10,18 @@
 FROM ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db AS build
 ENV DEBIAN_FRONTEND=noninteractive
 # deb-src and the labwc build dependencies are for pikko-labwc (SP2), which is
-# Ubuntu's labwc source package rebuilt.
+# Ubuntu's labwc source package rebuilt, with Ubuntu's wlroots source (plus
+# os/pikko-labwc/wlroots-patches) built into it, so wlroots' build deps too.
 RUN sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/ubuntu.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl pkg-config file gnupg dpkg-dev \
       quilt devscripts fakeroot \
-      grub-common fonts-inter fonts-sora \
+      grub-common fonts-inter librsvg2-bin \
       libgtk-4-dev libgtk4-layer-shell-dev libwebkitgtk-6.0-dev libvte-2.91-gtk4-dev libflatpak-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libheif-dev \
       libpam0g-dev libclang-dev libgcr-3-dev \
       nodejs npm \
- && apt-get build-dep -y labwc \
+ && apt-get build-dep -y labwc wlroots \
  && rm -rf /var/lib/apt/lists/*
 RUN curl --proto '=https' --tlsv1.2 -sSf --retry 5 --retry-all-errors --connect-timeout 30 https://sh.rustup.rs -o /tmp/rustup.sh \
       && sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.93.1
@@ -33,7 +34,7 @@ COPY os/ os/
 COPY brand/ brand/
 # The release tag's version (without the leading v), the same for every package (R6).
 ARG PIKKO_VERSION
-# The Pikko apt site's PUBLIC keyring, so pikko-os-image can ship an enabled apt
+# The Plutos apt site's PUBLIC keyring, so pikko-os-image can ship an enabled apt
 # source. Empty on a pre-release or development build (the source ships disabled).
 ARG PIKKO_APT_KEYRING_FILE=
 RUN test -n "$PIKKO_VERSION" \

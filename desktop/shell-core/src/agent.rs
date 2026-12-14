@@ -31,10 +31,10 @@ use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
 /// What an undo by id says when agentd is too old to undo that change.
-pub const UPDATE_TO_UNDO: &str = "Update Pikko's assistant to undo this.";
+pub const UPDATE_TO_UNDO: &str = "Update Plutos's assistant to undo this.";
 
 /// The reply when agentd answered something this shell can't read.
-pub const UNREADABLE_REPLY: &str = "I couldn't understand Pikko's assistant's answer.";
+pub const UNREADABLE_REPLY: &str = "I couldn't understand Plutos's assistant's answer.";
 
 /// The longest line read from agentd. A longer one ends the connection.
 const MAX_LINE: u64 = 1024 * 1024;
@@ -49,7 +49,7 @@ pub struct AgentDown;
 
 impl std::fmt::Display for AgentDown {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Pikko's assistant isn't running.")
+        f.write_str("Plutos's assistant isn't running.")
     }
 }
 

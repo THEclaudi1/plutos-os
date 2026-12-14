@@ -9,11 +9,15 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Bumped whenever the protocol gains something a client may want to detect.
-pub const PROTOCOL_VERSION: u32 = 3;
+///
+/// 4: the `snapshot` request, `on_behalf` wrapper, `progress`, `question` and
+/// `question_closed` events, and `by` on history items (phone control).
+pub const PROTOCOL_VERSION: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
+    #[default]
     JustDoesIt,
     AsksFirst,
     Off,
@@ -211,6 +215,322 @@ pub enum Request {
     Stop,
     /// List the questions still waiting for an answer.
     Pending,
+    /// Standing jobs (feature `standing_jobs`): make one from a confirmed
+    /// job card. An older agentd answers `Error` to these unknown types.
+    JobCreate {
+        job: JobSpec,
+    },
+    /// The standing jobs, as `Response::Jobs`.
+    JobList,
+    /// Stop a job's schedule (a running run finishes). The morning brief is
+    /// turned off this way.
+    JobPause {
+        id: Uuid,
+    },
+    JobResume {
+        id: Uuid,
+    },
+    /// Delete a job (the built-in morning brief can only be paused).
+    JobDelete {
+        id: Uuid,
+    },
+    /// Run a job once now, whatever its schedule says ("Try it once now").
+    JobRunNow {
+        id: Uuid,
+    },
+    /// One picture of the screen for a client that shows it (the phone link):
+    /// redacted exactly like what `Look` sends the model, about 720 pixels
+    /// wide, JPEG at quality 60. Refused while screen access is off. Nothing
+    /// goes to a model, so it asks nothing. An older agentd answers `Error`
+    /// to this unknown type.
+    Snapshot,
+    /// The full text of one waiting question, as a one-item `Pending` reply
+    /// (empty when it is not waiting). Covers every kind of question, which
+    /// `Pending` does not: it lists screen questions only.
+    QuestionDetails {
+        id: Uuid,
+    },
+    /// Run `request` on behalf of `from` (a phone's name), so History can say
+    /// who asked. It changes nothing else: the request goes through the same
+    /// tiers, approvals and limits. Wrapping a wrapper is refused. The name is
+    /// cleaned and cut to 40 characters.
+    OnBehalf {
+        from: String,
+        request: Box<Request>,
+    },
+    /// Agent mode (feature `agent_mode`): the review of one run, as
+    /// `Response::ReviewState`. An older agentd answers `Error`.
+    ReviewOpen {
+        run: Uuid,
+    },
+    /// Put back one change (`line`) or, with no line, every change the run
+    /// made. A line that also needs later changes to the same place put back
+    /// first is only done once `confirm` is true; until then the answer
+    /// carries `ask` and nothing is changed. `choice` settles a line the
+    /// person changed after the run did.
+    ReviewUndo {
+        run: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        confirm: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<ConflictChoice>,
+    },
+    /// Accept the run's changes: the card closes and the 30-day clock starts.
+    ReviewAccept {
+        run: Uuid,
+    },
+    /// Agent mode (feature `agent_mode`): stop every job at once. Pauses
+    /// every job's schedule, cancels every running run (each closes its
+    /// changes into a review), and declines every approval a job is waiting
+    /// on. Answered with `Response::AllStopped`. It undoes nothing. An older
+    /// agentd answers `Error`.
+    StopAll,
+}
+
+/// What the person chose for a change they edited after the run did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictChoice {
+    /// Leave the file as it is now and close the line.
+    KeepMine,
+    /// The file as it is now goes to the undo area, and the original returns.
+    PutOriginalBack,
+}
+
+/// Where a review card stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Open,
+    Accepted,
+    PartlyUndone,
+    AllUndone,
+    /// Left unanswered for 60 days: the changes stay.
+    ClosedKept,
+}
+
+/// What kind of change a review line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeWhat {
+    Created,
+    Edited,
+    Moved,
+    Ran,
+    Screen,
+    Drafted,
+    Scheduled,
+    Trashed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineState {
+    Kept,
+    Undone,
+    FailedToUndo,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    #[default]
+    Direct,
+    Pointer,
+}
+
+/// One change in a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewLine {
+    pub id: Uuid,
+    pub what: ChangeWhat,
+    /// The file or folder's name.
+    pub label: String,
+    pub app: String,
+    #[serde(default, skip_serializing_if = "is_direct")]
+    pub via: Via,
+    pub state: LineState,
+    /// One plain sentence about the line, or why it could not be put back.
+    pub summary_line: String,
+    /// Where it was and where it is, as home-relative folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// The first lines of a small text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<Uuid>,
+}
+
+fn is_direct(v: &Via) -> bool {
+    *v == Via::Direct
+}
+
+/// An undo that is waiting for a yes: it also puts back `also` later changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoAsk {
+    pub line: Uuid,
+    pub also: u32,
+}
+
+/// The review of one run (the reply to the `Review*` requests).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewView {
+    pub run: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Uuid>,
+    pub label: String,
+    pub state: ReviewStatus,
+    pub lines: Vec<ReviewLine>,
+    /// Some of what the run did could not be read back from disk.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub damaged: bool,
+    /// When the undo area lets go of the originals (30 days after accepting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_until_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<UndoAsk>,
+    /// A plain sentence about what the last request did, if it needs saying.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notice: String,
+}
+
+/// What a standing job's run may touch. Each is a fixed set of tools in
+/// agentd; a tool outside the job's scopes is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Files,
+    Documents,
+    Apps,
+    Storage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekday {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+/// When a standing job runs, in the person's local time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum JobSchedule {
+    /// Every day at `at` ("08:00", 24 hour clock).
+    Daily { at: String },
+    /// Every week on `day` at `at`.
+    Weekly { day: Weekday, at: String },
+    /// Only when asked ("Try it once now").
+    Manual,
+}
+
+/// A standing job as the person confirmed it on the job card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobSpec {
+    pub name: String,
+    /// What to do, in the person's own words.
+    pub what: String,
+    pub schedule: JobSchedule,
+    /// What the run may touch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub looks_at: Vec<Scope>,
+    /// What it does, in plain words (shown on the card).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub does: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks_first: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub never: Vec<String>,
+    /// Agent mode (feature `agent_mode`): what the job may change without
+    /// asking. With none, every change asks, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Box<RunGrant>>,
+}
+
+/// The run grant of a job (agent mode, design 7.1): reversible changes inside
+/// it run without asking, and the review card is the approval. It is fixed
+/// when the run starts; widening it takes a new job card.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RunGrant {
+    /// Folders the file tools may change (at most 8; each inside the home
+    /// folder, never the home folder itself).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// The kinds of work that may run without asking, such as `files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+    /// When the grant ends (unix seconds); none lasts as long as the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_unix: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Idle,
+    Running,
+    /// A run is waiting for the person's OK.
+    Waiting,
+    Paused,
+}
+
+/// One standing job, as listed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobView {
+    pub id: Uuid,
+    #[serde(flatten)]
+    pub spec: JobSpec,
+    /// `"brief"` for the built-in morning brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<String>,
+    pub state: JobState,
+    /// A running job's step and how many there are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub of: Option<u32>,
+    /// One line of plain words about what it is doing or did last.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub runs_today: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobEventKind {
+    Started,
+    Progress,
+    Result,
+    /// The run needs the person: `approval` is the executor's approval id.
+    Question,
+    Failed,
+    /// The morning brief: `lines` are its bullets.
+    Brief,
+    /// Agent mode: the run's changes grew or changed. `text` counts them and
+    /// never names a file; the details come from `Request::ReviewOpen`.
+    Review,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -357,6 +677,9 @@ pub struct HistoryItem {
     pub change_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<ChangeKind>,
+    /// Who asked, when it was not the person at the computer (a phone's name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -511,5 +834,68 @@ pub enum Response {
         result: Option<serde_json::Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         change_id: Option<Uuid>,
+    },
+    /// The standing jobs (the reply to `JobList`, `JobCreate` and the other
+    /// job requests, and an event whenever any of them changes).
+    Jobs(Vec<JobView>),
+    /// A run's review (the reply to the `Review*` requests).
+    ReviewState(ReviewView),
+    /// The reply to `StopAll`: how many jobs were paused, how many running
+    /// runs were stopped, and how many waiting approvals were declined.
+    AllStopped {
+        jobs: u32,
+        runs: u32,
+        approvals: u32,
+    },
+    /// Event: a standing job's run reports (see [`JobEventKind`]).
+    JobEvent {
+        id: Uuid,
+        /// One run's id: every event of a run carries it.
+        run: Uuid,
+        kind: JobEventKind,
+        text: String,
+        /// The brief's bullets, or a result's list; left out when empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        lines: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        of: Option<u32>,
+        /// With `Question`: the approval waiting, the same id as the
+        /// `NeedsApproval` event published with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approval: Option<Uuid>,
+    },
+    /// Event: a session moved on. The plain-words text of the step and the
+    /// phase, for a client that only wants progress. Sent with every change of
+    /// the `Session` view.
+    Progress {
+        phase: SessionPhase,
+        step: u32,
+        text: String,
+    },
+    /// Event: a question is waiting for `approve <id>` or `decline <id>`.
+    /// `summary` is the question's short sentence; its `details` can name
+    /// files, so they are not in events: `QuestionDetails` asks for them.
+    /// `expires_in_secs` is how long it waits.
+    Question {
+        id: Uuid,
+        summary: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approve_label: Option<String>,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+        expires_in_secs: u64,
+    },
+    /// Event: that question was answered (from anywhere), or ran out of time.
+    QuestionClosed {
+        id: Uuid,
+        how: Settled,
+    },
+    /// The answer to `Snapshot`: one JPEG, base64 text, with its size in pixels.
+    Snapshot {
+        width: u32,
+        height: u32,
+        jpeg_base64: String,
     },
 }

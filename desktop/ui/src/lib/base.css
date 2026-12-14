@@ -1,8 +1,9 @@
 /* What every surface starts from: it must never look like a web page. No
    scroll bars, no text selection on controls, a transparent page (no white
-   flash), and Pikko's focus ring. */
+   flash), and Plutos's focus ring. */
 @import "./tokens.css";
 @import "./hc.css";
+@import "./motion.css";
 
 *,
 *::before,
@@ -10,9 +11,11 @@
   box-sizing: border-box;
 }
 
-/* The text scale (a11y.ts): every font size is in rem. */
+/* The text scale (a11y.ts): every font size is in rem, so this one line moves
+   them all. The steps themselves are in tokens.css; a font size anywhere else
+   is a "type-exception" with its reason beside it (scripts/lint-check.mjs). */
 html {
-  font-size: calc(16px * var(--text-scale, 1));
+  font-size: calc(16px * var(--text-scale, 1)); /* type-exception: the root every rem is measured from */
 }
 
 html,
@@ -21,8 +24,115 @@ body {
   padding: 0;
   background: transparent;
   overflow: hidden;
-  font-family: var(--font-ui);
   cursor: default;
+}
+
+/* Inter 4 done right, once, here; everything below inherits it.
+   - optical sizing: font-optical-sizing is auto for the day the variable
+     Inter replaces the static cuts (Ubuntu's fonts-inter 4.1 is static, so
+     today --font-ui-display, "Inter Display", is the large-size cut);
+   - kerning, ligatures and contextual alternates (calt: arrows, and the
+     colon between digits) on, and text laid out for legibility;
+   - ss03: round quotes and commas, which sit better with Unbounded's round forms
+     and read softer in notifications and chat;
+   - no synthesised weights: a weight Inter lacks is not faked.
+   Not on, deliberately: cv11 (single-storey a) is a taste change that makes
+   long prose read as handwriting; ss02/cv05/cv08 (disambiguation) are for
+   strings where I, l and 1 must differ, so they are the .disambig class and
+   password fields, not the whole page. */
+html,
+body {
+  font-family: var(--font-ui);
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  font-feature-settings: "kern", "liga", "calt", "ss03";
+  font-synthesis-weight: none;
+  text-rendering: optimizeLegibility;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+}
+body {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+/* Headings, unless a stylesheet says otherwise (zero specificity): a screen's
+   title and the big headings are Unbounded from 20px up, the rest are Inter
+   semibold. Margins are each page's own. */
+:where(h1) {
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
+}
+:where(h2) {
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+}
+:where(h3) {
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+:where(h4, h5, h6) {
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+}
+
+/* Form controls do not inherit type by default; they take the page's. */
+:where(button, input, select, textarea) {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+/* Digits that line up (clocks, timers, percentages, sizes, counts, sheet
+   cells, the calculator): every digit the same width, so a changing number
+   does not shake and a column lines up. Proportional digits stay the default
+   for prose. Use the class, or font-variant-numeric: tabular-nums. */
+.tnum,
+:where(
+    time,
+    output,
+    [role="timer"],
+    [role="progressbar"],
+    [role="meter"],
+    [class*="-value"],
+    [class*="-time"],
+    [class*="-timer"],
+    [class*="-count"],
+    [class*="-size"],
+    [class*="-len"],
+    [class*="-date"],
+    .count,
+    .counter,
+    .r-size,
+    .r-date,
+    .m-at
+  ) {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Strings where I (capital i), l (el), 1 and 0 must look different: Wi-Fi
+   names, passwords, codes, file names. Inter's disambiguation set: tailed l,
+   serifed I, slashed zero. */
+.disambig,
+:where(input[type="password"]) {
+  font-feature-settings: "kern", "liga", "calt", "ss02", "zero";
+}
+
+/* Body text blocks (a dialog's message, first run, a settings description)
+   stop at a comfortable line length and keep one rhythm under their
+   heading. */
+.measure,
+:where([class$="-note"], [class$="-note-inline"]) {
+  max-width: var(--measure);
 }
 
 /* No scroll bars anywhere (content that scrolls still scrolls). */

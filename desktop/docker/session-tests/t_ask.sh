@@ -79,6 +79,9 @@ Name=Fork Stub
 Exec=$FORK_STUB
 EOF
 gsettings set org.pikkoos.shell pinned-apps "['firefox.desktop', 'org.pikkoos.TestApp.desktop']"
+# This test is about the dock's buttons and cards: keep it always shown (it
+# hides itself by default, and a hidden dock is out of the accessibility tree).
+gsettings set org.pikkoos.appearance dock-autohide false
 
 # systemd's user manager: StartUnit, StartTransientUnit (an app's own
 # service runs from the mock, as systemd starts it) and the apps'

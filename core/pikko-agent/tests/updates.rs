@@ -82,7 +82,7 @@ fn the_schedule_matches_the_design() {
     assert_eq!(BREW_TIMEOUT, Duration::from_secs(15 * 60));
     assert_eq!(
         LATEST_RELEASE_URL,
-        "https://api.github.com/repos/pikkoos/pikko-os/releases/latest"
+        "https://api.github.com/repos/plutos-operating-system/plutos-os/releases/latest"
     );
 }
 
@@ -232,14 +232,19 @@ fn every_outcome_reads_as_plain_words() {
 async fn the_latest_tag_is_read_without_identifiers() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/repos/pikkoos/pikko-os/releases/latest"))
+        .and(path(
+            "/repos/plutos-operating-system/plutos-os/releases/latest",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "tag_name": "v0.2.1", "name": "Pikko v0.2.1"
+            "tag_name": "v0.2.1", "name": "Plutos v0.2.1"
         })))
         .expect(1)
         .mount(&server)
         .await;
-    let url = format!("{}/repos/pikkoos/pikko-os/releases/latest", server.uri());
+    let url = format!(
+        "{}/repos/plutos-operating-system/plutos-os/releases/latest",
+        server.uri()
+    );
     let src = GithubLatest::new(url, "0.2.0").unwrap();
     assert_eq!(src.latest_tag().await, Ok("v0.2.1".to_string()));
 
@@ -294,10 +299,7 @@ async fn a_slow_server_times_out() {
 fn the_upgrade_command_is_fixed() {
     let inv = brew_upgrade(PathBuf::from("/opt/homebrew/bin/brew"));
     assert_eq!(inv.program, PathBuf::from("/opt/homebrew/bin/brew"));
-    assert_eq!(
-        inv.args,
-        vec!["upgrade".to_string(), "pikkoos/tap/pikko".to_string()]
-    );
+    assert_eq!(inv.args, vec!["upgrade".to_string(), "pikko".to_string()]);
     assert_eq!(
         inv.set_env,
         vec![
@@ -842,4 +844,99 @@ fn without_permission_the_answer_is_needs_root() {
             .to_string()
             .contains("sudo pikko updates off")
     );
+}
+
+// ------------------------------------------------------------ the testing channel
+
+const STABLE_SOURCES: &str = "Types: deb\nURIs: https://apt.example.test/pikko\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/other.gpg\n";
+
+#[test]
+fn the_testing_source_copies_the_stable_address_and_key_and_names_the_testing_suite() {
+    let text = testing_sources_content(Some(STABLE_SOURCES));
+    assert!(
+        text.contains("\nURIs: https://apt.example.test/pikko\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSigned-By: /etc/apt/keyrings/other.gpg\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSuites: testing\n") && !text.contains("Suites: stable"),
+        "{text}"
+    );
+    // No package file: the published address and key.
+    let text = testing_sources_content(None);
+    assert!(
+        text.contains("URIs: https://plutos-operating-system.github.io/plutos-os\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Signed-By: /etc/apt/keyrings/pikko.gpg\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn testing_adds_a_source_and_a_pattern_and_stable_removes_them() {
+    let conf = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join(APT_SOURCES_STABLE), STABLE_SOURCES).unwrap();
+    std::fs::write(conf.path().join(APT_DROPIN), APT_DROPIN_CONTENT).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Stable);
+
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Testing);
+    let pattern = std::fs::read_to_string(conf.path().join(APT_TESTING_DROPIN)).unwrap();
+    assert!(
+        pattern.contains("\"origin=Pikko,codename=testing\";"),
+        "{pattern}"
+    );
+    // The package's own file is not touched.
+    assert_eq!(
+        std::fs::read_to_string(src.path().join(APT_SOURCES_STABLE)).unwrap(),
+        STABLE_SOURCES
+    );
+    assert_eq!(
+        std::fs::read_to_string(conf.path().join(APT_DROPIN)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
+    // Twice is the same.
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+
+    channel_set(conf.path(), src.path(), Channel::Stable).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Stable);
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+    channel_set(conf.path(), src.path(), Channel::Stable).unwrap(); // already stable is fine
+}
+
+#[test]
+fn the_testing_pattern_follows_automatic_updates_off_and_on() {
+    let conf = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(conf.path().join(APT_DROPIN), APT_DROPIN_CONTENT).unwrap();
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+
+    apt_set(conf.path(), false).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+    // Still on the testing channel: only the automatic part waits.
+    assert_eq!(channel_state(src.path()), Channel::Testing);
+    // Choosing testing while updates are off keeps the pattern aside too.
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+
+    apt_set(conf.path(), true).unwrap();
+    assert!(conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+}
+
+#[test]
+fn a_computer_that_never_chose_testing_gets_no_testing_file_from_on_or_off() {
+    let conf = tempfile::tempdir().unwrap();
+    apt_set(conf.path(), true).unwrap();
+    apt_set(conf.path(), false).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
 }

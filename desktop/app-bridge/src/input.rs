@@ -14,7 +14,7 @@ pub struct ShortcutRow {
     pub label: String,
     /// The keys, as shown and as typed ("Super+Shift+L").
     pub key_display: String,
-    /// Whether the keys are the ones Pikko ships.
+    /// Whether the keys are the ones Plutos ships.
     pub is_default: bool,
 }
 

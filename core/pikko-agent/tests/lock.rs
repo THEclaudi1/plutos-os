@@ -384,7 +384,20 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::Look { .. }
         | Request::Do { .. }
         | Request::Stop
-        | Request::Pending => false,
+        | Request::Pending
+        | Request::Snapshot
+        | Request::QuestionDetails { .. }
+        | Request::OnBehalf { .. }
+        | Request::JobCreate { .. }
+        | Request::JobList
+        | Request::JobPause { .. }
+        | Request::JobResume { .. }
+        | Request::JobDelete { .. }
+        | Request::JobRunNow { .. }
+        | Request::ReviewOpen { .. }
+        | Request::ReviewUndo { .. }
+        | Request::ReviewAccept { .. }
+        | Request::StopAll => false,
     }
 }
 
@@ -440,6 +453,31 @@ fn every_request() -> Vec<Request> {
         },
         Request::Stop,
         Request::Pending,
+        Request::JobList,
+        Request::JobPause { id: Uuid::new_v4() },
+        Request::JobResume { id: Uuid::new_v4() },
+        Request::JobDelete { id: Uuid::new_v4() },
+        Request::JobRunNow { id: Uuid::new_v4() },
+        Request::ReviewOpen {
+            run: Uuid::new_v4(),
+        },
+        Request::ReviewUndo {
+            run: Uuid::new_v4(),
+            line: None,
+            confirm: false,
+            choice: None,
+        },
+        Request::ReviewAccept {
+            run: Uuid::new_v4(),
+        },
+        Request::StopAll,
+        Request::Snapshot,
+        Request::QuestionDetails { id: Uuid::new_v4() },
+        Request::OnBehalf {
+            from: "Pixel 8".into(),
+            // Wrapped, the request is judged as itself.
+            request: Box::new(Request::History),
+        },
     ]
 }
 

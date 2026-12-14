@@ -104,7 +104,7 @@ impl Stage for CreatePartitions {
             }) {
                 return Err(fail(
                     Refusal::UnsupportedLayout(format!(
-                        "another Pikko OS install is already on this drive (partition {}), so \
+                        "another Plutos OS install is already on this drive (partition {}), so \
                          Install beside would not be safe",
                         e.number
                     ))

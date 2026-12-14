@@ -13,10 +13,12 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(234, 240, 245, 0.16);
-  font-weight: 600;
+  background: rgba(244, 230, 210, 0.16);
+  font-weight: var(--fw-semibold);
 }
 .accounts-tag {
   color: var(--grey);
-  font-size: 0.875rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }

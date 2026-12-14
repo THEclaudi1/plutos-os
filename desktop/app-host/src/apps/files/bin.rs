@@ -227,7 +227,7 @@ pub async fn empty_confirm(files: &Files) -> Result<FilesDone, String> {
     let message = match (ok, failed) {
         (1, 0) => "Deleted 1 item.".to_owned(),
         (n, 0) => format!("Deleted {n} items."),
-        (0, f) => format!("Pikko couldn't delete {f} items."),
+        (0, f) => format!("Plutos couldn't delete {f} items."),
         (n, f) => format!("Deleted {n} items; {f} couldn't be deleted."),
     };
     Ok(FilesDone {

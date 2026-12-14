@@ -1,6 +1,9 @@
 //! The dock: one web surface on the main screen (top layer, anchored to
 //! the bottom, keyboard on demand), reserving
-//! [`DOCK_HEIGHT`](pikko_shell_core::dock::DOCK_HEIGHT). The surface grows
+//! [`DOCK_HEIGHT`](pikko_shell_core::dock::DOCK_HEIGHT), or nothing while it
+//! hides itself (`dock-autohide`, on by default: the page keeps the dock out
+//! of sight and takes pointer events only on a thin strip along the bottom
+//! edge until the pointer rests there; the surface keeps its height). The surface grows
 //! upwards while a card, the chips or a notice is shown (the page asks), and
 //! takes clicks only where it draws. The page is `pikko://shell/dock/` with
 //! `?output=<connector>` for its glass slice.
@@ -15,7 +18,7 @@ use gtk4::{gdk, gio};
 use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Event;
 use pikko_shell_core::appmatch::AppEntry;
-use pikko_shell_core::dock::{DEFAULT_PINNED, DOCK_HEIGHT, dock_apps};
+use pikko_shell_core::dock::{DEFAULT_PINNED, canonical_pin, dock_apps, reserved_height};
 use pikko_shell_core::toplevel::Toplevel;
 use pikko_web_host::layer::{Edges, LayerSpec};
 
@@ -27,8 +30,9 @@ pub const NAMESPACE: &str = "pikko-dock";
 const SCHEMA: &str = "org.pikkoos.shell";
 const PINNED_KEY: &str = "pinned-apps";
 
-/// Where the dock sits on `monitor`: along the bottom, reserving its height.
-pub fn spec(monitor: &gdk::Monitor) -> LayerSpec {
+/// Where the dock sits on `monitor`: along the bottom, reserving its height
+/// (nothing while it hides itself, `autohide`).
+pub fn spec(monitor: &gdk::Monitor, autohide: bool) -> LayerSpec {
     LayerSpec {
         layer: Layer::Top,
         anchors: Edges {
@@ -37,7 +41,7 @@ pub fn spec(monitor: &gdk::Monitor) -> LayerSpec {
             left: true,
             right: true,
         },
-        exclusive: DOCK_HEIGHT as i32,
+        exclusive: reserved_height(autohide) as i32,
         keyboard: KeyboardMode::OnDemand,
         monitor: Some(monitor.clone()),
         namespace: NAMESPACE,
@@ -51,6 +55,31 @@ pub fn settings() -> Option<gio::Settings> {
     schema
         .has_key(PINNED_KEY)
         .then(|| gio::Settings::new(SCHEMA))
+}
+
+const APPEARANCE: &str = "org.pikkoos.appearance";
+const AUTOHIDE_KEY: &str = "dock-autohide";
+
+/// `org.pikkoos.appearance`, when the installed schema has `dock-autohide`
+/// (an older one would abort the process on an unknown key).
+pub fn autohide_settings() -> Option<gio::Settings> {
+    let source = gio::SettingsSchemaSource::default()?;
+    let schema = source.lookup(APPEARANCE, true)?;
+    schema
+        .has_key(AUTOHIDE_KEY)
+        .then(|| gio::Settings::new(APPEARANCE))
+}
+
+/// Whether the dock hides itself (Settings, Appearance: "Automatically
+/// hide and show the dock"). On when the key isn't installed.
+pub fn autohide(settings: Option<&gio::Settings>) -> bool {
+    settings.is_none_or(|s| s.boolean(AUTOHIDE_KEY))
+}
+
+/// Calls `changed` when `dock-autohide` changes. Keep the settings alive for
+/// as long as it should be told.
+pub fn watch_autohide(settings: &gio::Settings, changed: impl Fn() + 'static) {
+    settings.connect_changed(Some(AUTOHIDE_KEY), move |_, _| changed());
 }
 
 /// What the dock shows.
@@ -121,14 +150,18 @@ impl DockState {
 }
 
 /// Why an app couldn't be pinned.
-pub const NOT_PINNED: &str = "Pikko couldn't pin that app. Try again.";
+pub const NOT_PINNED: &str = "Plutos couldn't pin that app. Try again.";
 
 /// Adds `desktop_id` to the end of the pinned apps in `settings` (the
-/// dock follows the setting). Already pinned: nothing changes.
+/// dock follows the setting). Already pinned: nothing changes. A pin of
+/// Docs, Sheets or Slides counts as Office's (the dock shows it as Office).
 pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
     let s = settings.ok_or(NOT_PINNED)?;
     let mut ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
-    if ids.iter().any(|i| i == desktop_id) {
+    if ids
+        .iter()
+        .any(|i| canonical_pin(i) == canonical_pin(desktop_id))
+    {
         return Ok(());
     }
     ids.push(desktop_id.to_owned());
@@ -138,19 +171,23 @@ pub fn pin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'s
 }
 
 /// Why an app couldn't be unpinned.
-pub const NOT_UNPINNED: &str = "Pikko couldn't unpin that app. Try again.";
+pub const NOT_UNPINNED: &str = "Plutos couldn't unpin that app. Try again.";
 
 /// Takes `desktop_id` off the pinned apps in `settings` (the dock follows
-/// the setting). Not pinned: nothing changes.
+/// the setting). Not pinned: nothing changes. Unpinning Office also takes off
+/// an old pin of Docs, Sheets or Slides, which the dock shows as Office.
 pub fn unpin(settings: Option<&gio::Settings>, desktop_id: &str) -> Result<(), &'static str> {
     let s = settings.ok_or(NOT_UNPINNED)?;
     let ids: Vec<String> = s.strv(PINNED_KEY).iter().map(|g| g.to_string()).collect();
-    if !ids.iter().any(|i| i == desktop_id) {
+    if !ids
+        .iter()
+        .any(|i| canonical_pin(i) == canonical_pin(desktop_id))
+    {
         return Ok(());
     }
     let refs: Vec<&str> = ids
         .iter()
-        .filter(|i| *i != desktop_id)
+        .filter(|i| canonical_pin(i) != canonical_pin(desktop_id))
         .map(String::as_str)
         .collect();
     s.set_strv(PINNED_KEY, refs.as_slice())

@@ -3,7 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import { calls as allCalls, clearCalls, emit, mount, rawCalls } from "./harness";
 
-const HEADLINE = "Pikko is using your computer";
+const HEADLINE = "Plutos is using your computer";
 
 function bar(kind: string, step = "Opening Files", text = HEADLINE): Event {
   return { event: "cc_bar", data: { kind, text, step } };
@@ -78,8 +78,8 @@ test("esc_while_working_does_nothing", async ({ page }) => {
 });
 
 test("needs_you_shows_text_and_resume", async ({ page }) => {
-  await open(page, bar("needs_you", "", "Pikko needs you to sign in"));
-  await expect(page.getByText("Pikko needs you to sign in")).toBeVisible();
+  await open(page, bar("needs_you", "", "Plutos needs you to sign in"));
+  await expect(page.getByText("Plutos needs you to sign in")).toBeVisible();
   await expect(page.getByText(HEADLINE)).toHaveCount(0);
   await expect(button(page, "Resume")).toBeVisible();
   await expect(button(page, "Pause")).toHaveCount(0);
@@ -138,6 +138,6 @@ test("axe: no serious or critical violations", async ({ page }) => {
   expect(await serious()).toEqual([]);
   await emit(page, bar("paused", "Paused"));
   expect(await serious()).toEqual([]);
-  await emit(page, bar("needs_you", "", "Pikko needs you to sign in"));
+  await emit(page, bar("needs_you", "", "Plutos needs you to sign in"));
   expect(await serious()).toEqual([]);
 });

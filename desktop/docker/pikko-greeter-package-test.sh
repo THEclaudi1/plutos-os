@@ -137,6 +137,7 @@ for s in preinst postinst prerm postrm; do
 done
 [ "$(readlink -f /etc/systemd/system/display-manager.service 2>/dev/null || true)" = "$DM_LINK" ] || fail "the display-manager.service link changed"
 [ "$(systemctl is-enabled display-manager.service 2>/dev/null || true)" = "$DM_ENABLED" ] || fail "display-manager.service's enabled state changed"
+dpkg-deb -f "$DEB" Depends | grep -qw fonts-noto-core || fail "pikko-greeter does not depend on fonts-noto-core (the sign-in screen's script fallbacks)"
 dpkg-deb -f "$DEB" Provides | grep -q x-display-manager && fail "the package provides x-display-manager"
 dpkg -L pikko-greeter | grep -q 'display-manager' && fail "the package ships a display-manager file"
 echo "display-manager.service before: link=${DM_LINK:-none} enabled=${DM_ENABLED:-none} (greetd's own postinst may enable greetd)"

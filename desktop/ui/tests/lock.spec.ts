@@ -101,7 +101,7 @@ test("wrong password state shows words and does not move layout", async ({ page 
   expect(await boxes()).toEqual(before);
   for (const [state, words] of [
     [{ kind: "too_many_tries" }, "Too many tries. Wait a few minutes and try again."],
-    [{ kind: "unavailable" }, "Pikko can't check passwords right now."],
+    [{ kind: "unavailable" }, "Plutos can't check passwords right now."],
   ] as const) {
     await emit(page, auth(state));
     await expect(page.getByText(words)).toBeVisible();

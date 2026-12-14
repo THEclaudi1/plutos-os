@@ -10,6 +10,7 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
 import "./dialog.css";
 import { call, on } from "../../lib/bridge";
 import type { FirstPlugView } from "../../gen/FirstPlugView";
@@ -90,6 +91,8 @@ function Dialog() {
   return <FirstPlug view={plug} cardRef={cardRef} />;
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) {
   render(<Dialog />, root);

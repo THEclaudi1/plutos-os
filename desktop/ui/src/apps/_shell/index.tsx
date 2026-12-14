@@ -10,7 +10,7 @@ import { type ComponentChildren, render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./app.css";
-import { appCall } from "../../lib/appbridge";
+import { appCall, embedded } from "../../lib/appbridge";
 
 /** What the host gives an app's body. */
 export interface AppApi {
@@ -63,8 +63,26 @@ function Frame({ body }: { body: (api: AppApi) => ComponentChildren }) {
   return <div class="app-frame">{ready ? body(api(ready.restored, ready.launch)) : null}</div>;
 }
 
+/** An editor inside an Office tab does not see the keys that switch and close
+ * tabs: the frame has the keyboard. It tells the Office page, which acts on
+ * them, and the editor never gets them. */
+function forwardTabKeys(): void {
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      const k = e.key.toLowerCase();
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || (k !== "tab" && k !== "w" && k !== "pagedown" && k !== "pageup")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.parent.postMessage({ pikko: "key", key: e.key, shift: e.shiftKey }, "*");
+    },
+    true,
+  );
+}
+
 /** Draws the frame in the page's root and starts the handshake. */
 export function startApp(body: (api: AppApi) => ComponentChildren): void {
+  if (embedded) forwardTabKeys();
   const root = document.getElementById("root");
   if (root) {
     render(<Frame body={body} />, root);

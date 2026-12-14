@@ -130,7 +130,7 @@ test("summary shows where tag", async ({ page }) => {
 });
 
 test("needs approval reply shows the stopped message and sends decline", async ({ page }) => {
-  const stopped = "Pikko wanted to do something instead of summarising, so I stopped. Nothing was changed.";
+  const stopped = "Plutos wanted to do something instead of summarising, so I stopped. Nothing was changed.";
   await mountApp(page, "notes", { notes: NOTES });
   await page.evaluate((message) => {
     window.__mockApp!.summary = { kind: "stopped", message };
@@ -145,10 +145,10 @@ test("needs approval reply shows the stopped message and sends decline", async (
   expect(calls.filter((c) => c.call.startsWith("agent_"))).toEqual([]);
   await expect(page.getByRole("button", { name: /go ahead|approve/i })).toHaveCount(0);
   await page.evaluate(() => {
-    window.__mockApp!.summary = { kind: "down", message: "Pikko's assistant isn't running." };
+    window.__mockApp!.summary = { kind: "down", message: "Plutos's assistant isn't running." };
   });
   await page.getByRole("button", { name: "Summarise" }).click();
-  await expect(page.getByRole("region", { name: "Summary" })).toContainText("Pikko's assistant isn't running.");
+  await expect(page.getByRole("region", { name: "Summary" })).toContainText("Plutos's assistant isn't running.");
 });
 
 test("markup in a note stays text", async ({ page }) => {

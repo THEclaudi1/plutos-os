@@ -9,7 +9,11 @@ body,
 }
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .backdrop {
@@ -29,12 +33,20 @@ body {
   gap: 8px;
   padding: 10px;
   border-radius: 14px;
-  background: rgba(11, 21, 32, 0.94);
+  background: rgba(46, 43, 51, 0.94);
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.4);
 }
 [data-hc] .bar {
   background: var(--ink);
   outline: 2px solid var(--mist);
+}
+[data-motion="enter"] .bar {
+  transform-origin: 50% 100%;
+  animation: var(--anim-pop-in);
+}
+[data-motion="exit"] .bar {
+  transform-origin: 50% 100%;
+  animation: var(--anim-pop-out);
 }
 .bar .btn {
   min-height: 36px;
@@ -49,7 +61,7 @@ body {
   flex-basis: 100%;
   margin: 0;
   text-align: center;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 .note:empty {
   display: none;
@@ -59,7 +71,7 @@ body {
   position: relative;
   height: 100%;
   cursor: crosshair;
-  background: rgba(11, 21, 32, 0.35);
+  background: rgba(46, 43, 51, 0.35);
   user-select: none;
   touch-action: none;
 }
@@ -71,14 +83,14 @@ body {
   padding: 8px 14px;
   border-radius: 10px;
   transform: translate(-50%, -50%);
-  background: rgba(11, 21, 32, 0.94);
+  background: rgba(46, 43, 51, 0.94);
   pointer-events: none;
 }
 .pick {
   position: absolute;
   border: 1px solid var(--mist);
   /* The rectangle stays clear; everything around it dims. */
-  box-shadow: 0 0 0 100vmax rgba(11, 21, 32, 0.45);
+  box-shadow: 0 0 0 100vmax rgba(46, 43, 51, 0.45);
   pointer-events: none;
 }
 .size {
@@ -87,7 +99,12 @@ body {
   bottom: -26px;
   padding: 2px 8px;
   border-radius: 8px;
-  background: rgba(11, 21, 32, 0.94);
-  font: 500 0.6875rem var(--font-mono);
+  background: rgba(46, 43, 51, 0.94);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

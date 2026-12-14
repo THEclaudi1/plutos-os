@@ -7,7 +7,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --line: rgba(255, 255, 255, 0.16);
   position: relative;
 }
@@ -22,7 +22,11 @@
 }
 
 button {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
   cursor: pointer;
 }
@@ -42,7 +46,11 @@ input:focus-visible,
   background: rgba(255, 255, 255, 0.06);
   border-bottom: 1px solid var(--line);
   color: var(--soft);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .tools button,
 .find button {
@@ -65,7 +73,11 @@ input:focus-visible,
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .find input {
   flex: 1;
@@ -85,7 +97,11 @@ input:focus-visible,
 .count {
   min-width: 5rem;
   color: var(--soft);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   text-align: center;
 }
 .count {
@@ -142,7 +158,7 @@ input:focus-visible,
 .textLayer .markedContent span:not(.markedContent) {
   z-index: 1;
   --font-height: 0;
-  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  font-size: calc(var(--text-scale-factor) * var(--font-height)); /* type-exception: pdf.js's text layer must match the page's own glyph sizes */
   --scale-x: 1;
   --rotate: 0deg;
   transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
@@ -151,15 +167,15 @@ input:focus-visible,
   display: contents;
 }
 .textLayer ::selection {
-  background: rgba(159, 211, 255, 0.45);
+  background: rgba(140, 203, 234, 0.45);
 }
 /* Found text: the run is tinted, the current one is stronger. */
 .textLayer .hit {
-  background: rgba(255, 226, 190, 0.55);
+  background: rgba(244, 230, 210, 0.55);
   border-radius: 2px;
 }
 .textLayer .current {
-  background: rgba(255, 138, 102, 0.6);
+  background: rgba(201, 142, 98, 0.6);
 }
 
 /* A link is drawn where the document puts it, and a click does nothing. */
@@ -173,7 +189,11 @@ input:focus-visible,
   margin: 0;
   padding: 24px 20px;
   color: var(--soft);
-  font: 400 1rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 
 .toast {
@@ -186,5 +206,9 @@ input:focus-visible,
   border-radius: 10px;
   background: var(--mist);
   color: var(--ink);
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }

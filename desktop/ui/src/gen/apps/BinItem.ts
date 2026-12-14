@@ -13,6 +13,6 @@ original_dir: string,
  */
 deleted_at: number | null, 
 /**
- * Days until it goes by itself; none while Pikko isn't sure of the date.
+ * Days until it goes by itself; none while Plutos isn't sure of the date.
  */
 goes_in_days: number | null, };

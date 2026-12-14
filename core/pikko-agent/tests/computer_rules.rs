@@ -566,8 +566,8 @@ fn permission_pikko_screen_access_words_name_the_setting() {
     let p = Permission::PikkoScreenAccess;
     assert_eq!(
         p.how_to_turn_on(),
-        "Pikko can't see or use the screen because screen access is off. To turn it on, open Settings, \
-         choose AI & privacy, and switch on \"Let Pikko see and use the screen\". From a terminal: \
+        "Plutos can't see or use the screen because screen access is off. To turn it on, open Settings, \
+         choose AI & privacy, and switch on \"Let Plutos see and use the screen\". From a terminal: \
          pikko screen-access on. Then ask me again."
     );
     assert_eq!(p.settings_url(), "");
@@ -617,7 +617,7 @@ fn mac_prompt_has_no_platform_note() {
 #[test]
 fn click_or_type_on_pikkos_own_surface_hands_over_in_its_own_words() {
     let want = Verdict::HandOver {
-        reason: "That belongs to Pikko, so I didn't touch it.".into(),
+        reason: "That belongs to Plutos, so I didn't touch it.".into(),
     };
     for owner in [
         "org.pikkoos.shell",

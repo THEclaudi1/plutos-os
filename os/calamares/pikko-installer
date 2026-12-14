@@ -21,19 +21,18 @@ if ! python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["in
   cp "$RUN/cfg/settings-stop.conf" "$RUN/cfg/settings.conf"
 fi
 # pkexec clears the environment: point the window at the person's session that started it.
-# pikko-labwc keeps the real display under pikko-wl/, never at wayland-0, and
-# pikko-session-start names it in pikko/trusted.env. Only a socket inside that
-# person's runtime folder is taken; otherwise wayland-0, as stock labwc has it.
+# Like every other app, the installer's window goes to the apps' restricted socket
+# (wayland-<N>, named in pikko/apps.env): the real socket (trusted.env, under pikko-wl/) is not
+# offered to an ordinary client, and Qt then fails with "No shell integration named xdg-shell
+# found". Only a plain socket name inside that person's runtime folder is taken; otherwise
+# wayland-1, the first name the apps' socket takes.
 if [ -n "${PKEXEC_UID:-}" ] && [ -z "${XDG_RUNTIME_DIR:-}" ]; then
   export XDG_RUNTIME_DIR="/run/user/$PKEXEC_UID"
-  wl=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$XDG_RUNTIME_DIR/pikko/trusted.env" 2>/dev/null | head -n 1)
+  wl=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$XDG_RUNTIME_DIR/pikko/apps.env" 2>/dev/null | head -n 1)
   case "$wl" in
-    *..*|"") wl=wayland-0 ;;
-    /*) case "$wl" in "$XDG_RUNTIME_DIR"/*) ;; *) wl=wayland-0 ;; esac ;;
-    */*) wl=wayland-0 ;;
+    *..*|*/*|"") wl=wayland-1 ;;
   esac
-  case "$wl" in /*) p=$wl ;; *) p=$XDG_RUNTIME_DIR/$wl ;; esac
-  [ -S "$p" ] || wl=wayland-0
+  [ -S "$XDG_RUNTIME_DIR/$wl" ] || wl=wayland-1
   export WAYLAND_DISPLAY="$wl"
 fi
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-wayland}" QT_ACCESSIBILITY=1

@@ -70,8 +70,11 @@ fn start_fake(sock: &Path, log: &Path, mode: &str) -> Fake {
         .stdout(Stdio::null())
         .spawn()
         .expect("python3 to run the fake snapd");
+    // The socket file appears at bind(), before listen(): a connect in that
+    // gap is refused and the backend would find snapd "not there". Wait until
+    // a connection is accepted (the fake ignores one that sends nothing).
     let t = Instant::now();
-    while !sock.exists() {
+    while std::os::unix::net::UnixStream::connect(sock).is_err() {
         assert!(
             t.elapsed() < Duration::from_secs(10),
             "fake snapd did not come up"

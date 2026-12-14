@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  labwc configuration for the Pikko (preview) session (labwc-config(5)).
+  labwc configuration for the Plutos (preview) session (labwc-config(5)).
   pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
   layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
   so it is not set here. With more than one layout, XKB_DEFAULT_OPTIONS adds
@@ -33,12 +33,15 @@
     <name>Pikko</name>
     <cornerRadius>12</cornerRadius>
     <dropShadows>yes</dropShadows>
+    <!-- pikko-labwc: windows fade and scale in and out. Reduce motion in Settings
+         writes "no" here when the session folder is composed. -->
+    <animations>yes</animations>
     <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
     <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
     <font place="MenuItem"><name>Inter</name><size>10</size></font>
     <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
   </theme>
-  <!-- Pikko's built-in apps (org.pikkoos.*) are undecorated GTK windows that
+  <!-- Plutos's built-in apps (org.pikkoos.*) are undecorated GTK windows that
        never ask for a title bar through xdg-decoration, so labwc is told to
        draw its (40 px, ink) server-side bar for them. -->
   <windowRules>
@@ -79,6 +82,11 @@
     <!-- Shift+Print opens the screenshot bar (area, screen, recording). -->
     <keybind key="S-Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot-bar" /></keybind>
     <keybind key="W-l"><action name="Execute" command="/usr/bin/pikko-shellctl lock" /></keybind>
+    <!-- Ctrl+, opens Settings; Ctrl+Alt+Esc opens the menu bar's Force quit
+         dialog (it ends app units only, and never the shell). Both show in
+         the Plutos menu. -->
+    <keybind key="C-comma"><action name="Execute" command="/usr/bin/pikko-shellctl open-settings" /></keybind>
+    <keybind key="C-A-Escape"><action name="Execute" command="/usr/bin/pikko-shellctl force-quit" /></keybind>
     <!-- The volume and brightness keys change the level through the shell,
          which shows the OSD. -->
     <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="/usr/bin/pikko-shellctl volume-up" /></keybind>

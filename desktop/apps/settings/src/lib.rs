@@ -25,6 +25,7 @@ pub use backend::displays::Displays;
 pub use backend::language::Language;
 pub use backend::net::{Net, NmPort, ProxyStore};
 pub use backend::notifications::{Notifications, RulesStore};
+pub use backend::phone::{LinkPort, Phone};
 pub use backend::power::{Power, PowerPort};
 pub use backend::prefs::{GSettingsStore, MemStore, PrefStore, Prefs};
 pub use backend::sound::{Sound, SoundPort};
@@ -69,6 +70,7 @@ pub struct SettingsBackend {
     appearance: Appearance,
     access: backend::access::Access,
     ai: Ai,
+    phone: Phone,
     notifications: Notifications,
     input: backend::input::Input,
     apps: Apps,
@@ -81,6 +83,7 @@ pub struct SettingsBackend {
     storage: backend::storage::Storage,
     security: backend::security::Security,
     updates: backend::updates::Updates,
+    update_channels: backend::update_channel::UpdateChannels,
 }
 
 impl SettingsBackend {
@@ -94,6 +97,7 @@ impl SettingsBackend {
         let appearance = Appearance::production();
         let access = backend::access::Access::production();
         let ai = Ai::production(ports.sound.clone());
+        let phone = Phone::production();
         let notifications = Notifications::production();
         let input = backend::input::Input::production();
         let apps = Apps::production();
@@ -106,6 +110,7 @@ impl SettingsBackend {
         let storage = backend::storage::Storage::production(ports.shell.clone());
         let security = backend::security::Security::production();
         let updates = backend::updates::Updates::production();
+        let update_channels = backend::update_channel::UpdateChannels::production();
         SettingsBackend {
             ports,
             prefs,
@@ -117,6 +122,7 @@ impl SettingsBackend {
             appearance,
             access,
             ai,
+            phone,
             notifications,
             input,
             apps,
@@ -129,6 +135,7 @@ impl SettingsBackend {
             storage,
             security,
             updates,
+            update_channels,
         }
     }
 
@@ -215,7 +222,23 @@ impl SettingsBackend {
                 let show = self.ai.show_me_how(agent).await?;
                 self.developers.set_ssh(on, show).await
             }
-            _ => Err("That isn't in this preview of Pikko yet.".into()),
+            _ => Err("That isn't in this preview of Plutos yet.".into()),
+        }
+    }
+
+    /// The "Control from your phone" card's calls, answered through the link
+    /// service's control socket.
+    pub async fn handle_phone(&self, call: AppCall, link: &dyn LinkPort) -> Result<Value, String> {
+        match call {
+            AppCall::PhoneInfo => self.phone.info(link).await,
+            AppCall::PhoneSetOn { on } => self.phone.set_on(link, on).await,
+            AppCall::PhonePairStart => self.phone.pair_start(link).await,
+            AppCall::PhonePairCancel => self.phone.pair_cancel(link).await,
+            AppCall::PhoneAllow { code } => self.phone.allow(link, &code).await,
+            AppCall::PhoneDeny => self.phone.deny(link).await,
+            AppCall::PhoneRemove { id } => self.phone.remove(link, &id).await,
+            AppCall::PhoneRemoveAll => self.phone.remove_all(link).await,
+            _ => Err("That isn't in this preview of Plutos yet.".into()),
         }
     }
 
@@ -347,6 +370,11 @@ impl SettingsBackend {
                 self.updates.set_window(from_hour, to_hour)
             }
             AppCall::UpdatesRollback { id } => self.updates.rollback(&id),
+            AppCall::UpdatesChannelInfo => self.update_channels.info().await,
+            AppCall::UpdatesSetChannel { channel } => {
+                self.update_channels.set_channel(channel).await
+            }
+            AppCall::UpdatesNow => self.update_channels.update_now().await,
             AppCall::AccountsList => self.accounts.list().await,
             AppCall::AccountsSetName { name } => self.accounts.set_name(&name).await,
             AppCall::PrintList => self.print.list().await,
@@ -375,7 +403,7 @@ impl SettingsBackend {
                 self.appearance.remove_photo(&name, &self.prefs)?;
                 Ok(Value::Null)
             }
-            _ => Err("That isn't in this preview of Pikko yet.".into()),
+            _ => Err("That isn't in this preview of Plutos yet.".into()),
         }
     }
 }

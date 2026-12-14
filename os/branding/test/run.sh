@@ -125,7 +125,7 @@ t_package() {
   [ -z "$extra" ] || { echo "maintainer scripts: $extra"; return 1; }
   dpkg-deb -f "$DEB" Architecture | grep -qx all || { echo "arch"; return 1; }
   dpkg-deb -f "$DEB" Depends | grep -q 'plymouth, plymouth-label, grub-common' || { echo "Depends"; return 1; }
-  dpkg-deb -f "$DEB" Recommends | grep -q 'fonts-inter, fonts-sora' || { echo "Recommends"; return 1; }
+  dpkg-deb -f "$DEB" Recommends | grep -q 'fonts-inter' || { echo "Recommends"; return 1; }
   local c; c=$(dpkg -c "$DEB")
   for p in ./usr/share/plymouth/themes/pikko/pikko.plymouth ./usr/share/grub/themes/pikko/theme.txt ./usr/sbin/pikko-boot-theme; do
     echo "$c" | grep -q " $p\$" || { echo "missing $p"; return 1; }

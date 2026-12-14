@@ -97,6 +97,11 @@ impl AppBackend for SheetsApp {
                 self.blocking(move |m| m.open(win, &path, &roots)).await
             }
             AppCall::SheetsNew => self.module.new_book(win),
+            AppCall::SheetsNewFromTemplate { template } => {
+                let path = pikko_office::template_path(template);
+                self.blocking(move |m| m.new_from_template(win, &path, template.title()))
+                    .await
+            }
             AppCall::SheetsCurrent => self.module.current(win),
             // The engine works in memory, but a big apply or a sheet of
             // thousands of formulas takes a moment, so these run on the
@@ -144,7 +149,15 @@ impl AppBackend for SheetsApp {
                 let chooser = GtkChooser {
                     parent: ctx.window.parent(),
                 };
-                match save_token(&chooser, ctx, "Save workbook", "Untitled", EXTENSION).await? {
+                match save_token(
+                    &chooser,
+                    ctx,
+                    "Save as Plutos workbook",
+                    "Untitled",
+                    EXTENSION,
+                )
+                .await?
+                {
                     None => Ok(json!({ "cancelled": true })),
                     Some(token) => {
                         let path = resolve_save_path(ctx, &token, EXTENSION)?;
@@ -167,6 +180,9 @@ impl AppBackend for SheetsApp {
                     }
                 }
             }
+            AppCall::SheetsLook => self.blocking(move |m| m.look(win, &roots)).await,
+            AppCall::SheetsKeepMine => self.module.keep_mine(win),
+            AppCall::SheetsTakeTheirs => self.blocking(move |m| m.take_theirs(win, &roots)).await,
             AppCall::SheetsAutosave => self.blocking(move |m| m.autosave(win)).await,
             AppCall::SheetsRecoverFind => self.blocking(|m| Ok(m.recover_find())).await,
             AppCall::SheetsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,

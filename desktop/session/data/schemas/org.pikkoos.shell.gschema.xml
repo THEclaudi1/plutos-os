@@ -13,7 +13,7 @@
       <description>The bundled wallpaper on every screen that has no choice of its own.</description>
     </key>
     <key name="pinned-apps" type="as">
-      <default>['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Calculator.desktop']</default>
+      <default>['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Office.desktop', 'org.pikkoos.Calculator.desktop']</default>
       <summary>Pinned apps</summary>
       <description>Desktop ids of the apps pinned to the dock, in order. Ids that aren't installed are skipped.</description>
     </key>

@@ -54,7 +54,7 @@ function Osd() {
           aria-valuenow={percent}
           aria-valuetext={`${percent}%`}
         >
-          <div class="osd-fill" style={{ width: `${percent}%` }} />
+          <div class="osd-fill" style={{ translate: `${percent - 100}% 0` }} />
         </div>
       </div>
       <span class="osd-value" aria-hidden="true">

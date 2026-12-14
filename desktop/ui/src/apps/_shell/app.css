@@ -9,7 +9,9 @@
   background: var(--ink);
   color: var(--mist);
   font-family: var(--font-ui);
-  font-size: 1rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 /* Reduced motion: nothing in a built-in app moves or fades when the person

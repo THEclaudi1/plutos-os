@@ -6,7 +6,10 @@
   position: fixed;
   inset: 0;
   color: var(--mist);
-  font: 16px/1.4 var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: 1.4;
+  letter-spacing: var(--ls-headline);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -34,7 +37,12 @@
   justify-content: space-between;
   align-items: center;
   padding: 12px 16px;
-  font: 400 13px/20px var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
   min-height: 56px;
 }
 .status {
@@ -50,14 +58,21 @@
 }
 .date {
   margin: 0;
-  font: 500 18px/24px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: 24px;
+  letter-spacing: var(--ls-headline);
   color: var(--peach);
   min-height: 24px;
 }
 .time {
   margin: 0;
-  font: 300 120px/120px var(--font-heading);
-  font-variation-settings: "wght" 300;
+  /* type-exception: the greeter clock is a picture of the time, not text. */
+  font-family: var(--font-clock);
+  font-size: 120px; /* type-exception: a picture of the time */
+  font-weight: 300;
+  line-height: 120px;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
@@ -91,7 +106,7 @@
   cursor: default;
 }
 .person[aria-selected="true"] {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(46, 43, 51, 0.78);
 }
 .face {
   position: relative;
@@ -111,7 +126,11 @@
   color: var(--ink);
   display: grid;
   place-items: center;
-  font: 400 40px/1 var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  letter-spacing: var(--ls-display);
 }
 .dot {
   position: absolute;
@@ -128,7 +147,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 18px/24px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: 24px;
+  letter-spacing: var(--ls-headline);
 }
 
 .password {
@@ -140,8 +163,8 @@
 }
 .pw-slot {
   flex: none;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.68);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 12px;
 }
 .say {
@@ -149,7 +172,11 @@
   min-height: 22px;
   margin: 8px 0;
   text-align: center;
-  font: 400 14px/22px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
   color: var(--peach);
 }
 .row {
@@ -164,14 +191,22 @@
   border: 0;
   padding: 6px 8px;
   color: var(--sky);
-  font: 400 14px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
   text-decoration: underline;
 }
 .forgot {
   margin: 12px 0 0;
   padding-left: 22px;
   width: 100%;
-  font: 400 14px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
 }
 .forgot li + li {
   margin-top: 6px;
@@ -197,12 +232,16 @@
   z-index: 2;
   width: 280px;
   padding: 6px;
-  background: rgba(11, 21, 32, 0.92);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(46, 43, 51, 0.92);
+  border: 1px solid rgba(244, 230, 210, 0.22);
   border-radius: 12px;
   display: flex;
   flex-direction: column;
-  font: 400 14px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
 }
 .menu-item {
   display: flex;
@@ -217,7 +256,7 @@
   text-align: left;
 }
 .menu-item:hover {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(46, 43, 51, 0.78);
 }
 .check {
   width: 16px;
@@ -226,23 +265,41 @@
 .menu-note {
   margin: 4px 10px;
   color: var(--peach);
-  font: 400 12px/18px var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: 18px;
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Buttons: the same quiet glass as the lock screen. */
 .btn {
   padding: 8px 16px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(244, 230, 210, 0.22);
+  background: rgba(46, 43, 51, 0.68);
   color: var(--mist);
-  font: 400 14px/20px var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
 }
 .btn:hover {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(244, 230, 210, 0.22);
 }
 :root[data-contrast="high"] .btn,
 :root[data-contrast="high"] .menu {
   background: #000;
   border-color: #fff;
+}
+
+/* The logo, top centre: it builds itself once when the page opens. */
+.brand {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  translate: -50% 0;
+  color: var(--mist);
 }

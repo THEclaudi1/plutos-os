@@ -88,7 +88,7 @@ class Screens(unittest.TestCase):
         for st in job.STAGES:
             self.assertIn(st, WORDS["stages"])
         self.assertEqual(WORDS["finish"]["body"],
-                         "Restart into Pikko OS. Remove the USB stick when the screen goes dark.")
+                         "Restart into Plutos OS. Remove the USB stick when the screen goes dark.")
 
 
 def sequence_of(path):
@@ -292,6 +292,26 @@ class Job(unittest.TestCase):
         progress = [v for k, v in self.log if k == "progress"]
         self.assertEqual(progress, sorted(progress))
 
+    def test_get_test_builds_is_off_unless_the_box_was_ticked(self):
+        for ticked, want in ((None, False), ("false", False), ("true", True)):
+            self.calls.clear()
+            kw = dict(mode="beside", linux_mb=102400, disk_id="d1", typed_name="")
+            if ticked is not None:
+                kw["testing"] = ticked
+            self.write_choice(**kw)
+            self.assertIsNone(job.run(self.fake()))
+            for _, payload in self.calls:
+                self.assertIs(json.loads(payload)["answers"]["testing"], want)
+
+    def test_get_test_builds_is_a_checkbox_that_starts_off_and_has_its_words(self):
+        qml = (CAL / "modules/pikko-choices/pikko-choices.qml").read_text(encoding="utf-8")
+        words = tomllib.loads((CAL / "copy/words.toml").read_text(encoding="utf-8"))["choices"]
+        self.assertEqual(words["testing_label"], "Get test builds (for testing Plutos)")
+        self.assertTrue(words["testing_body"])
+        self.assertRegex(qml, r"id: testingBox\s+text: root\.w\.testing_label\s+checked: false")
+        self.assertIn("property bool testing: false", qml)
+        self.assertIn("choice.testing = root.selected !== \"try\" && testingBox.checked", qml)
+
     def test_try_runs_nothing(self):
         self.write_choice(mode="try")
         self.assertIsNone(job.run(self.fake()))
@@ -402,7 +422,7 @@ class Job(unittest.TestCase):
     def test_exit_1_uses_the_installers_words_and_claims_no_rollback_itself(self):
         self.assertNotIn("put things back", SCREENS["generic_failure"]["body"])
         self.write_choice(mode="beside", linux_mb=1)
-        words = "The install stopped, so Pikko put the drive back the way it was."
+        words = "The install stopped, so Plutos put the drive back the way it was."
         r = job.run(self.fake_line("CopySystem", 1, {"result": "failed", "words": words}))
         self.assertEqual(r, (SCREENS["generic_failure"]["title"], words))
         r = job.run(self.fake_line("CopySystem", 137, None))
@@ -575,6 +595,28 @@ class Prep(unittest.TestCase):
             chk.write_text(json.dumps({"refusals": [], "disk": disk(120000)}))
             prep.main(["--out", d + "/o", "--check-json", str(chk)])
             self.assertFalse((pathlib.Path(d) / "o/users-presets.conf").exists())
+
+    def test_calamares_has_the_qt_wayland_shell_plugin(self):
+        # The window is Qt on Wayland: without qt6-wayland (the xdg-shell plugin) Calamares dies with
+        # "No shell integration named xdg-shell found" and the installer never opens (seen in QEMU).
+        os_dir = CAL.parent
+        self.assertRegex((os_dir / "image/packages.list").read_text(), r"(?m)^qt6-wayland\b")
+        self.assertIn("qt6-wayland", (os_dir / "packaging/pikko-live/control.in").read_text())
+
+    def test_every_qml_module_the_pages_import_is_installed(self):
+        # Calamares only depends on QtQuick; the pages' other imports are separate Ubuntu packages.
+        os_dir = CAL.parent
+        have = (os_dir / "image/packages.list").read_text() + (os_dir / "packaging/pikko-live/control.in").read_text()
+        want = {"QtQuick.Layouts": "qml6-module-qtquick-layouts", "QtQuick.Controls": "qml6-module-qtquick-controls", "QtCore": "qml6-module-qtcore"}
+        used = "".join(q.read_text() for q in CAL.glob("modules/*/*.qml"))
+        for imp, pkg in want.items():
+            if re.search(r"(?m)^import %s\b" % re.escape(imp), used):
+                self.assertIn(pkg, have, imp)
+
+    def test_launcher_opens_the_window_on_the_apps_socket(self):
+        sh = (CAL / "pikko-installer").read_text()
+        self.assertIn("pikko/apps.env", sh)
+        self.assertNotIn("trusted.env\" 2>", sh)
 
     def test_launcher_appends_the_presets_to_the_users_config(self):
         text = (CAL / "pikko-installer").read_text()

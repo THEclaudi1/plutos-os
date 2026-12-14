@@ -247,7 +247,7 @@ pub fn write(dir: &Path, app: &WebApp, browser: &Path) -> io::Result<PathBuf> {
         Ok(existing) if !is_ours(&existing) => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                "a file with this name exists and was not made by Pikko",
+                "a file with this name exists and was not made by Plutos",
             ));
         }
         Ok(_) => {}
@@ -315,7 +315,7 @@ pub fn remove(dir: &Path, id: &str) -> io::Result<()> {
     if !is_ours(&text) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
-            "this entry was not made by Pikko",
+            "this entry was not made by Plutos",
         ));
     }
     std::fs::remove_file(path)

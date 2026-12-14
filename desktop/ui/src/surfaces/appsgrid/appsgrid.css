@@ -9,7 +9,11 @@ body {
 }
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 #root {
   height: 100%;
@@ -22,10 +26,21 @@ body {
   height: 100%;
   padding: 40px 56px 24px;
   overflow-y: auto;
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
 }
 [data-hc] .apps {
   background: var(--ink);
+}
+/* A whole-screen surface only fades (scaling it would show its edges); its
+   icons rise into place under the fade. */
+[data-motion="enter"] .apps {
+  animation: var(--anim-fade-in);
+}
+[data-motion="exit"] .apps {
+  animation: var(--anim-fade-out);
+}
+[data-motion="enter"] .grid {
+  animation: var(--anim-lift-in);
 }
 
 .top {
@@ -36,7 +51,11 @@ body {
 }
 .top h1 {
   margin: 0;
-  font: 600 1.5rem var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
 }
 .top h1:focus {
   outline: none;
@@ -48,10 +67,14 @@ body {
 
 h2 {
   margin: 0 0 10px;
-  font: 500 0.6875rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
   letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
   text-transform: uppercase;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .btn {
@@ -61,7 +84,11 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.04);
   color: var(--mist);
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   flex: none;
 }
 .btn:hover {
@@ -70,8 +97,8 @@ h2 {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
-  font-weight: 600;
+  color: #16141a;
+  font-weight: var(--fw-semibold);
 }
 .btn[aria-disabled="true"] {
   opacity: 0.6;
@@ -84,7 +111,11 @@ h2 {
   max-width: 560px;
 }
 .make-label {
-  font: 500 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .make-row {
   display: flex;
@@ -99,13 +130,17 @@ h2 {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   user-select: text;
 }
 .make-note {
   margin: 0;
   min-height: 1.2em;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .grid {
@@ -153,7 +188,11 @@ h2 {
   align-items: center;
   justify-content: center;
   color: var(--ink);
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .icon.sky {
   background: var(--sky);
@@ -173,7 +212,7 @@ h2 {
   text-overflow: ellipsis;
   white-space: nowrap;
   unicode-bidi: plaintext;
-  font-weight: 500;
+  font-weight: var(--fw-medium);
 }
 .cell-actions {
   display: flex;
@@ -202,7 +241,7 @@ h2 {
   height: 18px;
   border-radius: 50%;
   background: var(--mist);
-  transition: transform 120ms;
+  transition: transform var(--dur-fast) var(--ease-standard);
 }
 .pin[aria-checked="true"] {
   background: var(--sky);
@@ -221,8 +260,12 @@ h2 {
   border: 0;
   border-radius: 8px;
   background: transparent;
-  color: #c9d6e0;
-  font: 500 0.75rem var(--font-ui);
+  color: #d9cdc0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 .remove:hover {
   background: rgba(255, 255, 255, 0.1);
@@ -231,7 +274,7 @@ h2 {
 .empty,
 .notice {
   margin: 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
   min-height: 1.2em;
 }
 
@@ -242,8 +285,18 @@ h2 {
   align-items: center;
   justify-content: center;
   background: rgba(0, 0, 0, 0.45);
+  animation: var(--anim-fade-in);
+}
+/* The question goes the way it came: the tint fades, the card shrinks back. */
+.veil.leaving {
+  animation: var(--anim-fade-out);
+  pointer-events: none;
+}
+.veil.leaving .ask {
+  animation: var(--anim-pop-out);
 }
 .ask {
+  animation: var(--anim-land-in);
   width: min(420px, calc(100vw - 48px));
   display: flex;
   flex-direction: column;
@@ -259,7 +312,11 @@ h2 {
 }
 .ask-text {
   margin: 0;
-  font: 500 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   unicode-bidi: plaintext;
 }
 .actions {

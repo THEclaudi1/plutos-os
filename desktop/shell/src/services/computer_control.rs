@@ -59,7 +59,7 @@ pub fn register(
                 if !allowed {
                     invocation.return_dbus_error(
                         ERROR_DENIED,
-                        "Only Pikko's input helper may call this.",
+                        "Only Plutos's input helper may call this.",
                     );
                     return;
                 }

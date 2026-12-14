@@ -36,6 +36,9 @@ pub enum Surface {
     Greeter,
     /// First-run, a full-screen surface of the shell (SP3).
     FirstRun,
+    /// The conversation home: the thread, the jobs rail and the composer,
+    /// below every window on the main display.
+    Home,
     TestPage,
 }
 
@@ -72,8 +75,13 @@ pub enum Namespace {
     Spaces,
     /// Screenshots and screen recording (the screenshot bar).
     Capture,
+    /// Apps running in the background shown in the menu bar: the player's
+    /// buttons and tray icons' clicks and menus.
+    Background,
     /// Crash notices: "Send a report" (banners and the history panel).
     Crash,
+    /// The conversation home: its thread, its jobs, its files.
+    Home,
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
@@ -81,7 +89,10 @@ pub enum Namespace {
 pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
     match s {
-        Surface::MenuBar => matches!(ns, N::Surface | N::Shell | N::Power | N::Present),
+        Surface::MenuBar => matches!(
+            ns,
+            N::Surface | N::Shell | N::Power | N::Present | N::Background
+        ),
         // The dock also ends the first-run tour (the host takes only
         // `FirstRunTourDone` from it).
         Surface::Dock => matches!(
@@ -119,6 +130,12 @@ pub fn allowed(s: Surface, ns: Namespace) -> bool {
         Surface::Lock => matches!(ns, N::Surface | N::Lock),
         Surface::Greeter => matches!(ns, N::Surface | N::Greeter),
         Surface::FirstRun => matches!(ns, N::Surface | N::FirstRun),
+        // The conversation home asks the assistant (the dock's cards and
+        // buttons), opens apps and windows, and has its own namespace.
+        Surface::Home => matches!(
+            ns,
+            N::Surface | N::Shell | N::Agent | N::Apps | N::Windows | N::Home
+        ),
         Surface::TestPage => matches!(ns, N::Surface),
     }
 }

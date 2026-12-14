@@ -169,6 +169,7 @@ fn new_defaults_serialise_byte_identical_to_v030() {
                 undoable: true,
                 change_id: None,
                 kind: None,
+                by: None,
             }]),
             v030::Response::History(vec![v030::HistoryItem {
                 at_unix: 5,
@@ -238,6 +239,7 @@ fn v030_history_decodes_new_history_fields() {
         undoable: false,
         change_id: Some(Uuid::new_v4()),
         kind: Some(ChangeKind::Files),
+        by: None,
     }]);
     assert!(serde_json::from_str::<v030::Response>(&json(&h)).is_ok());
     let old = json(&v030::Response::History(vec![v030::HistoryItem {
@@ -270,7 +272,7 @@ fn where_is_spelled_where_on_the_wire() {
 
 #[test]
 fn status_round_trips() {
-    assert_eq!(PROTOCOL_VERSION, 3);
+    assert_eq!(PROTOCOL_VERSION, 4);
     let s = Response::Status(StatusInfo {
         protocol: PROTOCOL_VERSION,
         version: "0.4.0".into(),
@@ -395,7 +397,7 @@ fn new_prefs_requests_round_trip() {
             pref: AiPref::Formality(Formality::Formal),
         },
         Request::SetPref {
-            pref: AiPref::AssistantName("Pikko".into()),
+            pref: AiPref::AssistantName("Plutos".into()),
         },
         Request::SetPref {
             pref: AiPref::WindowSort(false),
@@ -427,7 +429,7 @@ fn new_prefs_requests_round_trip() {
             spend_cap_usd: 5.0,
             tone: Tone::Brief,
             formality: Formality::Friendly,
-            assistant_name: "Pikko".into(),
+            assistant_name: "Plutos".into(),
             window_sort: true,
             show_me_how: false,
             notes_cloud: Default::default(),
@@ -764,12 +766,12 @@ fn features_list_left_out_when_empty() {
     assert!(back.features.is_empty());
 }
 
-/// Ruling P17: these messages are additive and do not bump the version; it
-/// is set once at integration. The check is against the value this branch
-/// started from, so a stray bump shows up here.
+/// The version is bumped when the protocol gains something a client may want
+/// to detect (4: phone control's snapshot, events and `by`). A stray bump
+/// shows up here.
 #[test]
-fn protocol_version_is_not_bumped_by_additive_messages() {
-    assert_eq!(PROTOCOL_VERSION, 3);
+fn protocol_version_is_the_one_this_branch_set() {
+    assert_eq!(PROTOCOL_VERSION, 4);
 }
 
 // ------------------------------------------------------------ protocol 3
@@ -797,7 +799,7 @@ fn old_client_lines_still_parse_with_v3_types() {
             allow_while_shared: false
         }
     );
-    assert_eq!(PROTOCOL_VERSION, 3);
+    assert_eq!(PROTOCOL_VERSION, 4);
     // Optional fields at their defaults are left out of the JSON.
     assert_eq!(json(&Request::Look { window: None }), r#"{"type":"look"}"#);
     assert_eq!(
@@ -894,4 +896,410 @@ fn where_spelled_where_on_looked() {
             place: None
         }
     );
+}
+
+// ------------------------------------------------------------ standing jobs
+
+fn daily_spec() -> JobSpec {
+    JobSpec {
+        name: "Downloads tidy-up".into(),
+        what: "Tidy my Downloads.".into(),
+        schedule: JobSchedule::Daily { at: "20:00".into() },
+        looks_at: vec![Scope::Files, Scope::Storage],
+        does: "Finds old installers".into(),
+        asks_first: vec!["Deleting".into()],
+        never: vec!["Documents".into()],
+        grant: None,
+    }
+}
+
+#[test]
+fn job_requests_round_trip_and_are_additive() {
+    let id = Uuid::new_v4();
+    for r in [
+        Request::JobCreate { job: daily_spec() },
+        Request::JobList,
+        Request::JobPause { id },
+        Request::JobResume { id },
+        Request::JobDelete { id },
+        Request::JobRunNow { id },
+    ] {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+    assert_eq!(json(&Request::JobList), r#"{"type":"job_list"}"#);
+    // The wire shape the clients rely on.
+    assert_eq!(
+        json(&Request::JobCreate { job: daily_spec() }),
+        r#"{"type":"job_create","job":{"name":"Downloads tidy-up","what":"Tidy my Downloads.","schedule":{"kind":"daily","at":"20:00"},"looks_at":["files","storage"],"does":"Finds old installers","asks_first":["Deleting"],"never":["Documents"]}}"#
+    );
+    // A job needs only a name, words and a time.
+    let min: Request = serde_json::from_str(
+        r#"{"type":"job_create","job":{"name":"n","what":"w","schedule":{"kind":"weekly","day":"sun","at":"18:00"}}}"#,
+    )
+    .unwrap();
+    match min {
+        Request::JobCreate { job } => {
+            assert!(job.looks_at.is_empty() && job.does.is_empty() && job.never.is_empty());
+            assert_eq!(
+                job.schedule,
+                JobSchedule::Weekly {
+                    day: Weekday::Sun,
+                    at: "18:00".into()
+                }
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(json(&JobSchedule::Manual), r#"{"kind":"manual"}"#);
+    // 0.3.0 does not know them: an unknown request type is an error line.
+    assert!(serde_json::from_str::<v030::Request>(&json(&Request::JobList)).is_err());
+}
+
+#[test]
+fn job_replies_and_events_round_trip_with_defaults_left_out() {
+    let id = Uuid::new_v4();
+    let view = JobView {
+        id,
+        spec: daily_spec(),
+        builtin: None,
+        state: JobState::Running,
+        step: Some(2),
+        of: Some(3),
+        status: "Working on this computer".into(),
+        last_run_unix: None,
+        next_run_unix: Some(10),
+        runs_today: 0,
+    };
+    let list = Response::Jobs(vec![view.clone()]);
+    let text = json(&list);
+    assert!(
+        !text.contains("builtin")
+            && !text.contains("last_run_unix")
+            && !text.contains("runs_today"),
+        "{text}"
+    );
+    // The spec is flattened: a client reads `name` beside `state`.
+    assert!(
+        text.contains(r#""name":"Downloads tidy-up""#) && text.contains(r#""state":"running""#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), list);
+
+    let brief = Response::JobEvent {
+        id,
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Brief,
+        text: "t".into(),
+        lines: vec![],
+        step: None,
+        of: None,
+        approval: None,
+    };
+    let text = json(&brief);
+    assert!(
+        !text.contains("lines") && !text.contains("step") && !text.contains("approval"),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), brief);
+    let ask = Response::JobEvent {
+        id,
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Question,
+        text: "t".into(),
+        lines: vec!["a".into()],
+        step: Some(3),
+        of: Some(3),
+        approval: Some(Uuid::new_v4()),
+    };
+    assert_eq!(serde_json::from_str::<Response>(&json(&ask)).unwrap(), ask);
+    // A 0.3.0 reader reports an unknown event as an error, as it does for the others.
+    assert!(serde_json::from_str::<v030::Response>(&json(&ask)).is_err());
+}
+
+// -------------------------------------------------------------- agent mode
+
+fn review_line(what: ChangeWhat) -> ReviewLine {
+    ReviewLine {
+        id: Uuid::new_v4(),
+        what,
+        label: "a.pdf".into(),
+        app: "Files".into(),
+        via: Via::Direct,
+        state: LineState::Kept,
+        summary_line: "Moved".into(),
+        from_dir: None,
+        to_dir: None,
+        size: None,
+        preview: None,
+        change_id: None,
+    }
+}
+
+#[test]
+fn review_requests_round_trip_and_are_additive() {
+    let (run, line) = (Uuid::new_v4(), Uuid::new_v4());
+    let reqs = [
+        Request::ReviewOpen { run },
+        Request::ReviewUndo {
+            run,
+            line: None,
+            confirm: false,
+            choice: None,
+        },
+        Request::ReviewUndo {
+            run,
+            line: Some(line),
+            confirm: true,
+            choice: Some(ConflictChoice::PutOriginalBack),
+        },
+        Request::ReviewAccept { run },
+    ];
+    for r in reqs {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+        // An older agentd does not know them; it answers Error to the line.
+        assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err());
+    }
+    // Defaults are left out, so the common line is short.
+    assert_eq!(
+        json(&Request::ReviewUndo {
+            run,
+            line: None,
+            confirm: false,
+            choice: None
+        }),
+        format!(r#"{{"type":"review_undo","run":"{run}"}}"#)
+    );
+    assert_eq!(
+        json(&Request::ReviewAccept { run }),
+        format!(r#"{{"type":"review_accept","run":"{run}"}}"#)
+    );
+    // The undo for a line the person changed names the way out.
+    assert!(
+        json(&Request::ReviewUndo {
+            run,
+            line: Some(line),
+            confirm: false,
+            choice: Some(ConflictChoice::KeepMine)
+        })
+        .contains(r#""choice":"keep_mine""#)
+    );
+}
+
+#[test]
+fn a_review_reply_round_trips_with_defaults_left_out() {
+    let view = ReviewView {
+        run: Uuid::new_v4(),
+        job: None,
+        label: "Tidy my Downloads".into(),
+        state: ReviewStatus::Open,
+        lines: vec![review_line(ChangeWhat::Moved)],
+        damaged: false,
+        keep_until_unix: None,
+        ask: None,
+        notice: String::new(),
+    };
+    let r = Response::ReviewState(view.clone());
+    let text = json(&r);
+    for absent in [
+        "job",
+        "damaged",
+        "keep_until",
+        "ask",
+        "notice",
+        "via",
+        "from_dir",
+        "preview",
+        "change_id",
+    ] {
+        assert!(!text.contains(absent), "{absent} in {text}");
+    }
+    assert!(
+        text.contains(r#""state":"open""#) && text.contains(r#""what":"moved""#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+    // Every state name is stable on the wire.
+    for (s, w) in [
+        (ReviewStatus::Open, "open"),
+        (ReviewStatus::Accepted, "accepted"),
+        (ReviewStatus::PartlyUndone, "partly_undone"),
+        (ReviewStatus::AllUndone, "all_undone"),
+        (ReviewStatus::ClosedKept, "closed_kept"),
+    ] {
+        assert_eq!(json(&s), format!("\"{w}\""));
+    }
+    for (s, w) in [
+        (LineState::Kept, "kept"),
+        (LineState::Undone, "undone"),
+        (LineState::FailedToUndo, "failed_to_undo"),
+        (LineState::Conflict, "conflict"),
+    ] {
+        assert_eq!(json(&s), format!("\"{w}\""));
+    }
+    // An older client reports the unknown reply as an error, as for jobs.
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
+}
+
+#[test]
+fn the_review_event_carries_counts_never_a_file_name() {
+    let ev = Response::JobEvent {
+        id: Uuid::new_v4(),
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Review,
+        text: "3 changes".into(),
+        lines: vec![],
+        step: None,
+        of: None,
+        approval: None,
+    };
+    let text = json(&ev);
+    assert!(text.contains(r#""kind":"review""#), "{text}");
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), ev);
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
+}
+
+#[test]
+fn every_old_line_is_still_byte_identical_with_agent_mode_in_the_protocol() {
+    // The job types of the home design are untouched by the new variants.
+    assert_eq!(json(&Request::JobList), r#"{"type":"job_list"}"#);
+    assert_eq!(json(&JobEventKind::Brief), "\"brief\"");
+    assert_eq!(json(&JobEventKind::Result), "\"result\"");
+    assert_eq!(
+        PROTOCOL_VERSION, 4,
+        "agent mode is a feature, not a new protocol version of its own"
+    );
+}
+
+// ------------------------------------------------------------ protocol 4
+
+#[test]
+fn v4_requests_round_trip_and_defaults_stay_out() {
+    assert_eq!(json(&Request::Snapshot), r#"{"type":"snapshot"}"#);
+    let wrapped = Request::OnBehalf {
+        from: "Pixel 8".into(),
+        request: Box::new(Request::Ask {
+            text: "hi".into(),
+            stream: false,
+            accept: vec![],
+        }),
+    };
+    assert_eq!(
+        json(&wrapped),
+        r#"{"type":"on_behalf","from":"Pixel 8","request":{"type":"ask","text":"hi"}}"#
+    );
+    let q = Request::QuestionDetails { id: Uuid::new_v4() };
+    for r in [Request::Snapshot, q, wrapped] {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+    }
+}
+
+#[test]
+fn v4_events_round_trip() {
+    let id = Uuid::new_v4();
+    for r in [
+        Response::Progress {
+            phase: SessionPhase::Running,
+            step: 2,
+            text: "Opening the page".into(),
+        },
+        Response::Question {
+            id,
+            summary: "Delete 5 files?".into(),
+            approve_label: Some("Delete".into()),
+            place: Some(Where::Device),
+            expires_in_secs: 600,
+        },
+        Response::QuestionClosed {
+            id,
+            how: Settled::Declined,
+        },
+        Response::Snapshot {
+            width: 720,
+            height: 405,
+            jpeg_base64: "AAAA".into(),
+        },
+    ] {
+        assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+        // A 0.3.0 reader sees an unknown kind and reports an error; it is never a wrong answer.
+        assert!(serde_json::from_str::<v030::Response>(&json(&r)).is_err());
+    }
+}
+
+#[test]
+fn history_by_is_left_out_when_nobody_else_asked() {
+    let mut h = HistoryItem {
+        at_unix: 1,
+        summary: "s".into(),
+        undoable: false,
+        change_id: None,
+        kind: None,
+        by: None,
+    };
+    assert!(!json(&h).contains("by"));
+    h.by = Some("Pixel 8".into());
+    assert!(json(&h).contains(r#""by":"Pixel 8""#));
+    // A 0.3.0 reader ignores the extra field.
+    assert!(serde_json::from_str::<v030::HistoryItem>(&json(&h)).is_ok());
+}
+
+// ------------------------------------------------------------ agent mode, run grant
+
+#[test]
+fn a_job_without_a_grant_is_byte_identical_to_today() {
+    // `grant: None` leaves no trace on the wire, so every old job line is unchanged.
+    let text = json(&daily_spec());
+    assert!(!text.contains("grant"), "{text}");
+    assert_eq!(
+        text,
+        r#"{"name":"Downloads tidy-up","what":"Tidy my Downloads.","schedule":{"kind":"daily","at":"20:00"},"looks_at":["files","storage"],"does":"Finds old installers","asks_first":["Deleting"],"never":["Documents"]}"#
+    );
+    // And an old line reads back with no grant.
+    let back: JobSpec = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.grant, None);
+}
+
+#[test]
+fn a_job_grant_round_trips_and_an_old_client_ignores_it() {
+    let mut spec = daily_spec();
+    spec.grant = Some(Box::new(RunGrant {
+        folders: vec!["~/Documents/Physics".into()],
+        apps: vec!["files".into()],
+        expires_unix: Some(1_900_000_000),
+    }));
+    let text = json(&spec);
+    assert!(
+        text.ends_with(
+            r#","grant":{"folders":["~/Documents/Physics"],"apps":["files"],"expires_unix":1900000000}}"#
+        ),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<JobSpec>(&text).unwrap(), spec);
+    let empty = RunGrant {
+        folders: vec![],
+        apps: vec![],
+        expires_unix: None,
+    };
+    assert_eq!(json(&empty), "{}");
+}
+
+#[test]
+fn stop_all_round_trips_and_an_old_agentd_rejects_it() {
+    assert_eq!(json(&Request::StopAll), r#"{"type":"stop_all"}"#);
+    assert_eq!(
+        serde_json::from_str::<Request>(r#"{"type":"stop_all"}"#).unwrap(),
+        Request::StopAll
+    );
+    assert!(serde_json::from_str::<v030::Request>(r#"{"type":"stop_all"}"#).is_err());
+    let r = Response::AllStopped {
+        jobs: 3,
+        runs: 2,
+        approvals: 1,
+    };
+    let text = json(&r);
+    assert_eq!(
+        text,
+        r#"{"type":"all_stopped","data":{"jobs":3,"runs":2,"approvals":1}}"#
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
 }

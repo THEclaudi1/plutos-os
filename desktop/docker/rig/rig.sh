@@ -236,7 +236,18 @@ rig_down() {
   for ((i = ${#RIG_PIDS[@]} - 1; i >= 0; i--)); do
     kill "${RIG_PIDS[i]}" 2>/dev/null || true
   done
+  # A process that ignores SIGTERM (a compositor stuck in teardown) must not
+  # hang the whole test on `wait`: give each 10 s, then SIGKILL it and say so.
+  local n
   for i in "${RIG_PIDS[@]}"; do
+    for ((n = 0; n < 100; n++)); do
+      kill -0 "$i" 2>/dev/null || break
+      sleep 0.1
+    done
+    if kill -0 "$i" 2>/dev/null; then
+      echo "rig_down: pid $i ($(tr '\0' ' ' </proc/"$i"/cmdline 2>/dev/null | cut -c1-80)) ignored SIGTERM for 10 s; SIGKILL" >&2
+      kill -9 "$i" 2>/dev/null || true
+    fi
     wait "$i" 2>/dev/null || true
   done
   RIG_PIDS=()

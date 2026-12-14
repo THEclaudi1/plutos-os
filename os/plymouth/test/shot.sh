@@ -7,7 +7,7 @@
 set -eu
 OUT=${OUT:-/out}
 DISPLAY=${DISPLAY:-:9}; export DISPLAY
-INK='#0B1520'
+INK='#16141A'
 cmd=${1:?}; name=${2:?}
 img="$OUT/$name.png"
 case "$cmd" in

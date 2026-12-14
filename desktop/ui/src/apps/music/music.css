@@ -15,7 +15,11 @@
 }
 .music button,
 .music input {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .music button {
@@ -41,12 +45,18 @@
   border-bottom: 1px solid var(--line);
 }
 .mu-title {
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin-right: auto;
 }
 .mu-device {
   color: var(--sky);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .mu-tabs {
   display: flex;
@@ -65,14 +75,14 @@
 .mu-key[aria-selected="true"],
 .mu-key[aria-pressed="true"] {
   border-color: var(--sky);
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .mu-main {
   background: var(--coral);
   border: 0;
   min-width: 3rem;
   color: var(--ink) !important;
-  font-weight: 700 !important;
+  font-weight: var(--fw-bold) !important;
 }
 .mu-main:hover:not([disabled]) {
   background: var(--coral);
@@ -87,10 +97,12 @@
   margin: 0;
   padding: 0.375rem 0.75rem;
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .mu-notice {
-  background: rgba(255, 138, 102, 0.22);
+  background: rgba(201, 142, 98, 0.22);
   color: var(--mist);
 }
 .mu-notice span {
@@ -134,15 +146,23 @@
   background: var(--key-hover);
 }
 .mu-tile-title {
-  font: 600 1.125rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .mu-tile-n {
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .mu-tile-note {
   color: var(--sky);
-  font-size: 0.75rem;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
 }
 
 .mu-library {
@@ -180,7 +200,7 @@
   background: var(--key);
 }
 .mu-song[aria-current="true"] {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 .mu-song-title,
 .mu-song-sub {
@@ -190,13 +210,15 @@
   white-space: nowrap;
 }
 .mu-song-title {
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .mu-song-sub,
 .mu-song-len,
 .mu-time {
   color: var(--grey);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 .mu-now {
@@ -214,7 +236,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 4rem;
+  font-size: 4rem; /* type-exception: a glyph standing in for cover art, not text */
   color: var(--grey);
 }
 .mu-art img {
@@ -229,7 +251,11 @@
   min-width: 0;
 }
 .mu-now-title {
-  font: 600 1.5rem var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
   margin: 0;
   overflow-wrap: anywhere;
 }
@@ -269,7 +295,11 @@
   grid-column: 1 / -1;
 }
 .mu-queue h3 {
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   margin: 0 0 0.25rem;
 }
 .mu-queue li {
@@ -280,7 +310,7 @@
   border-radius: 8px;
 }
 .mu-queue li[aria-current="true"] {
-  background: rgba(159, 211, 255, 0.18);
+  background: rgba(140, 203, 234, 0.18);
 }
 
 .mu-mini {
@@ -296,5 +326,7 @@
 }
 .mu-mini-state {
   color: var(--sky);
-  font-size: 0.8125rem;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }

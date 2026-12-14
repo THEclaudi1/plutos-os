@@ -3,7 +3,11 @@
 
 body {
   color: var(--mist);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 
 #root {
@@ -21,7 +25,7 @@ body {
   padding: 14px 18px;
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.75);
 }
 [data-hc] .osd {
@@ -37,7 +41,11 @@ body {
   gap: 7px;
 }
 .osd-label {
-  font: 600 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
 }
 .osd-bar {
   position: relative;
@@ -46,22 +54,29 @@ body {
   background: rgba(255, 255, 255, 0.18);
   overflow: hidden;
 }
+/* The fill is as wide as the bar and slides in from the left (the bar clips
+   it): a `translate` is a compositor move, a width would lay out each frame. */
 .osd-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   border-radius: 3px;
   background: var(--mist);
-  transition: width 120ms ease-out;
+  transition: translate var(--dur-fast) var(--ease-standard);
 }
 [data-reduce-motion] .osd-fill {
   transition: none;
 }
 .osd[data-kind="muted"] .osd-fill {
-  background: rgba(234, 240, 245, 0.4);
+  background: rgba(244, 230, 210, 0.4);
 }
 .osd-value {
   flex: none;
   min-width: 40px;
   text-align: right;
-  font: 500 0.8125rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
 }

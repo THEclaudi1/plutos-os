@@ -1,4 +1,4 @@
-"""org.freedesktop.Accounts mock for the Pikko rig (python3-dbusmock template).
+"""org.freedesktop.Accounts mock for the Plutos rig (python3-dbusmock template).
 
 Start it with:  rig_mock_start_file "$RIG_DIR/accounts_mock.py" org.freedesktop.Accounts
 

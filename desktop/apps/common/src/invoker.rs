@@ -48,8 +48,8 @@ impl InvokeError {
     pub fn words(&self) -> &'static str {
         match self {
             InvokeError::NotAllowed(_) => "This app can't do that.",
-            InvokeError::Down => "Pikko's assistant isn't running.",
-            InvokeError::Unreadable => "I couldn't understand Pikko's assistant's answer.",
+            InvokeError::Down => "Plutos's assistant isn't running.",
+            InvokeError::Unreadable => "I couldn't understand Plutos's assistant's answer.",
         }
     }
 }

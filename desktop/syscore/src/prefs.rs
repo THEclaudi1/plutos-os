@@ -350,7 +350,7 @@ impl PrefKey {
             WallpaperPhoto => None,
             SlideshowMinutes => i(30),
             DesktopIcons => b(true),
-            DockAutohide => b(false),
+            DockAutohide => b(true),
             BundledWallpaper => s("sunrise"),
             DockPosition => s("bottom"),
             LockClockStyle => s("large"),

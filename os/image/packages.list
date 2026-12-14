@@ -1,4 +1,4 @@
-# The Pikko OS image package set (plan Task 17). One name per line; text after
+# The Plutos OS image package set (plan Task 17). One name per line; text after
 # "#" is a comment. build-iso.sh installs these on top of Task 3's rootfs recipe
 # (mmdebstrap minbase + ubuntu-minimal), with --no-install-recommends.
 # Not here, on purpose: GNOME, an indexer (localsearch, tracker-miner-fs), an
@@ -18,6 +18,10 @@ grub-pc-bin
 plymouth
 greetd
 calamares
+qt6-wayland # Calamares' window on Wayland: the xdg-shell plugin is in this package (without it Qt says "No shell integration named xdg-shell found")
+qml6-module-qtquick-layouts # the installer's own pages (os/calamares/modules/*.qml) import QtQuick.Layouts,
+qml6-module-qtquick-controls # QtQuick.Controls.Basic (pulls in -templates)
+qml6-module-qtcore # and QtCore; without them every page says "Notes Loading failed." (seen in QEMU)
 snapper
 btrfs-progs
 squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)

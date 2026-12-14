@@ -2,7 +2,8 @@
 //! `pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]`.
 //! `pikko-app <calculator|notes|files|viewer> [--place <home|recent|bin>] [FILE_OR_URI…]`,
 //! `pikko-app settings [--page <id>]`, and for sub-project 7: `pikko-app store [--detail <source>:<id>]`,
-//! `pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]` and
+//! `pikko-app <office|photos|music> [FILE_OR_URI…]` (`docs`, `sheets` and
+//! `slides` are aliases that run Office: see [`app_of`]) and
 //! `pikko-app made <id>`. (`AppId::Camera` has no word here: it is the
 //! separate `pikko-camera` binary's.)
 //! Anything else is refused, and the process exits 2 before any toolkit starts.
@@ -11,6 +12,8 @@
 
 use pikko_app_bridge::{AppId, SETTINGS_PAGES};
 use pikko_appsrc::{AppRef, Source};
+
+use crate::apps::office::{Kind, alias_kind};
 
 /// The place Files opens on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,9 +45,12 @@ pub struct Args {
     pub detail: Option<AppRef>,
     /// `made <id>`: which made app this window runs (`^[a-z0-9-]{3,40}$`).
     pub made: Option<String>,
+    /// `docs`, `sheets` or `slides` (the old apps' words, now aliases for
+    /// Office) without a file: the kind of blank file to start.
+    pub new_kind: Option<Kind>,
 }
 
-pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app store [--detail <apt|snap|flatpak>:<id>]\n       pikko-app <docs|sheets|slides|photos|music> [FILE_OR_URI…]\n       pikko-app made <id>\n       pikko-app settings [--page <id>]";
+pub const USAGE: &str = "usage: pikko-app <calculator|notes|files|viewer|convert|hwcheck> [--place <home|recent|bin>] [FILE_OR_URI…]\n       pikko-app store [--detail <apt|snap|flatpak>:<id>]\n       pikko-app <office|docs|sheets|slides|photos|music> [FILE_OR_URI…]\n       pikko-app made <id>\n       pikko-app settings [--page <id>]";
 
 /// The page folder and command-line word of an app.
 pub fn app_name(app: AppId) -> &'static str {
@@ -64,10 +70,18 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::MadeApp => "made",
         AppId::Camera => "camera",
         AppId::Settings => "settings",
+        AppId::Office => "office",
     }
 }
 
+/// The app a command-line word runs. `docs`, `sheets` and `slides` are the
+/// old apps' words: they run Office (existing shortcuts, pinned dock items and
+/// MIME defaults call them), and the page folders of the same names are only
+/// the editors Office's tabs host.
 pub fn app_of(name: &str) -> Option<AppId> {
+    if alias_kind(name).is_some() {
+        return Some(AppId::Office);
+    }
     [
         AppId::Calculator,
         AppId::Notes,
@@ -76,9 +90,7 @@ pub fn app_of(name: &str) -> Option<AppId> {
         AppId::Convert,
         AppId::HwCheck,
         AppId::Store,
-        AppId::Docs,
-        AppId::Sheets,
-        AppId::Slides,
+        AppId::Office,
         AppId::Photos,
         AppId::Music,
         AppId::MadeApp,
@@ -142,6 +154,7 @@ impl Args {
             targets: Vec::new(),
             detail: None,
             made: None,
+            new_kind: None,
         };
         while let Some(a) = it.next() {
             let (opt, inline) = match a.split_once('=') {
@@ -199,6 +212,9 @@ impl Args {
         if app == AppId::MadeApp && out.made.is_none() {
             return Err("made needs an app id".into());
         }
+        if app == AppId::Office && out.targets.is_empty() {
+            out.new_kind = alias_kind(name);
+        }
         if app == AppId::Settings && !out.targets.is_empty() {
             return Err("settings takes no files".into());
         }
@@ -227,6 +243,31 @@ mod tests {
             assert_eq!(a.place, None);
             assert!(a.targets.is_empty());
         }
+    }
+
+    #[test]
+    fn office_and_the_old_words_that_run_it() {
+        let a = p(&["office"]).unwrap();
+        assert_eq!((a.app, a.new_kind), (AppId::Office, None));
+        for (word, kind) in [
+            ("docs", Kind::Doc),
+            ("sheets", Kind::Sheet),
+            ("slides", Kind::Slides),
+        ] {
+            // The alias runs Office, and with no file starts a blank one of its kind.
+            let a = p(&[word]).unwrap();
+            assert_eq!((a.app, a.new_kind), (AppId::Office, Some(kind)), "{word}");
+            // With a file, the file decides.
+            let a = p(&[word, "/home/u/x.pikkosheet"]).unwrap();
+            assert_eq!((a.app, a.new_kind), (AppId::Office, None), "{word}");
+            assert_eq!(a.targets, ["/home/u/x.pikkosheet"]);
+        }
+        // The editors are not apps of their own any more, and Office takes no --place or --page.
+        assert_eq!(app_of("docs"), Some(AppId::Office));
+        assert!(p(&["office", "--place", "home"]).is_err());
+        assert!(p(&["docs", "--page", "wifi"]).is_err());
+        assert_eq!(app_name(AppId::Office), "office");
+        assert_eq!(AppId::Office.app_id(), "org.pikkoos.Office");
     }
 
     #[test]

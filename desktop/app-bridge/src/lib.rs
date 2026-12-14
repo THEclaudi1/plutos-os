@@ -26,6 +26,7 @@ mod input;
 mod language;
 mod net;
 mod notify;
+mod phone;
 mod power;
 mod print;
 pub mod roots;
@@ -51,10 +52,11 @@ pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, CamMode, ConvCategory, ConvertCall, ConvertState, EvalMode,
     ExportFormat, FileResultView, GroupingView, HandoffStep, HistoryRow, HwCall, MixName, NoteRow,
-    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, PasteMode, PhotoCrop,
-    PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat, SETTINGS_PAGES, ScanEnhance,
-    SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat, SheetFormat, SlideExportFormat,
-    UnitGroup, UnitView, ViewerChunk, ViewerInfoReply, ViewerPdfInfoReply, allowed,
+    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, OfficeTemplate,
+    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat,
+    SETTINGS_PAGES, ScanEnhance, SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat,
+    SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk, ViewerInfoReply,
+    ViewerPdfInfoReply, allowed,
 };
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
@@ -71,6 +73,7 @@ pub use language::{
 };
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
+pub use phone::{PhoneInfoReply, PhoneLevel, PhonePairing, PhoneQrReply, PhoneView};
 pub use pikko_bridge::PlugChoice;
 pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};
@@ -84,4 +87,7 @@ pub use storage::{
     StorageInfoReply,
 };
 pub use system::{AboutInfoReply, DevInfoReply, SshState, TimeInfoReply};
-pub use updates::{MajorUpgradeView, UpdateItemView, UpdateMode, UpdateRecordView, UpdatesReply};
+pub use updates::{
+    MajorUpgradeView, UpdateChannel, UpdateChannelReply, UpdateItemView, UpdateMode,
+    UpdateRecordView, UpdatesReply,
+};

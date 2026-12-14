@@ -58,10 +58,10 @@ fn about_title_converted_and_image() {
     let ubuntu = "NAME=\"Ubuntu\"\nID=ubuntu\nVERSION_ID=\"26.04\"\n";
     assert_eq!(
         about_title(ubuntu, "Desktop"),
-        "Pikko OS Desktop on Ubuntu 26.04 LTS"
+        "Plutos OS Desktop on Ubuntu 26.04 LTS"
     );
-    let pikko = "NAME=\"Pikko OS\"\nID=pikko\nVERSION_ID=\"1\"\n";
-    assert_eq!(about_title(pikko, "Desktop"), "Pikko OS Desktop");
+    let pikko = "NAME=\"Plutos OS\"\nID=pikko\nVERSION_ID=\"1\"\n";
+    assert_eq!(about_title(pikko, "Desktop"), "Plutos OS Desktop");
 }
 
 #[test]

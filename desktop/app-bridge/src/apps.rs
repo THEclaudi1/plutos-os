@@ -54,7 +54,7 @@ pub struct StartupRow {
     pub desktop_id: String,
     pub name: String,
     pub on: bool,
-    /// A helper Pikko itself needs: shown, never changed from here.
+    /// A helper Plutos itself needs: shown, never changed from here.
     pub locked: bool,
 }
 

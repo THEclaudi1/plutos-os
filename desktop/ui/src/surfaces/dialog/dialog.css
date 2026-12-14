@@ -1,9 +1,13 @@
 /* The dialog surface: one card, centred. A solid ink tint over windows (no
-   blur), Sora for the question, IBM Plex Mono for the monitor's name. */
+   blur), Unbounded for the question, IBM Plex Mono for the monitor's name. */
 
 body {
   color: var(--mist);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 
 #root {
@@ -22,18 +26,32 @@ body {
   padding: 20px 22px 22px;
   border-radius: 18px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 20px 48px -16px rgba(0, 0, 0, 0.8);
 }
 [data-hc] .card {
   background: var(--ink);
   border-color: var(--mist);
 }
+/* A dialog lands: it grows a little and settles with one small overshoot. */
+[data-motion="enter"] .card {
+  animation: var(--anim-land-in);
+}
+/* The host asks for the exit before it closes the window (lib/motion.ts):
+   the card shrinks back and fades, faster than it came. */
+[data-motion="exit"] .card {
+  animation: var(--anim-pop-out);
+}
 
 .name {
   margin: 0;
-  font: 500 0.75rem var(--font-mono);
-  color: #c9d6e0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: #d9cdc0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -41,7 +59,11 @@ body {
 
 .title {
   margin: 0;
-  font: 600 1.1875rem/1.3 var(--font-heading);
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: var(--ls-title);
 }
 /* It takes focus so a screen reader starts there; it isn't a control, so
    no ring. */
@@ -50,8 +72,9 @@ body {
 }
 
 .note {
+  max-width: var(--measure);
   margin: -6px 0 0;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }
 
 .actions {
@@ -68,7 +91,11 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.16);
   background: rgba(255, 255, 255, 0.06);
   color: var(--mist);
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   cursor: pointer;
 }
 .btn:hover {
@@ -77,11 +104,11 @@ body {
 .btn.go {
   background: var(--coral);
   border-color: var(--coral);
-  color: #1a0e09;
-  font-weight: 600;
+  color: #16141a;
+  font-weight: var(--fw-semibold);
 }
 .btn.go:hover {
-  background: #ff9c7d;
+  background: #d2a786;
 }
 .btn[aria-disabled="true"] {
   opacity: 0.55;
@@ -102,8 +129,12 @@ body {
   border-radius: 10px;
   padding: 10px 8px;
   background: transparent;
-  color: #c9d6e0;
-  font: 500 0.8125rem var(--font-ui);
+  color: #d9cdc0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   cursor: pointer;
 }
 .seg[aria-checked="true"] {
@@ -118,8 +149,13 @@ body {
 .main {
   margin: 0 auto 0 0;
   padding: 0 4px;
-  font: 500 0.8125rem var(--font-mono);
-  color: #ffb59d;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+  color: #dbb89d;
 }
 
 .error {
@@ -142,12 +178,26 @@ body {
   padding: 10px 10px 10px 20px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.13);
-  background: rgba(11, 21, 32, var(--tint-opacity));
+  background: rgba(46, 43, 51, var(--tint-opacity));
   box-shadow: 0 16px 36px -14px rgba(0, 0, 0, 0.8);
 }
 [data-hc] .toast {
   background: var(--ink);
   border-color: var(--mist);
+}
+/* A toast comes in from the edge it sits on. */
+[data-motion="enter"] .toast {
+  animation: var(--anim-lift-in);
+}
+[data-motion="enter"] .toast.top {
+  animation: var(--anim-rise-in);
+}
+/* ...and goes back to it. */
+[data-motion="exit"] .toast {
+  animation: var(--anim-lift-out);
+}
+[data-motion="exit"] .toast.top {
+  animation: var(--anim-rise-out);
 }
 .toast-text {
   margin: 0;
@@ -193,7 +243,7 @@ body {
 }
 .btn.arming {
   opacity: 0.45;
-  transition: opacity 0.2s;
+  transition: opacity var(--dur-base) var(--ease-standard);
 }
 [data-reduce-motion] .btn.arming {
   transition: none;
@@ -201,5 +251,5 @@ body {
 .lines li.more {
   background: transparent;
   padding: 0 12px;
-  color: #c9d6e0;
+  color: #d9cdc0;
 }

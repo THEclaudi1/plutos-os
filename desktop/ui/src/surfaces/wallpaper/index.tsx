@@ -11,6 +11,7 @@
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
+import { startMotion } from "../../lib/motion";
 import "./wallpaper.css";
 import { call, on } from "../../lib/bridge";
 import type { WallpaperScreen } from "../../gen/WallpaperScreen";
@@ -150,5 +151,7 @@ function Picker() {
   );
 }
 
+// Opens and closes with the host: see lib/motion.ts.
+startMotion();
 const root = document.getElementById("root");
 if (root) render(<Picker />, root);

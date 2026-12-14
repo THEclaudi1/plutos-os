@@ -144,7 +144,7 @@ reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"shell_open","args":{"ta
 rig_assert_eq "$(json_get "$reply" 'j["id"]')" 1 "shell_open from the menu bar is answered"
 # About: the preview's name and the version.
 reply="$(shell_call_as menu_bar '{"id":2,"body":{"call":"shell_open","args":{"target":"about"}}}')"
-rig_assert_eq "$(json_get "$reply" 'j["ok"]["name"]')" "Pikko OS preview on Ubuntu 26.04 LTS" "About names the preview"
+rig_assert_eq "$(json_get "$reply" 'j["ok"]["name"]')" "Plutos OS preview on Ubuntu 26.04 LTS" "About names the preview"
 rig_assert_eq "$(json_get "$reply" 'bool(j["ok"]["version"])')" True "About has a version"
 # The menu bar may not ask the assistant.
 reply="$(shell_call_as menu_bar '{"id":3,"body":{"call":"agent_ask","args":{"text":"hi"}}}')"
@@ -165,10 +165,13 @@ rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the question answered"
 rig_wait 'grep -q "CALL TerminateSession" "$RIG_OUT/mock-logind.calls"' 10 || true
 rig_assert_eq "$(grep -c 'CALL TerminateSession' "$RIG_OUT/mock-logind.calls" || true)" 1 "one TerminateSession"
 rig_assert_eq "$(grep -c 'CALL TerminateSession /org/freedesktop/login1 3$' "$RIG_OUT/mock-logind.calls" || true)" 1 "for this session (3)"
-# Actions not built yet are refused in plain words, not run.
+# Sleep (the menu's Sleep, as the command bar's) is logind's Suspend, once,
+# non-interactive; it powers nothing off.
 reply="$(shell_call_as menu_bar '{"id":5,"body":{"call":"power_request","args":{"action":"sleep"}}}')"
-rig_assert_eq "$(json_get "$reply" 'bool(j["err"])')" True "sleep is not available from the menu bar"
-rig_assert_eq "$(grep -c -E 'PowerOff|Reboot|Suspend' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
+rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "sleep is accepted from the menu bar"
+rig_wait 'grep -q "CALL Suspend" "$RIG_OUT/mock-logind.calls"' 10 || true
+rig_assert_eq "$(grep -c 'CALL Suspend' "$RIG_OUT/mock-logind.calls" || true)" 1 "one Suspend reached logind"
+rig_assert_eq "$(grep -c -E 'PowerOff|Reboot' "$RIG_OUT/mock-logind.calls" || true)" 0 "nothing powered off"
 # The shut-down dialog's answers come only from that dialog.
 reply="$(shell_call_as menu_bar '{"id":6,"body":{"call":"power_confirm"}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"]')" "That's answered in the shut-down dialog." "the menu bar can't confirm a shut down"
@@ -318,7 +321,7 @@ rig_wait 'shell_names | grep -qx "button:Wi-Fi: not connected"' 10 ||
 # Fresh glass. The bar's glass is an opaque, blurred cut of its screen's
 # wallpaper under a fixed tint, so its colour follows the picture it was
 # cut from. Expected: the slice's middle pixel (the shell's own GlassSlice)
-# under rgba(10, 20, 30, 0.62).
+# under rgba(22, 20, 26, 0.62) (the bar's boot-black tint).
 glass_expect() {
   python3 - "$SHELL_BUS_NAME" <<'PY'
 import io
@@ -332,14 +335,14 @@ png = bytes(dbus.Interface(obj, "org.pikkoos.ShellTest1").GlassSlice("glass/HEAD
 im = Image.open(io.BytesIO(png)).convert("RGB")
 px = im.getpixel((im.width // 2, im.height // 2))
 a = 0.62
-print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (10, 20, 30))))
+print("#%02X%02X%02X" % tuple(round(c * (1 - a) + t * a) for c, t in zip(px, (22, 20, 26))))
 PY
 }
-near() { # A B: within 8 per channel
-  python3 - "$1" "$2" <<'PY'
+near() { # A B [TOL]: within TOL (default 8) per channel
+  python3 - "$1" "$2" "${3:-8}" <<'PY'
 import sys
 a, b = (bytes.fromhex(x.lstrip("#")) for x in sys.argv[1:3])
-sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= 8 else 1)
+sys.exit(0 if max(abs(p - q) for p, q in zip(a, b)) <= int(sys.argv[3]) else 1)
 PY
 }
 bar_pixel() { rig_shot glass && rig_pixel glass 720 12; }
@@ -351,7 +354,9 @@ want="$(glass_expect)"
 if ! rig_wait 'near "$(bar_pixel)" "$want"' 10; then
   rig_assert_eq "$(bar_pixel)" "about $want (was $before)" "the bar's glass follows the new wallpaper"
 fi
-if near "$(bar_pixel)" "$before"; then
+# The Heart sunrise and night skies are both dark and close at the bar, so
+# "changed" means any step of 2 or more in a channel (they differ by 3).
+if near "$(bar_pixel)" "$before" 1; then
   rig_assert_eq "$(bar_pixel)" "not $before" "the glass pixel changed"
 fi
 rig_shot glass-night

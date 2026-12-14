@@ -118,6 +118,12 @@ pub fn is_live(cmdline: &str) -> bool {
     cmdline.split_whitespace().any(|w| w == "boot=casper")
 }
 
+/// Whether the boot menu's "Install Plutos OS" entry started this session (`pikko.install=1`
+/// next to `boot=casper`): the installer opens full screen straight away.
+pub fn wants_installer(cmdline: &str) -> bool {
+    is_live(cmdline) && cmdline.split_whitespace().any(|w| w == "pikko.install=1")
+}
+
 /// Whether this session may be locked at all. A lock screen only makes sense when there is a
 /// password to type: never in the live session ("Try Pikko", `boot=casper`, whose user has an
 /// empty password), never for an account with no password (`passwd -S` says `NP`). When either
@@ -337,7 +343,15 @@ async fn follow_covered_once() -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::lock_allowed;
+    use super::{lock_allowed, wants_installer};
+
+    #[test]
+    fn only_the_install_entry_opens_the_installer() {
+        assert!(wants_installer("boot=casper quiet pikko.install=1 ---"));
+        assert!(!wants_installer("boot=casper quiet ---"));
+        assert!(!wants_installer("root=UUID=x rw pikko.install=1"));
+        assert!(!wants_installer("boot=casper pikko.install=10"));
+    }
 
     #[test]
     fn the_live_session_never_locks() {

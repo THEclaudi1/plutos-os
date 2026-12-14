@@ -1,4 +1,4 @@
-# Pikko OS image signing key: founder's chore
+# Plutos OS image signing key: founder's chore
 
 No key exists yet, and no tool or CI job creates one.
 

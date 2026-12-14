@@ -72,7 +72,7 @@ pub const NOT_CONNECTED: &str = "That screen isn't connected any more.";
 pub const DISPLAYS_UNREADABLE: &str = "the screen layouts file can't be read";
 pub const DISPLAYS_NO_LAYOUT: &str = "the screen layouts file has no layout for these screens";
 /// The words for a change that can't be made to the screens as they are.
-pub const CANT_ARRANGE: &str = "Pikko can't arrange that screen that way.";
+pub const CANT_ARRANGE: &str = "Plutos can't arrange that screen that way.";
 
 /// The mirroring program: the only one the screens start, with a fixed argv
 /// ([`mirror_args`]).

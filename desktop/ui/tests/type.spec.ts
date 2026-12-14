@@ -1,0 +1,166 @@
+// Type: the rules the scale in src/lib/tokens.css sets, checked on the pages
+// as drawn (computed styles), plus goldens of two pages whose type matters
+// most: Settings (the Wi-Fi page) and first run.
+//   - every text size is one of the seven steps (or the lock/greeter clock);
+//   - Unbounded only from 20px up;
+//   - weights are 300 (the clocks), 400, 500, 600 or 700 (800 only for the
+//     logo's wordmark);
+//   - IBM Plex Mono only where there is code or typed text to line up;
+//   - the page turns Inter 4's features on, and --text-scale moves every step.
+import { expect, test, type Page } from "@playwright/test";
+import type { Event } from "../src/gen/Event";
+import type { FirstRunView } from "../src/gen/FirstRunView";
+import { mount, mountApp } from "./harness";
+
+const STEPS_PX = [12, 13, 14, 17, 20, 28, 34];
+const WEIGHTS = [300, 400, 500, 600, 700, 800];
+// Where mono is right: code and text previews, formulas, typed keys.
+const CODE = ".p-text, .pane-body, .editor textarea, .formula-input, .input-keys, pre, code, textarea, .text";
+
+interface Offender {
+  where: string;
+  why: string;
+}
+
+/** Every element that draws text, checked against the rules. */
+function audit(page: Page, scale = 1): Promise<Offender[]> {
+  return page.evaluate(
+    ({ steps, weights, code, scale }) => {
+      const out: { where: string; why: string }[] = [];
+      const name = (el: Element) => el.tagName.toLowerCase() + (el.className && typeof el.className === "string" ? "." + el.className.trim().replace(/\s+/g, ".") : "");
+      for (const el of document.body.querySelectorAll("*")) {
+        const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
+        const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+        if (!own && !field) continue;
+        const cs = getComputedStyle(el);
+        const px = parseFloat(cs.fontSize) / scale;
+        const first = cs.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
+        if (!steps.some((s: number) => Math.abs(s - px) < 0.05) && px < 100) out.push({ where: name(el), why: `size ${px}px is not a step` });
+        if (!weights.includes(Number(cs.fontWeight))) out.push({ where: name(el), why: `weight ${cs.fontWeight}` });
+        if (/^Unbounded/.test(first) && px < 19.95) out.push({ where: name(el), why: `Unbounded at ${px}px` });
+        if (/Plex Mono|monospace/.test(first) && !el.matches(code)) out.push({ where: name(el), why: "mono outside code" });
+      }
+      return out;
+    },
+    { steps: STEPS_PX, weights: WEIGHTS, code: CODE, scale },
+  );
+}
+
+const firstRun = (): Event => {
+  const data: FirstRunView = {
+    step: "where",
+    steps: ["where", "model", "privacy"],
+    index: 0,
+    places: "device_and_cloud",
+    key_saved: false,
+    cap_usd: null,
+    model_note: "",
+    location: null,
+    time_zone: "Asia/Kolkata",
+    importer: false,
+    error: null,
+  };
+  return { event: "first_run", data } as Event;
+};
+
+const WIFI = {
+  has_wifi: true,
+  enabled: true,
+  switched_off: false,
+  networks: [
+    { token: "n1", ssid: "Home", strength: 80, secure: true, active: true, saved: true, metered: false },
+    { token: "n2", ssid: "Café", strength: 40, secure: false, active: false, saved: false, metered: false },
+  ],
+  saved: [{ token: "s1", name: "Office", on: false, metered: false }],
+  hotspot_on: false,
+};
+const SETTINGS = { net_wired_list: [], net_vpn_list: [], net_proxy_get: { kind: "none" }, net_wifi_list: WIFI };
+
+test("the page turns Inter 4's features on, and digits line up where they change", async ({ page }) => {
+  await mountApp(page, "calculator");
+  const html = await page.evaluate(() => {
+    const cs = getComputedStyle(document.body);
+    return { features: cs.fontFeatureSettings, optical: cs.fontOpticalSizing, kerning: cs.fontKerning, family: cs.fontFamily };
+  });
+  expect(html.features).toContain("ss03");
+  expect(html.features).toContain("calt");
+  expect(html.optical).toBe("auto");
+  expect(html.kerning).toBe("normal");
+  expect(html.family.startsWith("Inter")).toBe(true);
+  const answer = await page.locator(".answer").first().evaluate((el) => getComputedStyle(el).fontVariantNumeric);
+  expect(answer).toContain("tabular-nums");
+});
+
+test("--text-scale moves every step together", async ({ page }) => {
+  await mountApp(page, "calculator");
+  await page.evaluate(() => document.documentElement.style.setProperty("--text-scale", "1.25"));
+  expect(await audit(page, 1.25)).toEqual([]);
+  const body = await page.evaluate(() => getComputedStyle(document.body).fontSize);
+  expect(body).toBe("17.5px");
+});
+
+test("calculator: sizes, weights, fonts", async ({ page }) => {
+  await mountApp(page, "calculator");
+  expect(await audit(page)).toEqual([]);
+});
+
+test("settings: sizes, weights, fonts", async ({ page }) => {
+  await mountApp(page, "settings", { page: "wifi", replies: SETTINGS });
+  await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
+  expect(await audit(page)).toEqual([]);
+});
+
+test("Apps grid and command bar: sizes, weights, fonts", async ({ page }) => {
+  await mount(page, "appsgrid");
+  expect(await audit(page)).toEqual([]);
+  await mount(page, "cmdbar", [{ event: "results", data: { items: [], groups: [], selected: 0 } } as unknown as Event]);
+  expect(await audit(page)).toEqual([]);
+});
+
+test("first run: sizes, weights, fonts, and the body keeps to a readable line", async ({ page }) => {
+  await mount(page, "firstrun", [firstRun()]);
+  await expect(page.getByRole("heading", { name: "Where may Plutos's AI run?" })).toBeVisible();
+  expect(await audit(page)).toEqual([]);
+  const note = page.locator(".choice-note").first();
+  // 65ch of 14px Inter is under 600px; the note never runs wider than a book's line.
+  expect((await note.boundingBox())!.width).toBeLessThanOrEqual(600);
+});
+
+test("headings are Unbounded, and its one variable file draws every weight (300, 600, 800)", async ({ page }) => {
+  await mount(page, "firstrun", [firstRun()]);
+  const title = page.getByRole("heading", { name: "Where may Plutos's AI run?" });
+  await expect(title).toBeVisible();
+  const w = await title.evaluate((h) => {
+    const width = (family: string, weight: string) => {
+      const span = document.createElement("span");
+      const cs = getComputedStyle(h);
+      span.textContent = h.textContent;
+      span.style.cssText = `position:absolute;white-space:nowrap;font-size:${cs.fontSize};letter-spacing:${cs.letterSpacing};font-family:${family};font-weight:${weight}`;
+      document.body.append(span);
+      const w = span.getBoundingClientRect().width;
+      span.remove();
+      return w;
+    };
+    const heading = getComputedStyle(h).fontFamily;
+    return { heading, w300: width("Unbounded", "300"), w600: width("Unbounded", "600"), w800: width("Unbounded", "800"), inter: width("Inter", "600"), used: width(heading, "600") };
+  });
+  // The weights differ (Sora's static files drew ExtraBold at every weight).
+  expect(w.w300).toBeLessThan(w.w600 - 2);
+  expect(w.w600).toBeLessThan(w.w800 - 2);
+  // The heading token is Unbounded at 600, and Unbounded is not Inter.
+  expect(w.heading.startsWith('"Unbounded"') || w.heading.startsWith("Unbounded")).toBe(true);
+  expect(w.used).toBeCloseTo(w.w600, 0);
+  expect(w.w600).toBeGreaterThan(w.inter + 20);
+});
+
+test("golden settings-wifi", async ({ page }) => {
+  await mountApp(page, "settings", { page: "wifi", replies: SETTINGS });
+  await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
+  await expect(page).toHaveScreenshot("settings-wifi.png");
+});
+
+test("golden firstrun-where", async ({ page }) => {
+  await mount(page, "firstrun", [firstRun()]);
+  await expect(page.getByRole("heading", { name: "Where may Plutos's AI run?" })).toBeVisible();
+  await expect(page).toHaveScreenshot("firstrun-where.png");
+});

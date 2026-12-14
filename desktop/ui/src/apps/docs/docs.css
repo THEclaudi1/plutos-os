@@ -1,5 +1,5 @@
 /* Docs, in a 960 x 640 window. Ink around a white page; coral for the one
-   thing to do, sky for "on this device". Sora for headings, Inter for the
+   thing to do, sky for "on this device". Unbounded for headings, Inter for the
    interface. The page itself uses the document's own fonts (Carlito, Caladea
    and the Liberation set, metric twins of Calibri, Cambria, Arial, Times New
    Roman and Courier New), then Noto for Tamil and Hindi. All interface type is
@@ -11,7 +11,7 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  --soft: #c9d6e0;
+  --soft: #d9cdc0;
   --key: rgba(255, 255, 255, 0.09);
   --key-hover: rgba(255, 255, 255, 0.16);
   --line: rgba(255, 255, 255, 0.16);
@@ -21,7 +21,11 @@
 .docs select,
 .docs input,
 .docs textarea {
-  font: 500 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .docs button {
@@ -46,7 +50,7 @@
   border-radius: 10px;
   background: var(--coral);
   color: var(--ink);
-  font-weight: 600;
+  font-weight: var(--fw-semibold);
 }
 .docs .primary {
   color: var(--ink);
@@ -75,7 +79,11 @@
 }
 .filebar .doc-name {
   margin: 0 10px 0 4px;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
   max-width: 24ch;
   overflow: hidden;
@@ -112,7 +120,7 @@
   background: var(--key-hover);
 }
 .tb[aria-pressed="true"] {
-  background: rgba(159, 211, 255, 0.28);
+  background: rgba(140, 203, 234, 0.28);
 }
 .tb.wide {
   padding: 2px 10px;
@@ -124,7 +132,7 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 2px 8px;
-  background: #15222f;
+  background: #221f25;
 }
 .tb-select.narrow {
   width: 5.5rem;
@@ -163,7 +171,7 @@
   outline: none;
   min-height: 800px;
   font-family: Carlito, Calibri, "Noto Sans", "Noto Sans Tamil", "Noto Sans Devanagari", "Lohit Tamil", "Lohit Devanagari", sans-serif;
-  font-size: 11pt;
+  font-size: 11pt; /* type-exception: the document's own sizes, in points, as Word has them */
   line-height: 1.4;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -184,13 +192,13 @@
   margin: 14pt 0 6pt;
 }
 .paper .ProseMirror h1 {
-  font-size: 20pt;
+  font-size: 20pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror h2 {
-  font-size: 16pt;
+  font-size: 16pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror h3 {
-  font-size: 13pt;
+  font-size: 13pt; /* type-exception: the document's own sizes, in points, as Word has them */
 }
 .paper .ProseMirror ul,
 .paper .ProseMirror ol {
@@ -201,7 +209,7 @@
   margin: 0;
 }
 .paper .ProseMirror a {
-  color: #0a58ca;
+  color: #6B2A17;
 }
 .paper .ProseMirror [data-font="Calibri"] {
   font-family: Carlito, Calibri, "Noto Sans Tamil", "Noto Sans Devanagari", sans-serif;
@@ -229,7 +237,7 @@
 }
 .paper .ProseMirror hr.page-break {
   border: 0;
-  border-top: 2px dashed #9aa6b2;
+  border-top: 2px dashed #a8a2af;
   margin: 18pt 0;
   position: relative;
 }
@@ -240,7 +248,7 @@
   table-layout: fixed;
 }
 .paper .ProseMirror td {
-  border: 1px solid #9aa6b2;
+  border: 1px solid #a8a2af;
   padding: 4px 6px;
   vertical-align: top;
   position: relative;
@@ -249,14 +257,14 @@
   margin: 0;
 }
 .paper .ProseMirror table.has-header tr:first-child td {
-  font-weight: 700;
-  background: #eef2f6;
+  font-weight: var(--fw-bold);
+  background: #f1e4d3;
 }
 .paper .ProseMirror .selectedCell::after {
   content: "";
   position: absolute;
   inset: 0;
-  background: rgba(159, 211, 255, 0.35);
+  background: rgba(140, 203, 234, 0.35);
   pointer-events: none;
 }
 
@@ -268,11 +276,16 @@
   gap: 14px;
   padding: 6px 14px;
   border-top: 1px solid var(--line);
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .footer .state {
-  font-family: var(--font-mono);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }
 .footer .problem {
   color: var(--coral);
@@ -290,18 +303,22 @@
   margin: 10px 12px 0;
   padding: 8px 12px;
   border-radius: 12px;
-  background: rgba(159, 211, 255, 0.12);
-  border: 1px solid rgba(159, 211, 255, 0.4);
+  background: rgba(140, 203, 234, 0.12);
+  border: 1px solid rgba(140, 203, 234, 0.4);
 }
 .banner p {
   flex: 1;
   margin: 0;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .banner.bad {
-  background: rgba(255, 138, 102, 0.12);
-  border-color: rgba(255, 138, 102, 0.5);
+  background: rgba(201, 142, 98, 0.12);
+  border-color: rgba(201, 142, 98, 0.5);
 }
 
 /* The unsaved-changes question, a sheet over the page. */
@@ -311,24 +328,32 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(11, 21, 32, 0.7);
+  background: rgba(46, 43, 51, 0.7);
   z-index: 5;
 }
 .sheet {
   width: min(420px, 90%);
   padding: 18px 20px;
   border-radius: 14px;
-  background: #15222f;
+  background: #221f25;
   border: 1px solid var(--line);
 }
 .sheet h2 {
   margin: 0 0 6px;
-  font: 600 1.125rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
 }
 .sheet p {
   margin: 0 0 14px;
   color: var(--soft);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sheet .actions {
   display: flex;
@@ -356,11 +381,17 @@
 .ask-head h2,
 .ask-section h3 {
   margin: 0;
-  font: 600 1rem var(--font-heading);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
   color: var(--mist);
 }
 .ask-section h3 {
-  font-size: 0.9375rem;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .ask-section {
   display: flex;
@@ -373,12 +404,16 @@
   border: 1px solid var(--line);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.06);
-  font-weight: 400;
+  font-weight: var(--fw-regular);
 }
 .field-label,
 .hint {
   margin: 0;
-  font: 400 0.8125rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
   color: var(--soft);
 }
 .suggestion {
@@ -401,7 +436,11 @@
   word-wrap: break-word;
   max-height: 14rem;
   overflow-y: auto;
-  font: 400 0.9375rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
   color: var(--mist);
 }
 .suggestion-actions {
@@ -409,7 +448,12 @@
   gap: 8px;
 }
 .where {
-  font: 500 0.75rem var(--font-mono);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
 }
 .where.device {
   color: var(--sky);
@@ -420,7 +464,11 @@
 .problem {
   margin: 0;
   color: var(--coral);
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }
 .sources {
   margin: 0;
@@ -440,5 +488,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font: 400 0.875rem var(--font-ui);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
 }

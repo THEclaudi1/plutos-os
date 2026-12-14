@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use pikko_shell_core::control::{Backlight, read_backlight};
 use zbus::{Connection, OwnedObjectPath};
 
-pub const NOT_SET: &str = "Pikko couldn't change the brightness. Try again.";
+pub const NOT_SET: &str = "Plutos couldn't change the brightness. Try again.";
 pub const NO_BACKLIGHT: &str = "This screen's brightness can't be changed here.";
 
 fn sysfs_root() -> PathBuf {

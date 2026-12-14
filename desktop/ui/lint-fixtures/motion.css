@@ -1,0 +1,51 @@
+/* Lint fixture for the motion rule in scripts/lint-check.mjs: each line that
+   must be flagged ends with "flagged" in a comment; nothing else may be.
+   Never built. */
+.ok-tokens {
+  transition: opacity var(--dur-fast) var(--ease-standard);
+  transition: visibility 0s var(--ease-exit) var(--dur-fast);
+  animation: var(--anim-pop-in);
+  animation-duration: var(--dur-base);
+  transition: none;
+  animation: none;
+}
+.ok-zero {
+  transition-duration: 0s;
+  animation-delay: 0ms;
+}
+.ok-excused {
+  /* motion-exception: a loop with no token */
+  animation: pulse 1.4s ease-in-out infinite;
+  animation: pulse 1.4s ease-in-out infinite; /* motion-exception: same line */
+}
+.raw-time {
+  transition: opacity 160ms var(--ease-standard); /* flagged */
+  animation-duration: 0.2s; /* flagged */
+  transition-duration: 120ms; /* flagged */
+}
+.raw-ease {
+  transition: opacity var(--dur-fast) ease-out; /* flagged */
+  animation-timing-function: cubic-bezier(0.1, 0.2, 0.3, 0.4); /* flagged */
+  transition-timing-function: linear; /* flagged */
+}
+.layout {
+  transition: width var(--dur-fast) var(--ease-standard); /* flagged */
+  transition: all var(--dur-fast) var(--ease-standard); /* flagged */
+  transition-property: opacity, height; /* flagged */
+}
+@keyframes ok {
+  from {
+    opacity: 0;
+    scale: 0.9;
+    translate: 0 8px;
+  }
+}
+@keyframes bad {
+  from {
+    width: 0; /* flagged */
+    opacity: 0;
+  }
+  to {
+    margin-top: 4px; /* flagged */
+  }
+}

@@ -29,9 +29,9 @@ use pikko_shell_core::screenshot;
 
 const ONLY_IN_SHOTBAR: &str = "That's done in the screenshot bar.";
 const ALREADY_RECORDING: &str = "Already recording. Stop that recording first.";
-const NO_SCREEN: &str = "Pikko can't find the screen to capture.";
+const NO_SCREEN: &str = "Plutos can't find the screen to capture.";
 const NO_RECORDER: &str = "Screen recording isn't installed on this computer.";
-const NOT_RECORDED: &str = "Pikko couldn't start recording. Try again.";
+const NOT_RECORDED: &str = "Plutos couldn't start recording. Try again.";
 /// The bar's view is freed soon after it closes (not inside the page's own
 /// call, so its reply still has a page to reach).
 const FREE_SOON: Duration = Duration::from_millis(50);

@@ -86,7 +86,7 @@ EOF
 LABWC_DIR="$(mktemp -d /tmp/pikko-labwc.XXXXXX)"
 cp -R "$PWD/desktop/session/data/labwc/." "$LABWC_DIR/"
 for b in 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' 'C-A-t:open-terminal' \
-  'Print:screenshot' 'W-l:lock'; do
+  'Print:screenshot' 'W-l:lock' 'C-comma:open-settings' 'C-A-Escape:force-quit'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" \
     "$LABWC_DIR/rc.xml" || rig_assert_eq "missing" "${b%%:*}" "the shipped rc.xml binds ${b#*:}"
 done
@@ -109,7 +109,9 @@ gdbus call --session -d org.freedesktop.systemd1 -o /org/freedesktop/systemd1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.freedesktop.systemd1.Manager \
   Environment "<['HOME=$HOME', 'WAYLAND_DISPLAY=wayland-1']>" >/dev/null
 # pikko-session-start's note of the apps' socket (for open-terminal).
-mkdir -m 700 "$XDG_RUNTIME_DIR/pikko"
+# (the trusted layout, RIG_TRUSTED=1, has made the folder already)
+mkdir -p "$XDG_RUNTIME_DIR/pikko"
+chmod 700 "$XDG_RUNTIME_DIR/pikko"
 echo "WAYLAND_DISPLAY=wayland-1" >"$XDG_RUNTIME_DIR/pikko/apps.env"
 
 # The real agentd, watching logind's LockedHint for this user's session.
@@ -175,24 +177,24 @@ expect_focus() { # PATTERN TIMEOUT WHAT
 
 # --------------------------------------------- Super+M: the menu bar
 rig_key super+m
-expect_focus ':Pikko menu$' 15 "Super+M puts the keyboard on the Pikko menu"
+expect_focus ':Plutos menu$' 15 "Super+M puts the keyboard on the Plutos menu"
 # The keyboard really is there: Down opens the menu.
 rig_key Down
-rig_wait 'shell_names | grep -q "^menu:Pikko menu"' 10 ||
-  rig_assert_eq "closed" "open" "Down on the focused Pikko menu opens it"
-shell_names | grep -q '^menu item:Lock' || rig_assert_eq "no Lock" "Lock" "the Pikko menu has Lock"
+rig_wait 'shell_names | grep -q "^menu:Plutos menu"' 10 ||
+  rig_assert_eq "closed" "open" "Down on the focused Plutos menu opens it"
+shell_names | grep -q '^menu item:Lock' || rig_assert_eq "no Lock" "Lock" "the Plutos menu has Lock"
 rig_key Escape
-rig_wait '! shell_names | grep -q "^menu:Pikko menu"' 10 || rig_assert_eq "open" "closed" "Esc closes the menu"
+rig_wait '! shell_names | grep -q "^menu:Plutos menu"' 10 || rig_assert_eq "open" "closed" "Esc closes the menu"
 rig_wait '[ -z "$(focused)" ]' 10 || rig_assert_eq "$(focused)" "" "Esc gives the keyboard back"
 # Given back: Down no longer reaches the bar.
 rig_key Down
 sleep 1
-if shell_names | grep -q '^menu:Pikko menu'; then
+if shell_names | grep -q '^menu:Plutos menu'; then
   rig_assert_eq "open" "closed" "after Esc, keys don't reach the menu bar"
 fi
 # A second Super+M takes it back as well.
 rig_key super+m
-expect_focus ':Pikko menu$' 15 "Super+M again"
+expect_focus ':Plutos menu$' 15 "Super+M again"
 rig_key super+m
 rig_wait '[ -z "$(focused)" ]' 10 || rig_assert_eq "$(focused)" "" "a second Super+M gives it back"
 

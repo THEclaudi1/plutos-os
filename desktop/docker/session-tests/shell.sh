@@ -18,7 +18,9 @@
 #                              (with the test page; a plain build has none).
 # shell_start                  start it (no wallpaper unless PIKKO_TEST_NO_WALLPAPER=0, no
 #                              menu bar unless PIKKO_TEST_NO_MENUBAR=0, no dock unless
-#                              PIKKO_TEST_NO_DOCK=0, the screens' layout left alone
+#                              PIKKO_TEST_NO_DOCK=0, no conversation home unless
+#                              PIKKO_TEST_NO_HOME=0 (it replaces the dock: the dock only
+#                              shows with PIKKO_TEST_NO_HOME=1), the screens' layout left alone
 #                              unless PIKKO_TEST_NO_DISPLAYS=0) (rig_down stops it);
 #                              SHELL_PID is set
 # shell_test METHOD [ARG…]     call a ShellTest1 method; prints its string reply
@@ -85,6 +87,7 @@ shell_start() {
     PIKKO_TEST_NO_WALLPAPER="${PIKKO_TEST_NO_WALLPAPER-1}" \
     PIKKO_TEST_NO_MENUBAR="${PIKKO_TEST_NO_MENUBAR-1}" \
     PIKKO_TEST_NO_DOCK="${PIKKO_TEST_NO_DOCK-1}" \
+    PIKKO_TEST_NO_HOME="${PIKKO_TEST_NO_HOME-1}" \
     PIKKO_TEST_NO_DISPLAYS="${PIKKO_TEST_NO_DISPLAYS-1}" \
     rig_spawn "$SHELL_BIN" >"$RIG_OUT/shell.log" 2>&1
   # shellcheck disable=SC2034 # for tests (rig_mem "$SHELL_PID")

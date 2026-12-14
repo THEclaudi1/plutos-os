@@ -1,6 +1,6 @@
 [package]
 name = "pikko-music-core"
-description = "Pikko Music: library index, rule-based mixes and queue (GTK-free)."
+description = "Plutos Music: library index, rule-based mixes and queue (GTK-free)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

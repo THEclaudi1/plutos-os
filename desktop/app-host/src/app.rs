@@ -21,6 +21,7 @@ use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::scheme::{self, Dynamic};
 use pikko_web_host::view::ShellViews;
 
+use crate::apps::office::{self, Route};
 use crate::backend::{TokenTarget, backend_for};
 use crate::cli::{self, Args};
 use crate::window::{AppEnv, Launch};
@@ -212,10 +213,27 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
             targets: targets_of(&args.targets, cwd.as_deref()),
             detail: args.detail,
             made: args.made,
+            new_kind: args.new_kind,
         };
         // A person who asks for the app again wants to see it.
         env.set_hidden(false);
         let existing = env.windows.borrow().first().cloned();
+        if app_id == AppId::Office {
+            // One Office window, however it is asked for (Files' double-click,
+            // `xdg-open`, an old Docs, Sheets or Slides shortcut): a file or a
+            // new file joins it as a tab; nothing asked brings it forward.
+            match (office::route(existing.is_some(), &launch), existing) {
+                (Route::Forward, Some(win)) => {
+                    win.office_forward(&launch);
+                    win.window.present();
+                }
+                (Route::Present, Some(win)) => win.window.present(),
+                _ => {
+                    env.open_window(app, launch);
+                }
+            }
+            return 0.into();
+        }
         match existing {
             // Settings has one window: a second launch brings it up, on the
             // page asked for.

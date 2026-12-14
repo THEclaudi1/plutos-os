@@ -24,16 +24,16 @@ pub const SNAPUP_MARKER: &str = "var/lib/pikko/snapup/enabled";
 /// and a small script put in their place. The menu needs no regeneration: kernels are named by
 /// the `vmlinuz` / `initrd.img` links in `/boot/roots/<name>`, which the kernel hook keeps.
 const GRUB_NOOP_WORDS: &str =
-    "Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
+    "Plutos OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.";
 
-const UPDATE_GRUB_STUB: &str = "#!/bin/sh\n# Pikko OS: replaces update-grub (the original is /usr/sbin/<name>.distrib).\necho \"$(basename \"$0\"): Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.\" >&2\nexit 0\n";
+const UPDATE_GRUB_STUB: &str = "#!/bin/sh\n# Plutos OS: replaces update-grub (the original is /usr/sbin/<name>.distrib).\necho \"$(basename \"$0\"): Plutos OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was changed.\" >&2\nexit 0\n";
 
 /// Writing a menu (`-o`) is refused; printing one to the screen is left alone.
-const GRUB_MKCONFIG_STUB: &str = "#!/bin/sh\n# Pikko OS: grub-mkconfig must not replace Pikko's own menu. The original is /usr/sbin/grub-mkconfig.distrib.\nprev=\nfor a in \"$@\"; do\n  case \"$prev$a\" in\n    -o*|--output*|-o|--output) echo \"grub-mkconfig: Pikko OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was written.\" >&2; exit 0 ;;\n  esac\n  prev=\n  case \"$a\" in -o|--output) prev=$a ;; esac\ndone\nexec /usr/sbin/grub-mkconfig.distrib \"$@\"\n";
+const GRUB_MKCONFIG_STUB: &str = "#!/bin/sh\n# Plutos OS: grub-mkconfig must not replace Plutos's own menu. The original is /usr/sbin/grub-mkconfig.distrib.\nprev=\nfor a in \"$@\"; do\n  case \"$prev$a\" in\n    -o*|--output*|-o|--output) echo \"grub-mkconfig: Plutos OS keeps its own boot menu in /boot/grub/grub.cfg, so nothing was written.\" >&2; exit 0 ;;\n  esac\n  prev=\n  case \"$a\" in -o|--output) prev=$a ;; esac\ndone\nexec /usr/sbin/grub-mkconfig.distrib \"$@\"\n";
 
 /// Package maintainer scripts (grub-efi's postinst on an upgrade) must not lay a new GRUB over
 /// Pikko's ESP layout; a person running it by hand still can.
-const GRUB_INSTALL_STUB: &str = "#!/bin/sh\n# Pikko OS: grub-install run by a package script is a no-op. The original is /usr/sbin/grub-install.distrib.\nif [ -n \"${DPKG_MAINTSCRIPT_NAME:-}\" ]; then\n  echo \"grub-install: Pikko OS manages its own boot loader, so the package script's run was skipped.\" >&2\n  exit 0\nfi\nexec /usr/sbin/grub-install.distrib \"$@\"\n";
+const GRUB_INSTALL_STUB: &str = "#!/bin/sh\n# Plutos OS: grub-install run by a package script is a no-op. The original is /usr/sbin/grub-install.distrib.\nif [ -n \"${DPKG_MAINTSCRIPT_NAME:-}\" ]; then\n  echo \"grub-install: Plutos OS manages its own boot loader, so the package script's run was skipped.\" >&2\n  exit 0\nfi\nexec /usr/sbin/grub-install.distrib \"$@\"\n";
 
 const GRUB_DIVERTS: [(&str, &str); 4] = [
     ("usr/sbin/update-grub", UPDATE_GRUB_STUB),
@@ -64,7 +64,7 @@ notify() {
   for d in /run/user/*; do
     [ -S "$d/bus" ] || continue
     u=$(id -nu "$(basename "$d")" 2>/dev/null) || continue
-    runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" notify-send "Pikko OS" "$1" || true
+    runuser -u "$u" -- env DBUS_SESSION_BUS_ADDRESS="unix:path=$d/bus" notify-send "Plutos OS" "$1" || true
   done
 }
 if [ "$mode" = firstboot ]; then
@@ -275,7 +275,7 @@ impl Configure {
 
     fn fstab_and_crypttab(&self, ctx: &mut Ctx, ms: &[Mount]) -> Result<(), StageError> {
         let mut fstab = String::from(
-            "# Written by the Pikko OS installer. Devices by UUID; the root subvolume is chosen\n\
+            "# Written by the Plutos OS installer. Devices by UUID; the root subvolume is chosen\n\
              # on the kernel command line, so this one file serves every root.\n",
         );
         for m in ms {
@@ -397,6 +397,49 @@ impl Configure {
             .map_err(|e| fail(format!("cannot mask pikko-live-config.service: {e}")))?;
         ctx.log(
             "live session: passwordless sudo and live-only rules removed; pikko-live-config masked",
+        );
+        Ok(())
+    }
+
+    /// "Get test builds": what `pikko updates channel testing` writes, so the new system follows
+    /// the testing suite of the Pikko apt site (docs/design/2026-12-13-testing-channel.md): the
+    /// source (the stable source's address and key, suite testing) and the unattended-upgrades
+    /// pattern. Nothing is written unless the person ticked the box.
+    fn testing_channel(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        if !ctx.journal.answers.testing {
+            return Ok(());
+        }
+        let stable = std::fs::read_to_string(self.t("etc/apt/sources.list.d/pikko.sources"))
+            .unwrap_or_default();
+        let field = |name: &str, default: &str| {
+            let prefix = format!("{name}:");
+            stable
+                .lines()
+                .take_while(|l| !l.trim().is_empty())
+                .find_map(|l| l.strip_prefix(prefix.as_str()))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        let (uri, key) = (
+            field(
+                "URIs",
+                "https://plutos-operating-system.github.io/plutos-os",
+            ),
+            field("Signed-By", "/etc/apt/keyrings/pikko.gpg"),
+        );
+        put(
+            &self.t("etc/apt/sources.list.d/pikko-testing.sources"),
+            &format!(
+                "# Written by the installer (Get test builds). Remove with: sudo pikko updates channel stable\nTypes: deb\nURIs: {uri}\nSuites: testing\nComponents: main\nSigned-By: {key}\n"
+            ),
+        )?;
+        put(
+            &self.t("etc/apt/apt.conf.d/54pikko-testing-channel"),
+            "// Written by the installer (Get test builds). Lets unattended-upgrades install the\n// Pikko test builds. Remove with: sudo pikko updates channel stable\nUnattended-Upgrade::Origins-Pattern {\n\t\"origin=Pikko,codename=testing\";\n};\n",
+        )?;
+        ctx.log(
+            "updates: this computer follows the testing channel (the person asked for test builds)",
         );
         Ok(())
     }
@@ -632,7 +675,7 @@ impl Configure {
         }
         put(
             &self.t("etc/apt/apt.conf.d/53pikko-updates-via-snapup"),
-            "// Written by the Pikko installer: updates are prepared by pikko-snapup in a snapshot,\n// not installed in place on the running system.\nAPT::Periodic::Unattended-Upgrade \"0\";\n",
+            "// Written by the Plutos installer: updates are prepared by pikko-snapup in a snapshot,\n// not installed in place on the running system.\nAPT::Periodic::Unattended-Upgrade \"0\";\n",
         )?;
         ctx.log("updates: apt-daily-upgrade masked; pikko-snapup installs updates");
         Ok(())
@@ -809,6 +852,8 @@ impl Stage for Configure {
         // Always, and not a counted step: it only removes files, so it is safe
         // to repeat and does not move the resume points of a saved install.
         self.retire_live(ctx)?;
+        // Also always and not counted: two small files, the same ones every time.
+        self.testing_channel(ctx)?;
         unit += 1;
         ctx.report(unit.max(resume_from))?;
         step!(self.icon(ctx));

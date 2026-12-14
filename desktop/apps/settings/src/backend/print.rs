@@ -42,8 +42,8 @@ use pikko_syscore::text::clean_label;
 use serde_json::Value;
 
 const FAILED: &str = "I couldn't do that. Try again.";
-const ADD_REFUSED: &str = "This computer didn't let me add the printer. Ask Pikko to help.";
-const CHANGE_REFUSED: &str = "This computer didn't let me change that printer. Ask Pikko to help.";
+const ADD_REFUSED: &str = "This computer didn't let me add the printer. Ask Plutos to help.";
+const CHANGE_REFUSED: &str = "This computer didn't let me change that printer. Ask Plutos to help.";
 const NOT_LISTED: &str = "I don't see that printer any more. Look again.";
 const NO_SCANNER: &str = "I don't see that scanner any more. Look again.";
 const SCAN_FAILED: &str = "The scan didn't work. Check the scanner and try again.";
@@ -612,7 +612,7 @@ async fn notify_saved(path: PathBuf, name: String) {
         subs.borrow_mut().push(s);
     }
     let params = (
-        "Pikko Settings",
+        "Plutos Settings",
         0u32,
         "",
         "Scan saved",

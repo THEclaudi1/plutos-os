@@ -13,24 +13,31 @@ use std::time::{Duration, Instant};
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
+use pikko_apps_core::term::blocks::BlockBook;
 use pikko_apps_core::term::events::ShellEvent;
-use pikko_apps_core::term::marks::{MAX_MARKS, PromptMarks, should_notify};
+use pikko_apps_core::term::marks::{PromptMarks, should_notify};
 use vte4::prelude::*;
 
 use crate::pane::Pane;
 
-const GUTTER_WIDTH: i32 = 84;
+pub const GUTTER_WIDTH: i32 = 124;
 /// A Command or Done row is read at the next screen change, or this long after.
 const QUICK: Duration = Duration::from_millis(15);
 /// A Prompt row is read once the screen has been quiet this long, so a
 /// multi-line prompt has finished printing and the cursor is on its last line.
 const SETTLE: Duration = Duration::from_millis(30);
+/// A Command (the typed line is read off the screen) waits this long for a quiet screen, at most
+/// `COMMAND_MAX`, so a command that prints at once is still read.
+const COMMAND_SETTLE: Duration = Duration::from_millis(20);
+const COMMAND_MAX: Duration = Duration::from_millis(120);
 /// Shown in the gutter next to the exit code only above this.
-const SHOW_DURATION_MS: u64 = 1000;
+pub const SHOW_DURATION_MS: u64 = 1000;
 const NOTE_SECONDS: u32 = 6;
 pub const NO_MARKS_NOTE: &str =
     "Prompt marks and the danger check on Enter aren't available for this shell.";
 const FIRST_WORD_MAX: usize = 32;
+/// A typed command is read over at most this many rows.
+const MAX_COMMAND_ROWS: i64 = 40;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
@@ -39,27 +46,22 @@ pub enum Phase {
     Running,
 }
 
-#[derive(Clone, Debug)]
-pub struct Record {
-    pub prompt: i64,
-    pub prompt_col: i64,
-    pub cmd_line: Option<i64>,
-    pub exit: Option<i32>,
-    pub millis: u64,
-    pub done_line: Option<i64>,
-    pub done_col: i64,
-    /// The command's first word, read off the screen (never sent by the shell).
-    pub first_word: String,
-}
-
 struct Pending {
     ev: ShellEvent,
     arrived: Instant,
 }
 
+/// The grey text after the cursor: the rest of a command run before in this folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ghost {
+    pub line: i64,
+    pub col: i64,
+    pub text: String,
+}
+
 pub struct MarkState {
     pub marks: RefCell<PromptMarks>,
-    pub records: RefCell<Vec<Record>>,
+    pub book: RefCell<BlockBook>,
     pub phase: Cell<Phase>,
     pub commands_run: Cell<u32>,
     pub last_line: RefCell<String>,
@@ -67,7 +69,23 @@ pub struct MarkState {
     /// True once the shell has really reported a prompt.
     pub active: Cell<bool>,
     pub shell_cwd: RefCell<Option<String>>,
-    pub gutter: gtk4::DrawingArea,
+    /// The git branch the shell last reported (none outside a repository).
+    pub shell_branch: RefCell<Option<String>>,
+    /// Draws the blocks over the terminal: separators, edges, chips, the selection.
+    pub layer: gtk4::DrawingArea,
+    /// The column left of the terminal the layer draws status marks in; a click selects a block.
+    pub spacer: gtk4::Box,
+    /// The block actions, shown over the selected block.
+    pub toolbar: gtk4::Box,
+    pub toolbar_name: gtk4::Label,
+    /// The header buttons of the blocks on screen, placed in the gutter beside their rows.
+    pub header_fixed: gtk4::Fixed,
+    pub header_rows: RefCell<std::collections::HashMap<u64, crate::header_ui::HeaderRow>>,
+    pub ghost: RefCell<Option<Ghost>>,
+    /// The last key typed in the pane: a suggestion is not taken while its echo is pending.
+    pub last_key: Cell<Instant>,
+    /// The terminal's colours as last applied (the fold paints over output with the background).
+    pub bg: Cell<(f64, f64, f64)>,
     pub footer: gtk4::Box,
     note: gtk4::Label,
     copy_button: gtk4::Button,
@@ -78,12 +96,31 @@ pub struct MarkState {
 }
 
 impl MarkState {
+    /// When the screen last changed.
+    pub fn last_change_pub(&self) -> Instant {
+        self.last_change.get()
+    }
+
     pub fn new() -> MarkState {
-        let gutter = gtk4::DrawingArea::new();
-        gutter.set_content_width(GUTTER_WIDTH);
-        gutter.set_vexpand(true);
-        gutter.set_can_target(false);
-        gutter.set_visible(false);
+        let layer = gtk4::DrawingArea::new();
+        layer.set_hexpand(true);
+        layer.set_vexpand(true);
+        layer.set_can_target(false);
+        layer.set_visible(false);
+        // The layer draws marks here and in the terminal's own area; the terminal does not move.
+        let spacer = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        spacer.set_width_request(GUTTER_WIDTH);
+        spacer.set_hexpand(false);
+        spacer.set_visible(false);
+        let toolbar = gtk4::Box::new(gtk4::Orientation::Horizontal, 4);
+        let toolbar_name = gtk4::Label::new(None);
+        let header_fixed = gtk4::Fixed::new();
+        // Exactly the gutter wide: a wider one would push the terminal to the right of where
+        // the layer draws (the layer assumes the terminal starts at GUTTER_WIDTH).
+        header_fixed.set_hexpand(false);
+        header_fixed.set_vexpand(true);
+        header_fixed.set_size_request(GUTTER_WIDTH, -1);
+        spacer.append(&header_fixed);
 
         let note = gtk4::Label::new(None);
         note.set_xalign(0.0);
@@ -104,14 +141,23 @@ impl MarkState {
 
         MarkState {
             marks: RefCell::new(PromptMarks::new()),
-            records: RefCell::new(Vec::new()),
+            book: RefCell::new(BlockBook::new()),
             phase: Cell::new(Phase::Idle),
             commands_run: Cell::new(0),
             last_line: RefCell::new(String::new()),
             last_truncated: Cell::new(false),
             active: Cell::new(false),
             shell_cwd: RefCell::new(None),
-            gutter,
+            shell_branch: RefCell::new(None),
+            layer,
+            spacer,
+            toolbar,
+            toolbar_name,
+            header_fixed,
+            header_rows: RefCell::new(std::collections::HashMap::new()),
+            ghost: RefCell::new(None),
+            last_key: Cell::new(Instant::now()),
+            bg: Cell::new((0.09, 0.08, 0.10)),
             footer,
             note,
             copy_button,
@@ -126,19 +172,6 @@ impl MarkState {
 impl Default for MarkState {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-fn duration_text(ms: u64) -> String {
-    let s = ms / 1000;
-    if s < 10 {
-        format!("{:.1}s", ms as f64 / 1000.0)
-    } else if s < 60 {
-        format!("{s}s")
-    } else if s < 3600 {
-        format!("{}m {}s", s / 60, s % 60)
-    } else {
-        format!("{}h {}m", s / 3600, (s % 3600) / 60)
     }
 }
 
@@ -159,28 +192,19 @@ impl Pane {
     pub fn wire_marks(self: &Rc<Self>, integration: bool) {
         let m = &self.marks;
         if integration {
-            m.gutter.set_visible(true);
+            m.layer.set_visible(true);
+            m.spacer.set_visible(true);
             m.footer.set_visible(true);
             m.copy_button.set_visible(true);
         }
-
-        let weak = Rc::downgrade(self);
-        m.gutter.set_draw_func(move |da, cr, w, h| {
-            if let Some(p) = weak.upgrade() {
-                p.draw_gutter(da, cr, w, h);
-            }
-        });
-        if let Some(adj) = self.term.vadjustment() {
-            let g = m.gutter.clone();
-            adj.connect_value_changed(move |_| g.queue_draw());
-            let g = m.gutter.clone();
-            adj.connect_changed(move |_| g.queue_draw());
-        }
+        self.wire_blocks(integration);
         let weak = Rc::downgrade(self);
         self.term.connect_contents_changed(move |_| {
             if let Some(p) = weak.upgrade() {
                 p.marks.last_change.set(Instant::now());
                 p.flush_events();
+                p.sync_toolbar();
+                p.update_ghost();
             }
         });
         let weak = Rc::downgrade(self);
@@ -223,6 +247,9 @@ impl Pane {
                 if path.starts_with('/') {
                     *m.shell_cwd.borrow_mut() = Some(path);
                 }
+            }
+            ShellEvent::Git { branch } => {
+                *m.shell_branch.borrow_mut() = branch;
             }
             ShellEvent::Line { text, truncated } => {
                 // Only while a line is being typed.
@@ -277,6 +304,12 @@ impl Pane {
                     ShellEvent::Prompt => {
                         now.duration_since(h.arrived.max(m.last_change.get())) >= SETTLE
                     }
+                    // The typed line is read at a Command: wait for its last characters to be
+                    // drawn (the FIFO and the pty are separate paths), but never for long.
+                    ShellEvent::Command { .. } => {
+                        now.duration_since(h.arrived.max(m.last_change.get())) >= COMMAND_SETTLE
+                            || now.duration_since(h.arrived) >= COMMAND_MAX
+                    }
                     _ => m.last_change.get() > h.arrived || now.duration_since(h.arrived) >= QUICK,
                 },
             };
@@ -293,6 +326,10 @@ impl Pane {
 
     /// The scrollback line at the top of the screen (the screen is the last
     /// `page_size` lines).
+    pub(crate) fn screen_top_pub(&self) -> i64 {
+        self.screen_top()
+    }
+
     fn screen_top(&self) -> i64 {
         self.term
             .vadjustment()
@@ -311,87 +348,86 @@ impl Pane {
         match ev {
             ShellEvent::Prompt => {
                 m.marks.borrow_mut().on_prompt(line);
-                let mut recs = m.records.borrow_mut();
-                recs.push(Record {
-                    prompt: line,
-                    prompt_col: col,
-                    cmd_line: None,
-                    exit: None,
-                    millis: 0,
-                    done_line: None,
-                    done_col: 0,
-                    first_word: String::new(),
-                });
-                if recs.len() > MAX_MARKS {
-                    recs.remove(0);
-                }
-                drop(recs);
+                m.book.borrow_mut().on_prompt(line, col);
                 m.phase.set(Phase::AtPrompt);
                 m.last_line.borrow_mut().clear();
                 m.last_truncated.set(false);
+                self.refresh_context();
             }
-            ShellEvent::Command { .. } => {
+            ShellEvent::Command { text_len } => {
                 m.commands_run.set(m.commands_run.get().saturating_add(1));
                 m.phase.set(Phase::Running);
-                // The typed text is not kept.
+                // The typed text is not kept by the guard; the block keeps the command line.
                 m.last_line.borrow_mut().clear();
                 m.last_truncated.set(false);
-                let word = self.first_word_of_last_prompt();
-                if let Some(r) = m.records.borrow_mut().last_mut()
-                    && r.cmd_line.is_none()
-                    && r.exit.is_none()
-                {
-                    r.cmd_line = Some(line.max(r.prompt + 1));
-                    r.first_word = word;
+                let (command, out_line) = self.typed_command(text_len, line);
+                let cwd = m.shell_cwd.borrow().clone();
+                let branch = m.shell_branch.borrow().clone();
+                // The folder history behind the ghost suggestion (kept on this device only).
+                let hist_cwd = cwd.clone().or_else(|| self.cwd());
+                if let Some(d) = hist_cwd {
+                    self.ctx.record_history(&command, &d);
                 }
+                m.book
+                    .borrow_mut()
+                    .on_command(out_line, command, cwd, branch);
+                // A new command: the old fix card is about the old one.
+                self.fix.hide();
             }
             ShellEvent::Done { exit, millis } => {
                 m.marks.borrow_mut().on_done(exit, millis);
                 m.phase.set(Phase::Idle);
-                let mut word = String::new();
-                if let Some(r) = m.records.borrow_mut().last_mut()
-                    && r.exit.is_none()
-                {
-                    r.exit = Some(exit);
-                    r.millis = millis;
-                    r.done_line = Some(line);
-                    r.done_col = col;
-                    word = r.first_word.clone();
+                let closed = m
+                    .book
+                    .borrow_mut()
+                    .on_done(line, col, exit, millis)
+                    .cloned();
+                if let Some(b) = closed {
+                    self.maybe_notify(b.first_word(), exit, millis);
+                    self.offer_fix(&b);
                 }
-                self.maybe_notify(&word, exit, millis);
             }
             _ => {}
         }
-        m.gutter.queue_draw();
+        m.layer.queue_draw();
+        self.sync_toolbar();
+        self.update_ghost();
     }
 
-    /// The first word of what was typed after the last prompt, read from the
-    /// screen: the shell never sends command text.
-    fn first_word_of_last_prompt(&self) -> String {
+    /// What was typed at the last prompt, read from the screen (the shell never sends command
+    /// text), and the line the output starts on. The text runs from the prompt's end to the
+    /// first hard line break: a command that wrapped is one line to VTE, and output that
+    /// already arrived sits after that break and is never read as the command. The output line
+    /// comes from the rows the typed text fills, not from the cursor, which the command's own
+    /// output may already have moved.
+    fn typed_command(&self, _text_len: u32, cmd_line: i64) -> (String, i64) {
         let Some((row, col)) = self
             .marks
-            .records
+            .book
             .borrow()
             .last()
-            .map(|r| (r.prompt, r.prompt_col))
+            .map(|b| (b.prompt, b.prompt_col))
         else {
-            return String::new();
+            return (String::new(), cmd_line);
         };
+        let cols = self.term.column_count().max(1);
+        let last = (cmd_line - 1).min(row + MAX_COMMAND_ROWS).max(row);
         let (text, _) = self.term.text_range_format(
             vte4::Format::Text,
             row as _,
             col as _,
-            row as _,
-            self.term.column_count(),
+            last as _,
+            cols as _,
         );
         let text = text.map(|t| t.to_string()).unwrap_or_default();
-        text.split_whitespace()
-            .next()
-            .unwrap_or("")
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(FIRST_WORD_MAX)
-            .collect()
+        let typed = text.split('\n').next().unwrap_or("").trim_end();
+        let n = typed.chars().count() as i64;
+        let rows_used = ((col + n + cols - 1) / cols).max(1);
+        let out_line = (row + rows_used).min(cmd_line).max(row + 1);
+        (
+            pikko_apps_core::term::blocks::clean_command(typed),
+            out_line,
+        )
     }
 
     fn window_focused(&self) -> bool {
@@ -424,54 +460,6 @@ impl Pane {
         app.send_notification(None, &n);
     }
 
-    fn draw_gutter(&self, da: &gtk4::DrawingArea, cr: &gtk4::cairo::Context, _w: i32, h: i32) {
-        let Some(adj) = self.term.vadjustment() else {
-            return;
-        };
-        let ch = self.term.char_height() as f64;
-        if ch <= 0.0 {
-            return;
-        }
-        let top = adj.value();
-        let rows = (h as f64 / ch).ceil() + 1.0;
-        let fg = da.color();
-        cr.select_font_face(
-            "monospace",
-            gtk4::cairo::FontSlant::Normal,
-            gtk4::cairo::FontWeight::Normal,
-        );
-        cr.set_font_size((ch * 0.72).max(8.0));
-        for r in self.marks.records.borrow().iter() {
-            let y = (r.prompt as f64 - top) * ch;
-            if y < -ch || y > rows * ch {
-                continue;
-            }
-            let failed = r.exit.is_some_and(|e| e != 0);
-            let long = r.exit.is_some() && r.millis > SHOW_DURATION_MS;
-            if !failed && !long {
-                continue;
-            }
-            let mid = y + ch / 2.0;
-            let mut x = 4.0;
-            if failed {
-                cr.set_source_rgb(0.89, 0.29, 0.29);
-                cr.arc(x + 4.0, mid, 3.5, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-                x += 12.0;
-                // The code is written as well as coloured.
-                let text = r.exit.unwrap_or(0).to_string();
-                cr.move_to(x, y + ch * 0.75);
-                let _ = cr.show_text(&text);
-                x += 8.0 * text.len() as f64 + 4.0;
-            }
-            if long {
-                cr.set_source_rgba(fg.red() as f64, fg.green() as f64, fg.blue() as f64, 0.7);
-                cr.move_to(x, y + ch * 0.75);
-                let _ = cr.show_text(&duration_text(r.millis));
-            }
-        }
-    }
-
     /// Ctrl+Shift+Up/Down: put the previous or next prompt at the top of the
     /// screen. Past the last prompt, return to the live end.
     pub fn jump(&self, dir: i32) {
@@ -490,30 +478,42 @@ impl Pane {
         } else {
             adj.set_value(max);
         }
+        drop(marks);
+        // The block at the top of the screen is the one in hand.
+        self.select_block_at(adj.value().round() as i64);
     }
 
     /// The text between the last finished command's Command and Done marks.
     pub fn last_output_text(&self) -> Option<String> {
-        let recs = self.marks.records.borrow();
-        let r = recs.iter().rev().find(|r| r.exit.is_some())?;
-        let (start, end, end_col) = (r.cmd_line?, r.done_line?, r.done_col);
-        if end < start {
-            return None;
-        }
+        let i = self
+            .marks
+            .book
+            .borrow()
+            .blocks()
+            .iter()
+            .rposition(|b| b.exit.is_some() && b.is_command())?;
+        self.block_output_text(i)
+    }
+
+    /// The output of block `i`, read from the screen and scrollback.
+    pub fn block_output_text(&self, i: usize) -> Option<String> {
+        let (start, end) = self.marks.book.borrow().output_range(i)?;
+        let cols = self.term.column_count();
         let (text, _) =
             self.term
-                .text_range_format(vte4::Format::Text, start as _, 0, end as _, end_col as _);
+                .text_range_format(vte4::Format::Text, start as _, 0, end as _, cols as _);
         let text = text?.to_string();
         let text = text.trim_end_matches(['\n', '\r']).to_string();
         (!text.is_empty()).then_some(text)
     }
 
-    /// Toolbar button and Ctrl+Shift+Y.
+    /// Toolbar button and Ctrl+Shift+Y: the selected block's output, else the last one's.
     pub fn copy_last_output(self: &Rc<Self>) {
-        match self.last_output_text() {
+        let target = self.marks.book.borrow().target();
+        match target.and_then(|i| self.block_output_text(i)) {
             Some(text) => {
                 self.term.display().clipboard().set_text(&text);
-                self.say("Copied the last output.");
+                self.say("Copied the output.");
             }
             None => self.say("There is no finished command output to copy."),
         }

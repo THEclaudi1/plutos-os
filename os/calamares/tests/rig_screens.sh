@@ -131,7 +131,7 @@ if [ "$FAILS" = 0 ] || true; then
   names >"$OUT/B-names.txt"; rig_shot B-choices
   grep -q 'There is not enough free room beside Windows' "$OUT/B-names.txt" && ok "B shows the not_enough_space screen" || bad B "no title: $(head -n 20 "$OUT/B-names.txt")"
   grep -q 'Shrink Volume' "$OUT/B-names.txt" && ok "B gives the plain steps to shrink in Windows" || bad B "no shrink steps"
-  grep -q 'Pikko Windows assistant' "$OUT/B-names.txt" && ok "B names the assistant" || bad B "no assistant"
+  grep -q 'Plutos Windows assistant' "$OUT/B-names.txt" && ok "B names the assistant" || bad B "no assistant"
   [ "$("${ATSPI[@]}" slider 2>&1 | head -n1)" = missing ] && ok "B no slider when there is no room" || bad B "a slider is offered"
   [ "$(radio_state 'Install beside Windows' "$OUT/B-names.txt")" = disabled ] && ok "B Install beside is disabled" || bad B "Install beside is $(radio_state 'Install beside Windows' "$OUT/B-names.txt")"
   [ "$(radio_state 'Replace everything' "$OUT/B-names.txt")" = enabled ] && ok "B Replace is offered" || bad B "Replace is $(radio_state 'Replace everything' "$OUT/B-names.txt")"
@@ -146,17 +146,17 @@ start_session C hard notesqml@pikko-preflight - "Windows has locked"
 names >"$OUT/C-names.txt"; rig_shot C-preflight
 grep -q 'Windows has locked this drive' "$OUT/C-names.txt" && ok "C bitlocker screen first" || bad C "wrong screen: $(head -n 12 "$OUT/C-names.txt")"
 grep -q 'There are 1 more things to sort out' "$OUT/C-names.txt" && ok "C says there is one more" || bad C "no 'more' line"
-grep -q 'Close and keep trying Pikko OS' "$OUT/C-names.txt" && ok "C has its primary action" || bad C "no action button"
+grep -q 'Close and keep trying Plutos OS' "$OUT/C-names.txt" && ok "C has its primary action" || bad C "no action button"
 end_session C
 fixture bios 120000 '["BiosBoot"]'
 start_session C2 bios - stop
 next_page C2-welcome
 page_has 'This computer starts in an older way' 30 && ok "C2 legacy BIOS screen (bios_boot)" || { bad C2 "no bios_boot screen"; names | head -n 15; }
 next_page C2-preflight
-rig_wait 'names | grep -q "^radio button|Try Pikko OS"' 40
+rig_wait 'names | grep -q "^radio button|Try Plutos OS"' 40
 rig_shot C2-choices; dump_to C2-choices-dump
 names >"$OUT/C2-names.txt"
-[ "$(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")" = enabled ] && ok "C2 Try stays available" || bad C2 "Try is $(radio_state 'Try Pikko OS' "$OUT/C2-names.txt")"
+[ "$(radio_state 'Try Plutos OS' "$OUT/C2-names.txt")" = enabled ] && ok "C2 Try stays available" || bad C2 "Try is $(radio_state 'Try Plutos OS' "$OUT/C2-names.txt")"
 for m in 'Install beside Windows' 'Replace everything on the drive' 'Advanced'; do
   [ "$(radio_state "$m" "$OUT/C2-names.txt")" = disabled ] && ok "C2 '$m' is disabled" || bad C2 "'$m' is $(radio_state "$m" "$OUT/C2-names.txt") on a BIOS boot"
 done
@@ -194,7 +194,7 @@ start_session D resume notesqml@pikko-progress - "earlier install"
 names >"$OUT/D-names.txt"
 grep -q 'An earlier install was interrupted' "$OUT/D-names.txt" && ok "D resume is offered" || bad D "no resume text: $(head -n 12 "$OUT/D-names.txt")"
 grep -q 'Checking your computer (Done)' "$OUT/D-names.txt" && ok "D finished stages are ticked" || bad D "stages not ticked"
-grep -q 'Copying Pikko OS' "$OUT/D-names.txt" && ok "D stages in plain words" || bad D "no stage words"
+grep -q 'Copying Plutos OS' "$OUT/D-names.txt" && ok "D stages in plain words" || bad D "no stage words"
 end_session D
 
 echo "== D2: the users view is pre-filled on Resume (names only, password asked again)"
@@ -243,7 +243,7 @@ PY
   next_page E-7-progress
   rig_wait '[ -e "$RUNDIR/done" ]' 120 && ok "E job ran all stages" || bad E "job never finished: $(grep -a 'pikko-job' "$LOG" | tail -n 5 | cut -c1-200)"
   rig_shot E-after-job; dump_to E-finish-dump
-  page_has 'Restart into Pikko OS' 30 && ok "E finish line shown" || { bad E "no finish line"; "${ATSPI[@]}" hasany 'Restart into Pikko OS' && echo "   (the text exists but is not showing)"; grep -a "PIKKO finish" "$LOG" | head -n 2; }
+  page_has 'Restart into Plutos OS' 30 && ok "E finish line shown" || { bad E "no finish line"; "${ATSPI[@]}" hasany 'Restart into Plutos OS' && echo "   (the text exists but is not showing)"; grep -a "PIKKO finish" "$LOG" | head -n 2; }
   python3 - "$STUBDIR" "$PW" <<'PY' && ok "E stages in order, password on stdin only, no argv secret" || bad E "stub evidence wrong"
 import json, pathlib, sys
 d, pw = pathlib.Path(sys.argv[1]), sys.argv[2]

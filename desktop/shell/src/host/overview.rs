@@ -67,6 +67,18 @@ impl OverviewState {
     fn local_model(&self) -> bool {
         self.features.iter().any(|f| f == "local_model")
     }
+
+    /// Agent mode is on in agentd (it lists the `agent_mode` feature), as last read.
+    pub(super) fn agent_mode(&self) -> bool {
+        self.features.iter().any(|f| f == "agent_mode")
+    }
+
+    /// Keeps what agentd says it can do; true when that changed.
+    pub(super) fn set_features(&mut self, features: Vec<String>) -> bool {
+        let changed = self.features != features;
+        self.features = features;
+        changed
+    }
 }
 
 impl Host {

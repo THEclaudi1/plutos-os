@@ -31,7 +31,7 @@ pub const FCITX_UNIT: &str = "pikko-fcitx5.service";
 const UNITS: [&str; 3] = [AGENTD_UNIT, LOCK_UNIT, FCITX_UNIT];
 
 /// The words when the assistant could not be started.
-pub const NOT_STARTED: &str = "Pikko couldn't start its assistant. Try again in a moment.";
+pub const NOT_STARTED: &str = "Plutos couldn't start its assistant. Try again in a moment.";
 
 const SYSTEMD: &str = "org.freedesktop.systemd1";
 const SYSTEMD_PATH: &str = "/org/freedesktop/systemd1";
@@ -261,6 +261,66 @@ pub async fn unit_active(unit: &str) -> bool {
     };
     let state: Result<String, _> = value.try_into();
     matches!(state.as_deref(), Ok("active" | "activating" | "reloading"))
+}
+
+/// The names of the app units running now (`app-pikko-*.service` and
+/// `.scope` that are active or starting), as the user manager lists them.
+/// Only names of that shape come back ([`pikko_shell_core::forcequit`]
+/// decides which are apps).
+pub async fn app_units() -> Result<Vec<String>, String> {
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    let states = vec!["active", "activating", "reloading"];
+    let patterns = vec!["app-pikko-*.service", "app-pikko-*.scope"];
+    let reply = conn
+        .call_method(
+            Some(SYSTEMD),
+            SYSTEMD_PATH,
+            Some(MANAGER),
+            "ListUnitsByPatterns",
+            &(states, patterns),
+        )
+        .await
+        .map_err(|e| format!("ListUnitsByPatterns: {e}"))?;
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+        zbus::OwnedObjectPath,
+        u32,
+        String,
+        zbus::OwnedObjectPath,
+    );
+    let rows: Vec<Row> = reply.body().deserialize().map_err(|e| e.to_string())?;
+    Ok(rows
+        .into_iter()
+        .map(|r| r.0)
+        .filter(|n| pikko_shell_core::forcequit::unit_app_id(n).is_some())
+        .collect())
+}
+
+/// Kills every process of the app unit `unit` at once (`KillUnit(unit,
+/// "all", SIGKILL)`: the unit's own cgroup, so the app and everything it
+/// forked, and nothing else; never a process id). Only a unit that
+/// [`pikko_shell_core::forcequit::unit_app_id`] accepts, so never the
+/// shell's, the session's, agentd's, the greeter's or the lock screen's.
+pub async fn kill_app_unit(unit: &str) -> Result<(), String> {
+    if pikko_shell_core::forcequit::unit_app_id(unit).is_none() {
+        return Err(format!("not an app unit: {unit}"));
+    }
+    let conn = Connection::session().await.map_err(|e| e.to_string())?;
+    conn.call_method(
+        Some(SYSTEMD),
+        SYSTEMD_PATH,
+        Some(MANAGER),
+        "KillUnit",
+        &(unit, "all", libc::SIGKILL),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|e| format!("KillUnit {unit}: {e}"))
 }
 
 #[cfg(test)]

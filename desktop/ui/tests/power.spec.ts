@@ -62,7 +62,7 @@ test("the question asked first: its words, Cancel focused, the action armed a mo
     const dialog = page.getByRole("alertdialog", { name: title });
     await expect(dialog).toBeVisible();
     await expect(
-      dialog.getByText("Pikko asks each app to close first. Apps with unsaved work can ask you to save it."),
+      dialog.getByText("Plutos asks each app to close first. Apps with unsaved work can ask you to save it."),
     ).toBeVisible();
     await expect(dialog.getByRole("button")).toHaveText(["Cancel", verb]);
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();

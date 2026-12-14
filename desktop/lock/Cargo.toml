@@ -1,6 +1,6 @@
 [package]
 name = "pikko-lock"
-description = "Pikko's lock screen: session-lock windows, PAM unlock and the locked hint."
+description = "Plutos's lock screen: session-lock windows, PAM unlock and the locked hint."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

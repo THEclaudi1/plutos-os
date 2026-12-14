@@ -1,1 +1,1 @@
-{"name":"org.pikkoos.browser_host","description":"Pikko page summary","path":"/usr/libexec/pikko/pikko-browser-host","type":"stdio","allowed_extensions":["browser@pikkoos.org"]}
+{"name":"org.pikkoos.browser_host","description":"Plutos page summary","path":"/usr/libexec/pikko/pikko-browser-host","type":"stdio","allowed_extensions":["browser@pikkoos.org"]}

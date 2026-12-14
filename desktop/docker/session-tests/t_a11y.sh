@@ -69,6 +69,9 @@ export RIG_OUT
 rm -f "$RIG_OUT/wpctl.volume" "$RIG_OUT/wpctl.muted"
 rig_mock_start_file "$PWD/desktop/docker/rig/logind_mock.py" org.freedesktop.login1
 
+# The dock is checked here as it is when it is shown (it hides itself by
+# default, and a hidden dock is out of the accessibility tree on purpose).
+gsettings set org.pikkoos.appearance dock-autohide false
 PIKKO_TEST_NO_WALLPAPER=0 PIKKO_TEST_NO_MENUBAR=0 PIKKO_TEST_NO_DOCK=0 PIKKO_TEST_NO_DISPLAYS=0 shell_start
 
 visible() { shell_json 'sorted(x["kind"] for x in s["surfaces"] if x["visible"])'; }
@@ -126,7 +129,7 @@ keyboard_back() { # CHAR WHAT
 expect_shown menu_bar "the menu bar"
 expect_shown dock "the dock"
 check "menu bar, dock and desktop icons" \
-  "combo box:Pikko menu" "entry:Ask the computer" "push button:Home" "push button:Bin"
+  "combo box:Plutos menu" "entry:Ask the computer" "push button:Home" "push button:Bin"
 
 # -------------------------------------------- desktop icons, keyboard
 icons_focus() {
@@ -362,7 +365,9 @@ rig_key super+m
 sleep 0.5
 rig_key Return
 sleep 0.5
-for _ in 1 2 3; do rig_key Down; done
+# The Pikko menu: About, Settings, App store, Force quit, Sleep, then Restart
+# (no Present item with one screen): five Downs from the first item.
+for _ in 1 2 3 4 5; do rig_key Down; done
 rig_key Return
 expect_shown power_dialog "Super+M, Enter, Down to Restart, Enter asks first"
 check "the power question" "push button:Cancel" "push button:Restart"

@@ -21,15 +21,35 @@ const LIMIT = 1_000_000;
 
 const started = new Set<string>();
 
+/** Room added on each side of an element that is playing an enter or exit
+ * animation. The animations travel at most 8px and scale to 96%, which on a
+ * card up to 480px wide is 10px a side: while one runs, its box is smaller
+ * or shifted from where it will rest, and a rectangle taken then would leave
+ * a strip of the card unprotected. Bigger is the safe way to be wrong; the
+ * `animationend` report (below) is exact. */
+const MOTION_ROOM = 16;
+
+/** Whether `el` or something around it is playing a finite animation (an
+ * enter or exit; the loops that pulse a dot don't move anything). */
+function moving(el: Element): boolean {
+  return (document.getAnimations?.() ?? []).some((a) => {
+    if (a.playState !== "running") return false;
+    if (a.effect?.getComputedTiming().iterations === Infinity) return false;
+    const target = (a.effect as KeyframeEffect | null)?.target;
+    return target != null && (target.contains(el) || el.contains(target));
+  });
+}
+
 /** One marked element's rectangle, or `undefined` when it has none to send. */
 export function rectOf(el: Element): Rect | undefined {
   const b = el.getBoundingClientRect();
   const values = [b.left, b.top, b.right, b.bottom];
   if (!values.every((v) => Number.isFinite(v) && Math.abs(v) < LIMIT)) return undefined;
-  const x = Math.floor(b.left);
-  const y = Math.floor(b.top);
-  const width = Math.ceil(b.right) - x;
-  const height = Math.ceil(b.bottom) - y;
+  const room = moving(el) ? MOTION_ROOM : 0;
+  const x = Math.floor(b.left) - room;
+  const y = Math.floor(b.top) - room;
+  const width = Math.ceil(b.right) + room - x;
+  const height = Math.ceil(b.bottom) + room - y;
   if (width <= 0 || height <= 0) return undefined;
   return { x, y, width, height };
 }

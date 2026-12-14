@@ -100,7 +100,7 @@ fn boot_note(report_path: &std::path::Path) -> std::io::Result<()> {
             "org.freedesktop.Notifications",
             "Notify",
             "susssasa{sv}i",
-            "Pikko OS",
+            "Plutos OS",
             "0",
             "",
             &note.summary,
@@ -137,7 +137,7 @@ fn fail(msg: impl std::fmt::Display) -> ExitCode {
 /// The verbs that change the machine: root only (the polkit action runs this binary as root).
 fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
     if !is_root() {
-        return fail("this needs administrator rights (use the Pikko settings, or pkexec)");
+        return fail("this needs administrator rights (use the Plutos settings, or pkexec)");
     }
     let ctx = Ctx::from_env();
     let r = SystemRunner;
@@ -219,7 +219,7 @@ fn snap_verb(verb: &str, rest: &[&str]) -> ExitCode {
             match pikko_snapup::pikko_only::rollback_pikko(&ctx, &r, version) {
                 Ok(names) => {
                     println!(
-                        "Pikko's own parts ({}) are back at {version} and held for 7 days.",
+                        "Plutos's own parts ({}) are back at {version} and held for 7 days.",
                         names.len()
                     );
                     ExitCode::SUCCESS

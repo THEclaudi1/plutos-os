@@ -1,4 +1,4 @@
-# Pikko Terminal shell integration for zsh. Sourced last by zdotdir/.zshrc.
+# Plutos Terminal shell integration for zsh. Sourced last by zdotdir/.zshrc.
 #
 # Talks to the Terminal only through the FIFO named by PIKKO_TERMINAL_FIFO,
 # with the pane's nonce on every line. The command text is never sent, only
@@ -51,6 +51,46 @@ __pikko_osc7() {
   printf '\033]7;file://%s%s\a' "${HOST:-localhost}" "$out"
 }
 
+# The git branch of the working folder, found by walking up to a `.git` and reading
+# its `HEAD` file: no `git` is run, so a huge repository costs nothing and nothing can
+# hang on one. Only a plain-file HEAD is read. Sent as `git <branch>` or `git -`.
+__pikko_git() {
+  emulate -L zsh
+  local d=$PWD i=0 head="" line b=-
+  while ((i < 40)); do
+    if [ -d "$d/.git" ]; then
+      head="$d/.git/HEAD"
+      break
+    elif [ -f "$d/.git" ]; then
+      # A worktree or submodule: ".git" is a file naming the real folder.
+      IFS= read -r line <"$d/.git" 2>/dev/null
+      case $line in
+        "gitdir: /"*) head="${line#gitdir: }/HEAD" ;;
+        "gitdir: "*) head="$d/${line#gitdir: }/HEAD" ;;
+      esac
+      break
+    fi
+    [ "$d" = / ] && break
+    d=${d%/*}
+    [ -n "$d" ] || d=/
+    i=$((i + 1))
+  done
+  if [ -n "$head" ] && [ -f "$head" ]; then
+    line=""
+    IFS= read -r line <"$head" 2>/dev/null
+    case $line in
+      "ref: refs/heads/"*) b=${line#ref: refs/heads/} ;;
+      '' | *[!0-9a-f]*) b=- ;;
+      *) b=${line[1,7]} ;;
+    esac
+    case $b in
+      '' | *[!A-Za-z0-9._/+@-]*) b=- ;;
+    esac
+    ((${#b} > 100)) && b=-
+  fi
+  __pikko_send "git $b"
+}
+
 typeset -gi __pikko_ran=0 __pikko_started=0
 
 __pikko_precmd() {
@@ -65,6 +105,7 @@ __pikko_precmd() {
   fi
   __pikko_send "cwd $(__pikko_b64 "$PWD")"
   __pikko_osc7
+  __pikko_git
   __pikko_send "prompt"
   return $ec
 }

@@ -1,6 +1,6 @@
 [package]
 name = "pikko-auth"
-description = "Pikko sign-in work: PAM authentication and the greetd client."
+description = "Plutos sign-in work: PAM authentication and the greetd client."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

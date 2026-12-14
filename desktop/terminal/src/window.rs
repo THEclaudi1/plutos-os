@@ -1,7 +1,7 @@
 //! One window: undecorated (labwc draws the 40 px bar), tabs in a notebook,
 //! the keyboard shortcuts, and zoom.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
 use gtk4::prelude::*;
@@ -11,6 +11,7 @@ use vte4::prelude::TerminalExt;
 
 use crate::app::Ctx;
 use crate::pane::Pane;
+use crate::saved_ui::SavedPanel;
 use crate::tab::{Dir, Tab};
 
 const ZOOM_STEP: f64 = 1.1;
@@ -22,6 +23,9 @@ pub struct Window {
     tabs: RefCell<Vec<Rc<Tab>>>,
     zoom: Cell<f64>,
     new_menu: gio::Menu,
+    /// Saved commands, beside the tabs (Ctrl+Shift+L).
+    saved: OnceCell<Rc<SavedPanel>>,
+    saved_toggle: gtk4::ToggleButton,
     me: Weak<Window>,
 }
 
@@ -36,18 +40,35 @@ impl Window {
             .build();
         let notebook = gtk4::Notebook::new();
         notebook.set_scrollable(true);
-        notebook.set_show_tabs(false);
+        // The strip is always there: it holds New tab and Saved commands.
+        notebook.set_show_tabs(true);
         notebook.set_show_border(false);
-        win.set_child(Some(&notebook));
+        notebook.set_hexpand(true);
+        let outer = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        outer.append(&notebook);
+        win.set_child(Some(&outer));
 
         let new_menu = gio::Menu::new();
-        let plus = gtk4::MenuButton::new();
-        plus.set_icon_name("tab-new-symbolic");
-        plus.set_tooltip_text(Some("New tab"));
+        let plus = gtk4::Button::from_icon_name("tab-new-symbolic");
+        plus.set_tooltip_text(Some("New tab (Ctrl+Shift+T)"));
         plus.add_css_class("flat");
-        plus.set_menu_model(Some(&new_menu));
-        notebook.set_action_widget(&plus, gtk4::PackType::End);
-        plus.set_visible(true);
+        plus.update_property(&[gtk4::accessible::Property::Label("New tab")]);
+        let more = gtk4::MenuButton::new();
+        more.set_icon_name("pan-down-symbolic");
+        more.set_tooltip_text(Some("New tab with a profile"));
+        more.add_css_class("flat");
+        more.update_property(&[gtk4::accessible::Property::Label("New tab with a profile")]);
+        more.set_menu_model(Some(&new_menu));
+        let ends = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        ends.append(&plus);
+        ends.append(&more);
+        notebook.set_action_widget(&ends, gtk4::PackType::End);
+        let saved_toggle = gtk4::ToggleButton::new();
+        saved_toggle.set_icon_name("bookmark-new-symbolic");
+        saved_toggle.set_tooltip_text(Some("Saved commands (Ctrl+Shift+L)"));
+        saved_toggle.add_css_class("flat");
+        saved_toggle.update_property(&[gtk4::accessible::Property::Label("Saved commands")]);
+        notebook.set_action_widget(&saved_toggle, gtk4::PackType::Start);
 
         let w = Rc::new_cyclic(|me| Window {
             win,
@@ -56,7 +77,30 @@ impl Window {
             tabs: RefCell::new(Vec::new()),
             zoom: Cell::new(1.0),
             new_menu,
+            saved: OnceCell::new(),
+            saved_toggle,
             me: me.clone(),
+        });
+        let panel = SavedPanel::new(&w);
+        outer.prepend(&panel.root);
+        let weak = Rc::downgrade(&w);
+        panel.connect_close(move || {
+            if let Some(w) = weak.upgrade() {
+                w.saved_toggle.set_active(false);
+            }
+        });
+        let _ = w.saved.set(panel);
+        let weak = Rc::downgrade(&w);
+        w.saved_toggle.connect_toggled(move |t| {
+            if let Some(w) = weak.upgrade() {
+                w.show_saved(t.is_active());
+            }
+        });
+        let weak = Rc::downgrade(&w);
+        plus.connect_clicked(move |_| {
+            if let Some(w) = weak.upgrade() {
+                w.new_tab_here(None);
+            }
         });
         w.build_menu();
         w.install_actions();
@@ -119,13 +163,12 @@ impl Window {
         self.tabs.borrow_mut().push(tab.clone());
         let page = self.notebook.append_page(&tab.root, Some(&tab.tab_widget));
         self.notebook.set_tab_reorderable(&tab.root, true);
-        self.notebook.set_show_tabs(self.tabs.borrow().len() > 1);
         self.notebook.set_current_page(Some(page));
         tab.grab_focus();
     }
 
     /// Ctrl+Shift+T: same folder as the focused pane, default profile.
-    fn new_tab_here(self: &Rc<Self>, profile_id: Option<&str>) {
+    pub(crate) fn new_tab_here(self: &Rc<Self>, profile_id: Option<&str>) {
         let cwd = self
             .current_tab()
             .and_then(|t| t.focused_pane())
@@ -143,7 +186,82 @@ impl Window {
         if n == 0 {
             self.win.close();
         } else {
-            self.notebook.set_show_tabs(n > 1);
+            self.grab_focus_current();
+        }
+    }
+
+    fn grab_focus_current(&self) {
+        if let Some(t) = self.current_tab() {
+            t.grab_focus();
+        }
+    }
+
+    /// Ctrl+Shift+L: the saved-commands panel in or out.
+    pub fn toggle_saved(&self) {
+        self.saved_toggle.set_active(!self.saved_toggle.is_active());
+    }
+
+    pub fn saved_open(&self) -> bool {
+        self.saved_toggle.is_active()
+    }
+
+    fn show_saved(&self, on: bool) {
+        let Some(p) = self.saved.get() else { return };
+        p.root.set_visible(on);
+        if on {
+            p.refresh();
+            p.focus_search();
+        } else {
+            self.grab_focus_current();
+        }
+    }
+
+    /// After a dialog from the panel closes: the keyboard goes back where it was.
+    pub fn saved_panel_focus(&self) {
+        match self.saved.get() {
+            Some(p) if self.saved_open() => p.focus_search(),
+            _ => self.grab_focus_current(),
+        }
+    }
+
+    pub fn refresh_saved(&self) {
+        if let Some(p) = self.saved.get() {
+            p.refresh();
+        }
+    }
+
+    pub fn saved_panel(&self) -> Option<&Rc<SavedPanel>> {
+        self.saved.get()
+    }
+
+    /// Run on a saved command's Run button: the focused pane puts it at its prompt and runs it
+    /// through the usual Enter check.
+    pub fn run_saved(&self, id: u64) {
+        let cmd = self
+            .ctx
+            .config
+            .borrow()
+            .find_saved(id)
+            .map(|s| s.command.clone());
+        let (Some(cmd), Some(p)) = (cmd, self.current_tab().and_then(|t| t.focused_pane())) else {
+            return;
+        };
+        p.run_line(&cmd, None);
+        p.term.grab_focus();
+    }
+
+    /// Ctrl+Shift+PageUp/PageDown: the current tab one place left or right.
+    pub fn move_tab(&self, by: i32) {
+        let n = self.notebook.n_pages() as i32;
+        let Some(cur) = self.notebook.current_page() else {
+            return;
+        };
+        let to = cur as i32 + by;
+        if n < 2 || !(0..n).contains(&to) {
+            return;
+        }
+        if let Some(page) = self.notebook.nth_page(Some(cur)) {
+            self.notebook.reorder_child(&page, Some(to as u32));
         }
     }
 
@@ -242,12 +360,28 @@ impl Window {
                 w.jump(1);
             } else if mods == cs && k == Key::y {
                 w.copy_last_output();
+            } else if mods == cs && k == Key::k {
+                w.with_pane(|p| p.copy_block_command());
+            } else if mods == cs && k == Key::r {
+                w.with_pane(|p| p.rerun_block());
+            } else if mods == cs && k == Key::q {
+                w.with_pane(|p| p.toggle_mode());
             } else if mods == cs && k == Key::b {
                 if let Some(t) = w.current_tab() {
                     t.toggle_broadcast();
                 }
             } else if mods == cs && k == Key::p {
                 crate::profile_ui::show(&w);
+            } else if mods == cs && k == Key::l {
+                w.toggle_saved();
+            } else if mods == cs && k == Key::s {
+                w.with_pane(|p| p.save_block_command());
+            } else if mods == cs && k == Key::h {
+                w.with_pane(|p| p.toggle_fold());
+            } else if mods == cs && k == Key::Page_Down {
+                w.move_tab(1);
+            } else if mods == cs && k == Key::Page_Up {
+                w.move_tab(-1);
             } else if mods == ctrl && k == Key::Page_Down {
                 w.switch(1);
             } else if mods == ctrl && k == Key::Page_Up {
@@ -304,6 +438,14 @@ impl Window {
             "view.split_down" => self.split(gtk4::Orientation::Vertical),
             "view.zoom" => self.set_zoom(self.zoom() * ZOOM_STEP),
             "terminal.copy_last_output" => self.copy_last_output(),
+            "terminal.copy_command" => self.with_pane(|p| p.copy_block_command()),
+            "terminal.rerun" => self.with_pane(|p| p.rerun_block()),
+            "terminal.prev_block" => self.jump(-1),
+            "terminal.next_block" => self.jump(1),
+            "terminal.toggle_ask" => self.with_pane(|p| p.toggle_mode()),
+            "view.saved_commands" => self.toggle_saved(),
+            "terminal.save_command" => self.with_pane(|p| p.save_block_command()),
+            "terminal.toggle_fold" => self.with_pane(|p| p.toggle_fold()),
             "terminal.broadcast" => {
                 if let Some(t) = self.current_tab() {
                     t.toggle_broadcast();
@@ -340,6 +482,13 @@ impl Window {
     fn jump(&self, dir: i32) {
         if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
             p.jump(dir);
+        }
+    }
+
+    /// Runs `f` on the focused pane of the current tab.
+    fn with_pane(&self, f: impl Fn(&Rc<crate::pane::Pane>)) {
+        if let Some(p) = self.current_tab().and_then(|t| t.focused_pane()) {
+            f(&p);
         }
     }
 

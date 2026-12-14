@@ -1,9 +1,9 @@
-"""Pikko's Firefox files against a real Firefox (desktop/docker/firefox.Dockerfile).
+"""Plutos's Firefox files against a real Firefox (desktop/docker/firefox.Dockerfile).
 
 Starts Firefox ESR headless on a new profile with the pikko-browser .deb installed,
 then over WebDriver BiDi (Firefox's own remote protocol) checks that:
   - the policy file is read: every policy in it is active, none has an error;
-  - both add-ons are force-installed and enabled (Pikko page tools, Pikko theme);
+  - both add-ons are force-installed and enabled (Plutos page tools, Plutos theme);
   - the add-on reaches the native-messaging host (the same call the popup makes)
     and the host answers: with no agentd, the assistant is "off";
   - the host refuses a message it doesn't know.
@@ -97,7 +97,7 @@ def main():
     manifest_path = f"/usr/lib/mozilla/native-messaging-hosts/{HOST}.json"
     with open(manifest_path, encoding="utf-8") as f:
         manifest = json.load(f)
-    check(manifest.get("allowed_extensions") == [ADDON], "only Pikko's add-on may use the host",
+    check(manifest.get("allowed_extensions") == [ADDON], "only Plutos's add-on may use the host",
           manifest.get("allowed_extensions"))
     check(os.access(manifest.get("path", ""), os.X_OK), "the host program is installed", manifest.get("path"))
 
@@ -148,7 +148,7 @@ def main():
             time.sleep(1)
         if not loaded:
             print("     last answer:", last)
-        check(loaded, "Pikko page tools is installed and its popup page loads")
+        check(loaded, "Plutos page tools is installed and its popup page loads")
         if loaded:
             status = bidi.evaluate(ctx, f"browser.runtime.sendNativeMessage('{HOST}', {{type: 'status'}})"
                                         ".then(r => JSON.stringify(r))")
@@ -178,7 +178,7 @@ def main():
     except (OSError, ValueError, KeyError) as e:
         addons = {}
         check(False, "Firefox wrote its add-on list", str(e))
-    for aid, name in ((ADDON, "Pikko page tools"), (THEME, "the Pikko theme")):
+    for aid, name in ((ADDON, "Plutos page tools"), (THEME, "the Plutos theme")):
         a = addons.get(aid, {})
         check(a.get("active") is True, f"{name} is installed and enabled",
               {k: a.get(k) for k in ("active", "userDisabled", "appDisabled", "location")} if a else "not installed")

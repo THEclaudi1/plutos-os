@@ -15,6 +15,7 @@
 mod call;
 mod decode;
 mod event;
+mod home;
 mod surface;
 
 pub use call::{
@@ -24,13 +25,19 @@ pub use call::{
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
-    AccessView, AgentCard, AppGridItem, AppGroup, AppKind, BatteryView, BinItem, ClipKind,
-    ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, FirstRunStep, FirstRunView,
-    GreeterAuth, GreeterState, IndicatorKind, IndicatorView, KeyboardLayoutView, LockAuthState,
-    LockCard, MenuGroup, MenuItem, MovedItem, NetworkKind, NotificationAction, NotificationView,
-    OpenWithApp, OsdKind, PowerView, Reply, ResultGroup, ResultItem, ResultKind, SleptCardView,
-    SleptKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind,
-    TimelineEntry, UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+    AccessView, AgentCard, AppGridItem, AppGroup, AppKind, BackgroundView, BatteryView, BinItem,
+    ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, FirstRunStep,
+    FirstRunView, GreeterAuth, GreeterState, IndicatorKind, IndicatorView, KeyboardLayoutView,
+    LockAuthState, LockCard, MediaAction, MediaState, MediaView, MenuGroup, MenuItem, MovedItem,
+    NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView, Reply,
+    ResultGroup, ResultItem, ResultKind, SleptCardView, SleptKind, SnippetView, SoundOutput,
+    SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind, TimelineEntry, TrayMenuRow, TrayView,
+    UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+};
+pub use home::{
+    HomeAssistantMode, HomeChange, HomeConflict, HomeDay, HomeFile, HomeJob, HomeJobAct,
+    HomeJobEventKind, HomeJobSpec, HomeJobState, HomeLineState, HomeOpenWith, HomeReview,
+    HomeReviewAsk, HomeReviewLine, HomeReviewState, HomeSchedule, HomeScope,
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};

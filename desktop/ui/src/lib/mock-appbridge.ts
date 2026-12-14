@@ -34,6 +34,8 @@ export interface MockApp {
   summary: NotesSummary | null;
   /** Every call's body, in the order the page made them. */
   calls: AppCall[];
+  /** The tab each call named (Office), in the same order; undefined for none. */
+  tabs: (number | undefined)[];
   /** What the host keeps for the page: `calc_load_state`'s state. */
   saved: CalcState | null;
   /** "western" or "indian" (LC_NUMERIC). */
@@ -183,12 +185,14 @@ const mock: MockApp = {
   recovered: [],
   summary: null,
   calls: [],
+  tabs: [],
   saved: null,
   grouping: "indian",
   history: [],
   replies: {},
   clear() {
     mock.calls.length = 0;
+    mock.tabs.length = 0;
   },
 };
 
@@ -314,6 +318,7 @@ window.webkit = {
       postMessage(message: string): Promise<unknown> {
         const env = JSON.parse(message) as AppEnvelope;
         mock.calls.push(env.body);
+        mock.tabs.push(env.tab);
         try {
           return Promise.resolve({ id: env.id, ok: answer(env.body), err: null });
         } catch (e) {

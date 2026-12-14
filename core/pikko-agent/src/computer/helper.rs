@@ -50,8 +50,8 @@ impl Permission {
     /// What is missing and how to switch it on, in plain words.
     pub fn how_to_turn_on(&self) -> String {
         if *self == Self::PikkoScreenAccess {
-            return "Pikko can't see or use the screen because screen access is off. To turn it on, \
-                    open Settings, choose AI & privacy, and switch on \"Let Pikko see and use the screen\". \
+            return "Plutos can't see or use the screen because screen access is off. To turn it on, \
+                    open Settings, choose AI & privacy, and switch on \"Let Plutos see and use the screen\". \
                     From a terminal: pikko screen-access on. Then ask me again."
                 .into();
         }
@@ -68,9 +68,9 @@ impl Permission {
             Self::PikkoScreenAccess => unreachable!("answered above"),
         };
         format!(
-            "Pikko can't {what} because a permission is switched off. To switch it on: \
+            "Plutos can't {what} because a permission is switched off. To switch it on: \
              open System Settings, choose Privacy & Security, then {pane}, and turn on agentd \
-             (the Pikko service). If you started Pikko by hand from a terminal, macOS asks \
+             (the Plutos service). If you started Plutos by hand from a terminal, macOS asks \
              about that terminal app instead, so turn it on for the terminal app. \
              Then ask me again."
         )

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Made app
-Comment=The window every app Pikko made for you runs in
+Comment=The window every app Plutos made for you runs in
 Exec=pikko-app made "<id>"
 Icon=pikko-made-app
 Terminal=false

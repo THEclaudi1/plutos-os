@@ -4,6 +4,7 @@
 pub mod container;
 pub mod deck;
 pub mod doc;
+pub mod editing;
 pub mod sheet;
 pub mod validate;
 
@@ -39,7 +40,7 @@ impl fmt::Display for DocError {
         match self {
             DocError::TooBig(what) => write!(f, "This file is too big: {what}."),
             DocError::Malformed(why) => {
-                write!(f, "This file is damaged or not a Pikko file: {why}.")
+                write!(f, "This file is damaged or not a Plutos file: {why}.")
             }
             DocError::Refused(why) => write!(f, "This file was refused: {why}."),
         }

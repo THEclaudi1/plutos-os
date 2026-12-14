@@ -11,7 +11,7 @@
 #
 # The GitHub runner (temporary, until the system is stable): when the Mac has put a
 # registration token in ~/pikko-box/.runner-token over SSH (it is never typed or
-# shown), this computer is registered as a runner for pikkoos/pikko-os, labelled
+# shown), this computer is registered as a runner for plutos-operating-system/plutos-os, labelled
 # pikko-box, used only by .github/workflows/box.yml (pushes to the repository's
 # branches, manual runs, nightly; never pull requests). It runs as its own system
 # user, pikko-runner (home /opt/pikko-runner), not as you, so it cannot read your
@@ -34,7 +34,7 @@ TOKEN_FILE="$HOME/pikko-box/.runner-token"
 #   bash tools/box-setup.sh --remove-runner  (on the Mac: removes it, and its registration)
 if [ "$(uname -s)" = Darwin ]; then
   BOX="${PIKKO_BOX:-pikko-box}"
-  REPO=pikkoos/pikko-os
+  REPO=plutos-operating-system/plutos-os
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$BOX" true ||
     { echo "box-setup: can't reach $BOX over SSH with the Mac's key (run ssh-copy-id $BOX first)." >&2; exit 3; }
   # The runner only on request (--runner); a plain run sets up SSH and Docker only.
@@ -61,7 +61,7 @@ fi
 
 [ "$(id -u)" -ne 0 ] || { echo "box-setup: run it as yourself, not root (it uses sudo where needed)." >&2; exit 2; }
 # Ubuntu itself, or Pikko OS (ID=pikko, ID_LIKE=ubuntu).
-grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: this is for Ubuntu or Pikko OS." >&2; exit 2; }
+grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: this is for Ubuntu or Plutos OS." >&2; exit 2; }
 
 remove_runner() {
   echo "==> Remove the GitHub runner"
@@ -157,7 +157,7 @@ setup_runner() {
     (cd "$RUNNER_DIR" && sudo ./svc.sh stop >/dev/null 2>&1 || true)
   fi
   (cd "$RUNNER_DIR" && sudo -u "$RUNNER_USER" ./config.sh --unattended --replace \
-    --url https://github.com/pikkoos/pikko-os --token "$token" \
+    --url https://github.com/plutos-operating-system/plutos-os --token "$token" \
     --name "$(hostname)-pikko-box" --labels pikko-box --work _work >/dev/null)
   token=""
   rm -f "$TOKEN_FILE"

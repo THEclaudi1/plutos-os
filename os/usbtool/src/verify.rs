@@ -26,12 +26,12 @@ impl fmt::Display for VerifyError {
         match self {
             VerifyError::NoKey => write!(
                 f,
-                "This copy of the tool has no Pikko signing key, so it cannot check the download."
+                "This copy of the tool has no Plutos signing key, so it cannot check the download."
             ),
             VerifyError::BadKey => write!(f, "The built-in signing key is damaged."),
             VerifyError::BadSignature => write!(
                 f,
-                "The checksum list is not signed by Pikko. Download it again and do not use this image."
+                "The checksum list is not signed by Plutos. Download it again and do not use this image."
             ),
             VerifyError::NotListed(n) => {
                 write!(f, "The signed checksum list does not mention {n}.")

@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Office
+Comment=Write documents, work with numbers and make presentations
+Exec=pikko-app office %U
+Icon=org.pikkoos.Office
+Terminal=false
+Categories=Office;WordProcessor;Spreadsheet;Presentation;
+Keywords=document;word;write;letter;spreadsheet;excel;table;numbers;presentation;powerpoint;deck;slides;
+MimeType=application/x-pikko-doc;application/x-pikko-sheet;application/x-pikko-slides;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Office
+DBusActivatable=false
+X-Pikko-Builtin=true

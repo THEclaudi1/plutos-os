@@ -192,6 +192,11 @@ impl AppBackend for DocsApp {
                 self.blocking(move |m| m.open(win, &path, &roots)).await
             }
             AppCall::DocsNew => self.module.new_doc(win),
+            AppCall::DocsNewFromTemplate { template } => {
+                let path = pikko_office::template_path(template);
+                self.blocking(move |m| m.new_from_template(win, &path, template.title()))
+                    .await
+            }
             AppCall::DocsSaveBegin { total } => self.module.save_begin(win, total),
             AppCall::DocsSaveChunk { upload, seq, text } => {
                 self.module.save_chunk(win, upload, seq, &text)
@@ -203,6 +208,11 @@ impl AppBackend for DocsApp {
             AppCall::DocsDraftEnd { upload } => {
                 self.blocking(move |m| m.draft_end(win, upload)).await
             }
+            AppCall::DocsLook { unsaved } => {
+                self.blocking(move |m| m.look(win, unsaved, &roots)).await
+            }
+            AppCall::DocsKeepMine => self.module.keep_mine(win),
+            AppCall::DocsTakeTheirs => self.blocking(move |m| m.take_theirs(win, &roots)).await,
             AppCall::DocsDraftClear => self.module.draft_clear(win),
             AppCall::DocsRecoverFind => self.blocking(move |m| Ok(m.recover_find(win))).await,
             AppCall::DocsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,
@@ -211,7 +221,15 @@ impl AppBackend for DocsApp {
                 let chooser = GtkChooser {
                     parent: ctx.window.parent(),
                 };
-                match save_token(&chooser, ctx, "Save document", "Untitled", EXTENSION).await? {
+                match save_token(
+                    &chooser,
+                    ctx,
+                    "Save as Plutos document",
+                    "Untitled",
+                    EXTENSION,
+                )
+                .await?
+                {
                     None => Ok(json!({ "cancelled": true })),
                     Some(token) => {
                         let path = resolve_save_path(ctx, &token, EXTENSION)?;

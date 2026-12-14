@@ -1,7 +1,7 @@
 // A menu that drops from a button (WAI-ARIA menu button pattern): opens with
 // focus on its first (or last) item; Up/Down move and wrap, Home/End jump,
 // Escape or Tab close it and give focus back to the button.
-import type { ComponentChildren } from "preact";
+import { Fragment, type ComponentChildren } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 
 export interface MenuItem {
@@ -9,6 +9,12 @@ export interface MenuItem {
   /** Items next to each other with the same group are drawn under one
    * heading (a role="group" with that name). */
   group?: string;
+  /** A shortcut that really is bound, shown at the item's end (spoken as
+   * the item's `aria-keyshortcuts`, not as part of its name). */
+  hint?: string;
+  keys?: string;
+  /** A line is drawn above this item (a separator between sections). */
+  separatorBefore?: boolean;
   onSelect(): void;
 }
 
@@ -18,12 +24,14 @@ interface Props {
   items: MenuItem[];
   /** Which item has focus when it opens. */
   start: "first" | "last";
+  /** It is closing: its exit plays and it takes no clicks. */
+  leaving?: boolean;
   /** Closes the menu (with the key that closed it); the caller returns
    * focus to its button. */
   onClose(key?: "Escape" | "Tab"): void;
 }
 
-export function Menu({ id, label, items, start, onClose }: Props) {
+export function Menu({ id, label, items, start, leaving, onClose }: Props) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const focusAt = (i: number) => {
@@ -65,19 +73,33 @@ export function Menu({ id, label, items, start, onClose }: Props) {
   };
 
   const button = (item: MenuItem, i: number) => (
-    <button
-      key={item.label}
-      type="button"
-      role="menuitem"
-      class="menu-item"
-      tabIndex={-1}
-      ref={(el) => {
-        refs.current[i] = el;
-      }}
-      onClick={() => item.onSelect()}
-    >
-      {item.label}
-    </button>
+    <Fragment key={item.label}>
+      {item.separatorBefore && i > 0 && <div class="menu-sep" role="separator" />}
+      <button
+        type="button"
+        role="menuitem"
+        class="menu-item"
+        tabIndex={-1}
+        aria-keyshortcuts={item.keys}
+        ref={(el) => {
+          refs.current[i] = el;
+        }}
+        onClick={() => item.onSelect()}
+      >
+        {item.hint === undefined ? (
+          item.label
+        ) : (
+          <>
+            <span class="menu-label" dir="auto">
+              {item.label}
+            </span>
+            <span class="menu-key" aria-hidden="true">
+              {item.hint}
+            </span>
+          </>
+        )}
+      </button>
+    </Fragment>
   );
 
   // Runs of items with the same group go under one heading; focus still
@@ -106,7 +128,7 @@ export function Menu({ id, label, items, start, onClose }: Props) {
   }
 
   return (
-    <div class="menu" role="menu" id={id} aria-label={label} onKeyDown={onKeyDown}>
+    <div class={leaving ? "menu leaving" : "menu"} inert={leaving} role="menu" id={id} aria-label={label} onKeyDown={onKeyDown}>
       {parts}
     </div>
   );

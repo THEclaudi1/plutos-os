@@ -14,6 +14,7 @@ import { call, on } from "../../lib/bridge";
 import type { NotificationView } from "../../gen/NotificationView";
 import type { Rect } from "../../gen/Rect";
 import { Notification } from "../../lib/components/Notification";
+import { useLeaving, useSlide } from "../../lib/presence";
 
 /** Room below the last card (its shadow). */
 const BOTTOM_ROOM = 24;
@@ -34,6 +35,8 @@ function Banners() {
   const [list, setList] = useState<NotificationView[]>([]);
   const stackRef = useRef<HTMLDivElement>(null);
   const last = useRef("");
+  const shown = useLeaving(list);
+  const order = shown.map((e) => `${e.item.id}${e.leaving ? "x" : ""}`).join(",");
 
   useEffect(() => {
     const offs = [
@@ -49,13 +52,14 @@ function Banners() {
     const stack = stackRef.current;
     if (!stack) return;
     const report = () => {
+      // A card that is fading out takes no clicks but still has room.
       const cards = Array.from(stack.querySelectorAll<HTMLElement>(".note"));
-      const rects = cards.map((c) => rectOf(stack, c));
-      const key = JSON.stringify(rects);
+      const rects = cards.filter((c) => !c.classList.contains("leaving")).map((c) => rectOf(stack, c));
+      const key = JSON.stringify([rects, cards.length]);
       if (key === last.current) return;
       last.current = key;
       call({ call: "surface_set_input_rects", args: { rects } }).catch(() => undefined);
-      const bottom = rects.reduce((b, r) => Math.max(b, r.y + r.height), 0);
+      const bottom = cards.map((c) => rectOf(stack, c)).reduce((b, r) => Math.max(b, r.y + r.height), 0);
       if (bottom > 0) {
         call({ call: "surface_request_height", args: { px: bottom + BOTTOM_ROOM } }).catch(() => undefined);
       }
@@ -64,7 +68,8 @@ function Banners() {
     const ro = new ResizeObserver(report);
     ro.observe(stack);
     return () => ro.disconnect();
-  }, [list]);
+  }, [order]);
+  useSlide(stackRef, ".note", shown.map((e) => e.item.id).join(","));
 
   const act = (id: number, action: string) => {
     call({ call: "notify_action", args: { id, action } }).catch(() => undefined);
@@ -76,8 +81,8 @@ function Banners() {
 
   return (
     <div class="stack" ref={stackRef} role="status" aria-label="Notifications">
-      {list.map((n) => (
-        <Notification key={n.id} n={n} showApp protect onAction={act} onDismiss={dismiss} />
+      {shown.map(({ item: n, leaving }) => (
+        <Notification key={n.id} n={n} showApp protect leaving={leaving} onAction={act} onDismiss={dismiss} />
       ))}
     </div>
   );

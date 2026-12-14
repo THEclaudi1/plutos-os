@@ -260,7 +260,7 @@ async fn missing_socket_is_agent_down() {
     assert_eq!(client.ask("hi", |_| {}).await, Err(AgentDown));
     assert_eq!(client.call(Request::Tiers).await, Err(AgentDown));
     assert_eq!(client.undo(Uuid::nil(), true).await, Err(AgentDown));
-    assert_eq!(AgentDown.to_string(), "Pikko's assistant isn't running.");
+    assert_eq!(AgentDown.to_string(), "Plutos's assistant isn't running.");
 }
 
 #[tokio::test]
@@ -432,7 +432,7 @@ async fn undo_on_an_old_agentd_undoes_the_latest_only_when_that_is_the_card() {
     assert_eq!(
         client.undo(id, false).await,
         Ok(Response::Refused {
-            message: "Update Pikko's assistant to undo this.".into(),
+            message: "Update Plutos's assistant to undo this.".into(),
             place: None
         })
     );
@@ -461,7 +461,7 @@ async fn a_raw_undo_by_id_never_reaches_an_old_agentd() {
     assert_eq!(
         reply,
         Ok(Response::Refused {
-            message: "Update Pikko's assistant to undo this.".into(),
+            message: "Update Plutos's assistant to undo this.".into(),
             place: None
         })
     );

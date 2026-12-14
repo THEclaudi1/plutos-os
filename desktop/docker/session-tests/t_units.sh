@@ -49,7 +49,7 @@ grep -qx 'Wants=pikko-shell.service' "$D/units/pikko-session.target" ||
 for u in localsearch-3.service tracker-miner-fs-3.service evolution-source-registry.service \
   evolution-calendar-factory.service evolution-addressbook-factory.service; do
   rig_assert_eq "$(key "$D/units/skip/$u.d/pikko-skip.conf" ExecCondition)" \
-    /usr/libexec/pikko/pikko-not-in-pikko "$u is skipped in Pikko"
+    /usr/libexec/pikko/pikko-not-in-pikko "$u is skipped in Plutos"
 done
 
 N="$D/libexec/pikko-not-in-pikko"
@@ -67,7 +67,7 @@ default=gtk
 org.freedesktop.impl.portal.Screenshot=wlr
 org.freedesktop.impl.portal.ScreenCast=wlr" "portals config"
 
-rig_assert_eq "$(key "$E" Name)" "Pikko (preview)" "session Name"
+rig_assert_eq "$(key "$E" Name)" "Plutos (preview)" "session Name"
 rig_assert_eq "$(key "$E" Exec)" /usr/bin/pikko-session "session Exec"
 rig_assert_eq "$(key "$E" DesktopNames)" "Pikko;wlroots" "session DesktopNames"
 rig_assert_eq "$(key "$E" Type)" Application "session Type"
@@ -86,7 +86,7 @@ import xml.etree.ElementTree as ET
 VERBS = {"focus-ask-bar", "toggle-control-centre", "toggle-notifications", "volume-up", "volume-down",
          "mute-toggle", "brightness-up", "brightness-down", "toggle-command-bar", "open-terminal",
          "focus-menu-bar", "focus-dock", "open-home", "screenshot", "lock", "close-top-surface",
-         "log-out", "focus-desktop", "focus-card", "toggle-overview", "screenshot-bar"}
+         "log-out", "focus-desktop", "focus-card", "toggle-overview", "screenshot-bar", "open-settings", "force-quit"}
 local = lambda tag: tag.rsplit("}", 1)[-1]
 rc = ET.parse(sys.argv[1]).getroot()
 for kb in (e for e in rc.iter() if local(e.tag) == "keyboard"):
@@ -113,13 +113,14 @@ grep -q '<keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shell
 for b in 'W-n:toggle-notifications' 'XF86AudioRaiseVolume:volume-up' 'XF86AudioLowerVolume:volume-down' \
   'XF86AudioMute:mute-toggle' 'XF86MonBrightnessUp:brightness-up' 'XF86MonBrightnessDown:brightness-down' \
   'W-space:toggle-command-bar' 'W-m:focus-menu-bar' 'W-d:focus-dock' 'W-e:open-home' \
-  'C-A-t:open-terminal' 'Print:screenshot' 'W-l:lock' 'W-S-d:focus-desktop' 'W-p:focus-card'; do
+  'C-A-t:open-terminal' 'Print:screenshot' 'W-l:lock' 'W-S-d:focus-desktop' 'W-p:focus-card' \
+  'C-comma:open-settings' 'C-A-Escape:force-quit'; do
   grep -q "<keybind key=\"${b%%:*}\"><action name=\"Execute\" command=\"/usr/bin/pikko-shellctl ${b#*:}\" /></keybind>" "$D/labwc/rc.xml" ||
     rig_assert_eq "missing" "${b%%:*}" "rc.xml binds ${b#*:}"
 done
 glib-compile-schemas --strict --dry-run "$D/schemas" ||
   rig_assert_eq "invalid" "valid" "the shell's schema compiles"
-grep -q "<default>\['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Calculator.desktop'\]</default>" \
+grep -q "<default>\['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Office.desktop', 'org.pikkoos.Calculator.desktop'\]</default>" \
   "$D/schemas/org.pikkoos.shell.gschema.xml" || rig_assert_eq "missing" "pinned-apps" "the dock's default pins"
 for b in A-Tab A-S-Tab A-F4 W-Left W-Right W-Up W-S-Left W-S-Right W-h W-plus W-minus; do
   grep -q "<keybind key=\"$b\">" "$D/labwc/rc.xml" || rig_assert_eq "missing" "$b" "rc.xml lists the window keybinds"

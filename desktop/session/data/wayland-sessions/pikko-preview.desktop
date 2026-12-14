@@ -1,6 +1,6 @@
 [Desktop Entry]
-Name=Pikko (preview)
-Comment=The Pikko desktop, an early preview
+Name=Plutos (preview)
+Comment=The Plutos desktop, an early preview
 Exec=/usr/bin/pikko-session
 TryExec=/usr/bin/pikko-session
 Type=Application

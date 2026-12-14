@@ -35,19 +35,41 @@ wait_until() {  # seconds since show-splash
   while awk -v e="$(elapsed)" -v t="$1" 'BEGIN{exit !(e<t)}'; do sleep 0.1; done
 }
 
-# Geometry the script is written for: mark centred on 1280x800.
-LBL="440 510 400 56"        # label area: x y w h (below the mark)
-BOX="440 580 400 56"        # password box area
+# Geometry the script is written for: the 360x340 lockup centred on 1280x800.
+MARKBOX="576 330 128 128"   # inside the p: the finished logo has ice here
+LOGO="460 230 360 340"      # the whole lockup
+LBL="440 590 400 56"        # label area: x y w h (below the lockup)
+BOX="440 645 400 56"        # password box area
 
 start_ply boot
-wait_until 1.5
+# The logo builds once over 1.5 s. Early frames carry far less ice than the finished one,
+# and the last frame holds (frames are kept for the PR as proof).
+wait_until 0.35
+$SHOT grab anim1
+wait_until 0.7
+$SHOT grab anim2
+wait_until 1.0
+$SHOT grab anim3
+wait_until 1.3
+$SHOT grab anim4
+wait_until 2.5
 $SHOT grab boot1
 c=$($SHOT hex boot1 3 3)
-coral=$($SHOT near boot1 576 336 128 128 '#FF8A66')
-if [ "$c" = "0B1520" ] && [ "$coral" -gt 200 ]; then pass boot_splash_is_ink_with_mark
-else fail boot_splash_is_ink_with_mark "corner=$c coral=$coral"; fi
+ice=$($SHOT near boot1 $MARKBOX '#F4E6D2')
+if { [ "$c" = "16141A" ] || [ "$c" = "16131A" ]; } && [ "$ice" -gt 200 ]; then pass boot_splash_is_black_with_mark
+else fail boot_splash_is_black_with_mark "corner=$c ice=$ice"; fi
+early=$($SHOT near anim1 $LOGO '#F4E6D2')
+final=$($SHOT near boot1 $LOGO '#F4E6D2')
+if [ "$early" -lt $((final * 95 / 100)) ] && ! cmp -s "$OUT/anim1.png" "$OUT/boot1.png"; then pass logo_builds_up
+else fail logo_builds_up "early=$early final=$final"; fi
+haze=$($SHOT near boot1 $LOGO '#8CCBEA' 10)
+if [ "$haze" -gt 50 ]; then pass moon_is_haze; else fail moon_is_haze "haze=$haze"; fi
+wait_until 3.2
+$SHOT grab boot_hold
+if cmp -s "$OUT/boot1.png" "$OUT/boot_hold.png"; then pass logo_holds_still
+else fail logo_holds_still "frame changed after the build finished"; fi
 
-wait_until 2.5
+wait_until 3.4
 $SHOT grab boot2
 n=$($SHOT notink boot2 $LBL)
 if [ "$n" -eq 0 ]; then pass no_text_before_slow; else fail no_text_before_slow "notink=$n"; fi
@@ -62,11 +84,11 @@ xdotool mousemove 640 400
 ( plymouth ask-for-password --prompt="Disk" >"$OUT/answer.txt" 2>&1 ) &
 sleep 1.5
 $SHOT grab pw0
-b0=$($SHOT near pw0 $BOX '#EAF0F5')
+b0=$($SHOT near pw0 $BOX '#F4E6D2')
 for _ in 1 2 3; do xdotool key a; sleep 0.3; done
 sleep 0.7
 $SHOT grab pw3
-b3=$($SHOT near pw3 $BOX '#EAF0F5')
+b3=$($SHOT near pw3 $BOX '#F4E6D2')
 if [ "$b3" -gt $((b0 + 100)) ]; then pass password_prompt_draws_bullets
 else fail password_prompt_draws_bullets "before=$b0 after=$b3"; fi
 

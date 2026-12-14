@@ -1,6 +1,6 @@
 [package]
 name = "pikko-web-host"
-description = "Hosting Pikko's web UI: the pikko:// scheme, the loading rules, one shared web process, the bridge and layer-shell surfaces."
+description = "Hosting Plutos's web UI: the pikko:// scheme, the loading rules, one shared web process, the bridge and layer-shell surfaces."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -8,22 +8,22 @@
 [on_battery]
 title = "Plug in the charger first"
 body = "The battery is at {percent}%. Installing takes a while, and a computer that runs out of power halfway is a worry. Plug in the charger, or wait until the battery is above 50%, then start again. Nothing has been changed."
-action = "Close and keep trying Pikko OS"
+action = "Close and keep trying Plutos OS"
 
 [bitlocker]
 title = "Windows has locked this drive"
-body = "This drive is protected by BitLocker, so Pikko OS will not touch it. Start Windows, open Settings, search for \"BitLocker\" and choose to suspend protection. Then restart from the USB stick and try again. Nothing has been changed."
-action = "Close and keep trying Pikko OS"
+body = "This drive is protected by BitLocker, so Plutos OS will not touch it. Start Windows, open Settings, search for \"BitLocker\" and choose to suspend protection. Then restart from the USB stick and try again. Nothing has been changed."
+action = "Close and keep trying Plutos OS"
 
 [intel_rst]
-title = "This drive is in a mode Pikko OS can't see yet"
-body = "The drive is set to Intel RST (RAID) mode. Changing that can stop Windows from starting, so we have not touched anything. You can still try Pikko OS from this stick."
-action = "Close and keep trying Pikko OS"
+title = "This drive is in a mode Plutos OS can't see yet"
+body = "The drive is set to Intel RST (RAID) mode. Changing that can stop Windows from starting, so we have not touched anything. You can still try Plutos OS from this stick."
+action = "Close and keep trying Plutos OS"
 
 [disk_errors]
 title = "The drive reports errors"
-body = "We won't write to a drive that says it is failing. Back up what matters and have the drive checked. Nothing has been changed. You can still try Pikko OS from this stick."
-action = "Close and keep trying Pikko OS"
+body = "We won't write to a drive that says it is failing. Back up what matters and have the drive checked. Nothing has been changed. You can still try Plutos OS from this stick."
+action = "Close and keep trying Plutos OS"
 
 [stick_removed]
 title = "The USB stick was pulled out"
@@ -37,48 +37,48 @@ action = "Close and start the installer again"
 
 [generic_failure]
 title = "Something went wrong"
-body = "The installer stopped before it finished. You can try again, or keep trying Pikko OS from this stick."
-action = "Close and keep trying Pikko OS"
+body = "The installer stopped before it finished. You can try again, or keep trying Plutos OS from this stick."
+action = "Close and keep trying Plutos OS"
 
 [refused]
-title = "Pikko OS can't be installed this way"
-body = "Nothing was changed. Go back and choose again, or keep trying Pikko OS from this stick."
+title = "Plutos OS can't be installed this way"
+body = "Nothing was changed. Go back and choose again, or keep trying Plutos OS from this stick."
 action = "Go back"
 
 [unfinished_install]
 title = "An earlier install did not finish"
-body = "An earlier install of Pikko OS on this drive stopped part way, and the drive has changed since, so it can't carry on. It left new partitions of about {leftover} right after Windows, which have no drive letter. Pikko won't remove them by itself, because a mistake there could harm Windows. To keep Windows: start Windows, open Disk Management, delete only the partitions with no drive letter that add up to about {leftover}, then start the installer again. Or choose Replace to use the whole drive, which erases everything on it."
+body = "An earlier install of Plutos OS on this drive stopped part way, and the drive has changed since, so it can't carry on. It left new partitions of about {leftover} right after Windows, which have no drive letter. Plutos won't remove them by itself, because a mistake there could harm Windows. To keep Windows: start Windows, open Disk Management, delete only the partitions with no drive letter that add up to about {leftover}, then start the installer again. Or choose Replace to use the whole drive, which erases everything on it."
 action = "Replace the whole drive instead"
 
 [unfinished_replace]
 title = "An earlier install did not finish"
-body = "An earlier install of Pikko OS was replacing everything on this drive and stopped part way, so what was on the drive before is already gone. The drive has changed since, so that install can't carry on. It left about {leftover} of new partitions. Choose Replace to start again on the whole drive; it erases everything on it."
+body = "An earlier install of Plutos OS was replacing everything on this drive and stopped part way, so what was on the drive before is already gone. The drive has changed since, so that install can't carry on. It left about {leftover} of new partitions. Choose Replace to start again on the whole drive; it erases everything on it."
 action = "Replace the whole drive"
 
 [windows_hibernated]
 title = "Windows is only half asleep"
 body = "Windows was put to sleep deeply (hibernation or fast startup) and has not shut down fully. In Windows, choose Restart (not Shut down), or turn off Fast startup. Then try again. Nothing has been changed."
-action = "Close and keep trying Pikko OS"
+action = "Close and keep trying Plutos OS"
 
 [windows_marked_for_check]
 title = "Windows wants to check its drive"
 body = "Start Windows once and let it finish checking. Shut it down fully (not Sleep), then try again. Nothing has been changed."
-action = "Close and keep trying Pikko OS"
+action = "Close and keep trying Plutos OS"
 
 [not_enough_space]
 title = "There is not enough free room beside Windows"
-body = "Pikko OS needs {need} and the biggest free gap on this drive is {have}. Pikko never shrinks Windows itself. To make room: start Windows, open Disk Management, right-click the C: drive and choose Shrink Volume. Or run the Pikko Windows assistant, which does it for you. Then start the installer again. You can also choose Replace to use the whole drive, which erases everything on it."
+body = "Plutos OS needs {need} and the biggest free gap on this drive is {have}. Plutos never shrinks Windows itself. To make room: start Windows, open Disk Management, right-click the C: drive and choose Shrink Volume. Or run the Plutos Windows assistant, which does it for you. Then start the installer again. You can also choose Replace to use the whole drive, which erases everything on it."
 action = "Replace the whole drive instead"
 
 [no_uefi_windows]
 title = "Windows starts in an older way here"
-body = "Windows on this computer starts in an older way, so Pikko OS can't be installed beside it. You can still replace the whole drive, or set things up yourself with Advanced."
+body = "Windows on this computer starts in an older way, so Plutos OS can't be installed beside it. You can still replace the whole drive, or set things up yourself with Advanced."
 action = "Replace the whole drive instead"
 
 [bios_boot]
 title = "This computer starts in an older way"
-body = "Pikko OS can't be installed on a computer that starts in this older way yet. You can still try it from this stick: nothing is installed and nothing is changed."
-action = "Close and keep trying Pikko OS"
+body = "Plutos OS can't be installed on a computer that starts in this older way yet. You can still try it from this stick: nothing is installed and nothing is changed."
+action = "Close and keep trying Plutos OS"
 
 [disk_name_mismatch]
 title = "That is not the drive's name"
@@ -87,5 +87,5 @@ action = "Type the name again"
 
 [unsupported_layout]
 title = "This drive is set up in a way the installer doesn't handle yet"
-body = "Nothing has been changed. You can still try Pikko OS from this stick."
-action = "Close and keep trying Pikko OS"
+body = "Nothing has been changed. You can still try Plutos OS from this stick."
+action = "Close and keep trying Plutos OS"

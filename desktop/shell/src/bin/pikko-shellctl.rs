@@ -7,7 +7,8 @@
 //! which step by 5%, `Super+Space` → `toggle-command-bar`, `Super+M` →
 //! `focus-menu-bar`, `Super+D` → `focus-dock`, `Super+Shift+D` →
 //! `focus-desktop`, `Super+P` → `focus-card`, `Super+Tab` → `toggle-overview`, `Super+E` → `open-home`,
-//! `Print` → `screenshot`, `Shift+Print` → `screenshot-bar`, `Super+L` → `lock`; `close-top-surface` is not
+//! `Print` → `screenshot`, `Shift+Print` → `screenshot-bar`, `Super+L` → `lock`, `Ctrl+,` →
+//! `open-settings`, `Ctrl+Alt+Esc` → `force-quit`; `close-top-surface` is not
 //! bound: Esc is each surface's own). labwc's root menu runs `log-out`: the
 //! shell's Log out ("Log out now?", then apps asked to close), never
 //! labwc's own Exit.
@@ -117,8 +118,8 @@ fn focus_ask_bar() -> std::process::ExitCode {
     });
     match result {
         Ok(true) => std::process::ExitCode::SUCCESS,
-        Ok(false) => fail("Pikko's shell isn't running"),
-        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
+        Ok(false) => fail("Plutos's shell isn't running"),
+        Err(e) => fail(&format!("Plutos's shell didn't answer: {e}")),
     }
 }
 
@@ -204,6 +205,6 @@ fn main() -> std::process::ExitCode {
     });
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => fail(&format!("Pikko's shell didn't answer: {e}")),
+        Err(e) => fail(&format!("Plutos's shell didn't answer: {e}")),
     }
 }

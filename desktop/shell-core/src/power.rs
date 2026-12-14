@@ -44,8 +44,8 @@ const MAX_WHY: usize = 80;
 
 /// "Pikko was updated. Log out and in to finish.", as one of the shell's
 /// own notifications (shown once).
-pub const UPDATED_FROM: &str = "Pikko";
-pub const UPDATED_SUMMARY: &str = "Pikko was updated";
+pub const UPDATED_FROM: &str = "Plutos";
+pub const UPDATED_SUMMARY: &str = "Plutos was updated";
 pub const UPDATED_BODY: &str = "Log out and in to finish.";
 
 /// What the flow says next.
@@ -318,9 +318,9 @@ where
 /// The words when going ahead failed (logind or PackageKit said no).
 pub fn failed_words(action: PowerAction) -> &'static str {
     match action {
-        PowerAction::ShutDown => "Pikko couldn't shut down. Try again.",
-        PowerAction::Restart => "Pikko couldn't restart. Try again.",
-        _ => "Pikko couldn't log you out. Try again.",
+        PowerAction::ShutDown => "Plutos couldn't shut down. Try again.",
+        PowerAction::Restart => "Plutos couldn't restart. Try again.",
+        _ => "Plutos couldn't log you out. Try again.",
     }
 }
 

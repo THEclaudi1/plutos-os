@@ -82,6 +82,14 @@ pub fn list() -> Vec<(String, String)> {
     v
 }
 
+/// The name of the installed app `desktop_id` (with `.desktop`) if the shell
+/// would launch it.
+pub fn name_of(desktop_id: &str) -> Option<String> {
+    shown()
+        .find(|a| a.id().is_some_and(|id| id == desktop_id))
+        .map(|a| a.name().to_string())
+}
+
 fn shown() -> impl Iterator<Item = gio::AppInfo> {
     gio::AppInfo::all().into_iter().filter(|a| a.should_show())
 }

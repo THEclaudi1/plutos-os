@@ -8,6 +8,7 @@ pub mod dialog;
 pub mod dock;
 pub mod firstrun;
 pub mod history;
+pub mod home;
 pub mod menubar;
 pub mod osd;
 pub mod overview;

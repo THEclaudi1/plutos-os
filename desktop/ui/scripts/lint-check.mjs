@@ -1,8 +1,10 @@
 // Checks the lint rule that keeps outside text out of markup: every line of
 // lint-fixtures/banned.tsx marked `// banned` is flagged, no other line is,
 // and src/ is clean. Run by `npm run lint`.
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { ESLint } from "eslint";
+import { motionProblems } from "./motion-lint.mjs";
 
 const fixture = "lint-fixtures/banned.tsx";
 const eslint = new ESLint();
@@ -31,7 +33,60 @@ if (problems !== 0) {
   failed = true;
 }
 
+// The type scale (src/lib/tokens.css): a font size in a stylesheet is one of
+// the scale's tokens, or carries "type-exception: why" on its line or the line
+// above. No `font:` shorthand either (it resets Inter's features and optical
+// sizing); `font: inherit` is fine.
+// Every stylesheet except tokens.css is held to the scale.
+const cssFiles = (dir) =>
+  readdirSync(dir).flatMap((n) => {
+    const p = join(dir, n);
+    return statSync(p).isDirectory() ? cssFiles(p) : p.endsWith(".css") ? [p] : [];
+  });
+for (const file of cssFiles("src")) {
+  if (file === "src/lib/tokens.css") continue;
+  const lines = readFileSync(file, "utf8").split("\n");
+  lines.forEach((line, i) => {
+    const decl = /^\s*(font-size|font)\s*:\s*([^;]*);?/.exec(line);
+    if (!decl) return;
+    const [, prop, value] = decl;
+    const excused = /type-exception/.test(line) || /type-exception/.test(lines[i - 1] ?? "");
+    if (excused) return;
+    const ok = prop === "font" ? /^inherit\b/.test(value) : /^(var\(--fs-[a-z-]+\)|calc\(var\(--fs-[a-z-]+\) \* var\(--[a-z-]+\)\)|inherit)\s*(\/\*.*)?$/.test(value.trim());
+    if (!ok) {
+      console.error(`${file}:${i + 1}: ${line.trim()}  (use a --fs-* step from tokens.css, or add "type-exception: why")`);
+      failed = true;
+    }
+  });
+}
+// The motion system (src/lib/tokens.css, motion.css): a duration or an easing
+// in a stylesheet is one of the tokens (var(--dur-*), var(--ease-*), or a
+// ready-made var(--anim-*)), or carries "motion-exception: why" on its line or
+// the line above (a loop that pulses a dot, say). Only compositor properties
+// are animated: keyframes may set opacity, transform, scale, translate and
+// rotate and nothing else, and a transition names opacity, those, or a colour
+// on a small control, never a size, a position or `all`. The `animation` and
+// `transition` shorthands and their -duration, -timing-function and -delay
+// longhands are all read.
+for (const file of cssFiles("src")) {
+  if (file === "src/lib/tokens.css") continue;
+  for (const problem of motionProblems(file, readFileSync(file, "utf8"))) {
+    console.error(problem);
+    failed = true;
+  }
+}
+// The rule itself: lint-fixtures/motion.css marks each line it must flag
+// with "/* flagged */" and none other.
+{
+  const text = readFileSync("lint-fixtures/motion.css", "utf8");
+  const want = text.split("\n").flatMap((l, i) => (/\/\* flagged \*\//.test(l) ? [i + 1] : []));
+  const got = [...new Set(motionProblems("lint-fixtures/motion.css", text).map((p) => Number(p.split(":")[1])))].sort((a, b) => a - b);
+  if (want.length === 0 || JSON.stringify(got) !== JSON.stringify(want)) {
+    console.error(`lint-fixtures/motion.css: flagged lines ${JSON.stringify(got)}, want ${JSON.stringify(want)}`);
+    failed = true;
+  }
+}
 if (failed) {
   process.exit(1);
 }
-console.log(`lint rule flags all ${want.length} banned lines of ${fixture} and src/ is clean`);
+console.log(`lint rule flags all ${want.length} banned lines of ${fixture}, the motion rule flags its fixture, and src/ is clean`);

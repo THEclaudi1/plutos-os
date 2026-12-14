@@ -26,7 +26,7 @@ fn main() -> std::process::ExitCode {
 }
 
 #[cfg(target_os = "macos")]
-const USAGE: &str = "I'm started by the Pikko service (agentd), not by hand. \
+const USAGE: &str = "I'm started by the Plutos service (agentd), not by hand. \
 To check permissions and screens, run: pikko-input-helper --selftest";
 
 #[cfg(target_os = "macos")]
@@ -110,7 +110,7 @@ mod linux {
     use crate::pikko::PikkoHelper;
     use crate::pikko::config::PikkoConfig;
 
-    const USAGE: &str = "I'm started by the Pikko service (agentd), not by hand. \
+    const USAGE: &str = "I'm started by the Plutos service (agentd), not by hand. \
 To check the desktop session, run: pikko-input-helper --selftest";
 
     enum Mode {
@@ -216,7 +216,7 @@ To check the desktop session, run: pikko-input-helper --selftest";
             }
         } else {
             println!(
-                "permissions: problem. I can't reach the Pikko desktop's screen socket, so I can't see or control anything."
+                "permissions: problem. I can't reach the Plutos desktop's screen socket, so I can't see or control anything."
             );
             ExitCode::from(1)
         }

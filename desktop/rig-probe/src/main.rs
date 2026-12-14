@@ -13,7 +13,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 use webkit6::prelude::*;
 
 const PAGE: &str = r#"<!doctype html>
-<html><body style="margin:0;background:#FF8A66">
+<html><body style="margin:0;background:#C98E62">
 <input id="t" autofocus style="position:absolute;left:200px;top:50px"
  oninput="document.title = this.value">
 </body></html>"#;

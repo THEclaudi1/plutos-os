@@ -33,6 +33,11 @@ pub const NAMESPACE: &str = "pikko-control-centre";
 /// The layer-shell namespace of the wallpaper picker.
 pub const WALLPAPER_NAMESPACE: &str = "pikko-wallpaper-picker";
 
+/// How long a closing panel stays up for its exit animation before it is
+/// hidden: `--dur-fast` in ui/src/lib/tokens.css (120 ms) and a frame.
+/// Change the two together; ui/tests/motion.spec.ts checks the CSS side.
+pub const EXIT: Duration = Duration::from_millis(140);
+
 /// How long a closed panel keeps its web view.
 pub const FREE_AFTER: Duration = Duration::from_secs(60);
 
@@ -141,6 +146,8 @@ pub struct PanelHost {
     free_timers: Vec<(Surface, glib::SourceId)>,
     /// Panels whose time ran out while they were open: freed on close.
     expired: Vec<Surface>,
+    /// Panels playing their exit: hidden when the timer fires.
+    closing: Vec<(Surface, glib::SourceId)>,
 }
 
 impl PanelHost {
@@ -161,6 +168,34 @@ impl PanelHost {
     pub fn forget(&mut self, surface: Surface) -> Option<glib::SourceId> {
         let i = self.free_timers.iter().position(|(s, _)| *s == surface)?;
         Some(self.free_timers.remove(i).1)
+    }
+
+    /// Whether `surface` is playing its exit.
+    pub fn is_closing(&self, surface: Surface) -> bool {
+        self.closing.iter().any(|(s, _)| *s == surface)
+    }
+
+    /// `surface` plays its exit until `timer` fires.
+    pub fn set_closing(&mut self, surface: Surface, timer: glib::SourceId) {
+        self.cancel_closing(surface);
+        self.closing.push((surface, timer));
+    }
+
+    /// Forgets `surface`'s exit timer without removing it (it has fired).
+    pub fn forget_closing(&mut self, surface: Surface) -> Option<glib::SourceId> {
+        let i = self.closing.iter().position(|(s, _)| *s == surface)?;
+        Some(self.closing.remove(i).1)
+    }
+
+    /// Stops `surface`'s exit (it opens again); whether one was playing.
+    pub fn cancel_closing(&mut self, surface: Surface) -> bool {
+        match self.forget_closing(surface) {
+            Some(t) => {
+                t.remove();
+                true
+            }
+            None => false,
+        }
     }
 
     /// `surface`'s time ran out while it was open: free it when it closes.
