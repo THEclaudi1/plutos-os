@@ -1,4 +1,4 @@
-# Pikko Terminal: the rc file bash starts with (bash --rcfile ... -i).
+# Plutos Terminal: the rc file bash starts with (bash --rcfile ... -i).
 # First, keep the two private values out of the environment, so nothing the
 # person runs, their own .bashrc included, ever inherits them.
 if [ -n "${PIKKO_TERMINAL_FIFO-}" ]; then

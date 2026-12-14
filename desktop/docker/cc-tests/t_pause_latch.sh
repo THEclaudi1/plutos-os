@@ -143,7 +143,7 @@ sleep 0.2
 "$PROBE" vptr-move 300 300
 "$PROBE" vptr-hold clean 100 >/dev/null
 sleep 0.5
-rig_assert_eq "$(paused_bars)" 1 "Pikko's own virtual pointer does not pause"
+rig_assert_eq "$(paused_bars)" 1 "Plutos's own virtual pointer does not pause"
 rig_assert_eq "$(events)" '[]' "and queues nothing"
 echo "virtual_input_does_not_pause OK"
 

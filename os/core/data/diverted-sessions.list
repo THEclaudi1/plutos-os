@@ -1,5 +1,5 @@
-# Session entries Pikko diverts (one absolute path per line) so the login screen
-# offers only Pikko. Source: ubuntu-session, gnome-session-common, gnome-session-bin.
+# Session entries Plutos diverts (one absolute path per line) so the login screen
+# offers only Plutos. Source: ubuntu-session, gnome-session-common, gnome-session-bin.
 # Task 10's Docker image re-checks this list against the real packages.
 /usr/share/wayland-sessions/ubuntu.desktop
 /usr/share/wayland-sessions/ubuntu-wayland.desktop

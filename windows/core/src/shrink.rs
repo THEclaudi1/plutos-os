@@ -53,7 +53,7 @@ impl ShrinkRefusal {
                 steps.join(" ")
             ),
             ShrinkRefusal::NotEnough { want_mb, can_make_mb } => format!(
-                "Windows can only make about {} GB free, and Pikko OS needs {} GB. To make more room: free up space on C: by deleting or moving big files, run Disk Cleanup, and turn off hibernation. Then try again. Or choose Replace, which uses the whole disk and needs no room from Windows (back up first).",
+                "Windows can only make about {} GB free, and Plutos OS needs {} GB. To make more room: free up space on C: by deleting or moving big files, run Disk Cleanup, and turn off hibernation. Then try again. Or choose Replace, which uses the whole disk and needs no room from Windows (back up first).",
                 gb(*can_make_mb),
                 gb(*want_mb)
             ),
@@ -144,10 +144,10 @@ pub fn run_shrink(
     let after = p.unallocated_mb();
     let enough = after >= plan.want_free_mb.min(MIN_LINUX_MB);
     let words = if enough {
-        format!("Done. There is now {} GB of free room for Pikko OS. Your Windows files were not touched.", gb(after))
+        format!("Done. There is now {} GB of free room for Plutos OS. Your Windows files were not touched.", gb(after))
     } else {
         format!(
-            "Windows made {} GB free, which is not enough (Pikko OS needs {} GB). Your files are fine. Free up more space and try again, or choose Replace.",
+            "Windows made {} GB free, which is not enough (Plutos OS needs {} GB). Your files are fine. Free up more space and try again, or choose Replace.",
             gb(after),
             gb(MIN_LINUX_MB)
         )

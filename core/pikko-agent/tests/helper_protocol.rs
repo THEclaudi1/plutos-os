@@ -719,7 +719,7 @@ fn permission_steps_name_agentd_and_explain_the_terminal() {
     for p in [Permission::Accessibility, Permission::ScreenRecording] {
         let steps = p.how_to_turn_on();
         assert!(
-            steps.contains("turn on agentd (the Pikko service)"),
+            steps.contains("turn on agentd (the Plutos service)"),
             "{steps}"
         );
         assert!(steps.contains("terminal"), "{steps}");

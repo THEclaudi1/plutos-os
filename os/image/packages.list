@@ -1,4 +1,4 @@
-# The Pikko OS image package set (plan Task 17). One name per line; text after
+# The Plutos OS image package set (plan Task 17). One name per line; text after
 # "#" is a comment. build-iso.sh installs these on top of Task 3's rootfs recipe
 # (mmdebstrap minbase + ubuntu-minimal), with --no-install-recommends.
 # Not here, on purpose: GNOME, an indexer (localsearch, tracker-miner-fs), an

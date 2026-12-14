@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="pikko_input_activity_v1">
   <copyright>
-    Copyright 2026 Pikko OS contributors.
+    Copyright 2026 Plutos OS contributors.
     Licensed under the GNU General Public License, version 2 only, as labwc is.
   </copyright>
 
   <description summary="when did a person last touch the keyboard, mouse or screen">
-    Pikko's computer control must stop the moment the person takes over, and
+    Plutos's computer control must stop the moment the person takes over, and
     must not mistake its own synthetic input for the person. This protocol
     reports input from physical devices only: events from devices created
     through the virtual-pointer and virtual-keyboard protocols are never

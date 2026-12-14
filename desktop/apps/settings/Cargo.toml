@@ -1,6 +1,6 @@
 [package]
 name = "pikko-settings"
-description = "Pikko Settings: the backend library (a Rust backend per page behind small port traits). No GTK, WebKit or layer-shell."
+description = "Plutos Settings: the backend library (a Rust backend per page behind small port traits). No GTK, WebKit or layer-shell."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

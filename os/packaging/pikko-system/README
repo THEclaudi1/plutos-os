@@ -1,7 +1,7 @@
 pikko-system
 ============
 
-Pikko OS system programs: snapshot updates with automatic fallback, the recovery
+Plutos OS system programs: snapshot updates with automatic fallback, the recovery
 menu, the boot report, the first-boot import and pikko-bootctl.
 
 There are no maintainer scripts, and installing the package changes nothing

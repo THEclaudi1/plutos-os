@@ -1,4 +1,4 @@
-# Pikko OS live session (plan Task 19 Part A): the computer's own disks are left alone.
+# Plutos OS live session (plan Task 19 Part A): the computer's own disks are left alone.
 # Only on a live boot (boot=casper on the kernel command line); the same image installed to
 # disk never hides its own disks. Disks on the USB bus (the stick itself, a stick the user
 # plugs in) and optical drives stay visible to udisks; every other disk is not offered for

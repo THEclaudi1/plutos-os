@@ -79,7 +79,7 @@ jobs:
             exit 1
           fi
 
-  # Builds all eleven Pikko packages at the tag's version (R6), installs them in a
+  # Builds all eleven Plutos packages at the tag's version (R6), installs them in a
   # clean ubuntu:26.04 on this machine's own architecture and runs every package
   # test (os/docker/release-package-test.sh). pikko-os, pikko-branding and
   # pikko-os-image are Architecture: all, so only the amd64 leg uploads them.
@@ -214,7 +214,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
-          # Every Pikko package of this release and the previous two (rollback).
+          # Every Plutos package of this release and the previous two (rollback).
           pool=site/pool/main/p/pikko
           mkdir -p "$pool"
           cp debs/*.deb "$pool/"
@@ -264,11 +264,11 @@ jobs:
           if [ "$kind" = --prerelease ]; then
             notes="Pre-release for testing: not in the apt repository or the Homebrew tap, and never installed automatically."
           else
-            notes="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
+            notes="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Plutos AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Plutos OS at one version; it changes nothing until you run pikko-convert. Plutos now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
           fi
           gh release create "$GITHUB_REF_NAME" debs/*.deb mac/*.tar.gz mac/SHA256SUMS-macos.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Pikko $GITHUB_REF_NAME" \
+            --title "Plutos $GITHUB_REF_NAME" \
             "$kind" \
             --notes "$notes"
 

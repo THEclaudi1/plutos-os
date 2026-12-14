@@ -93,7 +93,7 @@ pub fn render(roots: &[RootEntry], root_uuid: &str) -> String {
     for r in roots {
         for ver in &r.versions {
             s.push_str(&format!(
-                "menuentry \"Pikko ({name}, {ver})\" --id pikko-{name}-{ver} {{\n  linux /roots/{name}/vmlinuz-{ver} {cmd}\n  initrd /roots/{name}/initrd.img-{ver}\n}}\n",
+                "menuentry \"Plutos ({name}, {ver})\" --id pikko-{name}-{ver} {{\n  linux /roots/{name}/vmlinuz-{ver} {cmd}\n  initrd /roots/{name}/initrd.img-{ver}\n}}\n",
                 name = r.name,
                 cmd = cmdline(root_uuid, &r.name),
             ));

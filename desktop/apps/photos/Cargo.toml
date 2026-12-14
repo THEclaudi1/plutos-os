@@ -1,6 +1,6 @@
 [package]
 name = "pikko-photos"
-description = "Pikko Photos: the module behind the Photos app (library, groups, viewer, device-only edits). GTK-free."
+description = "Plutos Photos: the module behind the Photos app (library, groups, viewer, device-only edits). GTK-free."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

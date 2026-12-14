@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  labwc configuration for the Pikko (preview) session (labwc-config(5)).
+  labwc configuration for the Plutos (preview) session (labwc-config(5)).
   pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
   layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
   so it is not set here. With more than one layout, XKB_DEFAULT_OPTIONS adds
@@ -41,7 +41,7 @@
     <font place="MenuItem"><name>Inter</name><size>10</size></font>
     <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
   </theme>
-  <!-- Pikko's built-in apps (org.pikkoos.*) are undecorated GTK windows that
+  <!-- Plutos's built-in apps (org.pikkoos.*) are undecorated GTK windows that
        never ask for a title bar through xdg-decoration, so labwc is told to
        draw its (40 px, ink) server-side bar for them. -->
   <windowRules>

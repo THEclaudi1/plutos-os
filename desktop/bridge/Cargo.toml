@@ -1,6 +1,6 @@
 [package]
 name = "pikko-bridge"
-description = "The typed bridge between Pikko's web surfaces and the shell host, with per-surface permissions."
+description = "The typed bridge between Plutos's web surfaces and the shell host, with per-surface permissions."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

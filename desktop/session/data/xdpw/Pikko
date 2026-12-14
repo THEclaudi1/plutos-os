@@ -1,5 +1,5 @@
 # xdg-desktop-portal-wlr's config for the Pikko session (XDG_CURRENT_DESKTOP
-# starts with Pikko). Screen sharing asks through Pikko's own card, which
+# starts with Plutos). Screen sharing asks through Plutos's own card, which
 # lists the monitors (labwc has no window capture).
 [screencast]
 chooser_type=dmenu

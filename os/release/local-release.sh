@@ -241,7 +241,7 @@ build_iso() {
   ISO_BUILT=1
 }
 
-NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
+NOTES_FULL="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Plutos AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Plutos OS at one version; it changes nothing until you run pikko-convert. Plutos now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
 NOTES_PRE="Pre-release for testing: not in the apt repository or the Homebrew tap, and never installed automatically."
 
 ISO_BUILT=0
@@ -323,6 +323,6 @@ if [ "$REPHASE" = 0 ]; then
     git -C "$REPO" branch -r --contains HEAD | grep -q . || die "HEAD is not on the remote; push your branch first (the tag needs a commit GitHub has)"
     target=(--target "$(git -C "$REPO" rev-parse HEAD)")
   fi
-  gh release create "$TAG" "${ASSETS[@]}" --repo "$SLUG" --title "Pikko $TAG" "$KIND" ${target[@]+"${target[@]}"} --notes "$NOTES"
+  gh release create "$TAG" "${ASSETS[@]}" --repo "$SLUG" --title "Plutos $TAG" "$KIND" ${target[@]+"${target[@]}"} --notes "$NOTES"
 fi
 say "Published."

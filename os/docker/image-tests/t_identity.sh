@@ -112,7 +112,7 @@ image_has_pikko_apt_source_with_signed_by() {
   else
     grep -qx 'Enabled: no' "$s" || { bad $t "no key at $key, yet the source is enabled"; return; }
     if [ "${IMAGE_REQUIRE_SITE_KEY:-0}" = 1 ]; then
-      bad $t "built without the Pikko site key (PIKKO_APT_KEYRING); a release image must carry it"
+      bad $t "built without the Plutos site key (PIKKO_APT_KEYRING); a release image must carry it"
       return
     fi
     ok $t "NOTE: dev build without the site key: source shipped disabled; IMAGE_REQUIRE_SITE_KEY=1 makes this fail"

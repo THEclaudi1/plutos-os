@@ -1,4 +1,4 @@
-# Pikko Terminal shell integration for zsh. Sourced last by zdotdir/.zshrc.
+# Plutos Terminal shell integration for zsh. Sourced last by zdotdir/.zshrc.
 #
 # Talks to the Terminal only through the FIFO named by PIKKO_TERMINAL_FIFO,
 # with the pane's nonce on every line. The command text is never sent, only

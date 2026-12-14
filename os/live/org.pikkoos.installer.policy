@@ -3,12 +3,12 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Pikko OS</vendor>
+  <vendor>Plutos OS</vendor>
   <vendor_url>https://pikkoos.org</vendor_url>
 
   <action id="org.pikkoos.installer">
-    <description>Install Pikko OS on this computer</description>
-    <message>Your password is needed to install Pikko OS</message>
+    <description>Install Plutos OS on this computer</description>
+    <message>Your password is needed to install Plutos OS</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

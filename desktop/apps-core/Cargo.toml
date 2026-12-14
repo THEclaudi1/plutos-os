@@ -1,6 +1,6 @@
 [package]
 name = "pikko-apps-core"
-description = "Pikko core apps: pure logic shared by the Calculator and other first-party apps."
+description = "Plutos core apps: pure logic shared by the Calculator and other first-party apps."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

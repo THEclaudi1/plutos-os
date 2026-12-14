@@ -1,6 +1,6 @@
 [package]
 name = "pikko-terminal"
-description = "Pikko's Terminal: a native VTE window with tabs, splits, profiles and search."
+description = "Plutos's Terminal: a native VTE window with tabs, splits, profiles and search."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

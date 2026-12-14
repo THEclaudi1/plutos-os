@@ -24,7 +24,7 @@ impl Http for UreqHttp {
 /// Where the image goes: a folder of Pikko's in the person's local app data.
 fn image_dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(std::env::temp_dir);
-    base.join("Pikko").join("image")
+    base.join("Plutos").join("image")
 }
 
 fn safe_name(n: &str) -> bool {
@@ -62,7 +62,7 @@ fn fetch(url: &str, dest: &Path, phase: &'static str, progress: &dyn Fn(Progress
 }
 
 pub fn download(progress: &dyn Fn(Progress)) -> Result<ImageFiles, String> {
-    let assets = latest_release(&UreqHttp).map_err(|_| "Could not find the latest Pikko OS image. Check the internet connection and try again.".to_string())?;
+    let assets = latest_release(&UreqHttp).map_err(|_| "Could not find the latest Plutos OS image. Check the internet connection and try again.".to_string())?;
     if !safe_name(&assets.iso_name) {
         return Err("The image has an unexpected name, so nothing was downloaded.".into());
     }

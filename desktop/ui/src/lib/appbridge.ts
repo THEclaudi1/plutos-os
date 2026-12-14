@@ -80,7 +80,7 @@ export async function appCall(c: AppCall): Promise<unknown> {
 export async function hostCall(c: AppCall, tab: number | undefined): Promise<unknown> {
   const handler = window.webkit?.messageHandlers?.pikko;
   if (!handler) {
-    throw new Error("Not running inside Pikko's app host.");
+    throw new Error("Not running inside Plutos's app host.");
   }
   const envelope: AppEnvelope = tab === undefined ? { id: nextCallId(), body: c } : { id: nextCallId(), body: c, tab };
   const reply = (await handler.postMessage(JSON.stringify(envelope))) as Reply;

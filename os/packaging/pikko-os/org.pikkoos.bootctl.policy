@@ -3,7 +3,7 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Pikko OS</vendor>
+  <vendor>Plutos OS</vendor>
   <vendor_url>https://pikkoos.org</vendor_url>
 
   <action id="org.pikkoos.bootctl">

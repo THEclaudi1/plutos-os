@@ -1,4 +1,4 @@
-# Pikko Terminal shell integration for bash. Sourced last by ./bashrc.
+# Plutos Terminal shell integration for bash. Sourced last by ./bashrc.
 #
 # Talks to the Terminal only through the FIFO named by PIKKO_TERMINAL_FIFO,
 # with the pane's nonce on every line. The command text is never sent, only

@@ -255,7 +255,7 @@ mod ubuntu {
         let (code, out) = pikko(&env, &["updates", "now"]);
         assert_eq!(code, 0, "{out}");
         assert!(
-            out.contains("Pikko updated from 0.4.0~test202612131200 to 0.4.0~test202612131300."),
+            out.contains("Plutos updated from 0.4.0~test202612131200 to 0.4.0~test202612131300."),
             "{out}"
         );
         let calls = std::fs::read_to_string(bin.path().join("calls.log")).unwrap();
@@ -266,7 +266,7 @@ mod ubuntu {
         let (code, out) = pikko(&env, &["updates", "now"]);
         assert_eq!(code, 0, "{out}");
         assert!(
-            out.contains("Pikko is up to date (0.4.0~test202612131300)."),
+            out.contains("Plutos is up to date (0.4.0~test202612131300)."),
             "{out}"
         );
     }
@@ -283,7 +283,7 @@ mod ubuntu {
         env.push(("PIKKO_UPDATE_ASSUME_ROOT", conf.path()));
         let (code, out) = pikko(&env, &["updates", "now"]);
         assert_eq!(code, 0, "{out}");
-        assert!(out.contains("Pikko updated from"), "{out}");
+        assert!(out.contains("Plutos updated from"), "{out}");
         let calls = std::fs::read_to_string(p.join("calls.log")).unwrap();
         assert!(
             calls.contains("apt-get -y install --only-upgrade"),

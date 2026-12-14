@@ -2,7 +2,7 @@
 # (boot=casper), so the same image installed to disk is unchanged. Fixed argv only, nothing
 # read from the environment or a caller.
 #  1. greetd's live configuration is bind-mounted over /etc/greetd/config.toml, so greetd's
-#     initial_session signs the live user straight into the Pikko session. The sign-in
+#     initial_session signs the live user straight into the Plutos session. The sign-in
 #     package starts greetd with its own file (/usr/share/pikko/greeter/greetd.toml, set by a
 #     greetd.service drop-in), so the same file is bind-mounted over that one too (the "-" lets
 #     this step fail when that package or file is not there).

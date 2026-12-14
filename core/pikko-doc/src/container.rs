@@ -108,7 +108,7 @@ fn read_capped<R: Read>(r: R, cap: usize, what: &'static str) -> Result<Vec<u8>,
 /// Unpack and parse a container. Structure and size are checked here; `validate` checks content.
 pub fn load(bytes: &[u8]) -> Result<Container, DocError> {
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| malformed("it is not a Pikko file"))?;
+        .map_err(|_| malformed("it is not a Plutos file"))?;
     if zip.len() > MAX_ENTRIES {
         return Err(DocError::TooBig("it holds too many parts"));
     }

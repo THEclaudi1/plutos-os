@@ -258,7 +258,7 @@ reset
 page_up settings "Practice Settings"
 begin click-20.json "Press Apply twenty times"
 wait_end 120
-rig_assert_eq "$(cc_phase "$EVENTS")" Done "twenty of Pikko's own clicks finish ($(cc_text "$EVENTS"))"
+rig_assert_eq "$(cc_phase "$EVENTS")" Done "twenty of Plutos's own clicks finish ($(cc_text "$EVENTS"))"
 rig_assert_eq "$(clicks)" 20 "all twenty clicks landed"
 paused_ever && { echo "the session paused itself" >&2; exit 1; }
 echo "ok: virtual_input_does_not_pause_its_own_session"

@@ -39,7 +39,7 @@ impl fmt::Display for DocError {
         match self {
             DocError::TooBig(what) => write!(f, "This file is too big: {what}."),
             DocError::Malformed(why) => {
-                write!(f, "This file is damaged or not a Pikko file: {why}.")
+                write!(f, "This file is damaged or not a Plutos file: {why}.")
             }
             DocError::Refused(why) => write!(f, "This file was refused: {why}."),
         }

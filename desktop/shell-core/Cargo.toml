@@ -1,6 +1,6 @@
 [package]
 name = "pikko-shell-core"
-description = "Pikko shell: pure, GTK-free logic (tests on any host)."
+description = "Plutos shell: pure, GTK-free logic (tests on any host)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,4 +1,4 @@
-# UI image for the Pikko desktop: Node, Playwright's browsers and the fonts the
+# UI image for the Plutos desktop: Node, Playwright's browsers and the fonts the
 # shell uses (Inter and IBM Plex from Ubuntu's packages, never fetched; Unbounded is
 # mounted by ui-run.sh from desktop/fonts/unbounded).
 # Builds, lints and Playwright tests for desktop/ui run here; nothing is

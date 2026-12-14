@@ -28,7 +28,7 @@ impl Default for Prefs {
             spend_cap_usd: 5.0,
             tone: Tone::Brief,
             formality: Formality::Friendly,
-            assistant_name: "Pikko".into(),
+            assistant_name: "Plutos".into(),
             window_sort: true,
             show_me_how: false,
             notes_cloud: NotesCloud::Ask,

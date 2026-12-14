@@ -50,8 +50,8 @@ provider: string,
  */
 person: string, cloud_configured: boolean, online: boolean, } } | { "event": "home_layout", "data": { panel: boolean, } } | { "event": "home_install", "data": { available: boolean, } } | { "event": "jobs_running", "data": { running: number, waiting: number, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
 /**
- * Pikko is looking at the screen (computer control): the bar
- * shows a small dot labelled "Pikko is looking at your screen".
+ * Plutos is looking at the screen (computer control): the bar
+ * shows a small dot labelled "Plutos is looking at your screen".
  */
 looking: boolean, } } | { "event": "app_menu", "data": { app_id: string, groups: Array<MenuGroup>, } } | { "event": "glass", "data": { version: number, } } | { "event": "dock", "data": { pinned: Array<DockApp>, running: Array<DockApp>, } } | { "event": "ask_bar_focus", "data": { placeholder: string, } } | { "event": "dock_canned_ask", "data": { kind: CannedAsk, } } | { "event": "keyboard_released" } | { "event": "dock_autohide", "data": { on: boolean, } } | { "event": "lock_auth", "data": { state: LockAuthState, } } | { "event": "lock_caps", "data": { on: boolean, } } | { "event": "lock_view", "data": { time: string, date: string, cards: Array<SleptCardView>, held: string | null, } } | { "event": "lock_reply", "data": LockCard } | { "event": "greeter", "data": GreeterState } | { "event": "first_run", "data": FirstRunView } | { "event": "tour_hint", "data": { chip: string | null, } } | { "event": "keyboard_focus" } | { "event": "force_quit_open" } | { "event": "privacy", "data": { camera: Array<string>, microphone: Array<string>, } } | { "event": "phone", "data": { names: Array<string>, } } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, 
 /**

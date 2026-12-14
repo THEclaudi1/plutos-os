@@ -41,9 +41,9 @@ Part B (the live session; shipped by pikko-live, live boot only, boot=casper):
       service into the live system's writable layer, so the installed system's profile is never
       changed.
   pikko-install.desktop
-      "Install Pikko OS", runs the installer launcher through pkexec.
+      "Install Plutos OS", runs the installer launcher through pkexec.
   pikko-live-note/ (own cargo workspace: GTK 4 + gtk4-layer-shell), systemd/pikko-live-note.service
-      The note "Trying Pikko OS. Nothing on this computer is touched." on a top-layer surface,
+      The note "Trying Plutos OS. Nothing on this computer is touched." on a top-layer surface,
       top centre, with no input region. User unit wanted by pikko-session.target, live only.
   systemd/pikko-live-hwcheck.service
       User unit: opens the hardware check (pikko-app hwcheck, Task 21's bundle) once on the first

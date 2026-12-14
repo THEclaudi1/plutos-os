@@ -92,8 +92,8 @@ mod bus {
     const EVENTS_TIMEOUT: Duration = Duration::from_secs(1);
     const OPEN_TIMEOUT: Duration = Duration::from_secs(2);
 
-    const NO_SHELL: &str = "I can't reach the Pikko desktop's guard, so I stopped.";
-    const NO_ANSWER: &str = "I couldn't ask the Pikko desktop whether this is safe, so I stopped.";
+    const NO_SHELL: &str = "I can't reach the Plutos desktop's guard, so I stopped.";
+    const NO_ANSWER: &str = "I couldn't ask the Plutos desktop whether this is safe, so I stopped.";
 
     /// The shell, over the session bus. The connection is made on first use
     /// and made again if it was lost.

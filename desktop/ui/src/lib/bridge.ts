@@ -32,7 +32,7 @@ const listeners = new Map<EventName, Set<(data: never) => void>>();
 export async function call<C extends Call>(c: C): Promise<unknown> {
   const handler = window.webkit?.messageHandlers?.pikko;
   if (!handler) {
-    throw new Error("Not running inside Pikko's shell.");
+    throw new Error("Not running inside Plutos's shell.");
   }
   const envelope: Envelope = { id: nextId, body: c };
   nextId = nextId >= 0xffffffff ? 1 : nextId + 1;

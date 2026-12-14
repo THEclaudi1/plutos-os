@@ -30,8 +30,8 @@ export function Snapshot({
       <p class="cv-lead">{snapshotWords(null, canTake)}</p>
       <p>
         {canTake
-          ? "If anything goes wrong, Pikko can put the computer back exactly as it was."
-          : "Every change Pikko makes is written down, so Pikko can undo each one, in reverse order, if you want to go back or if something fails."}
+          ? "If anything goes wrong, Plutos can put the computer back exactly as it was."
+          : "Every change Plutos makes is written down, so Plutos can undo each one, in reverse order, if you want to go back or if something fails."}
       </p>
       <div class="cv-actions">
         <Button onClick={onBack}>Back</Button>

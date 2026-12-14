@@ -10,7 +10,7 @@ use std::path::PathBuf;
 type Result<T> = std::result::Result<T, SnapError>;
 
 /// What Settings shows when `Safety` is `PikkoPackagesOnly`.
-pub const WORDS_PIKKO_ONLY: &str = "Updates on this computer can go back for Pikko's own parts only. Ubuntu's parts update as usual.";
+pub const WORDS_PIKKO_ONLY: &str = "Updates on this computer can go back for Plutos's own parts only. Ubuntu's parts update as usual.";
 
 /// How long the rollback holds the packages.
 pub const HOLD_SECS: u64 = 7 * 86_400;
@@ -90,7 +90,7 @@ pub fn rollback_pikko(ctx: &Ctx, r: &dyn Runner, version: &str) -> Result<Vec<St
     )?;
     let names = pikko_packages(&listing);
     if names.is_empty() {
-        return Err(SnapError("no Pikko packages are installed".into()));
+        return Err(SnapError("no Plutos packages are installed".into()));
     }
     let pins = pinned(&names, version);
     // Lift any earlier hold first: apt will not move a held package.
@@ -105,7 +105,7 @@ pub fn rollback_pikko(ctx: &Ctx, r: &dyn Runner, version: &str) -> Result<Vec<St
     let bad = foreign(&changed_by(&sim));
     if !bad.is_empty() {
         return Err(SnapError(format!(
-            "going back would change parts that are not Pikko's ({}), so nothing was changed",
+            "going back would change parts that are not Plutos's ({}), so nothing was changed",
             bad.join(", ")
         )));
     }

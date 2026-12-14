@@ -49,7 +49,7 @@ grep -qx 'Wants=pikko-shell.service' "$D/units/pikko-session.target" ||
 for u in localsearch-3.service tracker-miner-fs-3.service evolution-source-registry.service \
   evolution-calendar-factory.service evolution-addressbook-factory.service; do
   rig_assert_eq "$(key "$D/units/skip/$u.d/pikko-skip.conf" ExecCondition)" \
-    /usr/libexec/pikko/pikko-not-in-pikko "$u is skipped in Pikko"
+    /usr/libexec/pikko/pikko-not-in-pikko "$u is skipped in Plutos"
 done
 
 N="$D/libexec/pikko-not-in-pikko"
@@ -67,7 +67,7 @@ default=gtk
 org.freedesktop.impl.portal.Screenshot=wlr
 org.freedesktop.impl.portal.ScreenCast=wlr" "portals config"
 
-rig_assert_eq "$(key "$E" Name)" "Pikko (preview)" "session Name"
+rig_assert_eq "$(key "$E" Name)" "Plutos (preview)" "session Name"
 rig_assert_eq "$(key "$E" Exec)" /usr/bin/pikko-session "session Exec"
 rig_assert_eq "$(key "$E" DesktopNames)" "Pikko;wlroots" "session DesktopNames"
 rig_assert_eq "$(key "$E" Type)" Application "session Type"

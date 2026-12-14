@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Pikko internal document, sheet and deck format with a strict validator"
+description = "Plutos internal document, sheet and deck format with a strict validator"
 
 [dependencies]
 serde = { version = "~1.0", features = ["derive"] }

@@ -467,7 +467,7 @@ impl DocsExport {
         let path = source::resolve_in_home(&self.home, &a.path)
             .map_err(|e| ToolError::BadArgs(e.to_string()))?;
         let kind = kind_of_file(&path)
-            .ok_or_else(|| bad("I can only export Pikko documents, spreadsheets and slides."))?;
+            .ok_or_else(|| bad("I can only export Plutos documents, spreadsheets and slides."))?;
         if !a.format.suits(kind) {
             return Err(bad("That format doesn't suit this kind of file."));
         }
@@ -500,7 +500,7 @@ impl Tool for DocsExport {
         "docs.export"
     }
     fn description(&self) -> &'static str {
-        "Save a copy of a Pikko file as Word, Excel, PowerPoint or PDF, beside the original."
+        "Save a copy of a Plutos file as Word, Excel, PowerPoint or PDF, beside the original."
     }
     fn schema(&self) -> Value {
         json!({

@@ -31,7 +31,7 @@ finish() { # PKG DESCRIPTION
 Package: $pkg
 Version: $VERSION
 Architecture: all
-Maintainer: Pikko OS <noreply@invalid.example>
+Maintainer: Plutos OS <noreply@invalid.example>
 Section: misc
 Priority: optional
 Description: $desc
@@ -72,13 +72,13 @@ Description=Pikko agent (stub)
 [Service]
 ExecStart=/usr/bin/agentd
 EOF
-finish pikko "Pikko agent and command (stub)"
+finish pikko "Plutos agent and command (stub)"
 
 # ---- pikko-desktop (SP1 Task 6, 15) -----------------------------------------------
 put pikko-desktop /usr/share/wayland-sessions/pikko-preview.desktop <<'EOF'
 [Desktop Entry]
-Name=Pikko (preview)
-Comment=Pikko desktop
+Name=Plutos (preview)
+Comment=Plutos desktop
 Exec=/usr/bin/pikko-session
 Type=Application
 DesktopNames=Pikko;wlroots
@@ -109,7 +109,7 @@ EOF
 put pikko-desktop /usr/share/pikko/labwc/rc.xml < <(placeholder)
 put pikko-desktop /usr/share/pikko/wallpapers/README < <(placeholder)
 put pikko-desktop /usr/share/themes/Pikko/labwc/themerc < <(placeholder)
-finish pikko-desktop "Pikko desktop (stub)"
+finish pikko-desktop "Plutos desktop (stub)"
 
 # ---- pikko-greeter (SP3 Task 17) ---------------------------------------------------
 put pikko-greeter /usr/share/pikko/greeter/greetd.toml <<'EOF'
@@ -149,12 +149,12 @@ Description=Pikko lock screen (stub)
 [Service]
 ExecStart=/usr/libexec/pikko/pikko-lock
 EOF
-finish pikko-greeter "Pikko greeter and lock (stub)"
+finish pikko-greeter "Plutos greeter and lock (stub)"
 
 # ---- pikko-branding (SP3 Task 8) with the pikko-boot-theme test-double --------------
 put pikko-branding /usr/share/plymouth/themes/pikko/pikko.plymouth <<'EOF'
 [Plymouth Theme]
-Name=Pikko
+Name=Plutos
 Description=Pikko boot splash (stub)
 ModuleName=script
 
@@ -205,8 +205,8 @@ write_dropin() {
 
 case "$action" in
   enable)
-    run "Switching the boot splash to Pikko's." sh -c "mkdir -p /usr/share/plymouth/themes && update-alternatives --install $ALT_LINK default.plymouth $ALT_PATH 200 >/dev/null && update-alternatives --set default.plymouth $ALT_PATH >/dev/null"
-    run "Switching the boot menu to Pikko's look." write_dropin
+    run "Switching the boot splash to Plutos's." sh -c "mkdir -p /usr/share/plymouth/themes && update-alternatives --install $ALT_LINK default.plymouth $ALT_PATH 200 >/dev/null && update-alternatives --set default.plymouth $ALT_PATH >/dev/null"
+    run "Switching the boot menu to Plutos's look." write_dropin
     say "Not rebuilding the start-up files (test double)."
     ;;
   disable)
@@ -223,21 +223,21 @@ case "$action" in
     ;;
 esac
 EOF
-finish pikko-branding "Pikko boot branding and boot-theme test double (stub)"
+finish pikko-branding "Plutos boot branding and boot-theme test double (stub)"
 
 # ---- pikko-apps (SP5, SP7) ----------------------------------------------------------
 put pikko-apps /usr/share/pikko/apps/README < <(placeholder)
 for a in files docs photos; do
   put pikko-apps "/usr/share/applications/pikko-$a.desktop" <<EOF
 [Desktop Entry]
-Name=Pikko $a
+Name=Plutos $a
 Exec=/bin/true
 Type=Application
 NoDisplay=true
 EOF
 done
-finish pikko-apps "Pikko apps (stub)"
+finish pikko-apps "Plutos apps (stub)"
 
 # ---- pikko-labwc (SP2 Task 5-10) ------------------------------------------------------
 put pikko-labwc /usr/share/pikko/labwc-stub/README < <(placeholder)
-finish pikko-labwc "Pikko compositor (stub; does not provide or replace labwc)"
+finish pikko-labwc "Plutos compositor (stub; does not provide or replace labwc)"

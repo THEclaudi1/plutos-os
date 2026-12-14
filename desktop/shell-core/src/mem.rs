@@ -276,7 +276,7 @@ pub fn gate_system(used_mb: Option<u64>, limit_mb: u64) -> Result<(), String> {
 /// pass on nothing).
 pub fn gate(s: &MemSummary, limit_mb: u64) -> Result<(), String> {
     if s.kb(Group::Shell) == 0 {
-        return Err("No Pikko shell is running, so there is nothing to measure.".into());
+        return Err("No Plutos shell is running, so there is nothing to measure.".into());
     }
     if s.kb(Group::Compositor) == 0 {
         return Err("No screen manager (labwc) is running, so there is nothing to measure.".into());

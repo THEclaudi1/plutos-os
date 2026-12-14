@@ -1,16 +1,16 @@
 pikko-os-image
 ==============
 
-Settings that make the Pikko OS image Pikko OS. Only the image installs this
+Settings that make the Plutos OS image Plutos OS. Only the image installs this
 package; a converted Ubuntu desktop never does, so its /etc/os-release stays
 Ubuntu's.
 
-  /usr/lib/os-release            Pikko OS identity (ID=pikko, ID_LIKE=ubuntu,
+  /usr/lib/os-release            Plutos OS identity (ID=pikko, ID_LIKE=ubuntu,
                                  UBUNTU_CODENAME kept). Ubuntu's file is put
                                  aside as /usr/lib/os-release.ubuntu (a dpkg
                                  diversion, the package's only script work).
   /etc/apt/sources.list.d/pikko.sources
-  /etc/apt/keyrings/pikko.gpg    Pikko updates from the signed Pikko apt site
+  /etc/apt/keyrings/pikko.gpg    Plutos updates from the signed Plutos apt site
                                  (the same key path as the README's steps).
   /usr/share/icons/hicolor/scalable/apps/pikko.svg
                                  the LOGO icon os-release names.

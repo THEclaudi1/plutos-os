@@ -1,4 +1,4 @@
-"""org.freedesktop.PolicyKit1.Authority mock for the Pikko rig (python3-dbusmock template).
+"""org.freedesktop.PolicyKit1.Authority mock for the Plutos rig (python3-dbusmock template).
 
 Start it with:  rig_mock_start_file "$RIG_DIR/polkit_authority_mock.py" org.freedesktop.PolicyKit1
 The call log is $RIG_OUT/mock-polkit_authority.calls.

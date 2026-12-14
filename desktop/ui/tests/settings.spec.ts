@@ -540,10 +540,10 @@ test("a dismissed password prompt leaves the channel as it was", async ({ page }
 
 test("Update now is one call and shows the result", async ({ page }) => {
   await openUpdates(page, {
-    updates_now: { ...STABLE, words: "Pikko updated from 0.3.0 to 0.4.0." , version: "0.4.0" },
+    updates_now: { ...STABLE, words: "Plutos updated from 0.3.0 to 0.4.0." , version: "0.4.0" },
   });
   await channelBox(page).getByRole("button", { name: "Update now" }).click();
-  await expect(channelBox(page).getByRole("status")).toHaveText("Pikko updated from 0.3.0 to 0.4.0.");
+  await expect(channelBox(page).getByRole("status")).toHaveText("Plutos updated from 0.3.0 to 0.4.0.");
   expect(await calls(page, "updates_now")).toEqual([{ call: "updates_now" }]);
   await expect(channelBox(page).getByRole("button", { name: "Update now" })).toBeEnabled();
 });

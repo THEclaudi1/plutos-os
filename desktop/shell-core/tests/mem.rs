@@ -185,7 +185,7 @@ fn gate_fails_when_no_shell_is_running() {
     let s = summarize(&[p(100, 1, "labwc", 31)], None);
     assert_eq!(
         gate(&s, 420),
-        Err("No Pikko shell is running, so there is nothing to measure.".to_string())
+        Err("No Plutos shell is running, so there is nothing to measure.".to_string())
     );
 }
 

@@ -236,7 +236,7 @@ async fn the_latest_tag_is_read_without_identifiers() {
             "/repos/plutos-operating-system/plutos-os/releases/latest",
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "tag_name": "v0.2.1", "name": "Pikko v0.2.1"
+            "tag_name": "v0.2.1", "name": "Plutos v0.2.1"
         })))
         .expect(1)
         .mount(&server)

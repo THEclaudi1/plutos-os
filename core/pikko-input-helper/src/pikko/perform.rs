@@ -13,7 +13,7 @@ use super::elements::{self, GuardState, ShellGuard};
 use crate::logic;
 
 /// What a person hears when the action would have touched Pikko's own window.
-pub const PIKKO_OWN: &str = "That belongs to Pikko, so I didn't touch it.";
+pub const PIKKO_OWN: &str = "That belongs to Plutos, so I didn't touch it.";
 const NOT_FOUND: &str = "I can't find that on screen.";
 const CANT_OPEN: &str = "I can't open that.";
 

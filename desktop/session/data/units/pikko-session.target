@@ -1,4 +1,4 @@
-# The Pikko (preview) session. pikko-session-start starts it once the apps'
+# The Plutos (preview) session. pikko-session-start starts it once the apps'
 # restricted socket and trusted.env exist, and stops it when the session ends.
 [Unit]
 Description=Pikko (preview) session
