@@ -200,9 +200,8 @@ impl Host {
             let status = host.agent_request(Request::Status).await;
             if let Ok(Response::Status(s)) = &status {
                 // Whether agent mode is on decides the menu bar's jobs menu.
-                let changed = host.overview.borrow().features != s.features;
+                let changed = host.overview.borrow_mut().set_features(s.features.clone());
                 if changed {
-                    host.overview.borrow_mut().features = s.features.clone();
                     let (running, waiting) = jobs_running(&host.home_jobs.borrow());
                     host.emit_to(Surface::MenuBar, &host.jobs_count(running, waiting));
                 }
@@ -254,13 +253,7 @@ impl Host {
     /// lists the `agent_mode` feature) the menu bar's item offers "Stop all
     /// jobs"; with it off the event is the one it always was.
     fn jobs_count(&self, running: u32, waiting: u32) -> Event {
-        let stoppable = self
-            .overview
-            .borrow()
-            .features
-            .iter()
-            .any(|f| f == "agent_mode")
-            .then_some(true);
+        let stoppable = self.overview.borrow().agent_mode().then_some(true);
         Event::JobsRunning {
             running,
             waiting,
