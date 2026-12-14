@@ -112,6 +112,7 @@ fn main() {
                             picture: None,
                             encrypt: false,
                             drivers: false,
+                            testing: false,
                         },
                         0,
                     );

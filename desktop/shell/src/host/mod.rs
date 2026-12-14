@@ -2951,31 +2951,48 @@ impl Host {
     /// Starts following the phone link for the menu bar's phone dot: every
     /// three seconds, while phone control is switched on, the link's control
     /// socket is asked who is connected, and the bars hear only when that
-    /// changes. With the switch off nothing is asked.
+    /// changes. With the switch off nothing is asked: the socket is not even
+    /// connected to. A failed question is said once on stderr (and again only
+    /// after one has worked, or the switch has been off).
     pub fn start_phone(self: &Rc<Self>) {
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             let mut watch = PhoneWatch::new();
             let config = PhoneConfig::from_env();
+            let mut said = false;
             loop {
-                let Some(h) = host.upgrade() else { return };
-                let job = h.assistant.borrow().as_ref().map(|a| {
-                    let link = LinkClient::beside(a.client.socket());
-                    a.runtime
-                        .spawn(async move { link.call(serde_json::json!({"cmd": "status"})).await })
-                });
-                drop(h);
-                let names = match job {
-                    Some(job) if config.is_on() => match job.await {
-                        Ok(Ok(reply)) => connected_from(&reply),
-                        _ => Vec::new(),
-                    },
-                    Some(job) => {
-                        job.abort();
-                        Vec::new()
+                let mut names = Vec::new();
+                if config.is_on() {
+                    let Some(h) = host.upgrade() else { return };
+                    let job = h.assistant.borrow().as_ref().map(|a| {
+                        let link = LinkClient::beside(a.client.socket());
+                        a.runtime.spawn(async move {
+                            link.call(serde_json::json!({"cmd": "status"})).await
+                        })
+                    });
+                    drop(h);
+                    let failed = match job {
+                        None => Some("the assistant's client is not started".to_owned()),
+                        Some(job) => match job.await {
+                            Ok(Ok(reply)) => {
+                                names = connected_from(&reply);
+                                None
+                            }
+                            Ok(Err(e)) => Some(e),
+                            Err(e) => Some(format!("the question was cut short ({e})")),
+                        },
+                    };
+                    match failed {
+                        Some(why) if !said => {
+                            said = true;
+                            eprintln!("pikko-shell: phone control is on but the link did not answer: {why}");
+                        }
+                        Some(_) => {}
+                        None => said = false,
                     }
-                    None => Vec::new(),
-                };
+                } else {
+                    said = false;
+                }
                 let Some(h) = host.upgrade() else { return };
                 if let Some(now) = watch.update(names) {
                     h.set_phones(now);

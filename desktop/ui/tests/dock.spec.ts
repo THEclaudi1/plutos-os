@@ -196,6 +196,19 @@ test("assistant off card offers Start it", async ({ page }) => {
   await expect(card(page)).toHaveCount(0);
 });
 
+test("assistant off card stays when an ask's end paints the indicator up just before Down", async ({ page }) => {
+  // An ask that dies with agentd ends before the event stream says Down: the
+  // indicator steps from Thinking to up, after the card showed. That is not agentd returning.
+  await open(page, [indicator("thinking"), { event: "agent_card", data: { kind: "assistant_off", safe_mode: null } }]);
+  await expect(card(page)).toContainText("Plutos's assistant isn't running");
+  await emit(page, indicator("device"));
+  await emit(page, indicator("off"));
+  await expect(card(page)).toContainText("Plutos's assistant isn't running");
+  // Back for real: off, then up.
+  await emit(page, indicator("device"));
+  await expect(card(page)).toHaveCount(0);
+});
+
 test("safe mode card offers Check my settings", async ({ page }) => {
   const msg = "I found a problem with your settings, so I'm asking before everything until you check them.";
   await open(page, [{ event: "agent_card", data: { kind: "assistant_off", safe_mode: msg } }]);

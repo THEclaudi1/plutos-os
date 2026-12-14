@@ -90,6 +90,7 @@ fn answers() -> Answers {
         picture: None,
         encrypt: false,
         drivers: false,
+        testing: false,
     }
 }
 
@@ -651,4 +652,65 @@ fn rtc_in_advanced_mode_follows_the_original_partition_types() {
         "type=0FC63DAF-8483-4772-8E79-3D69D8478F99",
     );
     assert_eq!(without, None);
+}
+
+#[test]
+fn test_builds_are_off_unless_the_person_asked() {
+    let (dir, h) = rig("testing-off", R3_MOUNTS);
+    run_configure(&h, &dir, &mut journal(), Some(PW)).unwrap();
+    assert!(
+        !dir.join("t/etc/apt/sources.list.d/pikko-testing.sources")
+            .exists()
+    );
+    assert!(
+        !dir.join("t/etc/apt/apt.conf.d/54pikko-testing-channel")
+            .exists()
+    );
+}
+
+#[test]
+fn get_test_builds_turns_the_testing_channel_on_in_the_new_system() {
+    let (dir, h) = rig("testing-on", R3_MOUNTS);
+    let list = dir.join("t/etc/apt/sources.list.d");
+    std::fs::create_dir_all(&list).unwrap();
+    std::fs::write(
+        list.join("pikko.sources"),
+        "Types: deb\nURIs: https://apt.example.test/pikko\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/pikko.gpg\n",
+    )
+    .unwrap();
+    let mut j = journal();
+    j.answers.testing = true;
+    run_configure(&h, &dir, &mut j, Some(PW)).unwrap();
+    let src = std::fs::read_to_string(list.join("pikko-testing.sources")).unwrap();
+    assert!(
+        src.contains("\nURIs: https://apt.example.test/pikko\n"),
+        "{src}"
+    );
+    assert!(
+        src.contains("\nSuites: testing\n") && !src.contains("Suites: stable"),
+        "{src}"
+    );
+    assert!(
+        src.contains("\nSigned-By: /etc/apt/keyrings/pikko.gpg\n"),
+        "{src}"
+    );
+    let conf =
+        std::fs::read_to_string(dir.join("t/etc/apt/apt.conf.d/54pikko-testing-channel")).unwrap();
+    assert!(
+        conf.contains("\"origin=Pikko,codename=testing\";"),
+        "{conf}"
+    );
+    // The stable source is the package's, and stays as it was.
+    assert!(
+        std::fs::read_to_string(list.join("pikko.sources"))
+            .unwrap()
+            .contains("Suites: stable")
+    );
+}
+
+#[test]
+fn the_testing_answer_is_optional_in_an_old_journal() {
+    let json = r#"{"locale":"en_US.UTF-8","keyboard":"us","timezone":"UTC","hostname":"h","login":"asha","full_name":"A","picture":null,"encrypt":false}"#;
+    let a: Answers = serde_json::from_str(json).unwrap();
+    assert!(!a.testing && !a.drivers);
 }

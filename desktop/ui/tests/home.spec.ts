@@ -172,7 +172,7 @@ test("an ask goes to the assistant and files come back as cards that open", asyn
   });
   await expect(page.getByText("Working on this computer…")).toHaveCount(0);
   await expect(page.getByText("Physics notes.docx")).toBeVisible();
-  clearCalls(page);
+  await clearCalls(page);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect.poll(async () => (await calls(page)).map((c) => c.call)).toContain("home_side_panel");
   expect(await calls(page)).toEqual([
@@ -313,6 +313,19 @@ test("offline, no assistant running, and no assistant connected are said plainly
   await expect(page.getByText("Plutos's assistant isn't running.").first()).toBeVisible();
   await page.getByRole("button", { name: "Start it" }).click();
   expect((await calls(page)).some((c) => c.call === "agent_start_assistant")).toBe(true);
+});
+
+test("the live session offers Install Plutos OS and an installed one does not", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT, { event: "home_install", data: { available: true } }]);
+  await expect(page.getByRole("button", { name: "Install Plutos OS" })).toBeVisible();
+  await expect(page).toHaveScreenshot("home-install.png");
+  const r = await new AxeBuilder({ page }).analyze();
+  expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+  await clearCalls(page);
+  await page.getByRole("button", { name: "Install Plutos OS" }).click();
+  expect(await calls(page)).toContainEqual({ call: "apps_launch", args: { desktop_id: "pikko-install.desktop" } });
+  await emit(page, { event: "home_install", data: { available: false } });
+  await expect(page.getByRole("button", { name: "Install Plutos OS" })).toHaveCount(0);
 });
 
 test("Ctrl Space opens the command bar and / goes to the composer", async ({ page }) => {

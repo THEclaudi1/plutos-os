@@ -1,0 +1,127 @@
+name: Testing channel
+# Builds the packages as <workspace version>~test<UTC yyyymmddHHMM> and publishes them as the
+# "testing" suite of the signed apt site. Only ci.yml calls this, from its testing-channel job
+# (a push to integration-0.4.0 after every test job passed, and PIKKO_TESTING_PUBLISH set).
+# Design: docs/design/2026-12-13-testing-channel.md.
+on:
+  workflow_call:
+permissions:
+  contents: read
+# bash -eo pipefail for every run step, so a failing command in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: sh core/packaging/release/testing-version.sh core/Cargo.toml > "$RUNNER_TEMP/v.out" && cat "$RUNNER_TEMP/v.out" >> "$GITHUB_OUTPUT"
+
+  # The same build and package tests as a release (os/docker/release-package-test.sh), at the
+  # test version. There is no earlier release to roll back to here, so that check is skipped.
+  build:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: The apt site's public keyring must be committed
+        run: |
+          keyring=core/packaging/release/pikko-archive-keyring.gpg
+          [ -s "$keyring" ] || { echo "::error::$keyring is missing: commit the public keyring published on the apt site."; exit 1; }
+      - name: Build every package in Ubuntu 26.04, then install and test them in a clean image
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p prev-debs
+          docker build -f os/docker/release-package.Dockerfile \
+            --build-arg "PIKKO_VERSION=$VERSION" --build-arg "PIKKO_APT_KEYRING_FILE=core/packaging/release/pikko-archive-keyring.gpg" -t pikko-pkg .
+          docker run --rm -e "PIKKO_VERSION=$VERSION" -v "$PWD/prev-debs:/prev-debs:ro" pikko-pkg
+          id=$(docker create pikko-pkg)
+          docker cp "$id:/debs" ./debs
+          docker rm "$id"
+          # One copy of the Architecture: all packages, from the amd64 leg.
+          if [ "${{ matrix.arch }}" != amd64 ]; then rm -f debs/*_all.deb; fi
+          ls -1 debs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testing-deb-${{ matrix.arch }}
+          path: debs/*.deb
+
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    # The same environment as a release (github-pages), so the same protections apply.
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One Pages writer at a time: release.yml and phase.yml use the same group.
+    concurrency:
+      group: pikko-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: testing-deb-*
+          merge-multiple: true
+          path: debs
+      - name: Keep this build as a pre-release, so later site builds can include it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "$TAG" debs/*.deb --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --title "Test build $VERSION" \
+            --notes "Test build of the next release for the testing update channel (sudo pikko updates channel testing). Not a release: it is never Latest, and the next full release replaces it."
+      - name: The last few test builds, and the full releases the stable suite needs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
+          sh core/packaging/release/testing-fetch.sh testing-debs 5
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+                   --limit 20 --json tagName --jq '.[].tagName' | head -n 3)
+          [ -n "$tags" ] || { echo "::error::There is no full release yet, so the stable suite cannot be rebuilt."; exit 1; }
+          echo "latest=$(printf '%s\n' "$tags" | head -n 1)" >> "$RUNNER_TEMP/latest.env"
+          # shellcheck disable=SC2086 # tags is a list of release tags
+          sh core/packaging/release/phase-fetch.sh site/pool/main/p/pikko "$RUNNER_TEMP/phase-table" $tags
+          cat "$RUNNER_TEMP/phase-table"
+      - name: Build the signed apt repository (stable as phase.yml builds it, plus testing)
+        env:
+          PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
+        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs
+      - name: Verify both suites, or deploy nothing
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          . "$RUNNER_TEMP/latest.env"
+          sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "${latest#v}"
+          sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --suite testing --require-version "$VERSION"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Remove test builds older than the last few
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh core/packaging/release/testing-fetch.sh --prune 5

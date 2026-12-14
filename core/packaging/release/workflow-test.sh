@@ -124,4 +124,44 @@ grep -q "^  pull_request:" "$imgwf" || fail "image.yml does not run on pull requ
 grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image/** changes"
 grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
 if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
+# 9. The testing channel (docs/design/2026-12-13-testing-channel.md): testing.yml is only called, by
+#    ci.yml's testing-channel job, which waits for every test job and runs on integration-0.4.0
+#    pushes only, once the founder turned PIKKO_TESTING_PUBLISH on. The signing key and the
+#    deploy are in one job, in the same environment and Pages group as a release.
+tw="$root/.github/workflows/testing.yml"
+ci="$root/.github/workflows/ci.yml"
+[ -f "$tw" ] || fail "testing.yml does not exist"
+grep -q '^  workflow_call:' "$tw" || fail "testing.yml is not a called workflow"
+if grep -Eq '^  (push|pull_request|pull_request_target|workflow_dispatch|schedule):' "$tw"; then fail "testing.yml can be started by something other than ci.yml"; fi
+awk '/^defaults:/ { d = 1; next } d && /^  run:/ { r = 1; next } d && r && /^    shell: bash[ \t]*$/ { ok = 1 } /^[a-z]/ { d = 0; r = 0 } END { exit !ok }' "$tw" \
+    || fail "testing.yml has no top-level defaults.run.shell: bash"
+[ "$(grep -c 'secrets\.PIKKO_APT_SIGNING_KEY' "$tw")" = 1 ] || fail "testing.yml must read the apt signing key exactly once"
+tp=$(awk '$0 == "  publish:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$tw")
+echo "$tp" | grep -q 'secrets\.PIKKO_APT_SIGNING_KEY' || fail "the signing key is not in the publish job"
+echo "$tp" | grep -q '^      name: github-pages$' || fail "testing publish is not in the github-pages environment"
+echo "$tp" | grep -q '^      group: pikko-pages$' || fail "testing publish is not in the pikko-pages group"
+echo "$tp" | grep -q 'cancel-in-progress: false' || fail "testing publish can be cancelled"
+v=$(grep -n 'verify-apt-site.sh ' "$tw" | head -n 1 | cut -d: -f1)
+d=$(grep -n 'uses: actions/deploy-pages' "$tw" | head -n 1 | cut -d: -f1)
+if [ -z "$v" ] || [ -z "$d" ] || [ "$v" -ge "$d" ]; then fail "testing.yml does not verify the site before deploy-pages"; fi
+grep -q 'sh core/packaging/release/build-apt-site.sh ' "$tw" || fail "testing.yml does not use build-apt-site.sh"
+if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository inline"; fi
+cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")
+[ -n "$cj" ] || fail "ci.yml has no testing-channel job"
+echo "$cj" | grep -q "github.ref == 'refs/heads/integration-0.4.0'" || fail "testing-channel is not limited to integration-0.4.0"
+echo "$cj" | grep -q "github.event_name == 'push'" || fail "testing-channel can run on a pull request"
+echo "$cj" | grep -q "vars.PIKKO_TESTING_PUBLISH == 'true'" || fail "testing-channel is not gated on vars.PIKKO_TESTING_PUBLISH"
+echo "$cj" | grep -q "uses: ./.github/workflows/testing.yml" || fail "testing-channel does not call testing.yml"
+# every other job of ci.yml that runs on a push must be waited for
+awk '/^jobs:/ { j = 1; next } j && /^  [a-z][a-z0-9-]*:[ \t]*$/ { sub(/:.*/, ""); gsub(/ /, ""); print }' "$ci" > "$work/ci-jobs"
+while read -r job; do
+    case "$job" in testing-channel | no-attribution | labwc-upstream) continue ;; esac
+    echo "$cj" | grep -q "^      - $job$" || fail "testing-channel does not wait for the $job job"
+done < "$work/ci-jobs"
+# the other site builders keep the testing suite, or their deploy would remove it
+for f in "$wf" "$phase"; do
+    grep -q 'testing-fetch.sh testing-debs' "$f" || fail "$(basename "$f") does not fetch the test builds"
+    # shellcheck disable=SC2016 # literal workflow text
+    grep -q 'build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs' "$f" || fail "$(basename "$f") does not build the testing suite"
+done
 echo "WORKFLOW TEST OK"

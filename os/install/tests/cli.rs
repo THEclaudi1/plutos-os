@@ -323,6 +323,7 @@ fn journal(mode: Mode, disk_id: &str) -> InstallJournal {
             picture: None,
             encrypt: false,
             drivers: false,
+            testing: false,
         },
         0,
     )

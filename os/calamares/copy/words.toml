@@ -32,6 +32,8 @@ advanced_button = "Open the partition tool"
 advanced_chosen = "Advanced is chosen. The partition tool opens in a separate window."
 drivers_label = "Install drivers for this computer's graphics and Wi-Fi (recommended)"
 drivers_body = "Adds NVIDIA graphics and Broadcom Wi-Fi drivers when this computer needs them. It uses the internet while installing; with no connection it finishes the first time the computer is online."
+testing_label = "Get test builds (for testing Plutos)"
+testing_body = "For people who help test Plutos OS. This computer then gets early builds of the next version along with its updates, and they may have rough edges. Leave it off for everyday use; you can change it later with: sudo pikko updates channel stable"
 unavailable = "Not available on this computer"
 selected = "Selected"
 

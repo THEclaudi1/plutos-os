@@ -652,6 +652,11 @@ pub enum Event {
     HomeLayout {
         panel: bool,
     },
+    /// Whether this is the live session from the install medium
+    /// (`boot=casper`), where the home offers "Install Plutos OS".
+    HomeInstall {
+        available: bool,
+    },
     /// How many jobs are running, and how many wait for the person (the
     /// menu bar's "3 jobs running", the home's heading).
     JobsRunning {

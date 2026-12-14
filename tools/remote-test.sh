@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Run a command on a GitHub Actions runner (remote-test.yml) and wait for it.
-# Usage: tools/remote-test.sh [--ref REF] [--label TEXT] -- COMMAND...
+# Usage: tools/remote-test.sh [--ref REF] [--label TEXT] [--runner LABEL] -- COMMAND...
+# --runner ubuntu-24.04-arm runs on arm64 (needs the workflow on the default branch to have the input).
 set -euo pipefail
 
 REPO="plutos-operating-system/plutos-os"
 WORKFLOW="remote-test.yml"
 ref=""
 label=""
+runner=""
 
 usage() {
-  echo "usage: $0 [--ref REF] [--label TEXT] -- COMMAND..." >&2
+  echo "usage: $0 [--ref REF] [--label TEXT] [--runner LABEL] -- COMMAND..." >&2
   exit 2
 }
 
@@ -17,6 +19,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --ref) [ $# -ge 2 ] || usage; ref="$2"; shift 2 ;;
     --label) [ $# -ge 2 ] || usage; label="$2"; shift 2 ;;
+    --runner) [ $# -ge 2 ] || usage; runner="$2"; shift 2 ;;
     --) shift; break ;;
     *) usage ;;
   esac
@@ -45,7 +48,7 @@ token="rt-$(date +%s)-$$"
 full_label="$token${label:+ $label}"
 
 gh workflow run "$WORKFLOW" --repo "$REPO" \
-  -f ref="$ref" -f command="$command" -f label="$full_label"
+  -f ref="$ref" -f command="$command" -f label="$full_label" ${runner:+-f runner="$runner"}
 
 run_id=""
 for _ in $(seq 1 30); do
