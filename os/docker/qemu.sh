@@ -5,7 +5,7 @@
 #              [--usb-disk P] [--scsi-disk P] [--nvme-disk P] [--smbios S] [--stick-disk P]
 #              [--kernel P] [--initrd P] [--append S]
 #   qemu_serial_wait PATTERN TIMEOUT_S     qemu_serial_send TEXT
-#   qemu_screenshot PNG                    qemu_hard_kill
+#   qemu_screenshot PNG                    qemu_click X Y W H    qemu_hard_kill
 #   qemu_usb_remove ID (also removes a --stick-disk: id stick0)     qemu_stop
 #   --stick-disk P: a virtio disk behind a PCIe root port, hot-unpluggable with
 #   `qemu_usb_remove stick0`; for guests whose kernel has no usb-storage driver (Task 29).
@@ -128,6 +128,10 @@ qemu_start() {
     args+=(-drive "if=none,id=usbd$n,format=raw,file=$d$snap" -device "usb-storage,bus=xhci.0,drive=usbd$n,id=usb$n")
     n=$((n + 1))
   done
+  # QEMU_TABLET=1: a pointer the test can click with (qemu_click).
+  if [ "${QEMU_TABLET:-0}" = 1 ]; then
+    args+=(-device "qemu-xhci,id=xhcitab" -device "usb-tablet,bus=xhcitab.0")
+  fi
   [ -z "$kernel" ] || args+=(-kernel "$kernel")
   [ -z "$initrd" ] || args+=(-initrd "$initrd")
   [ -z "$append" ] || args+=(-append "$append")
@@ -172,6 +176,14 @@ qemu_screenshot() { # PNG
   local t=0
   while [ ! -s "$out" ] && [ "$t" -lt 20 ]; do sleep 0.25; t=$((t + 1)); done
   [ -s "$out" ]
+}
+
+# A left click at X,Y of a W by H screen (needs QEMU_TABLET=1 at qemu_start).
+qemu_click() { # X Y W H
+  local ax=$(($1 * 32767 / $3)) ay=$(($2 * 32767 / $4))
+  _qmp "{\"execute\":\"input-send-event\",\"arguments\":{\"events\":[{\"type\":\"abs\",\"data\":{\"axis\":\"x\",\"value\":$ax}},{\"type\":\"abs\",\"data\":{\"axis\":\"y\",\"value\":$ay}}]}}" >/dev/null
+  _qmp '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":true,"button":"left"}}]}}' >/dev/null
+  _qmp '{"execute":"input-send-event","arguments":{"events":[{"type":"btn","data":{"down":false,"button":"left"}}]}}' >/dev/null
 }
 
 qemu_hard_kill() { # power cut

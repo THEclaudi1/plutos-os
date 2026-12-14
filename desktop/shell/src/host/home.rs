@@ -97,12 +97,17 @@ impl Host {
         let layout = Event::HomeLayout {
             panel: self.home_panel.get(),
         };
+        let install = Event::HomeInstall {
+            available: crate::services::lockmgr::is_live(
+                &std::fs::read_to_string("/proc/cmdline").unwrap_or_default(),
+            ),
+        };
         let jobs = Event::HomeJobs {
             jobs: self.home_jobs.borrow().clone(),
         };
         let (running, waiting) = jobs_running(&self.home_jobs.borrow());
         let count = Event::JobsRunning { running, waiting };
-        for ev in [&indicator, &layout, &jobs, &count] {
+        for ev in [&indicator, &layout, &install, &jobs, &count] {
             self.emit_to_window(window, ev);
         }
         *self.dock_page.borrow_mut() = Some(window.clone());

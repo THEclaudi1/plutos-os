@@ -104,6 +104,20 @@ enum UpdatesCmd {
     On,
     /// Stop automatic updates. On Ubuntu this needs: sudo pikko updates off
     Off,
+    /// Show or change the update channel (Ubuntu): stable, or testing for builds to try
+    /// before a release. Changing it needs: sudo pikko updates channel testing
+    Channel {
+        /// Leave out to show the channel.
+        name: Option<ChannelName>,
+    },
+    /// Update Pikko right now and say what happened (Ubuntu). Needs: sudo pikko updates now
+    Now,
+}
+
+#[derive(Clone, clap::ValueEnum)]
+enum ChannelName {
+    Stable,
+    Testing,
 }
 
 #[derive(Clone, clap::ValueEnum)]
@@ -359,6 +373,13 @@ fn main() -> ExitCode {
             None | Some(UpdatesCmd::Status) => None,
             Some(UpdatesCmd::On) => Some(true),
             Some(UpdatesCmd::Off) => Some(false),
+            Some(UpdatesCmd::Channel { name }) => {
+                return ExitCode::from(updates_cmd::channel(name.as_ref().map(|n| match n {
+                    ChannelName::Stable => pikko_agent::updates::Channel::Stable,
+                    ChannelName::Testing => pikko_agent::updates::Channel::Testing,
+                })));
+            }
+            Some(UpdatesCmd::Now) => return ExitCode::from(updates_cmd::now()),
         };
         return ExitCode::from(updates_cmd::run(on));
     }

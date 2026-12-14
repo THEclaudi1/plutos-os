@@ -3166,7 +3166,7 @@ dependencies = [
  "image",
  "libc",
  "pikko-agent",
- "pikko-relay",
+ "plutos-relay",
  "proptest",
  "rand 0.9.5",
  "serde",
@@ -3186,15 +3186,6 @@ dependencies = [
  "pikko-doc",
  "quick-xml 0.38.4",
  "zip",
-]
-
-[[package]]
-name = "pikko-relay"
-version = "0.4.0"
-dependencies = [
- "futures-util",
- "tokio",
- "tokio-tungstenite",
 ]
 
 [[package]]
@@ -3242,6 +3233,16 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "time",
+]
+
+[[package]]
+name = "plutos-relay"
+version = "0.1.0"
+source = "git+https://github.com/plutos-operating-system/plutos-relay?tag=v0.1.0#8acecf4d2e7a5562b1fe5e374981386635561862"
+dependencies = [
+ "futures-util",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

@@ -22,7 +22,7 @@ use crate::net::{HiddenSecurity, ProxyMode};
 use crate::notify::NotifyRule;
 use crate::power::Profile;
 use crate::sound::AlertSound;
-use crate::updates::UpdateMode;
+use crate::updates::{UpdateChannel, UpdateMode};
 use pikko_syscore::shortcuts::ShortcutId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -1219,6 +1219,19 @@ pub enum AppCall {
     UpdatesRollback {
         id: String,
     },
+    /// Settings, Updates & recovery: which channel this computer follows and
+    /// the installed version (an `UpdateChannelReply`).
+    UpdatesChannelInfo,
+    /// Follows the stable or the testing channel, as `pikko updates channel`
+    /// does (the system asks for the person's password). Replies with an
+    /// `UpdateChannelReply`.
+    UpdatesSetChannel {
+        channel: UpdateChannel,
+    },
+    /// Looks for updates and installs what is waiting, as `pikko updates
+    /// now` does (the system asks for the person's password). Replies with
+    /// an `UpdateChannelReply` whose `words` say what happened.
+    UpdatesNow,
     /// Settings, Accounts: the people on this computer (an
     /// `AccountsListReply`).
     AccountsList,
@@ -2105,7 +2118,10 @@ impl AppCall {
             | AppCall::UpdatesInfo
             | AppCall::UpdatesSetMode { .. }
             | AppCall::UpdatesSetWindow { .. }
-            | AppCall::UpdatesRollback { .. } => AppNs::Sys,
+            | AppCall::UpdatesRollback { .. }
+            | AppCall::UpdatesChannelInfo
+            | AppCall::UpdatesSetChannel { .. }
+            | AppCall::UpdatesNow => AppNs::Sys,
             AppCall::AccountsList
             | AppCall::AccountsSetName { .. }
             | AppCall::AccountsPickPicture

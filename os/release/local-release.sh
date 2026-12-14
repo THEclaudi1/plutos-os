@@ -101,7 +101,7 @@ if [ "$REPHASE" = 0 ]; then
   elif [ "$NOKEYRING" = 1 ]; then
     echo "WARNING: no keyring committed; pikko-os-image will ship its apt source disabled. Dry run only."
   else
-    die "$KEYRING_REL is missing: a full release's pikko-os-image would ship with its apt source off (see KEYRING-PLACEHOLDER.md)."
+    die "$KEYRING_REL is missing: a full release's pikko-os-image would ship with its apt source off (commit the public keyring published on the apt site)."
   fi
 fi
 
