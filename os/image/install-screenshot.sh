@@ -86,6 +86,18 @@ else
 fi
 echo "install-screenshot: chose entry 2 (Install Plutos OS) at $(($(date +%s) - t0)) s"
 
+# DEBUG_CMDS=FILE: after DEBUG_AFTER seconds, log in on the serial console (the kernel words need
+# systemd.wants=serial-getty@ttyS0.service; the live user has no password) and type the file's lines.
+if [ -n "${DEBUG_CMDS:-}" ]; then
+  (
+    sleep "${DEBUG_AFTER:-150}"
+    qemu_serial_send "pikko"; sleep 4; qemu_serial_send ""; sleep 4
+    while IFS= read -r line; do
+      case "$line" in "#"*|"") continue ;; esac
+      qemu_serial_send "$line"; sleep "${DEBUG_GAP:-10}"
+    done <"$DEBUG_CMDS"
+  ) &
+fi
 t1="$(date +%s)"
 every="${SHOT_EVERY:-15}" max="${SHOT_MAX:-900}"
 read -r -a steps <<<"${PLAN:-}"
