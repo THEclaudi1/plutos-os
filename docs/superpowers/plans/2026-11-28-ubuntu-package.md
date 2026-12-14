@@ -87,13 +87,13 @@
 
 ### Task 4: Signing key, Pages, first release, install docs
 - [ ] Step 1: Generate a dedicated ed25519 signing key, `Pikko OS apt signing key`, with no passphrase, in a temporary GNUPGHOME. Pipe the armored private key straight into `gh secret set PIKKO_APT_SIGNING_KEY` and into the macOS Keychain (`security add-generic-password -s pikko-apt-signing-key -w "$(cat …)"` via a file, never echoed). Delete the temporary GNUPGHOME.
-- [ ] Step 2: Enable Pages with source "GitHub Actions" (`gh api -X POST repos/pikkoos/pikko-os/pages -f build_type=workflow`).
+- [ ] Step 2: Enable Pages with source "GitHub Actions" (`gh api -X POST repos/plutos-operating-system/plutos-os/pages -f build_type=workflow`).
 - [ ] Step 3: Add the install section to `README.md`. These are the exact commands users run:
 
 ```
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://pikkoos.github.io/pikko-os/pikko-archive-keyring.gpg | sudo tee /etc/apt/keyrings/pikko.gpg >/dev/null
-printf 'Types: deb\nURIs: https://pikkoos.github.io/pikko-os\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/pikko.gpg\n' | sudo tee /etc/apt/sources.list.d/pikko.sources
+curl -fsSL https://plutos-operating-system.github.io/plutos-os/pikko-archive-keyring.gpg | sudo tee /etc/apt/keyrings/pikko.gpg >/dev/null
+printf 'Types: deb\nURIs: https://plutos-operating-system.github.io/plutos-os\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/pikko.gpg\n' | sudo tee /etc/apt/sources.list.d/pikko.sources
 sudo apt update && sudo apt install pikko
 ```
 

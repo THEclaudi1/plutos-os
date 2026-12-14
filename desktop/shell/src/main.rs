@@ -121,6 +121,7 @@ fn main() -> glib::ExitCode {
         }
         shell.start_assistant();
         shell.start_privacy();
+        shell.start_phone();
         // The Bin's 30-day rule: a purge pass now, then daily.
         shell.start_bin_purge();
         shell.start_menu_bar_state();

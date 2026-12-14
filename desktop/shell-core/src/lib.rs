@@ -29,6 +29,7 @@ pub mod menubar;
 pub mod notify;
 pub mod osd;
 pub mod outputs;
+pub mod phonelink;
 pub mod power;
 pub mod privacy;
 pub mod prompts;

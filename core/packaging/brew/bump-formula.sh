@@ -9,7 +9,7 @@ set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 FORMULA VERSION SHA256SUMS" >&2; exit 2; }
 formula=$1 version=$2 sums=$3
-base="https://github.com/pikkoos/pikko-os/releases/download"
+base="https://github.com/plutos-operating-system/plutos-os/releases/download"
 
 echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
     || { echo "not a release version: $version" >&2; exit 1; }

@@ -1046,6 +1046,28 @@ pub enum AppCall {
     /// The cloud log and what is using the camera and microphone now (an
     /// [`AiPrivacyReply`](crate::ai::AiPrivacyReply)).
     AiPrivacyDashboard,
+    /// "Control from your phone": the switch, the paired phones and where a
+    /// pairing is (a [`PhoneInfoReply`](crate::phone::PhoneInfoReply)).
+    PhoneInfo,
+    /// The switch. Turning it on needs a relay and a phone page to be set up.
+    PhoneSetOn {
+        on: bool,
+    },
+    /// Starts a pairing: a new QR, good for five minutes (a
+    /// [`PhoneQrReply`](crate::phone::PhoneQrReply)). Any earlier QR is dead.
+    PhonePairStart,
+    PhonePairCancel,
+    /// The person taps Allow on the computer, for the code on screen.
+    PhoneAllow {
+        code: String,
+    },
+    /// Deny the phone that is asking (or let the two minutes run out).
+    PhoneDeny,
+    PhoneRemove {
+        id: String,
+    },
+    /// Removes every phone and replaces the computer's key.
+    PhoneRemoveAll,
     /// Settings, Notifications & Focus: the apps that can have a rule and
     /// each one's rule (a [`NotifyRulesReply`](crate::notify::NotifyRulesReply)):
     /// installed apps that have posted this session, pinned apps, and apps
@@ -2076,7 +2098,15 @@ impl AppCall {
             | AppCall::AiRemoveCloudFolder { .. }
             | AppCall::AiNeverShowList
             | AppCall::AiNeverShowSet { .. }
-            | AppCall::AiPrivacyDashboard => AppNs::Ai,
+            | AppCall::AiPrivacyDashboard
+            | AppCall::PhoneInfo
+            | AppCall::PhoneSetOn { .. }
+            | AppCall::PhonePairStart
+            | AppCall::PhonePairCancel
+            | AppCall::PhoneAllow { .. }
+            | AppCall::PhoneDeny
+            | AppCall::PhoneRemove { .. }
+            | AppCall::PhoneRemoveAll => AppNs::Ai,
             AppCall::AppsDefaultsList
             | AppCall::AppsDefaultSet { .. }
             | AppCall::AppsStartupList

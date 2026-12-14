@@ -16,7 +16,9 @@ import type { AiPrivacyReply } from "../../../gen/apps/AiPrivacyReply";
 import type { AiTierChoice } from "../../../gen/apps/AiTierChoice";
 import { appCall, onHostEvent } from "../../../lib/appbridge";
 import { usePref } from "../../../lib/prefs";
+import { PhoneControl } from "./Phone";
 import "./ai.css";
+import "./phone.css";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -430,6 +432,8 @@ export function Ai() {
           </>
         ) : null}
       </section>
+
+      <PhoneControl />
 
       {never ? (
         <section aria-labelledby="ai-never-h">

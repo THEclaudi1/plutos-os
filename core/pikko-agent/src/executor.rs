@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 use crate::events::EventHub;
 use crate::ipc::{ChangeKind, Response, Settled};
+use crate::journal::{RUN, RunCtx, current_run};
 use crate::tier::{Policy, PolicyError, Tier, stricter};
 use crate::tool::{ActionPlan, Outcome, Registry, ToolCall, ToolContext};
 use crate::undo::{Snapshot, SnapshotKind, UndoStore};
@@ -68,6 +69,9 @@ pub struct HistoryEntry {
     /// entries rebuilt from disk get a fresh one at load.
     pub change_id: Uuid,
     pub kind: ChangeKind,
+    /// The run (a standing job's run, or an ask) that made this change, when
+    /// it was made for one. Every change made for a run carries it.
+    pub run: Option<Uuid>,
     /// Who asked, when it was a phone (its name). `None` for the person at the computer.
     pub by: Option<String>,
 }
@@ -119,6 +123,7 @@ fn change_kind(action: &str, snapshot: Option<&Snapshot>) -> ChangeKind {
         Some(
             SnapshotKind::Files { .. }
             | SnapshotKind::Created { .. }
+            | SnapshotKind::Journal { .. }
             | SnapshotKind::MadeApp { .. },
         ) => ChangeKind::Files,
         Some(SnapshotKind::Setting { .. }) => ChangeKind::Setting,
@@ -168,8 +173,19 @@ struct Pending {
     raised: Option<&'static str>,
     plan: ActionPlan,
     created: Instant,
+    /// The run this call was proposed for, so the change lands in its review
+    /// whenever the person answers.
+    run: Option<RunCtx>,
     /// The phone that asked for it, if one did.
     asked_by: Option<String>,
+}
+
+/// Runs `fut` as part of `run`, if there is one.
+async fn in_run<T>(run: &Option<RunCtx>, fut: impl std::future::Future<Output = T>) -> T {
+    match run {
+        Some(r) => RUN.scope(r.clone(), fut).await,
+        None => fut.await,
+    }
 }
 
 pub struct Executor {
@@ -267,6 +283,7 @@ impl Executor {
                 kind: change_kind("", Some(&snap)),
                 snapshot: Some(snap),
                 change_id: Uuid::new_v4(),
+                run: None,
                 by: None,
             })
             .collect();
@@ -409,13 +426,14 @@ impl Executor {
             Tier::JustDoesIt if tainted => tier = Tier::AsksFirst,
             _ => {}
         }
+        let run = current_run();
         let plan = match tool.plan(&call.args).await {
             Ok(p) => p,
             Err(e) => return Submit::Refused(e.to_string()),
         };
         // A read-only tool changes nothing: no yes, no snapshot, no change record.
         if tool.read_only() {
-            return match tool.apply(&plan, &call.args).await {
+            return match in_run(&run, tool.apply(&plan, &call.args)).await {
                 Ok(outcome) => Submit::Done {
                     outcome,
                     change_id: None,
@@ -441,14 +459,14 @@ impl Executor {
             } else {
                 None
             };
-            return match tool.apply(&plan, &call.args).await {
+            return match in_run(&run, tool.apply(&plan, &call.args)).await {
                 Ok(Outcome::Refused { message }) => Submit::Done {
                     outcome: Outcome::Refused { message },
                     change_id: None,
                 },
                 Ok(outcome) => {
                     let snapshot = self.snapshot_after(&plan, &outcome, snapshot).await;
-                    let change_id = self.record(&plan, snapshot);
+                    let change_id = self.record(&plan, snapshot, &run);
                     Submit::Done { outcome, change_id }
                 }
                 Err(e) => Submit::Refused(e.to_string()),
@@ -468,6 +486,7 @@ impl Executor {
                 raised,
                 plan: plan.clone(),
                 created: self.now(),
+                run,
                 asked_by: crate::asker::current(),
             },
         );
@@ -541,11 +560,10 @@ impl Executor {
         }
         if tool.irreversible() {
             // No undo exists for this one; its summary already said so.
-            let outcome = tool
-                .apply(&pending.plan, &pending.call.args)
+            let outcome = in_run(&pending.run, tool.apply(&pending.plan, &pending.call.args))
                 .await
                 .map_err(|e| ExecError::Tool(e.to_string()))?;
-            let change_id = self.record(&pending.plan, None);
+            let change_id = self.record(&pending.plan, None, &pending.run);
             self.mark_gone_snapshots();
             return Ok((outcome, change_id));
         }
@@ -553,11 +571,11 @@ impl Executor {
             crate::undo::UndoError::PartiallyChanged(m) => ExecError::Tool(m),
             other => ExecError::UndoUnavailable(other.to_string()),
         })?;
-        match tool.apply(&pending.plan, &pending.call.args).await {
+        match in_run(&pending.run, tool.apply(&pending.plan, &pending.call.args)).await {
             Ok(Outcome::Refused { message }) if matches!(snapshot.kind, SnapshotKind::System) => {
                 // A system snapshot rolls back everything since it was taken, so it
                 // is never applied on its own. Keep it for the user to decide.
-                let change_id = self.record(&pending.plan, Some(snapshot));
+                let change_id = self.record(&pending.plan, Some(snapshot), &pending.run);
                 Ok((
                     Outcome::Refused {
                         message: format!(
@@ -580,7 +598,7 @@ impl Executor {
                 let snapshot = self
                     .snapshot_after(&pending.plan, &outcome, Some(snapshot))
                     .await;
-                let change_id = self.record(&pending.plan, snapshot);
+                let change_id = self.record(&pending.plan, snapshot, &pending.run);
                 Ok((outcome, change_id))
             }
             Err(e) => {
@@ -803,12 +821,29 @@ impl Executor {
         if let Some(s) = self.undo.after(plan, outcome).await {
             return Some(s);
         }
-        before
-            .filter(|s| !matches!(&s.kind, SnapshotKind::Created { created } if created.is_empty()))
+        before.filter(|s| match &s.kind {
+            SnapshotKind::Created { created } => !created.is_empty(),
+            SnapshotKind::Journal { entries, .. } => !entries.is_empty(),
+            _ => true,
+        })
     }
 
-    fn record(&self, plan: &ActionPlan, snapshot: Option<Snapshot>) -> Option<Uuid> {
+    fn record(
+        &self,
+        plan: &ActionPlan,
+        snapshot: Option<Snapshot>,
+        run: &Option<RunCtx>,
+    ) -> Option<Uuid> {
+        let from_snapshot = match &snapshot {
+            Some(Snapshot {
+                kind: SnapshotKind::Journal { run, .. },
+                ..
+            }) => Some(*run),
+            _ => None,
+        };
+        let run = run.as_ref().map(|r| r.run).or(from_snapshot);
         let entry = HistoryEntry {
+            run,
             at: SystemTime::now(),
             summary: plan.summary.clone(),
             kind: change_kind(&plan.action, snapshot.as_ref()),

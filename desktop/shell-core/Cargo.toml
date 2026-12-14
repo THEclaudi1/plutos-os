@@ -16,6 +16,7 @@ pikko-bridge = { path = "../bridge" }
 # as PNGs, bounded.
 png = "0.18"
 pikko-ipc = { path = "../../core/pikko-ipc" }
+qrcode = { version = "0.14", default-features = false }
 pikko-syscore = { path = "../syscore" }
 # Paste writers: non-blocking writes with a deadline.
 rustix = { version = "1", features = ["event", "fs", "process"] }

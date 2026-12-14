@@ -26,7 +26,9 @@ use pikko_bridge::{
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
-use pikko_shell_core::home::{ThreadStore, clean_text, home_file, home_job, jobs_running};
+use pikko_shell_core::home::{
+    ThreadStore, clean_text, home_file, home_job, home_review, jobs_running,
+};
 use serde_json::{Value, json};
 
 use super::Host;
@@ -35,6 +37,7 @@ use crate::surfaces::home;
 
 const NO_ASSISTANT: &str = "Plutos's assistant isn't running.";
 const NO_JOBS: &str = "This version of the assistant doesn't keep jobs yet.";
+const NO_REVIEW: &str = "This version of the assistant doesn't keep a list of changes.";
 const NOT_A_FILE: &str = "That file isn't in the conversation any more.";
 const COULDNT_OPEN: &str = "Plutos couldn't open that.";
 const NOT_FROM_HOME: &str = "That is the conversation's.";
@@ -382,6 +385,21 @@ impl Host {
         }
     }
 
+    /// One of agent mode's review requests: the reply is the run's review,
+    /// made plain for the page.
+    async fn review_request(&self, req: Request) -> Result<Value, String> {
+        match self.agent_request(req).await {
+            Ok(Response::ReviewState(v)) => home_review(&v)
+                .ok_or_else(|| NO_REVIEW.to_owned())
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+            Ok(Response::Refused { message, .. }) | Ok(Response::Error { message }) => {
+                Err(clean_text(&message))
+            }
+            Ok(_) => Err(NO_REVIEW.to_owned()),
+            Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
+        }
+    }
+
     /// One of the home's own calls.
     pub(super) async fn home_call(self: Rc<Self>, call: Call) -> Result<Value, String> {
         match call {
@@ -447,6 +465,25 @@ impl Host {
                     Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
                 }
             }
+            Call::ReviewOpen { run } => self.review_request(Request::ReviewOpen { run }).await,
+            Call::ReviewUndo {
+                run,
+                line,
+                confirm,
+                choice,
+            } => {
+                let choice = choice
+                    .and_then(|c| serde_json::to_value(c).ok())
+                    .and_then(|v| serde_json::from_value(v).ok());
+                self.review_request(Request::ReviewUndo {
+                    run,
+                    line,
+                    confirm,
+                    choice,
+                })
+                .await
+            }
+            Call::ReviewAccept { run } => self.review_request(Request::ReviewAccept { run }).await,
             Call::HomeSidePanel { on } => {
                 self.set_home_panel(on);
                 Ok(json!(true))

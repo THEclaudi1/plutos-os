@@ -62,6 +62,9 @@ pub struct ShellTestState {
     /// Who is using the camera and the microphone (the privacy dots).
     #[serde(default)]
     pub privacy: PrivacyInfo,
+    /// The phones connected through the phone link (the phone dot), by name.
+    #[serde(default)]
+    pub phones: Vec<String>,
     /// The idle machine: `active` or `screen_off`.
     #[serde(default)]
     pub idle: String,

@@ -641,3 +641,17 @@
   color: var(--ink);
   font-weight: var(--fw-semibold);
 }
+
+/* A phone is connected through the phone link: a small upright rounded
+ * rectangle (a phone's shape, unlike the camera's circle and the microphone's
+ * square), light on the bar. Not a button: it only says so. */
+.phone-dot {
+  display: inline-block;
+  width: 7px;
+  height: 11px;
+  flex: none;
+  margin: 0 7px;
+  border-radius: 2px;
+  background: var(--haze);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--haze) 35%, transparent);
+}

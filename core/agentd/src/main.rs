@@ -17,6 +17,7 @@ use pikko_agent::computer::{ChildLauncher, SystemClock};
 use pikko_agent::genapp::Store;
 use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
 use pikko_agent::ipc::{Request, Response, wipe};
+use pikko_agent::journal::Journal;
 use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
@@ -28,6 +29,7 @@ use pikko_agent::secrets::{MemoryStore, SecretStore};
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
 use pikko_agent::service::{Service, load_device_only};
 use pikko_agent::spend_log::CloudLog;
+use pikko_agent::tools::files_write;
 use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::tools::{default_registry, registry_for};
 use pikko_agent::undo::{
@@ -208,6 +210,28 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
     Ok(service.with_computer(computer))
 }
 
+/// Agent mode is off unless asked for: `PIKKO_AGENT_MODE=1`, or a file named
+/// `agent_mode` in agentd's config folder.
+fn agent_mode_on(config: &Path) -> bool {
+    std::env::var("PIKKO_AGENT_MODE").as_deref() == Ok("1") || config.join("agent_mode").exists()
+}
+
+/// Opens the change journal under `dir`, with the notes it made reported.
+fn open_journal(dir: PathBuf, home: &Path) -> Option<Arc<Journal>> {
+    match Journal::open(dir) {
+        Ok(j) => {
+            for note in j.open_notes.lock().unwrap().iter() {
+                eprintln!("{note}");
+            }
+            Some(Arc::new(j.with_home(home.to_path_buf())))
+        }
+        Err(e) => {
+            eprintln!("I couldn't open the undo journal, so agent mode stays off: {e}");
+            None
+        }
+    }
+}
+
 /// The service, and the staging folder to tidy (if any).
 fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option<PathBuf>)> {
     let cap: f64 = env_or("PIKKO_MONTHLY_CAP_USD", "5").parse().unwrap_or(5.0);
@@ -239,6 +263,18 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             Some(home.clone()),
         );
         let late = LateChooser::new();
+        let journal = if agent_mode_on(&base) {
+            open_journal(base.join("journal"), &home)
+        } else {
+            None
+        };
+        if let Some(j) = &journal {
+            files_write::register(
+                &mut registry,
+                j.clone(),
+                files_write::Grant::for_home(&home, j.dir()),
+            );
+        }
         pikko_agent::tools::docs::register(
             &mut registry,
             Arc::new(ModelGenerator::new(late.clone())),
@@ -258,13 +294,16 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         );
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
-        let undo = FallbackUndo::new(staging)
+        let mut undo = FallbackUndo::new(staging)
             .with_platform(Platform::Linux)
             .with_runner(runner)
             .with_made_apps(made.clone())
             .with_file_roots_fn(Arc::new(move || {
                 pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)
             }));
+        if let Some(j) = &journal {
+            undo = undo.with_journal(j.clone());
+        }
         let prefs_path = base.join("prefs.toml");
         let (saved, _) = Prefs::load(&prefs_path);
         let chooser = ModelChooser::new(
@@ -294,6 +333,9 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_prefs_file(prefs_path)
             .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
         service.files_home = Some(home_for_files);
+        if let Some(j) = journal {
+            service = service.with_journal(j);
+        }
         late.set(service.chooser.clone());
         if let Some(file) = args
             .fake_local_groups
@@ -318,6 +360,25 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
     let late = LateChooser::new();
+    let journal = match (agent_mode_on(&config), home_dir.clone()) {
+        (true, Some(home)) => {
+            // Mac: under Application Support, as the design says.
+            let dir = if cfg!(target_os = "macos") && std::env::var_os("XDG_DATA_HOME").is_none() {
+                home.join("Library/Application Support/pikko/journal")
+            } else {
+                data.join("journal")
+            };
+            open_journal(dir, &home)
+        }
+        _ => None,
+    };
+    if let (Some(j), Some(home)) = (&journal, home_dir.as_deref()) {
+        files_write::register(
+            &mut registry,
+            j.clone(),
+            files_write::Grant::for_home(home, j.dir()),
+        );
+    }
     // ~/.local/share/pikko/apps, with launchers in ~/.local/share/applications.
     let made = Arc::new(
         Store::new(data.join("apps")).with_launchers(
@@ -355,6 +416,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         roots,
         Some(made.clone()),
         Some(app_sources),
+        journal.clone(),
     );
     // The saved choices win. Before any are saved, the environment's cap and
     // model (or the usual ones) are what the daemon starts with.
@@ -406,6 +468,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     }
     .with_prefs(prefs, Some(prefs_path))
     .with_cloud_log(CloudLog::load(&data.join("cloud-log.json")));
+    let service = match journal {
+        Some(j) => service.with_journal(j),
+        None => service,
+    };
     late.set(service.chooser.clone());
     Ok((with_computer(service, args)?, Some(staging)))
 }
@@ -678,7 +744,8 @@ async fn main() -> std::process::ExitCode {
     // no scheduler unless a test build is told to, so the event streams the
     // tests count stay as they were.
     let schedule_jobs = !args.fake_system
-        || (cfg!(feature = "test-hooks") && std::env::var("PIKKO_TEST_JOBS").as_deref() == Ok("1"));
+        || (cfg!(feature = "test-hooks") && std::env::var("PIKKO_TEST_JOBS").as_deref() == Ok("1"))
+        || (cfg!(debug_assertions) && std::env::var("PIKKO_TEST_AGENT_JOBS").as_deref() == Ok("1"));
     if schedule_jobs {
         pikko_agent::standing::spawn_scheduler(service.clone());
     }
@@ -709,6 +776,10 @@ async fn main() -> std::process::ExitCode {
                 }
             }
             _ = daily.tick() => {
+                if service.journal.is_some() {
+                    let svc = service.clone();
+                    tokio::task::spawn_blocking(move || svc.sweep_journal());
+                }
                 if let Some(dir) = staging.clone() {
                     tokio::task::spawn_blocking(move || {
                         let week = std::time::Duration::from_secs(STAGING_KEEP_DAYS * 86_400);

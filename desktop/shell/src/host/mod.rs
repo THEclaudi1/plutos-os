@@ -37,6 +37,7 @@ use pikko_shell_core::outputs::{
     DISPLAYS_FILE, Head, Layout, MirrorRestarts, MirrorWindows, NOT_CONNECTED, Screens,
     WindowMoves, heads_to_json, moved_toast, moved_windows,
 };
+use pikko_shell_core::phonelink::{LinkClient, PhoneConfig, PhoneWatch, connected_from};
 use pikko_shell_core::privacy::{PrivacySource, PrivacyUse, PrivacyWatch};
 use pikko_shell_core::protected::{self as protected_core, Rect as ProtectedRect, Snapshot};
 use pikko_shell_core::recent::{self, SearchBudget};
@@ -171,6 +172,8 @@ pub struct Host {
     /// Who is using the camera and the microphone (the menu bar's privacy
     /// dots), as last read from PipeWire.
     privacy: RefCell<PrivacyUse>,
+    /// The phones connected through the phone link now (the menu bar's phone dot).
+    phones: RefCell<Vec<String>>,
     /// agentd's client and its runtime.
     assistant: RefCell<Option<Assistant>>,
     /// The ask bar's placeholder: "Ask to change {app}" after the menu bar's
@@ -388,6 +391,7 @@ impl Host {
             menubar: RefCell::new(MenuBarState::default()),
             indicator: Cell::new(IndicatorKind::Off),
             privacy: RefCell::new(PrivacyUse::default()),
+            phones: RefCell::new(Vec::new()),
             assistant: RefCell::new(None),
             ask_placeholder: RefCell::new(ask_placeholder(None)),
             #[cfg(feature = "test-hooks")]
@@ -2844,9 +2848,11 @@ impl Host {
         let layouts = crate::services::kblayout::view().map(Event::KeyboardLayout);
         let background = Event::Background(crate::services::background::view());
         let privacy = self.privacy_event();
+        let phone = self.phone_event();
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &privacy);
+                view::emit(v, &phone);
                 view::emit(v, &ev);
                 view::emit(v, &app_menu);
                 view::emit(v, &background);
@@ -2940,6 +2946,63 @@ impl Host {
                 glib::timeout_future_seconds(PRIVACY_POLL_SECONDS).await;
             }
         });
+    }
+
+    /// Starts following the phone link for the menu bar's phone dot: every
+    /// three seconds, while phone control is switched on, the link's control
+    /// socket is asked who is connected, and the bars hear only when that
+    /// changes. With the switch off nothing is asked.
+    pub fn start_phone(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let mut watch = PhoneWatch::new();
+            let config = PhoneConfig::from_env();
+            loop {
+                let Some(h) = host.upgrade() else { return };
+                let job = h.assistant.borrow().as_ref().map(|a| {
+                    let link = LinkClient::beside(a.client.socket());
+                    a.runtime
+                        .spawn(async move { link.call(serde_json::json!({"cmd": "status"})).await })
+                });
+                drop(h);
+                let names = match job {
+                    Some(job) if config.is_on() => match job.await {
+                        Ok(Ok(reply)) => connected_from(&reply),
+                        _ => Vec::new(),
+                    },
+                    Some(job) => {
+                        job.abort();
+                        Vec::new()
+                    }
+                    None => Vec::new(),
+                };
+                let Some(h) = host.upgrade() else { return };
+                if let Some(now) = watch.update(names) {
+                    h.set_phones(now);
+                }
+                drop(h);
+                glib::timeout_future_seconds(PHONE_POLL_SECONDS).await;
+            }
+        });
+    }
+
+    fn phone_event(&self) -> Event {
+        Event::Phone {
+            names: self.phones.borrow().clone(),
+        }
+    }
+
+    fn set_phones(&self, now: Vec<String>) {
+        if *self.phones.borrow() != now {
+            *self.phones.borrow_mut() = now;
+            self.emit_to(Surface::MenuBar, &self.phone_event());
+        }
+    }
+
+    /// The phones the menu bar's dot names now (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn phones_now(&self) -> Vec<String> {
+        self.phones.borrow().clone()
     }
 
     fn privacy_event(&self) -> Event {
@@ -4594,6 +4657,8 @@ const NOT_FROM_HERE: &str = "That isn't done from here.";
 /// Cards kept for a dock page that isn't ready yet (approvals are kept
 /// apart, all of them).
 const MAX_DOCK_BACKLOG: usize = 8;
+/// How often the phone link is asked who is connected (the phone dot).
+const PHONE_POLL_SECONDS: u32 = 3;
 /// How often PipeWire is read for the privacy dots.
 const PRIVACY_POLL_SECONDS: u32 = 2;
 
@@ -4796,6 +4861,9 @@ async fn handle(
         | Call::HomeJobs
         | Call::HomeJobCreate { .. }
         | Call::HomeJobAct { .. }
+        | Call::ReviewOpen { .. }
+        | Call::ReviewUndo { .. }
+        | Call::ReviewAccept { .. }
         | Call::HomeSidePanel { .. }) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.home_call(c).await

@@ -8,6 +8,7 @@ pub mod generate;
 pub use pikko_genapp as genapp;
 pub mod guard;
 pub mod ipc;
+pub mod journal;
 pub mod lock;
 pub mod model;
 pub mod models_cmd;
