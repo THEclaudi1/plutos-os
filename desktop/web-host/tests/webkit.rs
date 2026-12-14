@@ -99,8 +99,12 @@ fn csp(view: &webkit6::WebView) -> Option<String> {
     let v = js(
         view,
         "return await new Promise(resolve => {
-           document.addEventListener('securitypolicyviolation',
-             e => resolve(e.originalPolicy + ' | ' + e.effectiveDirective), {once: true});
+           // Only the probe's own violation: a 404 page can also report an
+           // unrelated one (an inline style) first.
+           document.addEventListener('securitypolicyviolation', e => {
+             if (String(e.blockedURI).startsWith('https://example.com'))
+               resolve(e.originalPolicy + ' | ' + e.effectiveDirective);
+           });
            fetch('https://example.com/').catch(() => {});
            setTimeout(() => resolve(null), 3000);
          });",

@@ -240,3 +240,42 @@ rm -f "$RIG_OUT/pw-extra.json"
 rig_wait '[ "$(privacy)" = "([], [])" ]' 15 ||
   rig_assert_eq "$(privacy)" "([], [])" "the dots go when the capture stops"
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
+# ------------------------------------------- the menu bar's phone dot
+# While phone control is switched on (the phone-control-on file), the shell
+# asks the link service's control socket (link.sock, beside agentd's) every
+# 3 s who is connected. A stand-in service answers; with the switch off the
+# shell asks nothing and shows no dot.
+phones() { shell_json 's["phones"]'; }
+rig_wait '[ "$(phones)" = "[]" ]' 10 ||
+  rig_assert_eq "$(phones)" "[]" "no phone dot while nothing is connected"
+mkdir -p "$XDG_RUNTIME_DIR/pikko"
+cat >"$RIG_OUT/fake-link.py" <<'PY'
+import json, os, socket, sys
+path, who = sys.argv[1], sys.argv[2]
+if os.path.exists(path):
+    os.unlink(path)
+s = socket.socket(socket.AF_UNIX)
+s.bind(path)
+s.listen(4)
+while True:
+    c, _ = s.accept()
+    f = c.makefile("rw")
+    line = f.readline()
+    names = [n for n in who.split(",") if n]
+    f.write(json.dumps({"ok": True, "connected": names, "paired": len(names)}) + "\n")
+    f.flush()
+    c.close()
+PY
+mkdir -p "$XDG_CONFIG_HOME/pikko"
+rig_spawn python3 "$RIG_OUT/fake-link.py" "$XDG_RUNTIME_DIR/pikko/link.sock" "Pixel 8" >"$RIG_OUT/fake-link.log" 2>&1
+sleep 4
+# Switched off: the service is there and answers, but nobody asks.
+rig_assert_eq "$(phones)" "[]" "no phone dot while phone control is off"
+: >"$XDG_CONFIG_HOME/pikko/phone-control-on"
+WANT_PHONES="['Pixel 8']"
+rig_wait '[ "$(phones)" = "$WANT_PHONES" ]' 15 ||
+  rig_assert_eq "$(phones)" "$WANT_PHONES" "the phone dot names the connected phone"
+rm -f "$XDG_CONFIG_HOME/pikko/phone-control-on"
+rig_wait '[ "$(phones)" = "[]" ]' 15 ||
+  rig_assert_eq "$(phones)" "[]" "the dot goes when phone control is switched off"
+kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"

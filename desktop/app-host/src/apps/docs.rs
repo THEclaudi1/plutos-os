@@ -216,7 +216,15 @@ impl AppBackend for DocsApp {
                 let chooser = GtkChooser {
                     parent: ctx.window.parent(),
                 };
-                match save_token(&chooser, ctx, "Save document", "Untitled", EXTENSION).await? {
+                match save_token(
+                    &chooser,
+                    ctx,
+                    "Save as Plutos document",
+                    "Untitled",
+                    EXTENSION,
+                )
+                .await?
+                {
                     None => Ok(json!({ "cancelled": true })),
                     Some(token) => {
                         let path = resolve_save_path(ctx, &token, EXTENSION)?;

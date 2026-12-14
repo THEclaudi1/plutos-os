@@ -151,6 +151,8 @@ function MenuBar() {
   const [present, setPresent] = useState({ available: false, on: false });
   /** The apps using the camera and the microphone now (the host reads PipeWire). */
   const [privacy, setPrivacy] = useState(NO_PRIVACY);
+  /** The phones connected through the phone link now (names; none, no dot). */
+  const [phones, setPhones] = useState<string[]>([]);
   const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
   /** The host's Switch user item (null: hidden, fewer than two people). */
   const [switchLabel, setSwitchLabel] = useState<string | null>(null);
@@ -176,6 +178,7 @@ function MenuBar() {
       on("glass", (d) => setGlassVersion(d.version)),
       on("present", setPresent),
       on("keyboard_layout", setLayouts),
+      on("phone", (d) => setPhones(d.names)),
       on("privacy", (d) => setPrivacy({ camera: d.camera, microphone: d.microphone })),
       on("keyboard_focus", () => {
         engagedRef.current = true;
@@ -679,6 +682,15 @@ function MenuBar() {
           <BackgroundItems />
           {bar.looking && (
             <span class="looking" data-part="looking" role="img" aria-label="Plutos is looking at your screen" title="Plutos is looking at your screen" />
+          )}
+          {phones.length > 0 && (
+            <span
+              class="phone-dot"
+              data-part="phone"
+              role="img"
+              aria-label={`Connected from your phone: ${phones.join(", ")}`}
+              title={`Connected from your phone: ${phones.join(", ")}`}
+            />
           )}
           {CAPTURES.map((which) =>
             privacy[which].length > 0 ? (

@@ -147,6 +147,7 @@ fn state(host: &Host) -> ShellTestState {
                 microphone: p.microphone,
             }
         },
+        phones: host.phones_now(),
         idle: idle::state(),
         first_run: host.first_run_info(),
     }

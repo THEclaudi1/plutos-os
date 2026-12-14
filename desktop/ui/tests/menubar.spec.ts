@@ -1093,3 +1093,36 @@ test("the jobs menu goes when the jobs do", async ({ page }) => {
   await expect(page.getByRole("menuitem", { name: "Stop all jobs" })).toHaveCount(0);
   await expect(page.locator('[data-part="jobs"]')).toHaveCount(0);
 });
+
+// ---------------------------------------------------------------- phone dot
+
+const phone = (names: string[]): Event => ({ event: "phone", data: { names } });
+
+test("no phone dot while no phone is connected", async ({ page }) => {
+  await open(page, phone([]));
+  await expect(page.locator('[data-part="phone"]')).toHaveCount(0);
+});
+
+test("a connected phone shows a dot that names it, and it goes when the phone does", async ({ page }) => {
+  await open(page, phone(["Pixel 8"]));
+  const dot = page.locator('[data-part="phone"]');
+  await expect(dot).toHaveCount(1);
+  await expect(dot).toHaveAttribute("aria-label", "Connected from your phone: Pixel 8");
+  await expect(dot).toHaveAttribute("title", "Connected from your phone: Pixel 8");
+  await emit(page, phone(["Pixel 8", "Aman's phone"]));
+  await expect(dot).toHaveAttribute("aria-label", "Connected from your phone: Pixel 8, Aman's phone");
+  await emit(page, phone([]));
+  await expect(dot).toHaveCount(0);
+});
+
+test("a phone's name is only ever text", async ({ page }) => {
+  await open(page, phone(["<img src=x onerror=alert(1)>"]));
+  await expect(page.locator('[data-part="phone"]')).toHaveAttribute("aria-label", /<img src=x/);
+  await expect(page.locator(".side.right img")).toHaveCount(0);
+});
+
+test("golden menubar-phone", async ({ page }) => {
+  await open(page, phone(["Pixel 8"]));
+  await expect(page.locator('[data-part="phone"]')).toBeVisible();
+  await expect(page).toHaveScreenshot("menubar-phone.png");
+});

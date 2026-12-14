@@ -3089,6 +3089,7 @@ version = "0.4.0"
 dependencies = [
  "pikko-calc",
  "pikko-doc",
+ "pikko-ooxml",
  "typst",
  "typst-layout",
  "typst-pdf",
@@ -3176,6 +3177,16 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+]
+
+[[package]]
+name = "pikko-ooxml"
+version = "0.4.0"
+dependencies = [
+ "pikko-calc",
+ "pikko-doc",
+ "quick-xml 0.38.4",
+ "zip",
 ]
 
 [[package]]
