@@ -64,7 +64,7 @@ mkdir "$W/wrongsig" && cp "$ISO" "$W/SHA256SUMS" "$W/wrongsig/"
 minisign -S -s "$W/o.key" -m "$W/wrongsig/SHA256SUMS" -x "$W/wrongsig/SHA256SUMS.minisig" >/dev/null 2>&1 </dev/null
 printf 'stick.img\n' | "$HOOK" --allow-file --pubkey "$W/k.pub" --write "$W/wrongsig/pikko-os-0.0.0-amd64.iso" "$STICK" >"$W/o3" 2>&1
 rc=$?
-[ "$rc" != 0 ] && [ "$(sum "$STICK")" = "$z0" ] && grep -q "not signed by Pikko" "$W/o3" && ok wrong_signature_refused || { bad wrong_signature_refused "rc=$rc"; cat "$W/o3"; }
+[ "$rc" != 0 ] && [ "$(sum "$STICK")" = "$z0" ] && grep -q "not signed by Plutos" "$W/o3" && ok wrong_signature_refused || { bad wrong_signature_refused "rc=$rc"; cat "$W/o3"; }
 
 # 4. A wrong typed name writes nothing.
 printf 'wrong name\n' | "$HOOK" --allow-file --pubkey "$W/k.pub" --write "$ISO" "$STICK" >"$W/o4" 2>&1

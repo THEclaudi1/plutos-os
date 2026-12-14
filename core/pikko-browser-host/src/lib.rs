@@ -23,7 +23,7 @@ const MAX_ERROR_CHARS: usize = 300;
 const MAX_AGENTD_LINE: u64 = 4 * 1024 * 1024;
 
 const UNSUPPORTED: &str = "That isn't supported.";
-const NOT_RUNNING: &str = "Pikko's assistant isn't running.";
+const NOT_RUNNING: &str = "Plutos's assistant isn't running.";
 
 #[derive(Debug)]
 pub enum HostError {

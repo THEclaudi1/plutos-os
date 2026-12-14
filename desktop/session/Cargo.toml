@@ -1,6 +1,6 @@
 [package]
 name = "pikko-session"
-description = "Pikko (preview) session: the labwc supervisor, session start, and the apps' restricted Wayland socket."
+description = "Plutos (preview) session: the labwc supervisor, session start, and the apps' restricted Wayland socket."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -128,11 +128,11 @@ pub struct BinItem {
     /// Unix seconds; none when the Bin doesn't know.
     #[ts(type = "number | null")]
     pub deleted_at: Option<i64>,
-    /// Days until it goes by itself; none while Pikko isn't sure of the date.
+    /// Days until it goes by itself; none while Plutos isn't sure of the date.
     pub goes_in_days: Option<u32>,
 }
 
-/// One change Pikko made to files that can still be undone.
+/// One change Plutos made to files that can still be undone.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub struct MovedItem {

@@ -36,7 +36,7 @@
   };
   var FOLDERS = { Documents: "Documents", Desktop: "Desktop", Pictures: "Pictures", Music: "Music", Videos: "Videos", Downloads: "Downloads" };
   var BROWSERS = { Edge: "Microsoft Edge bookmarks", Chrome: "Google Chrome bookmarks", Firefox: "Firefox bookmarks" };
-  var KIND = { builtin: "Already part of Pikko OS", flatpak: "Install", web: "Use on the web", "keep-windows": "Keep Windows beside it" };
+  var KIND = { builtin: "Already part of Plutos OS", flatpak: "Install", web: "Use on the web", "keep-windows": "Keep Windows beside it" };
 
   function el(tag, attrs) {
     var n = document.createElement(tag);
@@ -123,7 +123,7 @@
 
   // ---------- 1. Check ----------
   function viewCheck() {
-    head("Check your PC", "Pikko OS will be installed from a USB stick. First, a look at this PC. Nothing is changed by looking.");
+    head("Check your PC", "Plutos OS will be installed from a USB stick. First, a look at this PC. Nothing is changed by looking.");
     var box = el("div");
     main.appendChild(box);
     var modeBox = el("div");
@@ -187,8 +187,8 @@
     modeBox.appendChild(el("h2", { text: "How do you want to install?" }));
     var group = el("div", { role: "radiogroup", "aria-label": "How do you want to install?" });
     [
-      ["Beside", "Beside Windows (recommended)", "Keep Windows and your files. Windows is made smaller to give Pikko room, and you choose at start-up which one to use."],
-      ["Replace", "Replace Windows", "Pikko uses the whole disk and Windows is erased. Back up everything first."],
+      ["Beside", "Beside Windows (recommended)", "Keep Windows and your files. Windows is made smaller to give Plutos room, and you choose at start-up which one to use."],
+      ["Replace", "Replace Windows", "Plutos uses the whole disk and Windows is erased. Back up everything first."],
     ].forEach(function (o) {
       var id = "mode-" + o[0];
       var r = el("input", { type: "radio", name: "mode", id: id, value: o[0], checked: S.mode === o[0] });
@@ -201,7 +201,7 @@
 
   // ---------- 2. Back up ----------
   function viewBackup() {
-    head("Back up your files", "We strongly recommend a back-up before anything else. Pikko copies, never moves, but a copy on the same PC is not a back-up.");
+    head("Back up your files", "We strongly recommend a back-up before anything else. Plutos copies, never moves, but a copy on the same PC is not a back-up.");
     main.appendChild(el("p", { text: "Copy what matters to an external drive or a cloud service you trust. Then tick the box below." }));
     var cont = button("Continue", function () { go(next("backup")); }, { go: true, disabled: !S.backup });
     var msg = el("div");
@@ -228,7 +228,7 @@
 
   // ---------- 3. What to bring ----------
   function viewBring() {
-    head("Pick what to bring", "Choose what to copy into a bundle. Pikko copies it; Windows is not touched. Saved browser passwords are never copied.");
+    head("Pick what to bring", "Choose what to copy into a bundle. Plutos copies it; Windows is not touched. Saved browser passwords are never copied.");
     var box = el("div");
     main.appendChild(box);
     var foot = el("div");
@@ -274,10 +274,10 @@
         box.appendChild(row("p-print", "Remember my printers", "(" + p.printers.join(", ") + ")", S.picks.printers, function (v) { S.picks.printers = v; }));
       }
       box.appendChild(el("h2", { text: "Programs" }));
-      box.appendChild(row("p-progs", "Bring my program list", "(so Pikko can suggest the same apps)", S.picks.programs, function (v) { S.picks.programs = v; }));
+      box.appendChild(row("p-progs", "Bring my program list", "(so Plutos can suggest the same apps)", S.picks.programs, function (v) { S.picks.programs = v; }));
       if (p.programs.length) {
-        var t = el("table", { class: "map" }, el("caption", { class: "sr", text: "Your programs and what Pikko offers" }),
-          el("thead", null, el("tr", null, el("th", { scope: "col", text: "Program" }), el("th", { scope: "col", text: "On Pikko OS" }))));
+        var t = el("table", { class: "map" }, el("caption", { class: "sr", text: "Your programs and what Plutos offers" }),
+          el("thead", null, el("tr", null, el("th", { scope: "col", text: "Program" }), el("th", { scope: "col", text: "On Plutos OS" }))));
         var tb = el("tbody");
         p.programs.forEach(function (g) {
           tb.appendChild(el("tr", null, el("td", { text: g.name }), el("td", { text: KIND[g.kind] + (g.target ? ": " + g.target : "") })));
@@ -351,7 +351,7 @@
 
   // ---------- 4. Make room (beside Windows only) ----------
   function viewRoom() {
-    head("Make room", "Pikko needs its own space on the disk. Windows' own tool makes C: smaller. Your files stay where they are.");
+    head("Make room", "Plutos needs its own space on the disk. Windows' own tool makes C: smaller. Your files stay where they are.");
     var box = el("div");
     main.appendChild(box);
     var cont = button("Continue", function () { go("usb"); }, { go: true, disabled: !S.roomDone });
@@ -363,11 +363,11 @@
       S.plan = r;
       if (r.refusal) { notEnough(r); return; }
       var min = gb(r.min_free_mb), max = Math.max(min, gb(r.max_free_mb));
-      box.appendChild(el("p", { text: "Windows says up to about " + max + " GB can be freed (" + gb(r.already_free_mb) + " GB is already free). Pikko OS needs at least " + min + " GB." }));
+      box.appendChild(el("p", { text: "Windows says up to about " + max + " GB can be freed (" + gb(r.already_free_mb) + " GB is already free). Plutos OS needs at least " + min + " GB." }));
       var val = el("output", { id: "gbval", text: min + " GB" });
       var slider = el("input", { type: "range", id: "room", min: String(min), max: String(max), step: "1", value: String(min), "aria-valuetext": min + " GB" });
       slider.addEventListener("input", function () { val.textContent = slider.value + " GB"; slider.setAttribute("aria-valuetext", slider.value + " GB"); });
-      box.appendChild(el("p", null, el("label", { for: "room", text: "How much room for Pikko OS: " }), val));
+      box.appendChild(el("p", null, el("label", { for: "room", text: "How much room for Plutos OS: " }), val));
       box.appendChild(slider);
       box.appendChild(el("p", { class: "muted", text: "Back-up: " + (S.backup ? "done, or skipped on purpose." : "not done yet.") }));
       var yes = el("input", { type: "checkbox", id: "roomok" });
@@ -409,7 +409,7 @@
 
   // ---------- 5. Make the USB ----------
   function viewUsb() {
-    head("Make the USB stick", "Pikko OS is downloaded, checked against its signature, and written to a USB stick you choose.");
+    head("Make the USB stick", "Plutos OS is downloaded, checked against its signature, and written to a USB stick you choose.");
     if (S.mode === "Beside" && !S.roomDone) {
       main.appendChild(el("div", { class: "notice", text: "You have not made room yet. Go back to “Make room” first, or the installer will have no space beside Windows." }));
     }
@@ -423,10 +423,10 @@
       dl.textContent = "";
       dl.appendChild(el("h2", { text: "1. Download and check" }));
       if (S.verified) { dl.appendChild(el("p", { class: "ok", text: "The image is downloaded and its signature checks out." })); return; }
-      dl.appendChild(el("p", { class: "muted", text: "Pressing the button downloads the latest Pikko OS image from its public release page. Nothing else is sent." }));
+      dl.appendChild(el("p", { class: "muted", text: "Pressing the button downloads the latest Plutos OS image from its public release page. Nothing else is sent." }));
       var out = el("div");
       var bar = el("progress", { max: "100", value: "0", "aria-label": "Download progress" });
-      var b = button("Download Pikko OS", function () {
+      var b = button("Download Plutos OS", function () {
         out.textContent = ""; out.appendChild(bar);
         bridge.call("DownloadImage", function (p) { if (p.total) bar.value = Math.min(100, Math.round(100 * p.done / p.total)); }).then(function (r) {
           if (r.type !== "Downloaded") { out.textContent = ""; out.appendChild(refusal(r.words)); return; }
@@ -463,7 +463,7 @@
             S.finished = true;
             out.appendChild(el("p", { class: "ok", role: "status", text: r.words }));
             out.appendChild(el("h2", { text: "Next" }));
-            out.appendChild(el("p", { text: "Keep the stick plugged in, restart the PC, and choose the USB stick from the start-up menu (often F12, F2 or Esc)." + (S.mode === "Beside" && S.roomDone ? " The room you made is ready for Pikko OS." : "") }));
+            out.appendChild(el("p", { text: "Keep the stick plugged in, restart the PC, and choose the USB stick from the start-up menu (often F12, F2 or Esc)." + (S.mode === "Beside" && S.roomDone ? " The room you made is ready for Plutos OS." : "") }));
           } else out.appendChild(refusal(r.words));
         });
       }, { go: true, disabled: true });
@@ -505,6 +505,6 @@
     paintSticks();
   }
 
-  if (!bridge) { main.textContent = "This page needs the Pikko assistant program."; return; }
+  if (!bridge) { main.textContent = "This page needs the Plutos assistant program."; return; }
   go("check");
 })();

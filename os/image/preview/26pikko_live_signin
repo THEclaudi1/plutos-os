@@ -4,10 +4,10 @@
 # casper runs casper-bottom scripts on live boots only (boot=casper), so an installed
 # system never gets this: there greetd keeps the package's own config.
 # Writes greetd's config into the live root so greetd's initial_session signs the live
-# user straight into the Pikko session; after logging out greetd shows a text login.
+# user straight into the Plutos session; after logging out greetd shows a text login.
 
 PREREQ=""
-DESCRIPTION="Signing the live user into the Pikko session..."
+DESCRIPTION="Signing the live user into the Plutos session..."
 
 prereqs()
 {

@@ -293,7 +293,7 @@ impl CheckOutcome {
     pub fn words(&self) -> String {
         match self {
             CheckOutcome::UpToDate => "up to date".into(),
-            CheckOutcome::Upgraded { to } => format!("updated to {to}; Pikko restarts when idle"),
+            CheckOutcome::Upgraded { to } => format!("updated to {to}; Plutos restarts when idle"),
             CheckOutcome::UpgradeFailed { to, message } => {
                 format!("couldn't update to {to}: {message}")
             }
@@ -892,7 +892,7 @@ impl SnapupStatus {
     pub fn safety_line(&self) -> &'static str {
         match self.safety {
             SnapupSafety::FullSnapshots => "Safety: full-system snapshots",
-            SnapupSafety::PikkoPackagesOnly => "Safety: Pikko packages only",
+            SnapupSafety::PikkoPackagesOnly => "Safety: Plutos packages only",
         }
     }
 }

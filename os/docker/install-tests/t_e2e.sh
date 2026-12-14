@@ -217,7 +217,7 @@ expect_finished() { # TAG
 }
 fingerprint() { g "$1" | grep -E '^PIKKO E2E (TREE|ESPWIN) ' | sort; }
 
-boots_to_login() { # TAG: boot the installed disk, GRUB lists Pikko and Windows, Pikko reaches a login prompt
+boots_to_login() { # TAG: boot the installed disk, GRUB lists Plutos and Windows, Plutos reaches a login prompt
   local tag="$1"
   qemu_start --name vm --uefi --mem 2048 --scsi-disk "$W/d.img" || { bad "installed_boots_$tag" "qemu"; return 1; }
   SERIAL="$QEMU_OUT/serial-vm.log"
@@ -324,7 +324,7 @@ phase_run() {
   [ -n "$CMD" ] || { echo "FAIL: no boot line in the ISO's grub.cfg" >&2; exit 1; }
   local b64u unit
   unit='[Unit]
-Description=Pikko installer end-to-end test driver (test only, handed in by the QEMU command line)
+Description=Plutos installer end-to-end test driver (test only, handed in by the QEMU command line)
 After=multi-user.target pikko-live-ready.service
 [Service]
 Type=oneshot

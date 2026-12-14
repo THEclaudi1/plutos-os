@@ -45,7 +45,7 @@ const PIKKO_PROMPT_OWNERS: &[&str] = &["org.pikkoos.shell.prompt", "org.pikkoos.
 
 /// What a refusal says when the model aims at one of Pikko's own surfaces.
 /// The input helper refuses with the same words (`PIKKO_OWN` there).
-pub const PIKKO_OWN_WORDS: &str = "That belongs to Pikko, so I didn't touch it.";
+pub const PIKKO_OWN_WORDS: &str = "That belongs to Plutos, so I didn't touch it.";
 /// Pikko's own surfaces: approval cards, banners and the computer-control bar.
 const PIKKO_SURFACE_OWNERS: &[&str] = &[
     "org.pikkoos.shell",

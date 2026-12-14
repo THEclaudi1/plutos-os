@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Switch an Ubuntu desktop to Pikko OS, and go back"
+description = "Switch an Ubuntu desktop to Plutos OS, and go back"
 
 [lib]
 name = "pikko_convert"
@@ -35,13 +35,13 @@ test-hooks = []
 
 [package.metadata.deb]
 name = "pikko-convert"
-maintainer = "Pikko OS <noreply@invalid.example>"
-copyright = "Pikko OS contributors"
+maintainer = "Plutos OS <noreply@invalid.example>"
+copyright = "Plutos OS contributors"
 section = "admin"
 priority = "optional"
 depends = "$auto, pkexec | policykit-1"
 extended-description = """\
-The program that switches an Ubuntu desktop to Pikko OS and back. Installing it \
+The program that switches an Ubuntu desktop to Plutos OS and back. Installing it \
 changes nothing about the running desktop; only running it does, and everything \
 it does is recorded so it can be undone."""
 assets = [

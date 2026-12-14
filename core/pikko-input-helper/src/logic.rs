@@ -97,7 +97,7 @@ pub fn permission_report(status: &PermissionStatus) -> String {
         } else {
             out.push_str(&format!(
                 "  {}: missing\n    To switch it on: open System Settings, choose Privacy & Security, \
-                 then {}, and turn on agentd (the Pikko service).\n",
+                 then {}, and turn on agentd (the Plutos service).\n",
                 label(p),
                 pane(p),
             ));
@@ -112,7 +112,7 @@ pub fn permission_report(status: &PermissionStatus) -> String {
     out.push_str(&format!("  {}: {im_state}\n", label(im)));
     out.push_str(
         "  You ran this check by hand, so macOS answered for the terminal app you ran it from. \
-         When Pikko runs normally, agentd (the Pikko service) starts the screen helper and needs \
+         When Plutos runs normally, agentd (the Plutos service) starts the screen helper and needs \
          Screen Recording and Accessibility switched on for itself.\n",
     );
     out
@@ -754,7 +754,7 @@ mod tests {
         assert!(
             r.contains(
                 "open System Settings, choose Privacy & Security, then Accessibility, and turn on \
-                 agentd (the Pikko service)"
+                 agentd (the Plutos service)"
             ),
             "{r}"
         );
@@ -771,7 +771,7 @@ mod tests {
         // Run by hand, the answer is the terminal's: always say so, and who needs the switches.
         for r in [permission_report(&none), permission_report(&all_on())] {
             assert!(r.contains("terminal app you ran it from"), "{r}");
-            assert!(r.contains("agentd (the Pikko service)"), "{r}");
+            assert!(r.contains("agentd (the Plutos service)"), "{r}");
         }
     }
 

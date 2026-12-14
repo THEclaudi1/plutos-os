@@ -18,8 +18,8 @@ pub fn inhibit_argv() -> Vec<String> {
     [
         "systemd-inhibit",
         &format!("--what={INHIBIT_WHAT}"),
-        "--who=Pikko OS installer",
-        "--why=Installing Pikko OS",
+        "--who=Plutos OS installer",
+        "--why=Installing Plutos OS",
         "--mode=block",
         "sleep",
         "infinity",

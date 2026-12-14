@@ -24,10 +24,10 @@ os_release_has_pikko_identity() {
   chroot "$IMG_ROOT" dpkg-divert --list /usr/lib/os-release | grep -q 'by pikko-os-image' || { bad $t "no diversion by pikko-os-image"; return; }
   [ "$(osr "$f" ID)" = pikko ] || { bad $t "ID is $(osr "$f" ID)"; return; }
   [ "$(osr "$f" ID_LIKE)" = ubuntu ] || { bad $t "ID_LIKE is $(osr "$f" ID_LIKE)"; return; }
-  [ "$(osr "$f" NAME)" = "Pikko OS" ] || { bad $t "NAME is $(osr "$f" NAME)"; return; }
+  [ "$(osr "$f" NAME)" = "Plutos OS" ] || { bad $t "NAME is $(osr "$f" NAME)"; return; }
   [ -n "$(osr "$u" UBUNTU_CODENAME)" ] && [ "$(osr "$f" UBUNTU_CODENAME)" = "$(osr "$u" UBUNTU_CODENAME)" ] ||
     { bad $t "UBUNTU_CODENAME $(osr "$f" UBUNTU_CODENAME) is not Ubuntu's $(osr "$u" UBUNTU_CODENAME)"; return; }
-  grep -q '^ID=pikko$' "$f" && grep -q '^ID_LIKE=ubuntu$' "$f" && grep -q '^NAME="Pikko OS"$' "$f" || { bad $t "exact lines missing"; return; }
+  grep -q '^ID=pikko$' "$f" && grep -q '^ID_LIKE=ubuntu$' "$f" && grep -q '^NAME="Plutos OS"$' "$f" || { bad $t "exact lines missing"; return; }
   # os-release(5): VERSION_ID only has 0-9, a-z, ".", "_" and "-".
   echo "$(osr "$f" VERSION_ID)" | grep -Eq '^[0-9a-z._-]+$' || { bad $t "VERSION_ID '$(osr "$f" VERSION_ID)' has characters os-release(5) does not allow"; return; }
   local logo
@@ -112,7 +112,7 @@ image_has_pikko_apt_source_with_signed_by() {
   else
     grep -qx 'Enabled: no' "$s" || { bad $t "no key at $key, yet the source is enabled"; return; }
     if [ "${IMAGE_REQUIRE_SITE_KEY:-0}" = 1 ]; then
-      bad $t "built without the Pikko site key (PIKKO_APT_KEYRING); a release image must carry it"
+      bad $t "built without the Plutos site key (PIKKO_APT_KEYRING); a release image must carry it"
       return
     fi
     ok $t "NOTE: dev build without the site key: source shipped disabled; IMAGE_REQUIRE_SITE_KEY=1 makes this fail"

@@ -1,10 +1,10 @@
 #!/bin/sh
-# pikko-boot-theme: switch the boot screens to Pikko's theme, and back.
+# pikko-boot-theme: switch the boot screens to Plutos's theme, and back.
 #   pikko-boot-theme [--dry-run] enable|disable|status
 # Run as root. Idempotent. Ubuntu's own theme stays installed; "disable"
 # puts the previous choice back. PIKKO_BOOT_THEME_NO_REGEN=1 skips the
-# regenerate command (update-initramfs). It never runs update-grub: on an installed Pikko
-# system the GRUB menu is Pikko's own hand-written /boot/grub/grub.cfg (Windows entry, try-once,
+# regenerate command (update-initramfs). It never runs update-grub: on an installed Plutos
+# system the GRUB menu is Plutos's own hand-written /boot/grub/grub.cfg (Windows entry, try-once,
 # recovery), and update-grub would replace it.
 set -eu
 
@@ -73,16 +73,16 @@ record_previous() {
 }
 
 do_enable() {
-  [ -f "$PLY_PATH" ] || die "the Pikko Plymouth theme is not installed (install pikko-branding)"
+  [ -f "$PLY_PATH" ] || die "the Plutos Plymouth theme is not installed (install pikko-branding)"
   [ -f "$GRUB_THEME_TXT" ] || die "the Pikko GRUB theme is not installed (install pikko-branding)"
   if [ "$dry" = 0 ]; then record_previous; else say "Would: remember the current boot theme choice."; fi
-  run "Registering Pikko's boot theme with Plymouth." \
+  run "Registering Plutos's boot theme with Plymouth." \
     update-alternatives --install "$PLY_LINK" "$PLY_NAME" "$PLY_PATH" "$PLY_PRIO"
-  run "Choosing Pikko's boot theme." update-alternatives --set "$PLY_NAME" "$PLY_PATH"
+  run "Choosing Plutos's boot theme." update-alternatives --set "$PLY_NAME" "$PLY_PATH"
   run "Making sure $DROPIN_DIR exists." mkdir -p "$DROPIN_DIR"
   if [ "$dry" = 1 ]; then say "Would: write the GRUB settings to $DROPIN."; else say "Writing the GRUB settings to $DROPIN."; write_dropin; fi
   regenerate
-  say "Pikko's boot theme is on. Ubuntu's stays installed; run 'pikko-boot-theme disable' to go back."
+  say "Plutos's boot theme is on. Ubuntu's stays installed; run 'pikko-boot-theme disable' to go back."
 }
 
 do_disable() {
@@ -93,7 +93,7 @@ do_disable() {
     prev_value=$(sed -n 's/^value=//p' "$STATE")
   fi
   if alt_registered; then
-    run "Removing Pikko's boot theme from Plymouth." update-alternatives --remove "$PLY_NAME" "$PLY_PATH"
+    run "Removing Plutos's boot theme from Plymouth." update-alternatives --remove "$PLY_NAME" "$PLY_PATH"
     if [ "$dry" = 0 ]; then
       if [ "$prev_status" = manual ] && [ -n "$prev_value" ] && [ "$prev_value" != "$PLY_PATH" ] && [ -e "$prev_value" ]; then
         say "Putting back the boot theme you had chosen."
@@ -109,11 +109,11 @@ do_disable() {
       say "Would: put back the previous boot theme choice."
     fi
   else
-    say "Pikko's boot theme is not registered with Plymouth."
+    say "Plutos's boot theme is not registered with Plymouth."
   fi
   if [ -d "$STATE_DIR" ]; then run "Forgetting the saved choice." rm -rf "$STATE_DIR"; fi
   regenerate
-  say "Pikko's boot theme is off."
+  say "Plutos's boot theme is off."
 }
 
 [ $# -ge 1 ] || usage

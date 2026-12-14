@@ -17,7 +17,7 @@ pikko --help >/dev/null || fail "pikko --help"
 CODE=0
 HOUT=$(env -u WAYLAND_DISPLAY -u XDG_SESSION_TYPE pikko-input-helper --selftest 2>&1) || CODE=$?
 [ "$CODE" = 1 ] || fail "pikko-input-helper --selftest exited $CODE, not 1: $HOUT"
-echo "$HOUT" | grep -q "I need the Pikko desktop session" || fail "selftest without a display did not say what it needs: $HOUT"
+echo "$HOUT" | grep -q "I need the Plutos desktop session" || fail "selftest without a display did not say what it needs: $HOUT"
 [ "$(ls /lib/systemd/system /usr/lib/systemd/user | grep -c input-helper)" = 0 ] || fail "the helper shipped a unit or socket"
 [ "$(dpkg-deb -c "$DEB" | grep -c -E ' \./home/| home/')" = 0 ] || fail "the deb has a file under /home"
 # R25: no test seam in a shipped binary.

@@ -3,6 +3,6 @@ Upstream-Name: pikko
 Source: https://github.com/plutos-operating-system/plutos-os
 
 Files: *
-Copyright: 2026 Pikko OS contributors
+Copyright: 2026 Plutos OS contributors
 License: Apache-2.0
  On Debian and Ubuntu systems the full text is in /usr/share/common-licenses/Apache-2.0.

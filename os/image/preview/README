@@ -2,7 +2,7 @@ Live preview additions (TEMPORARY)
 ==================================
 
 build-iso.sh --preview uses these files to make a live preview ISO from the real
-Pikko packages of milestone 1. They go away when the sign-in track's greeter
+Plutos packages of milestone 1. They go away when the sign-in track's greeter
 (SP3 M2) and Task 19 Part B (live session: pikko-live-config.service,
 greetd-live.toml, the Try-mode note) land; Task 19 Part A takes over the
 untouched-disk rules with its test: pikko-live now ships the
@@ -11,7 +11,7 @@ LIVEMEDIA_TIMEOUT, and os/docker/image-tests/t_live_medium.sh + t_live_untouched
 test them (see os/live/README). The preview's own copies below are redundant.
 
   greetd-live-preview.toml          greetd's initial_session signs the live user
-  26pikko_live_signin               (pikko, made by casper) straight into the Pikko
+  26pikko_live_signin               (pikko, made by casper) straight into the Plutos
                                     session; after logging out greetd shows a
                                     plain text login (agreety). The casper-bottom
                                     hook writes the config on live boots only.

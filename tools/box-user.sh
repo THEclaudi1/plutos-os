@@ -8,7 +8,7 @@ NAME="${1:-pikko}"
 BOX="${PIKKO_BOX:-pikko-box}"
 ADMIN="${PIKKO_BOX_ADMIN:-shejal}"
 ssh -t "$ADMIN@$BOX" "set -e
-  id $NAME >/dev/null 2>&1 || sudo adduser --disabled-password --gecos 'Pikko tests' $NAME
+  id $NAME >/dev/null 2>&1 || sudo adduser --disabled-password --gecos 'Plutos tests' $NAME
   sudo usermod -aG docker,kvm $NAME
   sudo install -d -m 700 -o $NAME -g $NAME /home/$NAME/.ssh
   sudo install -m 600 -o $NAME -g $NAME ~/.ssh/authorized_keys /home/$NAME/.ssh/authorized_keys

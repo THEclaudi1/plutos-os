@@ -143,7 +143,7 @@ done
 
 # No test hook in any shipped binary (AppTest1 and TerminalTest1 are the
 # test interfaces; the others are switches that only a test build reads).
-HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_TEST_APPS_DIR|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Pikko test app'
+HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_TEST_APPS_DIR|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|Plutos test app'
 for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   n="$(strings "$b" | grep -cE -- "$HOOKS" || true)"
   [ "$n" = 0 ] || fail "$b contains $n test hook strings: $(strings "$b" | grep -oE -- "$HOOKS" | sort -u | tr '\n' ' ')"

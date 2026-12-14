@@ -1,6 +1,6 @@
 [package]
 name = "pikko-syscore"
-description = "Pikko Settings core: hostile-text cleaning and the closed, typed list of settings Settings may write."
+description = "Plutos Settings core: hostile-text cleaning and the closed, typed list of settings Settings may write."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

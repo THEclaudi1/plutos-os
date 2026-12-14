@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use pikko_agent::computer::{ChildLauncher, Launch};
 
 const HELPER: &str = env!("CARGO_BIN_EXE_pikko-input-helper");
-const NEED_SESSION: &str = "I need the Pikko desktop session.";
+const NEED_SESSION: &str = "I need the Plutos desktop session.";
 
 /// A fresh empty HOME so a developer's own never-show file never leaks in.
 fn scratch_home(name: &str) -> PathBuf {
@@ -95,7 +95,7 @@ fn helper_starts_on_linux_and_answers_over_fd3() {
         .read_line(&mut answer)
         .unwrap();
     assert!(
-        answer.contains("I can't reach the Pikko desktop's guard, so I stopped."),
+        answer.contains("I can't reach the Plutos desktop's guard, so I stopped."),
         "{answer}"
     );
 
@@ -220,7 +220,7 @@ fn drive_prints_one_json_line_per_request() {
     }
     assert!(lines[0].contains("unreachable"), "{}", lines[0]);
     assert!(
-        lines[1].contains("I can't reach the Pikko desktop's guard, so I stopped."),
+        lines[1].contains("I can't reach the Plutos desktop's guard, so I stopped."),
         "{}",
         lines[1]
     );

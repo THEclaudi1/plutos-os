@@ -1,11 +1,11 @@
 Package: pikko-os
 Version: @VERSION@
 Architecture: all
-Maintainer: Pikko OS <noreply@invalid.example>
+Maintainer: Plutos OS <noreply@invalid.example>
 Section: metapackages
 Priority: optional
 Depends: pikko (= @VERSION@), pikko-convert (= @VERSION@), pikko-system (= @VERSION@), pikko-desktop (= @VERSION@), pikko-labwc, pikko-greeter, pikko-branding, pikko-apps, greetd, plymouth, snapper | btrfs-progs
 Recommends: unattended-upgrades
-Description: Pikko OS (metapackage)
- Brings in every part of Pikko OS at one version. It holds no programs and
+Description: Plutos OS (metapackage)
+ Brings in every part of Plutos OS at one version. It holds no programs and
  changes nothing about the running desktop; run pikko-convert to switch.

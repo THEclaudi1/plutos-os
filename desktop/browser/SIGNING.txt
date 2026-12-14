@@ -1,4 +1,4 @@
-Signing secrets for the Pikko Firefox add-ons (names only; the values live in
+Signing secrets for the Plutos Firefox add-ons (names only; the values live in
 GitHub's secret store and are never committed).
 
   AMO_JWT_ISSUER   addons.mozilla.org API key (JWT issuer); passed to web-ext
@@ -7,5 +7,5 @@ GitHub's secret store and are never committed).
                    WEB_EXT_API_SECRET
 
 Without them the release still builds: the add-ons are packed unsigned, the job
-summary says UNSIGNED, and Pikko loads them as temporary add-ons.
+summary says UNSIGNED, and Plutos loads them as temporary add-ons.
 Signing uses the unlisted channel; each release needs a new add-on version.

@@ -1,4 +1,4 @@
-"""pikko-job: the one Calamares job of the Pikko installer (plan Task 30, R1, R11).
+"""pikko-job: the one Calamares job of the Plutos installer (plan Task 30, R1, R11).
 
 A thin shim. It runs `pikko-install stage <id>` once per stage, in the engine's fixed order,
 with FIXED argv (`stage <id>`, plus `--target DIR` for MountTarget in Advanced only, where DIR
@@ -37,11 +37,11 @@ MODES = ("beside", "replace", "advanced")
 
 
 def pretty_name():
-    return "Installing Pikko OS"
+    return "Installing Plutos OS"
 
 
 def pretty_status_message():
-    return "Installing Pikko OS"
+    return "Installing Plutos OS"
 
 
 def stages_for(mode):

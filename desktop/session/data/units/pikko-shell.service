@@ -1,11 +1,11 @@
-# The Pikko shell. It is trusted: it gets labwc's real socket from
+# The Plutos shell. It is trusted: it gets labwc's real socket from
 # trusted.env (layer shell, screencopy), not the apps' restricted one.
 # No remote web inspector: the unit unsets WebKit's inspector variables, and
 # pikko-shell itself removes them again at start (builds without test hooks).
 # Restarted on failure; after three starts in 60 seconds systemd gives up
 # and the safe desktop (pikko-safe.service) takes over (design 9.5.6).
 [Unit]
-Description=Pikko shell
+Description=Plutos shell
 PartOf=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=60

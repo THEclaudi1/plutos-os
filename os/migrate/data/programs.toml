@@ -103,7 +103,7 @@ maps = [{ kind = "web", url_name = "WhatsApp Web" }]
 
 [[entry]]
 match = ["google chrome", "microsoft edge"]
-maps = [{ kind = "builtin", name = "Pikko web browser" }]
+maps = [{ kind = "builtin", name = "Plutos web browser" }]
 
 [[entry]]
 match = ["adobe photoshop"]

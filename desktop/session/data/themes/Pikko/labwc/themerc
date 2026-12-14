@@ -1,6 +1,6 @@
-# Pikko window theme for labwc (labwc-theme(5)).
+# Plutos window theme for labwc (labwc-theme(5)).
 # Colours: ink #16141A, mist #F4E6D2, sky #8CCBEA, coral #C98E62.
-# Over windows Pikko uses a solid tint (about 88% ink) instead of blur,
+# Over windows Plutos uses a solid tint (about 88% ink) instead of blur,
 # so the title bar is a plain colour.
 
 # Title bar: 40 px (button height 40, no extra padding).

@@ -102,7 +102,7 @@ for f in debian/labwc.*; do
   mv "$f" "debian/pikko-labwc.${f#debian/labwc.}"
 done
 
-DEBFULLNAME="Pikko OS" DEBEMAIL="pikko-os@localhost" \
+DEBFULLNAME="Plutos OS" DEBEMAIL="pikko-os@localhost" \
   dch --newversion "$VERSION" --distribution "$(dpkg-parsechangelog -S Distribution)" \
       --force-distribution "Rebuild as pikko-labwc (Provides, Conflicts and Replaces labwc)."
 

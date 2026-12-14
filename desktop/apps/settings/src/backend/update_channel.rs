@@ -348,7 +348,7 @@ mod tests {
     fn the_last_line_is_the_result() {
         assert_eq!(
             result_words("Looking for updates...\nPikko updated from 0.3.0 to 0.4.0.\n"),
-            "Pikko updated from 0.3.0 to 0.4.0."
+            "Plutos updated from 0.3.0 to 0.4.0."
         );
         assert_eq!(result_words("Looking for updates...\n"), UPDATE_DONE);
         assert_eq!(result_words(""), UPDATE_DONE);
@@ -404,7 +404,7 @@ mod tests {
         let v = block(u.update_now()).unwrap();
         assert_eq!(
             field(&v, "words"),
-            Value::String("Pikko is up to date (0.4.0~test202612131200).".into())
+            Value::String("Plutos is up to date (0.4.0~test202612131200).".into())
         );
         assert_eq!(
             field(&v, "version"),

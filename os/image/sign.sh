@@ -40,7 +40,7 @@ sign() { # DIR
     trap 'rm -f "$keyfile"' EXIT
     printf '%s\n' "$PIKKO_IMAGE_SIGNING_KEY" >"$keyfile"
     rm -f "$dir/SHA256SUMS.minisig"
-    minisign -S -s "$keyfile" -m "$dir/SHA256SUMS" -x "$dir/SHA256SUMS.minisig" -t "Pikko OS image checksums" >/dev/null ||
+    minisign -S -s "$keyfile" -m "$dir/SHA256SUMS" -x "$dir/SHA256SUMS.minisig" -t "Plutos OS image checksums" >/dev/null ||
         { echo "sign.sh: minisign could not sign (is the secret an unencrypted minisign key?)" >&2; exit 1; }
     [ -s "$dir/SHA256SUMS.minisig" ] || { echo "sign.sh: no signature was written" >&2; exit 1; }
     echo "sign.sh: wrote $dir/SHA256SUMS.minisig"

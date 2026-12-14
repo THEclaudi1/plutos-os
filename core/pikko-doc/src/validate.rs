@@ -477,7 +477,7 @@ pub fn validate(c: &Container) -> Result<(), DocError> {
     };
     if version != FORMAT_VERSION {
         return Err(refused(format!(
-            "it was made with format version {version}, and this Pikko understands version {FORMAT_VERSION}"
+            "it was made with format version {version}, and this Plutos understands version {FORMAT_VERSION}"
         )));
     }
     if !kind_matches {

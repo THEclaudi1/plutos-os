@@ -195,7 +195,7 @@ fn only_blocking_shutdown_inhibitors_are_listed() {
         inh("shutdown", "Backup", "saving", "delay"),
         inh("idle:shutdown", "Updater", "installing", "block"),
         inh("shutdown", "Firefox", "downloading", "block"),
-        inh("handle-power-key", "Pikko", "power key", "block"),
+        inh("handle-power-key", "Plutos", "power key", "block"),
     ];
     assert_eq!(
         busy_words(PowerAction::ShutDown, &list),

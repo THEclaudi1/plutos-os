@@ -1,8 +1,8 @@
-# The Try-mode note (plan Task 19 Part B, R8). A user unit, started with the Pikko session on
+# The Try-mode note (plan Task 19 Part B, R8). A user unit, started with the Plutos session on
 # a live boot only (boot=casper); an installed system never shows it. Like the shell it draws
 # on labwc's real socket (layer shell), which trusted.env names.
 [Unit]
-Description=Pikko live session note
+Description=Plutos live session note
 ConditionKernelCommandLine=boot=casper
 PartOf=graphical-session.target
 After=graphical-session.target pikko-shell.service

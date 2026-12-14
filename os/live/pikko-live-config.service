@@ -2,7 +2,7 @@
 # (boot=casper), so the same image installed to disk is unchanged. Fixed argv only, nothing
 # read from the environment or a caller.
 #  1. greetd's live configuration is bind-mounted over /etc/greetd/config.toml, so greetd's
-#     initial_session signs the live user straight into the Pikko session. The sign-in
+#     initial_session signs the live user straight into the Plutos session. The sign-in
 #     package starts greetd with its own file (/usr/share/pikko/greeter/greetd.toml, set by a
 #     greetd.service drop-in), so the same file is bind-mounted over that one too (the "-" lets
 #     this step fail when that package or file is not there).
@@ -13,7 +13,7 @@
 #  3. the live-only dconf default (the installer in the dock) is put in place and compiled; it
 #     lives in the live system's writable layer only.
 [Unit]
-Description=Pikko live session: sign in the live user and set the live defaults
+Description=Plutos live session: sign in the live user and set the live defaults
 ConditionKernelCommandLine=boot=casper
 # The command line alone can be typed at any boot menu. casper mounts the live medium at
 # /cdrom and the squashfs it boots from is there (the installer copies from the same path);

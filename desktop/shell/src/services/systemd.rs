@@ -67,7 +67,7 @@ pub async fn scope_app(unit: &str, pid: u32, desktop_id: &str) -> Result<(), Str
         ("CollectMode", Variant::from("inactive-or-failed")),
         (
             "Description",
-            Variant::from(format!("Pikko app: {desktop_id}")),
+            Variant::from(format!("Plutos app: {desktop_id}")),
         ),
     ];
     let aux: Vec<(&str, Vec<(&str, Variant)>)> = Vec::new();

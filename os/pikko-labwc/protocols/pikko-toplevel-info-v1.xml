@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <protocol name="pikko_toplevel_info_v1">
   <copyright>
-    Copyright 2026 Pikko OS contributors.
+    Copyright 2026 Plutos OS contributors.
     Licensed under the GNU General Public License, version 2 only, as labwc is.
   </copyright>
 
   <description summary="window list with ids, geometry, pid and stacking">
-    Pikko's own window list for computer control. It is advertised only to
+    Plutos's own window list for computer control. It is advertised only to
     clients on the trusted socket; clients with a security context never see
     it. Geometry is the client area (the xdg window geometry, without the
     server-side title bar and borders) in layout points.

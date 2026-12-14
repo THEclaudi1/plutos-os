@@ -1,6 +1,6 @@
-# Pikko's defaults for GNOME's shared settings; installed beside the schemas,
+# Plutos's defaults for GNOME's shared settings; installed beside the schemas,
 # where glib-compile-schemas applies it. A person's own choice still wins.
-# The cursor Pikko's labwc and greeter files name (Settings writes this
+# The cursor Plutos's labwc and greeter files name (Settings writes this
 # setting's value into labwc's environment, so without it GNOME's Adwaita
 # replaced Yaru).
 #

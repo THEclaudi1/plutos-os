@@ -718,7 +718,7 @@ pub(crate) fn pdf(c: &Container, o: &ExportOptions) -> Result<Vec<u8>, ExportErr
     }
     let opts = PdfOptions {
         ident: Smart::Custom(format!("pikko:{title}")),
-        creator: Smart::Custom(Some("Pikko".to_string())),
+        creator: Smart::Custom(Some("Plutos".to_string())),
         timestamp: Some(Timestamp::new_utc(date)),
         ..PdfOptions::default()
     };

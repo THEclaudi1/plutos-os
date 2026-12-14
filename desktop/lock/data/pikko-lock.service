@@ -1,5 +1,5 @@
 [Unit]
-Description=Pikko lock screen
+Description=Plutos lock screen
 Documentation=https://github.com/plutos-operating-system/plutos-os
 # A lock screen that keeps dying is not restarted forever. Restarts wait
 # longer each time (0.2 s growing to 5 s over five steps); six starts in two

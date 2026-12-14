@@ -70,7 +70,7 @@ cp "$W/pristine-nvme.img" "$W/nvme.img"
 before="$(sha256sum "$W/scsi.img" "$W/nvme.img" | awk '{ print $1 }' | tr '\n' ' ')"
 
 UNIT='[Unit]
-Description=Pikko test report (test only, handed in by the QEMU command line)
+Description=Plutos test report (test only, handed in by the QEMU command line)
 After=multi-user.target
 [Service]
 Type=oneshot
@@ -117,5 +117,5 @@ if [ "$MODE" = negative ]; then
   exit 1
 fi
 [ -z "$touched" ] || { echo "UNTOUCHED FAILED:$touched"; exit 1; }
-[ "$session" = yes ] || { echo "UNTOUCHED FAILED: the Pikko shell was not running"; exit 1; }
-echo "UNTOUCHED OK: both disks byte-identical, no swap or mount on them, Pikko session up"
+[ "$session" = yes ] || { echo "UNTOUCHED FAILED: the Plutos shell was not running"; exit 1; }
+echo "UNTOUCHED OK: both disks byte-identical, no swap or mount on them, Plutos session up"

@@ -91,12 +91,12 @@ fn step_words(step: &Step) -> String {
         }
         Step::UnitEnable { unit } => {
             if unit.starts_with("greetd") {
-                "Turning on Pikko's sign-in screen".into()
+                "Turning on Plutos's sign-in screen".into()
             } else {
                 format!("Turning on {unit}")
             }
         }
-        Step::BootTheme => "Switching the start-up look to Pikko's".into(),
+        Step::BootTheme => "Switching the start-up look to Plutos's".into(),
         Step::SnapshotTaken { .. } => "Saving a copy of the system".into(),
     }
 }

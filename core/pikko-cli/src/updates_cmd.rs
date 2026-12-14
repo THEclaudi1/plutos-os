@@ -58,7 +58,7 @@ fn is_root() -> bool {
 /// `pikko updates channel [stable|testing]`: shows the channel, or (as root) changes it.
 pub fn channel(to: Option<updates::Channel>) -> u8 {
     if Platform::current() != Platform::Linux {
-        eprintln!("Update channels are for Ubuntu. On a Mac, Pikko comes from Homebrew.");
+        eprintln!("Update channels are for Ubuntu. On a Mac, Plutos comes from Homebrew.");
         return 1;
     }
     let (conf, sources) = (apt_dir(), sources_dir());
@@ -72,7 +72,7 @@ pub fn channel(to: Option<updates::Channel>) -> u8 {
     }
     match to {
         updates::Channel::Testing => println!(
-            "Okay, this computer follows the testing channel: test builds of the next Pikko arrive with the other updates. Get the first one now with: sudo pikko updates now"
+            "Okay, this computer follows the testing channel: test builds of the next Plutos arrive with the other updates. Get the first one now with: sudo pikko updates now"
         ),
         updates::Channel::Stable => println!(
             "Okay, this computer follows the stable channel. A test build that is already installed stays until the next release replaces it."
@@ -175,8 +175,8 @@ pub fn now() -> u8 {
         return 0;
     }
     match (before, installed_pikko_version()) {
-        (Some(a), Some(b)) if a != b => println!("Pikko updated from {a} to {b}."),
-        (_, Some(b)) => println!("Pikko is up to date ({b})."),
+        (Some(a), Some(b)) if a != b => println!("Plutos updated from {a} to {b}."),
+        (_, Some(b)) => println!("Plutos is up to date ({b})."),
         _ => println!("The update finished."),
     }
     0
@@ -202,7 +202,7 @@ fn ubuntu(on: Option<bool>) -> u8 {
     let state = match updates::apt_state(&dir) {
         AptState::On => "on (installed by unattended-upgrades)",
         AptState::Off => "off (turn on with: sudo pikko updates on)",
-        AptState::Missing => "not set up (Pikko wasn't installed from the Pikko apt package)",
+        AptState::Missing => "not set up (Plutos wasn't installed from the Plutos apt package)",
     };
     println!("Automatic updates: {state}");
     println!("Channel: {}", updates::channel_state(&sources_dir()).word());
@@ -221,7 +221,7 @@ fn ubuntu(on: Option<bool>) -> u8 {
                 println!("No security update has been installed for over 14 days.");
             }
         }
-        None => println!("Safety: Pikko packages only"),
+        None => println!("Safety: Plutos packages only"),
     }
     let stamp = std::fs::metadata("/var/lib/apt/periodic/unattended-upgrades-stamp")
         .and_then(|m| m.modified());

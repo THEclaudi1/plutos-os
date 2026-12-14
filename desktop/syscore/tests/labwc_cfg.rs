@@ -481,7 +481,7 @@ fn real_package_rc_xml_survives_remapping_every_id() {
         true,
     );
     let d = doc(&out);
-    assert!(out.contains("Pikko (preview)") || out.contains("labwc configuration"));
+    assert!(out.contains("Plutos (preview)") || out.contains("labwc configuration"));
     assert!(
         keybinds(&d)
             .iter()

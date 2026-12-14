@@ -21,7 +21,7 @@ export function Convert({
     <section class="cv-screen">
       <Heading>Ready to switch</Heading>
       <p class="cv-lead">
-        When you press Convert, Ubuntu asks for your password in its own window. Pikko never sees it.
+        When you press Convert, Ubuntu asks for your password in its own window. Plutos never sees it.
       </p>
       <p>Your files are not touched. It takes a few minutes. Keep the computer plugged in.</p>
       <div role="alert" class="cv-status">

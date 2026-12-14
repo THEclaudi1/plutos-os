@@ -58,8 +58,8 @@ pub const INTERFACE: &str = "org.freedesktop.Notifications";
 /// What Pikko supports, exactly.
 pub const CAPABILITIES: [&str; 3] = ["actions", "body", "persistence"];
 /// `GetServerInformation`: name, vendor, version, spec version.
-pub const SERVER_NAME: &str = "Pikko";
-pub const VENDOR: &str = "Pikko OS";
+pub const SERVER_NAME: &str = "Plutos";
+pub const VENDOR: &str = "Plutos OS";
 pub const SPEC_VERSION: &str = "1.2";
 /// Each string is cut to this many bytes (on a character boundary) before
 /// it is copied: far more than the store keeps, so its "…" still shows.

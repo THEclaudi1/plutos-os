@@ -1,6 +1,6 @@
 /* What every surface starts from: it must never look like a web page. No
    scroll bars, no text selection on controls, a transparent page (no white
-   flash), and Pikko's focus ring. */
+   flash), and Plutos's focus ring. */
 @import "./tokens.css";
 @import "./hc.css";
 @import "./motion.css";

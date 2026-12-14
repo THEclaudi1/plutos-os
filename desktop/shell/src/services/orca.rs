@@ -121,7 +121,7 @@ impl Driver {
                     let pid = child.id();
                     *me.child.borrow_mut() = Some(child);
                     if let Err(e) =
-                        systemd::scope_fixed(systemd::ORCA_SCOPE, pid, "Pikko screen reader").await
+                        systemd::scope_fixed(systemd::ORCA_SCOPE, pid, "Plutos screen reader").await
                     {
                         // It runs; it just shares the shell's cgroup.
                         eprintln!("pikko-shell: no scope for the screen reader: {e}");

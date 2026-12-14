@@ -36,7 +36,7 @@ const SAVER_KEY: &str = "battery-saver-auto";
 /// The inhibitor logind is given (what, who, why, mode).
 pub const INHIBIT: (&str, &str, &str, &str) = (
     "handle-lid-switch",
-    "Pikko",
+    "Plutos",
     "Lid action is set to do nothing",
     "block",
 );

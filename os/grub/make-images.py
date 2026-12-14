@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regenerates the PNGs in os/grub/pikko (except logo.png and icons/pikko.png, the brand mark) with the standard library only.
 Not run at build time: the PNGs are committed. Usage: make-images.py <pikko-dir>
-Needs the Pikko mark (os/plymouth/pikko/mark.png) copied as logo.png first."""
+Needs the Plutos mark (os/plymouth/pikko/mark.png) copied as logo.png first."""
 import os
 import struct
 import sys

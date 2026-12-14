@@ -129,7 +129,7 @@ jobs:
       - name: The committed notices are current
         run: git diff --exit-code -- core/packaging/THIRD-PARTY-NOTICES.txt || { echo "run tools/third-party-notices.sh and commit core/packaging/THIRD-PARTY-NOTICES.txt" >&2; exit 1; }
 
-  # The Pikko desktop (desktop/). Pure logic on the hosts; everything that
+  # The Plutos desktop (desktop/). Pure logic on the hosts; everything that
   # links GTK, WebKit or Wayland runs in Ubuntu 26.04 containers.
   desktop-logic:
     if: github.event_name != 'schedule'
@@ -197,7 +197,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
-    # below, none of Pikko's labwc patches), not Ubuntu's own: Ubuntu's wlroots
+    # below, none of Plutos's labwc patches), not Ubuntu's own: Ubuntu's wlroots
     # 0.19.2 corrupts the heap and the compositor crashes at random ("Lost
     # connection to Wayland compositor"). os/pikko-labwc/wlroots-patches/ has the fix.
     env:
@@ -369,7 +369,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # pikko-labwc (os/pikko-labwc): Ubuntu's labwc plus Pikko's patches. Built
+  # pikko-labwc (os/pikko-labwc): Ubuntu's labwc plus Plutos's patches. Built
   # without test hooks (the .deb, which must carry no test code) and with them
   # (the binary the rig runs), then every cc-test runs on it, which includes
   # SP1's whole session suite and the 40 MB compositor check.

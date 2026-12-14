@@ -1,6 +1,6 @@
 [package]
 name = "pikko-shell"
-description = "Pikko's shell host: one process owning every shell surface, with embedded web UI on layer-shell surfaces."
+description = "Plutos's shell host: one process owning every shell surface, with embedded web UI on layer-shell surfaces."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -62,11 +62,11 @@ zbus.workspace = true
 [package.metadata.deb]
 name = "pikko-desktop"
 maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
-copyright = "2026 Pikko OS contributors"
+copyright = "2026 Plutos OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog"
 extended-description = """\
-The Pikko (preview) session for Ubuntu's login screen: labwc with Pikko's \
+The Plutos (preview) session for Ubuntu's login screen: labwc with Plutos's \
 shell (menu bar, dock and ask bar), theme, wallpapers and user units. \
 pikko-mem says how much memory the desktop uses."""
 section = "x11"

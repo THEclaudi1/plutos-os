@@ -61,7 +61,7 @@ fi
 
 [ "$(id -u)" -ne 0 ] || { echo "box-setup: run it as yourself, not root (it uses sudo where needed)." >&2; exit 2; }
 # Ubuntu itself, or Pikko OS (ID=pikko, ID_LIKE=ubuntu).
-grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: this is for Ubuntu or Pikko OS." >&2; exit 2; }
+grep -Eq '^ID=ubuntu|^ID_LIKE=.*ubuntu' /etc/os-release || { echo "box-setup: this is for Ubuntu or Plutos OS." >&2; exit 2; }
 
 remove_runner() {
   echo "==> Remove the GitHub runner"

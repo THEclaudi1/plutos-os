@@ -89,7 +89,7 @@ fn desktop_file_hidden_is_read_from_the_main_group() {
     );
 }
 
-const PIKKO: ShowIn = ShowIn::Check(&["Pikko", "wlroots"]);
+const PIKKO: ShowIn = ShowIn::Check(&["Plutos", "wlroots"]);
 
 #[test]
 fn gnome_autostart_disabled_counts_as_hidden() {
@@ -109,7 +109,7 @@ fn only_show_in_another_desktop_counts_as_hidden() {
 
 #[test]
 fn not_show_in_pikko_counts_as_hidden() {
-    let text = "[Desktop Entry]\nExec=x\nNotShowIn=KDE;Pikko;\n";
+    let text = "[Desktop Entry]\nExec=x\nNotShowIn=KDE;Plutos;\n";
     assert_eq!(entry_from_desktop_file("x", text, PIKKO), e("x", true));
     let text = "[Desktop Entry]\nExec=x\nNotShowIn=KDE;LXQt;\n";
     assert_eq!(entry_from_desktop_file("x", text, PIKKO), e("x", false));
@@ -119,11 +119,11 @@ fn not_show_in_pikko_counts_as_hidden() {
 fn allow_listed_system_entries_ignore_only_show_in() {
     // Ubuntu's gnome-keyring entries say OnlyShowIn=GNOME;Unity;MATE; the
     // allow-list is Pikko's own decision to run them anyway.
-    let ignore = ShowIn::IgnoreOnlyShowIn(&["Pikko", "wlroots"]);
+    let ignore = ShowIn::IgnoreOnlyShowIn(&["Plutos", "wlroots"]);
     let text = "[Desktop Entry]\nExec=x\nOnlyShowIn=GNOME;Unity;MATE;\n";
     assert_eq!(entry_from_desktop_file("x", text, ignore), e("x", false));
     // ...but still honour NotShowIn, Hidden and X-GNOME-Autostart-enabled.
-    let text = "[Desktop Entry]\nExec=x\nNotShowIn=Pikko;\n";
+    let text = "[Desktop Entry]\nExec=x\nNotShowIn=Plutos;\n";
     assert_eq!(entry_from_desktop_file("x", text, ignore), e("x", true));
     let text = "[Desktop Entry]\nExec=x\nX-GNOME-Autostart-enabled=false\n";
     assert_eq!(entry_from_desktop_file("x", text, ignore), e("x", true));

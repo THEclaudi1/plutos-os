@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installed as /etc/kernel/postinst.d/zz-pikko-roots and /etc/kernel/postrm.d/zz-pikko-roots.
-# Keeps this root's kernel folder in the shared /boot (/boot/roots/<name>, the place Pikko's menu
+# Keeps this root's kernel folder in the shared /boot (/boot/roots/<name>, the place Plutos's menu
 # and pikko-snapup read) in step with the kernels apt installs or removes. It runs after
 # initramfs-tools' own hook, so the initramfs of a new kernel already exists.
 # It does nothing when there is no such folder: inside a snapshot update the staging /boot has no

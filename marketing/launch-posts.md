@@ -18,11 +18,11 @@ Link to share: https://plutos-operating-system.github.io (it has the interactive
 
 **Title** (80 characters at most):
 
-> Show HN: Pikko – an AI that runs your computer, asks first, and can undo
+> Show HN: Plutos – an AI that runs your computer, asks first, and can undo
 
 **Text:**
 
-> Hi HN. I'm building Pikko OS, a free, open-source (Apache-2.0) Linux desktop where you say what you need and the computer does it.
+> Hi HN. I'm building Plutos OS, a free, open-source (Apache-2.0) Linux desktop where you say what you need and the computer does it.
 >
 > [One or two sentences, in your own words, on why you started it.]
 >
@@ -52,7 +52,7 @@ Link to share: https://plutos-operating-system.github.io (it has the interactive
 
 **Text:**
 
-> Pikko is an open-source (Apache-2.0) AI core for Linux, with a Mac assistant mode. The idea is that a small local model is enough to run your computer, provided it can't do anything dangerous by accident.
+> Plutos is an open-source (Apache-2.0) AI core for Linux, with a Mac assistant mode. The idea is that a small local model is enough to run your computer, provided it can't do anything dangerous by accident.
 >
 > How it's set up:
 > - **Fixed patterns first.** Simple requests such as "free up space" or a volume change never reach a model.
@@ -71,13 +71,13 @@ Link to share: https://plutos-operating-system.github.io (it has the interactive
 
 **Title:**
 
-> Pikko: an open-source AI core for Ubuntu that asks before risky changes and snapshots everything (early preview)
+> Plutos: an open-source AI core for Ubuntu that asks before risky changes and snapshots everything (early preview)
 
 **Text:**
 
 > [One or two sentences, in your own words, on who you are and why you're building it.]
 >
-> Pikko OS is meant to become a Linux desktop for people who find Windows hard: you ask, it does. Today it's an early preview of the core, a Rust service plus the `pikko` command, packaged as a signed apt repository for Ubuntu 26.04. It works with btrfs/snapper snapshots, PipeWire (`wpctl`) and `brightnessctl`. Removing it (`sudo apt purge pikko`) never touches your files or settings.
+> Plutos OS is meant to become a Linux desktop for people who find Windows hard: you ask, it does. Today it's an early preview of the core, a Rust service plus the `pikko` command, packaged as a signed apt repository for Ubuntu 26.04. It works with btrfs/snapper snapshots, PipeWire (`wpctl`) and `brightnessctl`. Removing it (`sudo apt purge pikko`) never touches your files or settings.
 >
 > It's Apache-2.0, and I'm looking for help with Wayland (the shell comes next), packaging and accessibility. There are some good first issues on GitHub.
 >
