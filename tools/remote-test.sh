@@ -4,7 +4,7 @@
 # --runner ubuntu-24.04-arm runs on arm64 (needs the workflow on the default branch to have the input).
 set -euo pipefail
 
-REPO="pikkoos/pikko-os"
+REPO="plutos-operating-system/plutos-os"
 WORKFLOW="remote-test.yml"
 ref=""
 label=""

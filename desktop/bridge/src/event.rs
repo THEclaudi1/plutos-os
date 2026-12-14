@@ -784,6 +784,13 @@ pub enum Event {
         camera: Vec<String>,
         microphone: Vec<String>,
     },
+    /// The phones connected now through the phone link, for the menu bar's
+    /// phone dot: their names, plain text, at most six, and nothing else.
+    /// Empty means no dot. Sent to the menu bar when its page is ready and on
+    /// every change.
+    Phone {
+        names: Vec<String>,
+    },
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {
