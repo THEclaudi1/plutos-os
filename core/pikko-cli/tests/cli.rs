@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 struct Daemon {
@@ -18,11 +19,10 @@ impl Drop for Daemon {
 }
 
 fn agentd_binary() -> PathBuf {
-    // Built once for the whole test run: seven tests each running their own
-    // `cargo build` at the same moment queue on cargo's lock and can relink
-    // the daemon under each other, which a slow hosted Mac turns into a stall.
-    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    BUILT.get_or_init(build_agentd).clone()
+    // Built once for the whole run: the tests run side by side, and each
+    // starting its own `cargo build` made them queue on cargo's lock.
+    static AGENTD: OnceLock<PathBuf> = OnceLock::new();
+    AGENTD.get_or_init(build_agentd).clone()
 }
 
 fn build_agentd() -> PathBuf {
@@ -50,6 +50,7 @@ fn start() -> Daemon {
         .stderr(std::fs::File::create(&log).expect("agentd log"))
         .spawn()
         .expect("start agentd");
+    // Generous: a busy CI machine can take a while to start a debug build.
     let deadline = Instant::now() + Duration::from_secs(30);
     while !socket.exists() {
         if let Some(status) = child.try_wait().unwrap() {
@@ -133,7 +134,7 @@ fn tiers_can_be_listed_and_changed_but_not_user_only() {
     assert!(out.contains("storage.delete"));
     let (code, _) = pikko(
         &d.socket,
-        &["tiers", "set", "display.brightness", "asks_first"],
+        &["tiers", "set", "display.brightness", "asks", "first"],
     );
     assert_eq!(code, 0);
     // Brightness now needs approval.
@@ -144,6 +145,18 @@ fn tiers_can_be_listed_and_changed_but_not_user_only() {
         &["tiers", "set", "auth.password", "just_does_it"],
     );
     assert_ne!(code, 0);
+}
+
+#[test]
+fn user_only_is_rejected_before_contacting_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .arg("--socket")
+        .arg(dir.path().join("nope.sock"))
+        .args(["tiers", "set", "display.brightness", "user_only"])
+        .assert()
+        .code(1)
+        .stderr("Pick one of: just_does_it, asks_first, off.\n");
 }
 
 #[test]

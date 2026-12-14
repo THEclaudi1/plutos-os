@@ -702,8 +702,9 @@ fn bind_private(socket: &Path) -> std::io::Result<UnixListener> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> std::process::ExitCode {
-    // The program file as started, taken before anything else: an update that
-    // lands while agentd is still getting ready must count as a replacement.
+    // Note the program file before the socket exists: anything that sees the
+    // socket may already be replacing the file (an upgrade, or the restart
+    // test), and a stamp taken after that would never see a change.
     let mut exe_watch = ExeWatch::current();
     let args = Args::parse();
     if args.fake_cloud && !cfg!(debug_assertions) {
