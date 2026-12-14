@@ -84,6 +84,13 @@ pub trait Tool: Send + Sync {
     fn raise_action(&self, _args: &Value, _ctx: &ToolContext) -> Option<&'static str> {
         None
     }
+    /// The places this call would change, as the model gave them, when the
+    /// tool can say. A run with a grant only runs a change by itself when
+    /// every one of them is inside the grant; `None` (the default) means the
+    /// tool cannot say where it works, so the call asks.
+    fn grant_paths(&self, _args: &Value) -> Option<Vec<String>> {
+        None
+    }
     async fn plan(&self, args: &Value) -> Result<ActionPlan, ToolError>;
     async fn apply(&self, plan: &ActionPlan, args: &Value) -> Result<Outcome, ToolError>;
 }

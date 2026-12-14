@@ -62,6 +62,8 @@ type Popup =
   | { kind: "layouts" }
   /** Which apps are using the camera or the microphone. */
   | { kind: "privacy"; which: Capture }
+  /** Agent mode: the jobs item's menu ("Stop all jobs"). */
+  | { kind: "jobs" }
   /** The host's refusal, in its own plain words. */
   | { kind: "notice"; text: string };
 
@@ -86,6 +88,7 @@ const LOCK_KEYS = { hint: "Super L", keys: "Meta+L" };
 const SETTINGS_KEYS = { hint: "Ctrl ,", keys: "Control+Comma" };
 const FORCE_QUIT_KEYS = { hint: "Ctrl Alt Esc", keys: "Control+Alt+Escape" };
 const LAYOUT_MENU_ID = "pikko-layout-menu";
+const JOBS_MENU_ID = "pikko-jobs-menu";
 
 /** No layouts known (or only one): the bar shows no indicator. */
 const NO_LAYOUTS: KeyboardLayoutView = { names: [], labels: [], current: 0 };
@@ -130,12 +133,13 @@ function MenuBar() {
   const [bar, setBar] = useState<BarState>(EMPTY);
   const [indicator, setIndicator] = useState<IndicatorView>(INDICATOR_OFF);
   /** Standing jobs: how many run, how many wait for the person. */
-  const [jobs, setJobs] = useState({ running: 0, waiting: 0 });
+  const [jobs, setJobs] = useState<{ running: number; waiting: number; stoppable?: boolean }>({ running: 0, waiting: 0 });
   const [popup, setPopup] = useState<Popup | null>(null);
   // The Pikko menu, the app menus, the keyboard layout picker and the About
   // card leave with an exit: they stay drawn (as `leaving`) for its length
   // after `popup` goes null.
-  const exits = popup?.kind === "menu" || popup?.kind === "appmenu" || popup?.kind === "layouts" || popup?.kind === "about";
+  const exits =
+    popup?.kind === "menu" || popup?.kind === "appmenu" || popup?.kind === "layouts" || popup?.kind === "about" || popup?.kind === "jobs";
   const presence = usePresence(exits);
   const kept = useRef<Popup | null>(null);
   if (exits) kept.current = popup;
@@ -156,6 +160,7 @@ function MenuBar() {
   const [userName, setUserName] = useState<string | null>(null);
   const markRef = useRef<HTMLButtonElement>(null);
   const layoutRef = useRef<HTMLButtonElement>(null);
+  const jobsRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement>(null);
   const grown = useRef(false);
   /** The host gave the bar the keyboard; it must be given back. */
@@ -251,6 +256,14 @@ function MenuBar() {
     }
   }, [popup, engaged, viewHeight, leavingPopup !== null]);
 
+  // The jobs menu goes with the jobs.
+  useEffect(() => {
+    if (popup?.kind === "jobs" && (jobs.stoppable !== true || jobs.running + jobs.waiting === 0)) {
+      setPopup(null);
+      if (engagedRef.current) release();
+    }
+  }, [jobs, popup]);
+
   // A privacy card goes with its dot when that use stops.
   useEffect(() => {
     if (popup?.kind === "privacy" && privacy[popup.which].length === 0) {
@@ -270,7 +283,7 @@ function MenuBar() {
       const onName = t instanceof Element && t.closest(".appmenus") !== null;
       // A privacy dot toggles its own card, as the app menus' names do.
       const onDot = t instanceof Element && t.closest(".privacy") !== null;
-      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !onName && !onDot) {
+      if (!popupRef.current?.contains(t) && !markRef.current?.contains(t) && !layoutRef.current?.contains(t) && !jobsRef.current?.contains(t) && !onName && !onDot) {
         setPopup(null);
       }
     };
@@ -440,6 +453,21 @@ function MenuBar() {
     release();
     const r = await settle(call({ call: "keyboard_layout_set", args: { index } }));
     if ("err" in r) notice(r.err);
+  };
+
+  // "Stop all jobs": the menu closes first; the host asks agentd, which
+  // pauses every job, stops every run and undoes nothing. What it did is said
+  // in words, and a refusal is shown, never swallowed.
+  const stopJobs = async () => {
+    setPopup(null);
+    release();
+    const r = await settle(call({ call: "shell_stop_jobs" }));
+    if ("err" in r) {
+      notice(r.err);
+      return;
+    }
+    const n = (r.ok as { jobs?: number } | null)?.jobs ?? 0;
+    notice(`Stopped all ${n} ${n === 1 ? "job" : "jobs"}. Nothing was undone.`);
   };
 
   const onMarkKey = (e: KeyboardEvent) => {
@@ -681,13 +709,24 @@ function MenuBar() {
               </MenuButton>
             ) : null,
           )}
-          {jobs.running + jobs.waiting > 0 && (
-            <span class="jobs" data-part="jobs" role="status">
-              {jobs.running > 0
-                ? `${jobs.running} ${jobs.running === 1 ? "job" : "jobs"} running`
-                : `${jobs.waiting} ${jobs.waiting === 1 ? "job needs" : "jobs need"} you`}
-            </span>
-          )}
+          {jobs.running + jobs.waiting > 0 &&
+            (jobs.stoppable === true ? (
+              <MenuButton
+                class="jobs"
+                btnRef={jobsRef}
+                data-part="jobs"
+                aria-haspopup="menu"
+                aria-expanded={popup?.kind === "jobs" ? "true" : "false"}
+                aria-controls={popup?.kind === "jobs" ? JOBS_MENU_ID : undefined}
+                onClick={() => setPopup(popup?.kind === "jobs" ? null : { kind: "jobs" })}
+              >
+                {jobsText(jobs)}
+              </MenuButton>
+            ) : (
+              <span class="jobs" data-part="jobs" role="status">
+                {jobsText(jobs)}
+              </span>
+            ))}
           <Indicator state={indicator} />
           {layouts.names.length > 1 && (
             <MenuButton
@@ -731,7 +770,7 @@ function MenuBar() {
       {shown && (
         <div
           key={presence.opens}
-          class={shown.kind === "notice" || shown.kind === "layouts" || shown.kind === "privacy" ? "popup end" : "popup"}
+          class={shown.kind === "notice" || shown.kind === "layouts" || shown.kind === "privacy" || shown.kind === "jobs" ? "popup end" : "popup"}
           ref={popupRef}
           style={shown.kind === "appmenu" ? { left: `${shown.left}px` } : undefined}
         >
@@ -741,6 +780,19 @@ function MenuBar() {
             </p>
           ) : shown.kind === "privacy" ? (
             <PrivacyCard which={shown.which} apps={privacy[shown.which]} onClose={close} />
+          ) : shown.kind === "jobs" ? (
+            <Menu
+              id={JOBS_MENU_ID}
+              label="Jobs"
+              start="first"
+              leaving={leavingPopup !== null}
+              onClose={(key) => {
+                setPopup(null);
+                if (engagedRef.current && key === "Escape") release();
+                else jobsRef.current?.focus();
+              }}
+              items={[{ label: "Stop all jobs", onSelect: () => void stopJobs() }]}
+            />
           ) : shown.kind === "layouts" ? (
             <Menu
               id={LAYOUT_MENU_ID}
@@ -843,6 +895,13 @@ function AboutCard({ name, version, leaving, onClose }: { name: string; version:
       </button>
     </div>
   );
+}
+
+/** What the jobs item says: how many run, or how many wait for the person. */
+function jobsText(jobs: { running: number; waiting: number }): string {
+  return jobs.running > 0
+    ? `${jobs.running} ${jobs.running === 1 ? "job" : "jobs"} running`
+    : `${jobs.waiting} ${jobs.waiting === 1 ? "job needs" : "jobs need"} you`;
 }
 
 /** Which apps are using the camera or the microphone: app names as text

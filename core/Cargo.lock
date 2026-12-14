@@ -2998,6 +2998,7 @@ dependencies = [
  "pikko-doc",
  "pikko-genapp",
  "pikko-ipc",
+ "proptest",
  "regex",
  "reqwest",
  "secret-service",

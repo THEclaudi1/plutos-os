@@ -108,6 +108,17 @@ fn scripted_job_calls(messages: &[Msg]) -> Option<Reply> {
         return None;
     }
     let path = std::env::var_os("PIKKO_TEST_JOB_SCRIPT")?;
+    // A job with a grant works in a loop: once the steps' results are sent
+    // back, the pretend model answers in words.
+    if messages
+        .last()
+        .is_some_and(|m| m.content.starts_with("Results of the steps you asked for"))
+        && messages
+            .iter()
+            .any(|m| m.content.starts_with("You are running a standing job"))
+    {
+        return Some(Reply::Text("Tidied.".into()));
+    }
     let is_job = messages
         .last()
         .is_some_and(|m| m.content.starts_with("You are running a standing job"));

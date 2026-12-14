@@ -1003,6 +1003,104 @@ test("golden menubar-privacy", async ({ page }) => {
   await expect(page).toHaveScreenshot("menubar-privacy.png");
 });
 
+// ---- agent mode: the jobs item and "Stop all jobs"
+
+function jobsRunning(running: number, waiting: number, stoppable?: boolean): Event {
+  return { event: "jobs_running", data: stoppable === undefined ? { running, waiting } : { running, waiting, stoppable } };
+}
+
+test("with agent mode off the jobs item is plain text with no menu, as it always was", async ({ page }) => {
+  await open(page, jobsRunning(2, 0));
+  const item = page.locator('[data-part="jobs"]');
+  await expect(item).toHaveText("2 jobs running");
+  expect(await item.evaluate((el) => el.tagName)).toBe("SPAN");
+  await expect(page.getByRole("button", { name: /jobs running/ })).toHaveCount(0);
+  // Said false, it is the same.
+  await emit(page, jobsRunning(2, 0, false));
+  expect(await item.evaluate((el) => el.tagName)).toBe("SPAN");
+  await expect(page.getByText("Stop all jobs")).toHaveCount(0);
+});
+
+test("with agent mode on the jobs item opens a menu with Stop all jobs", async ({ page }) => {
+  await open(page, jobsRunning(3, 0, true));
+  const item = page.getByRole("button", { name: "3 jobs running" });
+  await expect(item).toHaveAttribute("aria-haspopup", "menu");
+  await item.click();
+  const stop = page.getByRole("menuitem", { name: "Stop all jobs" });
+  await expect(stop).toBeVisible();
+  await expect(item).toHaveAttribute("aria-expanded", "true");
+  // Nothing is asked of the host until it is chosen.
+  expect((await calls(page)).filter((c) => c.call === "shell_stop_jobs")).toEqual([]);
+  await page.mouse.move(700, 400);
+  await expect(page).toHaveScreenshot("menubar-jobs-menu.png");
+  // A second click closes it.
+  await item.click();
+  await expect(stop).toHaveCount(0);
+});
+
+test("Stop all jobs asks the host once, with no arguments, and says what it did", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device"), jobsRunning(3, 0, true)], {
+    replies: { shell_open: { ok: ABOUT }, shell_stop_jobs: { ok: { jobs: 3, runs: 2, approvals: 1 } } },
+  });
+  await page.getByRole("button", { name: "3 jobs running" }).click();
+  await clearCalls(page);
+  await page.getByRole("menuitem", { name: "Stop all jobs" }).click();
+  expect((await calls(page)).filter((c) => c.call === "shell_stop_jobs")).toEqual([{ call: "shell_stop_jobs" }]);
+  const note = page.getByRole("alert");
+  await expect(note).toHaveText("Stopped all 3 jobs. Nothing was undone.");
+  // The host refreshes the jobs after the reply (agentd now lists them paused),
+  // so the count is gone: the bar never says "running" under "Stopped".
+  await expect(page.locator('[data-part="jobs"]')).toHaveText("3 jobs running");
+  await emit(page, jobsRunning(0, 0, true));
+  await expect(page.locator('[data-part="jobs"]')).toHaveCount(0);
+  await expect(page.getByText("jobs running")).toHaveCount(0);
+  await expect(note).toBeVisible();
+  await page.mouse.move(700, 400);
+  await expect(page).toHaveScreenshot("menubar-jobs-stopped.png");
+});
+
+test("a refusal from the host is shown, not swallowed", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device"), jobsRunning(1, 0, true)], {
+    replies: { shell_stop_jobs: { err: "I couldn't reach the assistant." } },
+  });
+  await page.getByRole("button", { name: "1 job running" }).click();
+  await page.getByRole("menuitem", { name: "Stop all jobs" }).click();
+  await expect(page.getByRole("alert")).toHaveText("I couldn't reach the assistant.");
+});
+
+test("the jobs menu works from the keyboard and Escape closes it", async ({ page }) => {
+  await open(page, jobsRunning(0, 2, true));
+  const item = page.getByRole("button", { name: "2 jobs need you" });
+  await item.focus();
+  await page.keyboard.press("Enter");
+  const stop = page.getByRole("menuitem", { name: "Stop all jobs" });
+  await expect(stop).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(stop).toHaveCount(0);
+  await item.focus();
+  await page.keyboard.press("Enter");
+  await expect(stop).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  expect((await calls(page)).filter((c) => c.call === "shell_stop_jobs").length).toBe(1);
+});
+
+test("the jobs item and its menu pass axe", async ({ page }) => {
+  await open(page, jobsRunning(2, 0, true));
+  await page.getByRole("button", { name: "2 jobs running" }).click();
+  await expect(page.getByRole("menuitem", { name: "Stop all jobs" })).toBeVisible();
+  const r = await new AxeBuilder({ page }).analyze();
+  expect(r.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+});
+
+test("the jobs menu goes when the jobs do", async ({ page }) => {
+  await open(page, jobsRunning(2, 0, true));
+  await page.getByRole("button", { name: "2 jobs running" }).click();
+  await emit(page, jobsRunning(0, 0, true));
+  await expect(page.getByRole("menuitem", { name: "Stop all jobs" })).toHaveCount(0);
+  await expect(page.locator('[data-part="jobs"]')).toHaveCount(0);
+});
+
 // ---------------------------------------------------------------- phone dot
 
 const phone = (names: string[]): Event => ({ event: "phone", data: { names } });

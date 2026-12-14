@@ -106,7 +106,7 @@ impl Host {
             jobs: self.home_jobs.borrow().clone(),
         };
         let (running, waiting) = jobs_running(&self.home_jobs.borrow());
-        let count = Event::JobsRunning { running, waiting };
+        let count = self.jobs_count(running, waiting);
         for ev in [&indicator, &layout, &install, &jobs, &count] {
             self.emit_to_window(window, ev);
         }
@@ -203,6 +203,14 @@ impl Host {
         let host = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let status = host.agent_request(Request::Status).await;
+            if let Ok(Response::Status(s)) = &status {
+                // Whether agent mode is on decides the menu bar's jobs menu.
+                let changed = host.overview.borrow_mut().set_features(s.features.clone());
+                if changed {
+                    let (running, waiting) = jobs_running(&host.home_jobs.borrow());
+                    host.emit_to(Surface::MenuBar, &host.jobs_count(running, waiting));
+                }
+            }
             let (mode, cloud) = match status {
                 Ok(Response::Status(s)) => (
                     if s.device_only || !s.cloud_configured {
@@ -246,12 +254,44 @@ impl Host {
         });
     }
 
+    /// The jobs count for the menu bar and the home. With agent mode on (agentd
+    /// lists the `agent_mode` feature) the menu bar's item offers "Stop all
+    /// jobs"; with it off the event is the one it always was.
+    fn jobs_count(&self, running: u32, waiting: u32) -> Event {
+        let stoppable = self.overview.borrow().agent_mode().then_some(true);
+        Event::JobsRunning {
+            running,
+            waiting,
+            stoppable,
+        }
+    }
+
+    /// "Stop all jobs" (agent mode): agentd pauses every job, stops every run
+    /// and declines what jobs wait on. The reply counts them for the menu.
+    pub(super) async fn stop_all_jobs(self: &Rc<Self>) -> Result<serde_json::Value, String> {
+        match self.agent_request(Request::StopAll).await {
+            Ok(Response::AllStopped {
+                jobs,
+                runs,
+                approvals,
+            }) => {
+                self.home_refresh_jobs();
+                Ok(json!({ "jobs": jobs, "runs": runs, "approvals": approvals }))
+            }
+            Ok(Response::Refused { message, .. }) | Ok(Response::Error { message }) => {
+                Err(clean_text(&message))
+            }
+            Ok(_) => Err(NO_JOBS.to_owned()),
+            Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
+        }
+    }
+
     /// The jobs are these: to the home, and the count to the menu bar.
     fn home_set_jobs(&self, jobs: Vec<HomeJob>) {
         let (running, waiting) = jobs_running(&jobs);
         *self.home_jobs.borrow_mut() = jobs.clone();
         self.emit_home(&Event::HomeJobs { jobs });
-        let count = Event::JobsRunning { running, waiting };
+        let count = self.jobs_count(running, waiting);
         self.emit_home(&count);
         self.emit_to(Surface::MenuBar, &count);
     }
@@ -259,7 +299,7 @@ impl Host {
     /// The menu bar's page is ready: how many jobs run.
     pub(super) fn home_menubar_count(&self, window: &gtk4::Window) {
         let (running, waiting) = jobs_running(&self.home_jobs.borrow());
-        self.emit_to_window(window, &Event::JobsRunning { running, waiting });
+        self.emit_to_window(window, &self.jobs_count(running, waiting));
     }
 
     /// "Thinking…", then the answer: a card, or files. The same one-answer

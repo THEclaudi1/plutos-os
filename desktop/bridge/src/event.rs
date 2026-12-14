@@ -662,6 +662,12 @@ pub enum Event {
     JobsRunning {
         running: u32,
         waiting: u32,
+        /// Agent mode only: the menu bar's jobs item opens a menu with "Stop
+        /// all jobs". Left out when agent mode is off, so the event is
+        /// exactly what it was.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        stoppable: Option<bool>,
     },
     /// A card of agentd's own: an approval it asks for by itself (computer
     /// control), safe mode, or an agentd too old. The dock queues these, so

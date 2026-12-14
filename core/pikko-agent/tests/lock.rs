@@ -396,7 +396,8 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::JobRunNow { .. }
         | Request::ReviewOpen { .. }
         | Request::ReviewUndo { .. }
-        | Request::ReviewAccept { .. } => false,
+        | Request::ReviewAccept { .. }
+        | Request::StopAll => false,
     }
 }
 
@@ -469,6 +470,7 @@ fn every_request() -> Vec<Request> {
         Request::ReviewAccept {
             run: Uuid::new_v4(),
         },
+        Request::StopAll,
         Request::Snapshot,
         Request::QuestionDetails { id: Uuid::new_v4() },
         Request::OnBehalf {

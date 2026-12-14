@@ -197,7 +197,34 @@ struct FileForm {
     jobs: Vec<Stored>,
 }
 
+/// Set by "Stop all jobs": the run that holds it stops at its next step.
+#[derive(Debug, Default)]
+pub struct StopFlag {
+    stopped: std::sync::atomic::AtomicBool,
+}
+
+impl StopFlag {
+    pub fn stop(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    pub fn is_stopped(&self) -> bool {
+        self.stopped.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+tokio::task_local! {
+    /// The stop flag of the run this task is part of.
+    pub static STOP: Arc<StopFlag>;
+}
+
+/// True when the run this task is part of has been told to stop.
+pub fn stop_requested() -> bool {
+    STOP.try_with(|s| s.is_stopped()).unwrap_or(false)
+}
+
 struct RunRt {
+    stop: Arc<StopFlag>,
     run: Uuid,
     step: u32,
     of: u32,
@@ -231,6 +258,8 @@ pub struct DueRun {
     pub brief: bool,
     /// The brief's first ever run.
     pub first: bool,
+    /// Set when the person stops all jobs.
+    pub stop: Arc<StopFlag>,
 }
 
 pub struct JobManager {
@@ -249,6 +278,7 @@ fn brief_spec() -> JobSpec {
         does: "Writes a short list from what is on this computer. Uses no model.".into(),
         asks_first: vec![],
         never: vec!["Makes anything up".into()],
+        grant: None,
     }
 }
 
@@ -291,6 +321,10 @@ pub fn validate(spec: &JobSpec) -> Result<JobSpec, String> {
         does: clean(&spec.does, WHAT_MAX),
         asks_first: clean_list(&spec.asks_first),
         never: clean_list(&spec.never),
+        grant: match &spec.grant {
+            Some(g) => Some(Box::new(crate::grant::validate_grant(g)?)),
+            None => None,
+        },
     })
 }
 
@@ -392,20 +426,25 @@ impl JobManager {
     fn view(&self, e: &Entry, now: i64) -> JobView {
         let off = self.clock.utc_offset(now);
         let s = &e.stored;
-        let (state, step, of, status) = if let Some(r) = &e.rt.running {
-            (
-                JobState::Running,
-                Some(r.step),
-                Some(r.of),
-                r.status.clone(),
-            )
-        } else if e.rt.waiting.is_some() {
-            (JobState::Waiting, None, None, "Waiting for your OK".into())
-        } else if s.paused {
-            (JobState::Paused, None, None, s.status.clone())
-        } else {
-            (JobState::Idle, None, None, s.status.clone())
-        };
+        let (state, step, of, status) =
+            if e.rt.running.as_ref().is_some_and(|r| r.stop.is_stopped()) {
+                // "Stop all jobs" was pressed: the run is on its way out, and the
+                // job is paused, so nothing counts it as running any more.
+                (JobState::Paused, None, None, "Stopping".into())
+            } else if let Some(r) = &e.rt.running {
+                (
+                    JobState::Running,
+                    Some(r.step),
+                    Some(r.of),
+                    r.status.clone(),
+                )
+            } else if e.rt.waiting.is_some() {
+                (JobState::Waiting, None, None, "Waiting for your OK".into())
+            } else if s.paused {
+                (JobState::Paused, None, None, s.status.clone())
+            } else {
+                (JobState::Idle, None, None, s.status.clone())
+            };
         let runs_today = if s.day == self.day_of(now) {
             s.runs_today
         } else {
@@ -606,7 +645,9 @@ impl JobManager {
             s.last_run_unix = Some(now);
             running += 1;
             let run = Uuid::new_v4();
+            let stop = Arc::new(StopFlag::default());
             e.rt.running = Some(RunRt {
+                stop: stop.clone(),
                 run,
                 step: 1,
                 of: 3,
@@ -619,6 +660,7 @@ impl JobManager {
                 spec: s.spec.clone(),
                 brief,
                 first,
+                stop,
             });
         }
         drop(g);
@@ -626,6 +668,28 @@ impl JobManager {
             self.save();
         }
         out
+    }
+
+    /// "Stop all jobs": pauses every job's schedule, tells every running run
+    /// to stop at its next step, and forgets any approval a job waited on.
+    /// Returns how many jobs there are and how many runs were running.
+    pub fn stop_all(&self) -> (u32, u32) {
+        let (mut jobs, mut runs) = (0, 0);
+        {
+            let mut g = self.lock();
+            for e in g.jobs.iter_mut() {
+                jobs += 1;
+                e.stored.paused = true;
+                e.rt.requested = false;
+                e.rt.waiting = None;
+                if let Some(r) = &e.rt.running {
+                    r.stop.stop();
+                    runs += 1;
+                }
+            }
+        }
+        self.save();
+        (jobs, runs)
     }
 
     /// A running job's step and a line about it.
@@ -822,7 +886,7 @@ impl Service {
         });
     }
 
-    fn publish_jobs(&self) {
+    pub(crate) fn publish_jobs(&self) {
         self.events.publish(self.jobs.list_response());
     }
 
@@ -895,16 +959,52 @@ impl Service {
             job: Some(id),
             label: due.spec.name.clone(),
         };
-        let answer = tokio::time::timeout(
-            RUN_TIMEOUT,
-            crate::journal::RUN.scope(
-                ctx,
+        // Agent mode: a job with a grant runs what is inside it without
+        // asking. With agent mode off (no journal) a grant is ignored.
+        let active = match (&self.journal, &due.spec.grant) {
+            (Some(j), Some(g)) => j.home().map(|home| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() as i64)
+                    .unwrap_or(0);
+                crate::grant::ActiveGrant::new(g, home, j.dir(), now)
+            }),
+            _ => None,
+        };
+        let work = crate::journal::RUN.scope(
+            ctx,
+            STOP.scope(
+                due.stop.clone(),
                 self.ask_scoped(&prompt, false, Some(&scope), &progress),
             ),
-        )
+        );
+        let answer = tokio::time::timeout(RUN_TIMEOUT, async {
+            match active {
+                Some(a) => crate::grant::ACTIVE.scope(a, work).await,
+                None => work.await,
+            }
+        })
         .await;
         if let Some(j) = &self.journal {
             j.end_run(run);
+        }
+        if due.stop.is_stopped() {
+            // "Stop all jobs": whatever the run was doing is closed into its
+            // review, and a question it ended on is not left waiting.
+            self.executor.decline_job_approvals(Some(id));
+            let why = "You stopped this job. What it already did is in its review.";
+            self.jobs.finish(id, "Stopped by you", false);
+            self.publish_job(
+                id,
+                run,
+                JobEventKind::Result,
+                why.into(),
+                vec![],
+                None,
+                None,
+            );
+            self.publish_jobs();
+            return;
         }
         match answer {
             Err(_) => {

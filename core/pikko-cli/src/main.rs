@@ -272,6 +272,7 @@ fn show(resp: Response) -> u8 {
         | Response::ApprovalSettled { .. }
         | Response::Jobs(_)
         | Response::ReviewState(_)
+        | Response::AllStopped { .. }
         | Response::JobEvent { .. }
         | Response::Progress { .. }
         | Response::Question { .. }

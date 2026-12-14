@@ -642,6 +642,11 @@
   font-weight: var(--fw-semibold);
 }
 
+/* Agent mode: the jobs item as a button keeps the quiet look of the text. */
+.mb.jobs {
+  color: var(--haze);
+}
+
 /* A phone is connected through the phone link: a small upright rounded
  * rectangle (a phone's shape, unlike the camera's circle and the microphone's
  * square), light on the bar. Not a button: it only says so. */
