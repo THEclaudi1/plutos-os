@@ -1,7 +1,7 @@
 Package: pikko-os
 Version: @VERSION@
 Architecture: all
-Maintainer: Plutos OS <noreply@invalid.example>
+Maintainer: Pikko OS <noreply@invalid.example>
 Section: metapackages
 Priority: optional
 Depends: pikko (= @VERSION@), pikko-convert (= @VERSION@), pikko-system (= @VERSION@), pikko-desktop (= @VERSION@), pikko-labwc, pikko-greeter, pikko-branding, pikko-apps, greetd, plymouth, snapper | btrfs-progs

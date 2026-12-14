@@ -85,7 +85,7 @@ done
 getent passwd pikko-greeter | grep -q ':/var/lib/pikko-greeter:/usr/sbin/nologin$' || fail "the pikko-greeter user"
 [ "$(stat -c '%a %U %G' /var/lib/pikko-greeter)" = "750 pikko-greeter pikko-greeter" ] || fail "/var/lib/pikko-greeter mode or owner"
 [ "$(stat -c '%a %U %G' /run/pikko-greeter)" = "1777 root root" ] || fail "/run/pikko-greeter mode or owner"
-grep -qx 'u pikko-greeter - "Plutos greeter" /var/lib/pikko-greeter /usr/sbin/nologin' /usr/lib/sysusers.d/pikko-greeter.conf || fail "sysusers.conf"
+grep -qx 'u pikko-greeter - "Pikko greeter" /var/lib/pikko-greeter /usr/sbin/nologin' /usr/lib/sysusers.d/pikko-greeter.conf || fail "sysusers.conf"
 grep -qx 'd /var/lib/pikko-greeter 0750 pikko-greeter pikko-greeter -' /usr/lib/tmpfiles.d/pikko-greeter.conf || fail "tmpfiles.conf (state)"
 grep -qx 'd /run/pikko-greeter 1777 root root -' /usr/lib/tmpfiles.d/pikko-greeter.conf || fail "tmpfiles.conf (run)"
 

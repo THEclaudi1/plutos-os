@@ -3,7 +3,7 @@
 # is ended, so the person lands on the login screen (a text console, Ctrl+Alt+F3,
 # also works). Started by pikko-lock.service's OnFailure=, nothing else.
 [Unit]
-Description=Plutos lock screen fallback: end the session
+Description=Pikko lock screen fallback: end the session
 Documentation=https://github.com/plutos-operating-system/plutos-os
 
 [Service]

@@ -5,7 +5,7 @@
 # Restarted on failure; after three starts in 60 seconds systemd gives up
 # and the safe desktop (pikko-safe.service) takes over (design 9.5.6).
 [Unit]
-Description=Plutos shell
+Description=Pikko shell
 PartOf=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=60

@@ -350,7 +350,7 @@ stage_iso() { # ROOT SQUASHFS ISO
   du -sxb --exclude=boot "$r" | cut -f1 >"$isodir/casper/filesystem.size"
   chroot "$r" dpkg-query -W >"$isodir/casper/filesystem.manifest"
   # casper takes the live user's name from the first word: "pikko" (Task 3 CMDLINE).
-  echo "Plutos OS $VERSION amd64" >"$isodir/.disk/info"
+  echo "Pikko OS $VERSION amd64" >"$isodir/.disk/info"
   # SP3's GRUB theme, when the image has it with its fonts (a stub has no fonts).
   local th="$r/usr/share/grub/themes/pikko" f
   : >"$BUILD/theme.cfg"

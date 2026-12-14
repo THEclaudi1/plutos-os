@@ -4,7 +4,7 @@
 # is not running and costs no memory. Without fcitx5 installed it does not
 # start. It is an ordinary client: it runs on the apps' restricted socket.
 [Unit]
-Description=Plutos typing by sound (fcitx5)
+Description=Pikko typing by sound (fcitx5)
 PartOf=graphical-session.target
 After=graphical-session.target
 ConditionFileIsExecutable=/usr/bin/fcitx5

@@ -1,5 +1,5 @@
 [Unit]
-Description=Plutos assistant
+Description=Pikko assistant
 Documentation=https://github.com/plutos-operating-system/plutos-os
 
 [Service]

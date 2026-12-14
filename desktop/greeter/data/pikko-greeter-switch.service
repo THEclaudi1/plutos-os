@@ -1,5 +1,5 @@
 [Unit]
-Description=Plutos sign-in screen for Switch user (second greetd on the next VT)
+Description=Pikko sign-in screen for Switch user (second greetd on the next VT)
 Documentation=man:greetd(1)
 After=systemd-user-sessions.service plymouth-quit.service
 # Never beside a greetd of the same configuration, and never at boot:

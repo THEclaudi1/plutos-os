@@ -35,8 +35,8 @@ test-hooks = []
 
 [package.metadata.deb]
 name = "pikko-convert"
-maintainer = "Plutos OS <noreply@invalid.example>"
-copyright = "Plutos OS contributors"
+maintainer = "Pikko OS <noreply@invalid.example>"
+copyright = "Pikko OS contributors"
 section = "admin"
 priority = "optional"
 depends = "$auto, pkexec | policykit-1"

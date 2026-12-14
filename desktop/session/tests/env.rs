@@ -127,7 +127,7 @@ fn imported_env_points_apps_at_the_restricted_socket() {
             ("WAYLAND_DISPLAY".to_string(), "wayland-1".to_string()),
             (
                 "XDG_CURRENT_DESKTOP".to_string(),
-                "Plutos:wlroots".to_string()
+                "Pikko:wlroots".to_string()
             ),
             ("XDG_SESSION_ID".to_string(), "3".to_string()),
         ]

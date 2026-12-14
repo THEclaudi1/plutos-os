@@ -46,7 +46,7 @@ pub fn service_props(
     let mut props: Vec<(&'static str, Variant<'static>)> = vec![
         (
             "Description",
-            Variant::from(format!("Plutos app: {desktop_id}")),
+            Variant::from(format!("Pikko app: {desktop_id}")),
         ),
         ("ExecStart", Variant::from(exec)),
         ("Environment", Variant::from(environment)),

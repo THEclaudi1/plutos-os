@@ -39,7 +39,7 @@ path = "src/main.rs"
 [package.metadata.deb]
 name = "pikko-greeter"
 maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
-copyright = "2026 Plutos OS contributors"
+copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog-greeter"
 extended-description = """\

@@ -24,7 +24,7 @@ tempfile = "~3.27"
 [package.metadata.deb]
 name = "pikko"
 maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
-copyright = "2026 Plutos OS contributors"
+copyright = "2026 Pikko OS contributors"
 license-file = ["../packaging/copyright", "0"]
 extended-description = """\
 Plutos's AI core: agentd turns plain-words requests into typed actions, \

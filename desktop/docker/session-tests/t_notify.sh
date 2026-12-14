@@ -84,7 +84,7 @@ held() { shell_json 's["held"]'; }
 rig_assert_eq "$(n_call GetCapabilities)" "(['actions', 'body', 'persistence'],)" "GetCapabilities"
 info="$(n_call GetServerInformation)"
 case "$info" in
-  "('Plutos', 'Plutos OS', '"*"', '1.2')") ;;
+  "('Pikko', 'Pikko OS', '"*"', '1.2')") ;;
   *) rig_assert_eq "$info" "('Pikko', 'Pikko OS', <version>, '1.2')" "GetServerInformation" ;;
 esac
 

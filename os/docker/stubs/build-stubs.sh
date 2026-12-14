@@ -67,7 +67,7 @@ exit 0
 EOF
 put pikko /usr/lib/systemd/user/pikko-agentd.service <<'EOF'
 [Unit]
-Description=Plutos agent (stub)
+Description=Pikko agent (stub)
 
 [Service]
 ExecStart=/usr/bin/agentd
@@ -144,7 +144,7 @@ EOF
 done
 put pikko-greeter /usr/lib/systemd/user/pikko-lock.service <<'EOF'
 [Unit]
-Description=Plutos lock screen (stub)
+Description=Pikko lock screen (stub)
 
 [Service]
 ExecStart=/usr/libexec/pikko/pikko-lock
@@ -155,7 +155,7 @@ finish pikko-greeter "Plutos greeter and lock (stub)"
 put pikko-branding /usr/share/plymouth/themes/pikko/pikko.plymouth <<'EOF'
 [Plymouth Theme]
 Name=Plutos
-Description=Plutos boot splash (stub)
+Description=Pikko boot splash (stub)
 ModuleName=script
 
 [script]

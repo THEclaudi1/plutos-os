@@ -1,7 +1,7 @@
 Package: pikko-system
 Version: @VERSION@
 Architecture: @ARCH@
-Maintainer: Plutos OS <noreply@invalid.example>
+Maintainer: Pikko OS <noreply@invalid.example>
 Section: admin
 Priority: optional
 Depends: @SHLIBS@

@@ -258,7 +258,7 @@ impl SessionManager for Systemd {
             ),
             (
                 "Description",
-                zbus::wire::Variant::from(format!("Plutos autostart: {desktop_id}")),
+                zbus::wire::Variant::from(format!("Pikko autostart: {desktop_id}")),
             ),
         ];
         let aux: Vec<(&str, Vec<(&str, zbus::wire::Variant)>)> = Vec::new();

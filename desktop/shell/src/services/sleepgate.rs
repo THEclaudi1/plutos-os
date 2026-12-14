@@ -199,7 +199,7 @@ async fn try_take(state: &Rc<RefCell<Gate>>) -> bool {
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
-            &("sleep", "Plutos", "Locking the screen", "delay"),
+            &("sleep", "Pikko", "Locking the screen", "delay"),
         )
         .await;
     match reply.map(|r| r.body().deserialize::<zbus::OwnedFd>()) {

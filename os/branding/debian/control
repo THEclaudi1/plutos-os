@@ -3,7 +3,7 @@ Version: @VERSION@
 Architecture: all
 Section: misc
 Priority: optional
-Maintainer: Plutos OS <packages@pikko.invalid>
+Maintainer: Pikko OS <packages@pikko.invalid>
 Depends: plymouth, plymouth-label, grub-common
 Recommends: fonts-inter
 Description: Plutos OS boot screen and GRUB theme

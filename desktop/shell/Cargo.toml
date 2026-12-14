@@ -62,7 +62,7 @@ zbus.workspace = true
 [package.metadata.deb]
 name = "pikko-desktop"
 maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
-copyright = "2026 Plutos OS contributors"
+copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog"
 extended-description = """\

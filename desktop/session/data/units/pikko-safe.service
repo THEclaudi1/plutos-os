@@ -16,7 +16,7 @@
 # (Clean exits count as starts too, so a long window would eventually
 # refuse the card to someone who keeps pressing Try again.)
 [Unit]
-Description=Plutos safe desktop
+Description=Pikko safe desktop
 PartOf=graphical-session.target
 After=graphical-session.target
 StartLimitIntervalSec=10
