@@ -254,7 +254,7 @@ jobs:
           if [ "$kind" = --prerelease ]; then
             notes="Pre-release for testing: not in the apt repository or the Homebrew tap, and never installed automatically."
           else
-            notes="Ubuntu: sudo apt install pikko (see the README). Mac: brew install pikkoos/tap/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
+            notes="Ubuntu: sudo apt install pikko (see the README). Mac: brew install plutos-operating-system/plutos/pikko. Contains the Pikko AI core (agentd) and the pikko command. pikko-os is a metapackage that brings in every part of Pikko OS at one version; it changes nothing until you run pikko-convert. Pikko now updates itself automatically. If you installed 0.2.x, update once by hand (sudo apt update && sudo apt upgrade, or brew update && brew upgrade pikko) to start getting updates automatically."
           fi
           gh release create "$GITHUB_REF_NAME" debs/*.deb mac/*.tar.gz mac/SHA256SUMS-macos.txt \
             --repo "$GITHUB_REPOSITORY" \
@@ -339,7 +339,7 @@ jobs:
 
   # Points the Homebrew tap at this release, so Macs pick it up on their next
   # update check. Needs the HOMEBREW_TAP_DEPLOY_KEY secret (a deploy key with
-  # write access to pikkoos/homebrew-tap); without it the job only says so.
+  # write access to plutos-operating-system/homebrew-plutos); without it the job only says so.
   # The secret is meant to live in the homebrew-tap environment, limited to
   # v* tags; a repository-level secret also works until it is moved there.
   bump-tap:
@@ -359,7 +359,7 @@ jobs:
             echo "present=true" >> "$GITHUB_OUTPUT"
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::HOMEBREW_TAP_DEPLOY_KEY is not set, so the Homebrew tap was not updated. Update Formula/pikko.rb in pikkoos/homebrew-tap by hand for this release."
+            echo "::notice::HOMEBREW_TAP_DEPLOY_KEY is not set, so the Homebrew tap was not updated. Update Formula/pikko.rb in plutos-operating-system/homebrew-plutos by hand for this release."
           fi
       - uses: actions/checkout@v4
         if: steps.key.outputs.present == 'true'
@@ -379,7 +379,7 @@ jobs:
         run: |
           set -eu
           version="$VERSION"
-          git clone --depth 1 git@github.com:pikkoos/homebrew-tap.git tap
+          git clone --depth 1 git@github.com:plutos-operating-system/homebrew-plutos.git tap
           sh core/packaging/brew/bump-formula.sh tap/Formula/pikko.rb "$version" mac/SHA256SUMS-macos.txt
           # Download what the formula now points at and check every sha256.
           sh core/packaging/brew/verify-formula.sh tap/Formula/pikko.rb

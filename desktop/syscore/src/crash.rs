@@ -195,7 +195,7 @@ pub fn scrub(text: &str, home: &str, user: &str, host: &str) -> String {
     out
 }
 
-const REPORT_BASE: &str = "https://github.com/pikkoos/pikko-os/issues/new";
+const REPORT_BASE: &str = "https://github.com/plutos-operating-system/plutos-os/issues/new";
 const URL_MAX: usize = 6000;
 const TRACE_LINES: usize = 12;
 

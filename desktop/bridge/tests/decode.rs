@@ -406,6 +406,14 @@ fn dock_events_have_the_documented_shape() {
         .unwrap(),
         serde_json::json!({"event":"privacy","data":{"camera":["Camera"],"microphone":[]}})
     );
+    // The phone dot: the names of the phones connected now, none for no dot.
+    assert_eq!(
+        serde_json::to_value(Event::Phone {
+            names: vec!["Pixel 8".into()]
+        })
+        .unwrap(),
+        serde_json::json!({"event":"phone","data":{"names":["Pixel 8"]}})
+    );
     assert_eq!(
         serde_json::to_value(Event::AskBarFocus {
             placeholder: "Ask to change Firefox".into()

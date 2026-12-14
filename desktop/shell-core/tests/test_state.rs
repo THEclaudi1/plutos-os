@@ -56,6 +56,7 @@ fn state_json_has_the_documented_fields() {
             kelvin: 4500,
         },
         privacy: PrivacyInfo::default(),
+        phones: vec![],
         idle: "active".into(),
         first_run: None,
     };
@@ -77,6 +78,7 @@ fn state_json_has_the_documented_fields() {
             "looking",
             "night_light",
             "notifications",
+            "phones",
             "privacy",
             "protected",
             "refused_loads",
