@@ -2,7 +2,7 @@
 
 Verdict: **P1, P2, P4, P4b and P5 pass, so the plan does not stop.** P3 passes with two limits Task 30 must design around (below). P6 is recorded as yes.
 
-Green run: https://github.com/pikkoos/pikko-os/actions/runs/46476156226 (branch `sp6-track`, head 259143d), command `os/spikes/b-calamares/run.sh` on a GitHub Actions amd64 runner. Container, QEMU-free, no real disk. calamares 3.3.14-0ubuntu25.26.04.1, Qt 6.10.2, Python modules via Boost Python.
+Green run: https://github.com/plutos-operating-system/plutos-os/actions/runs/46476156226 (branch `sp6-track`, head 259143d), command `os/spikes/b-calamares/run.sh` on a GitHub Actions amd64 runner. Container, QEMU-free, no real disk. calamares 3.3.14-0ubuntu25.26.04.1, Qt 6.10.2, Python modules via Boost Python.
 
 Note: `desktop/docker/rig-run.sh os/spikes/b-calamares/run.sh` (the plan's literal command) runs inside the rig, which has no docker, so `run.sh` is run directly on the host; it builds a derived `pikko-rig-calamares` image (FROM pikko-rig, apt installs `calamares qml6-module-qtquick-controls qml6-module-qtcore qt6-wayland tzdata`).
 

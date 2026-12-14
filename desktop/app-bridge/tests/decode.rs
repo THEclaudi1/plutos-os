@@ -445,7 +445,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        259,
+        267,
         "{call_inline}"
     );
 
@@ -750,4 +750,48 @@ fn a_template_is_named_never_a_path() {
         )
         .is_err()
     );
+}
+
+// ---- Settings: Control from your phone ---------------------------------------
+
+#[test]
+fn the_phone_calls_belong_to_settings_alone() {
+    for raw in [
+        call("phone_info", "null"),
+        call("phone_set_on", r#"{"on":true}"#),
+        call("phone_pair_start", "null"),
+        call("phone_pair_cancel", "null"),
+        call("phone_allow", r#"{"code":"4821"}"#),
+        call("phone_deny", "null"),
+        call(
+            "phone_remove",
+            r#"{"id":"0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f"}"#,
+        ),
+        call("phone_remove_all", "null"),
+    ] {
+        let env = decode(AppId::Settings, &raw)
+            .or_else(|_| decode(AppId::Settings, &raw.replace(r#","args":null"#, "")))
+            .unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body.namespace(), AppNs::Ai, "{raw}");
+        for other in [AppId::Notes, AppId::Files, AppId::Calculator, AppId::Office] {
+            assert!(decode(other, &raw).is_err(), "{other:?} {raw}");
+        }
+    }
+}
+
+#[test]
+fn the_phone_calls_are_bounded() {
+    let bad = [
+        call("phone_allow", r#"{"code":"48211"}"#),
+        call("phone_allow", r#"{"code":"48a1"}"#),
+        call("phone_allow", r#"{"code":""}"#),
+        call("phone_remove", &format!(r#"{{"id":"{}"}}"#, "a".repeat(65))),
+        call("phone_remove", r#"{"id":""}"#),
+        call("phone_set_on", r#"{"on":"yes"}"#),
+        call("phone_set_on", r#"{"on":true,"relay":"wss://x"}"#),
+        call("phone_pair_start", r#"{"relay":"wss://elsewhere"}"#),
+    ];
+    for raw in &bad {
+        assert!(decode(AppId::Settings, raw).is_err(), "{raw}");
+    }
 }

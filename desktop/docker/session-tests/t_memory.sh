@@ -5,8 +5,10 @@
 # counts the shell's own WebKit processes as its pages and network, says it
 # in one sentence, and `--gate shell+compositor=420` passes.
 #
-# 420 MB is a regression gate (ruling P3): the rig has no GPU, so PSS charges
-# whole shared GTK/WebKit libraries to few processes. The target stays
+# 420 MB (amd64) is a regression gate (ruling P3): the rig has no GPU, so PSS
+# charges whole shared GTK/WebKit libraries to few processes. arm64 is 460 MB:
+# the conversation home measured 429-440 MB there (amd64 about 345 MB); the
+# founder raised it on 2026-12-14, with a follow-up to trim the home. The target stays
 # 300 MB, measured on real hardware at the M1 founder VM run.
 # Writes the sentence and the numbers to $RIG_OUT/memory.txt and
 # $RIG_OUT/memory.json.
@@ -21,7 +23,10 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/session-tests/shell.sh
 trap rig_down EXIT
 
-GATE_MB=420
+case "$(uname -m)" in
+  aarch64|arm64) GATE_MB=460 ;;
+  *) GATE_MB=420 ;;
+esac
 
 SCHEMA_DIR="$(mktemp -d /tmp/pikko-schemas.XXXXXX)"
 glib-compile-schemas --strict --targetdir="$SCHEMA_DIR" "$PWD/desktop/session/data/schemas"

@@ -26,6 +26,7 @@ mod input;
 mod language;
 mod net;
 mod notify;
+mod phone;
 mod power;
 mod print;
 pub mod roots;
@@ -72,6 +73,7 @@ pub use language::{
 };
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
+pub use phone::{PhoneInfoReply, PhoneLevel, PhonePairing, PhoneQrReply, PhoneView};
 pub use pikko_bridge::PlugChoice;
 pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};
 pub use power::{Battery, BatteryState, PowerReply, Profile};

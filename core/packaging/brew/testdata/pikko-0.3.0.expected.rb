@@ -1,16 +1,16 @@
 class Pikko < Formula
   desc "AI assistant core for your computer: agentd and the pikko command"
-  homepage "https://github.com/pikkoos/pikko-os"
+  homepage "https://github.com/plutos-operating-system/plutos-os"
   version "0.3.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/pikkoos/pikko-os/releases/download/v0.3.0/pikko-0.3.0-aarch64-apple-darwin.tar.gz"
+      url "https://github.com/plutos-operating-system/plutos-os/releases/download/v0.3.0/pikko-0.3.0-aarch64-apple-darwin.tar.gz"
       sha256 "1111111111111111111111111111111111111111111111111111111111111111"
     end
     on_intel do
-      url "https://github.com/pikkoos/pikko-os/releases/download/v0.3.0/pikko-0.3.0-x86_64-apple-darwin.tar.gz"
+      url "https://github.com/plutos-operating-system/plutos-os/releases/download/v0.3.0/pikko-0.3.0-x86_64-apple-darwin.tar.gz"
       sha256 "2222222222222222222222222222222222222222222222222222222222222222"
     end
   end

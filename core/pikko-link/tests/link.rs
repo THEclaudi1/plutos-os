@@ -453,3 +453,46 @@ async fn the_pairing_room_does_not_accept_ordinary_connections() {
     assert!(r.is_err());
     let _ = hex(&qr.room);
 }
+
+#[tokio::test]
+async fn the_control_socket_says_which_phones_are_connected() {
+    use pikko_link::control;
+    let rig = rig().await;
+    let (_pairing, keys, paired) = pair(&rig, "Pixel 8").await;
+    // Paired but not connected: listed, and not connected.
+    let r = control::handle(&rig.link, &json!({"cmd": "phones"})).await;
+    assert_eq!(r["phones"][0]["connected"], false);
+    let s = control::handle(&rig.link, &json!({"cmd": "status"})).await;
+    assert_eq!(s["ok"], true);
+    assert_eq!(s["connected"], json!([]));
+    assert_eq!(s["paired"], 1);
+
+    let mut phone = connect(&rig, &keys, &paired).await;
+    until("the phone to show as connected", || {
+        rig.link.connected_names() == vec!["Pixel 8".to_string()]
+    })
+    .await;
+    let r = control::handle(&rig.link, &json!({"cmd": "phones"})).await;
+    assert_eq!(r["phones"][0]["connected"], true);
+    let s = control::handle(&rig.link, &json!({"cmd": "status"})).await;
+    assert_eq!(s["connected"], json!(["Pixel 8"]));
+
+    // The phone goes away: not connected any more.
+    drop(phone.recv(Duration::from_millis(1)).await);
+    drop(phone);
+    until("the phone to show as gone", || {
+        rig.link.connected_names().is_empty()
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_removed_phone_is_not_connected() {
+    let rig = rig().await;
+    let (_p, keys, paired) = pair(&rig, "Pixel 8").await;
+    let _phone = connect(&rig, &keys, &paired).await;
+    until("connected", || !rig.link.connected_names().is_empty()).await;
+    let id = rig.link.phones()[0].id.clone();
+    assert!(rig.link.remove(&id));
+    until("not connected", || rig.link.connected_names().is_empty()).await;
+}

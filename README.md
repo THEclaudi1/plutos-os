@@ -4,7 +4,7 @@
 
 **A free, open-source, Linux-based desktop where you ask and the computer does it.**
 
-**Website: [pikkoos.github.io](https://pikkoos.github.io)**. Try the interactive desktop mock-up, watch the real `pikko` command, and see how it compares with Windows.
+**Website: [plutos-operating-system.github.io](https://plutos-operating-system.github.io)**. Try the interactive desktop mock-up, watch the real `pikko` command, and see how it compares with Windows.
 
 Windows makes everyday people fight settings, installers, updates and file formats. Pikko OS puts an AI in the dock. You say what you need:
 
@@ -35,7 +35,7 @@ The first public USB image will be linked here once it is signed and published. 
 
 - AI core: [`core/`](core/) · desktop: [`desktop/`](desktop/) · the OS image and installer: [`os/`](os/)
 - Design: [`docs/design/2026-11-27-pikko-os-design.md`](docs/design/2026-11-27-pikko-os-design.md)
-- Website: [pikkoos.github.io](https://pikkoos.github.io), from [pikkoos/pikkoos.github.io](https://github.com/pikkoos/pikkoos.github.io)
+- Website: [plutos-operating-system.github.io](https://plutos-operating-system.github.io), from [plutos-operating-system/plutos-operating-system.github.io](https://github.com/plutos-operating-system/plutos-operating-system.github.io)
 
 ## Install on Ubuntu (early preview)
 
@@ -43,8 +43,8 @@ The AI core (`agentd`) and the `pikko` command install on top of Ubuntu 26.04 LT
 
 ```sh
 sudo install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://pikkoos.github.io/pikko-os/pikko-archive-keyring.gpg | sudo tee /etc/apt/keyrings/pikko.gpg >/dev/null
-printf 'Types: deb\nURIs: https://pikkoos.github.io/pikko-os\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/pikko.gpg\n' | sudo tee /etc/apt/sources.list.d/pikko.sources
+curl -fsSL https://plutos-operating-system.github.io/plutos-os/pikko-archive-keyring.gpg | sudo tee /etc/apt/keyrings/pikko.gpg >/dev/null
+printf 'Types: deb\nURIs: https://plutos-operating-system.github.io/plutos-os\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/pikko.gpg\n' | sudo tee /etc/apt/sources.list.d/pikko.sources
 sudo apt update && sudo apt install pikko
 ```
 
@@ -62,7 +62,7 @@ Removing Pikko (`sudo apt purge pikko`) never touches your files or settings.
 On a Mac, Pikko runs as an assistant beside macOS: volume, brightness, "free up space" with approval and undo, your own OpenRouter key kept in the Keychain. It does not replace macOS.
 
 ```sh
-brew install pikkoos/tap/pikko
+brew install plutos-operating-system/plutos/pikko
 brew services start pikko        # starts now and at every login
 brew install brightness          # optional: lets Pikko change screen brightness
 pikko ask "free up space"
@@ -73,7 +73,7 @@ pikko ask "free up space"
 Pikko keeps itself up to date, so fixes reach you within hours to a day. It is on by default.
 
 - **Ubuntu:** Ubuntu's own `unattended-upgrades` installs Pikko updates along with its security fixes. Turn it off with `sudo pikko updates off` (and back on with `sudo pikko updates on`); you can still update by hand with `sudo apt upgrade`.
-- **Mac:** the assistant checks for a new release about every six hours and runs `brew upgrade pikkoos/tap/pikko`. The check sends nothing about you or your computer. Turn it off with `pikko updates off`; update by hand with `brew upgrade pikko`.
+- **Mac:** the assistant checks for a new release about every six hours and runs `brew upgrade plutos-operating-system/plutos/pikko`. The check sends nothing about you or your computer. Turn it off with `pikko updates off`; update by hand with `brew upgrade pikko`.
 
 `pikko updates` shows whether it is on, the version you have and the last check. After an update the assistant restarts itself once it is idle, never in the middle of a request.
 
