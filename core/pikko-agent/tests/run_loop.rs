@@ -411,6 +411,14 @@ async fn stop_all_stops_a_running_loop_pauses_every_job_and_keeps_the_review() {
         }
         other => panic!("{other:?}"),
     }
+    // Right away, before the stopped run has even finished its model call, the
+    // list already says paused, so a menu bar counting running jobs drops them.
+    let now = jobs(r.svc.jobs.list_response());
+    assert!(
+        now.iter()
+            .all(|j| j.state == pikko_agent::ipc::JobState::Paused),
+        "{now:?}"
+    );
     go.notify_one();
     task.await.unwrap();
     let ev = drain(&mut rx);

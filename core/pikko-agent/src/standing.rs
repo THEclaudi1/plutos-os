@@ -426,20 +426,25 @@ impl JobManager {
     fn view(&self, e: &Entry, now: i64) -> JobView {
         let off = self.clock.utc_offset(now);
         let s = &e.stored;
-        let (state, step, of, status) = if let Some(r) = &e.rt.running {
-            (
-                JobState::Running,
-                Some(r.step),
-                Some(r.of),
-                r.status.clone(),
-            )
-        } else if e.rt.waiting.is_some() {
-            (JobState::Waiting, None, None, "Waiting for your OK".into())
-        } else if s.paused {
-            (JobState::Paused, None, None, s.status.clone())
-        } else {
-            (JobState::Idle, None, None, s.status.clone())
-        };
+        let (state, step, of, status) =
+            if e.rt.running.as_ref().is_some_and(|r| r.stop.is_stopped()) {
+                // "Stop all jobs" was pressed: the run is on its way out, and the
+                // job is paused, so nothing counts it as running any more.
+                (JobState::Paused, None, None, "Stopping".into())
+            } else if let Some(r) = &e.rt.running {
+                (
+                    JobState::Running,
+                    Some(r.step),
+                    Some(r.of),
+                    r.status.clone(),
+                )
+            } else if e.rt.waiting.is_some() {
+                (JobState::Waiting, None, None, "Waiting for your OK".into())
+            } else if s.paused {
+                (JobState::Paused, None, None, s.status.clone())
+            } else {
+                (JobState::Idle, None, None, s.status.clone())
+            };
         let runs_today = if s.day == self.day_of(now) {
             s.runs_today
         } else {

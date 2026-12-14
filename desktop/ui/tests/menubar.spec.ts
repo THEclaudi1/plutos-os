@@ -1048,6 +1048,13 @@ test("Stop all jobs asks the host once, with no arguments, and says what it did"
   expect((await calls(page)).filter((c) => c.call === "shell_stop_jobs")).toEqual([{ call: "shell_stop_jobs" }]);
   const note = page.getByRole("alert");
   await expect(note).toHaveText("Stopped all 3 jobs. Nothing was undone.");
+  // The host refreshes the jobs after the reply (agentd now lists them paused),
+  // so the count is gone: the bar never says "running" under "Stopped".
+  await expect(page.locator('[data-part="jobs"]')).toHaveText("3 jobs running");
+  await emit(page, jobsRunning(0, 0, true));
+  await expect(page.locator('[data-part="jobs"]')).toHaveCount(0);
+  await expect(page.getByText("jobs running")).toHaveCount(0);
+  await expect(note).toBeVisible();
   await page.mouse.move(700, 400);
   await expect(page).toHaveScreenshot("menubar-jobs-stopped.png");
 });
