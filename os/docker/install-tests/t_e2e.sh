@@ -324,7 +324,7 @@ phase_run() {
   [ -n "$CMD" ] || { echo "FAIL: no boot line in the ISO's grub.cfg" >&2; exit 1; }
   local b64u unit
   unit='[Unit]
-Description=Plutos installer end-to-end test driver (test only, handed in by the QEMU command line)
+Description=Pikko installer end-to-end test driver (test only, handed in by the QEMU command line)
 After=multi-user.target pikko-live-ready.service
 [Service]
 Type=oneshot

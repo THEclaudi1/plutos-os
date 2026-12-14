@@ -108,7 +108,7 @@ cat "$R" >/dev/console
 sync
 systemctl poweroff'
 UNIT='[Unit]
-Description=Plutos test report (test only, handed in by the QEMU command line)
+Description=Pikko test report (test only, handed in by the QEMU command line)
 After=multi-user.target pikko-live-ready.service
 [Service]
 Type=oneshot

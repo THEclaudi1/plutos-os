@@ -70,7 +70,7 @@ cp "$W/pristine-nvme.img" "$W/nvme.img"
 before="$(sha256sum "$W/scsi.img" "$W/nvme.img" | awk '{ print $1 }' | tr '\n' ' ')"
 
 UNIT='[Unit]
-Description=Plutos test report (test only, handed in by the QEMU command line)
+Description=Pikko test report (test only, handed in by the QEMU command line)
 After=multi-user.target
 [Service]
 Type=oneshot
