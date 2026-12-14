@@ -1,0 +1,6 @@
+# labwc reads this at start. The keyboard layout and variant come from
+# /etc/default/keyboard (pikko-greeter-labwc, the wrapper greetd runs, adds
+# XKB_DEFAULT_LAYOUT and XKB_DEFAULT_VARIANT); Alt+Shift switches layout.
+XKB_DEFAULT_OPTIONS=grp:alt_shift_toggle
+XCURSOR_THEME=Yaru
+XCURSOR_SIZE=24

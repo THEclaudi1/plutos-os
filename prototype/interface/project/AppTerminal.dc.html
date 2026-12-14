@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Terminal app</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+.mb{background:transparent;border:0;color:#EAF0F5;padding:4px 8px;border-radius:6px;font:500 13px Inter,system-ui,sans-serif;cursor:pointer;min-height:28px}
+.mb:hover{background:rgba(255,255,255,.12)}
+.tab{display:flex;align-items:center;gap:8px;border:0;background:transparent;color:#C9D6E0;padding:0 14px;height:36px;border-radius:10px 10px 0 0;font:500 13px Inter,system-ui,sans-serif;cursor:pointer}
+.tab[data-on="true"]{background:#0B141B;color:#EAF0F5}
+.tool{border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.05);color:#EAF0F5;border-radius:10px;padding:0 12px;height:36px;font:500 13px Inter,system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.tool[data-on="true"]{background:rgba(255,138,102,.18);border-color:#FF8A66;color:#FFD3C4}
+.btn{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.05);color:#EAF0F5;border-radius:10px;padding:8px 14px;font:500 13px Inter,system-ui,sans-serif;cursor:pointer;min-height:40px}
+.btn.go{background:#FF8A66;border-color:#FF8A66;color:#1A0E09;font-weight:600}
+.dockbtn{width:48px;height:48px;border-radius:14px;display:inline-flex;align-items:center;justify-content:center;position:relative;text-decoration:none}
+.ln{white-space:pre-wrap;word-break:break-word}
+.ln[data-k="cmd"]{color:#EAF0F5}
+.ln[data-k="out"]{color:#C9D6E0}
+.ln[data-k="err"]{color:#FFB59D}
+.ln[data-k="note"]{color:#9FD3FF}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #EAF0F5; background: #0E2A3B">
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+  <div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+  <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+
+  <div class="glass" style="position: absolute; top: 0; left: 0; right: 0; height: 36px; border-width: 0 0 1px 0; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; z-index: 6">
+    <div style="display: flex; align-items: center; gap: 4px">
+      <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;margin-right: 6px;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+      <span style="font-family: Sora, sans-serif; font-weight: 600; font-size: 13px; margin-right: 8px">Terminal</span>
+      <button class="mb" type="button">Shell</button><button class="mb" type="button">Edit</button><button class="mb" type="button">View</button><button class="mb" type="button">Profiles</button>
+    </div>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; position: absolute; left: 50%; transform: translateX(-50%)">Fri 27 Nov  11:40</span>
+    <div style="display: flex; align-items: center; gap: 14px; font-size: 13px"><span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #9FD3FF"></span>AI on device</span><span>Wi-Fi</span><span>80%</span></div>
+  </div>
+
+  <div class="glass" style="position: absolute; left: 64px; top: 56px; width: 1312px; height: 740px; border-radius: 18px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 40px 100px -20px rgba(0,0,0,.75); z-index: 3">
+    <div style="height: 48px; flex: none; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 8px 0 12px; gap: 12px">
+      <div style="display: flex; align-items: flex-end; gap: 2px">
+        <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+          <button class="tab" type="button" data-on="{{ t.on }}" onClick="{{ t.pick }}"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: {{ t.dot }}"></span>{{ t.name }}</button>
+        </sc-for>
+        <button class="tab" type="button" aria-label="New tab" onClick="{{ newTab }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      </div>
+      <div style="display: flex; align-items: center; gap: 8px; padding-bottom: 6px">
+        <button class="tool" type="button" data-on="{{ splitOn }}" onClick="{{ toggleSplit }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M12 4v16"></path></svg>Split</button>
+        <button class="tool" type="button" data-on="{{ explainOn }}" onClick="{{ toggleExplain }}">Explain as I type</button>
+        <button class="mb" type="button" aria-label="Close terminal" style="width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+      </div>
+    </div>
+
+    <div style="flex: 1; min-height: 0; display: flex; background: #0B141B">
+      <div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+        <div style="flex: 1; min-height: 0; overflow: auto; padding: 18px 22px; display: flex; flex-direction: column; gap: 3px; font-family: 'IBM Plex Mono', monospace; font-size: 14px; line-height: 1.6">
+          <sc-for list="{{ lines }}" as="l" hint-placeholder-count="8">
+            <div class="ln" data-k="{{ l.k }}">{{ l.text }}</div>
+          </sc-for>
+
+          <sc-if value="{{ hasSuggest }}" hint-placeholder-val="{{ false }}">
+            <div style="margin: 10px 0 4px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-family: Inter, sans-serif; max-width: 760px">
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span style="background: rgba(159,211,255,.14); color: #9FD3FF; padding: 2px 8px; border-radius: 6px; font-family: 'IBM Plex Mono', monospace">on this device</span>Suggested command for “{{ suggest.ask }}”</span>
+              <code style="font-family: 'IBM Plex Mono', monospace; font-size: 15px; color: #EAF0F5; background: #050B10; padding: 10px 12px; border-radius: 8px">{{ suggest.cmd }}</code>
+              <div style="display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #C9D6E0">
+                <sc-for list="{{ suggest.parts }}" as="p" hint-placeholder-count="3">
+                  <span><code style="font-family: 'IBM Plex Mono', monospace; color: #FFD3C4">{{ p.bit }}</code> {{ p.means }}</span>
+                </sc-for>
+              </div>
+              <div style="display: flex; gap: 8px; align-items: center"><button class="btn go" type="button" onClick="{{ insertSuggest }}">Put in prompt</button><button class="btn" type="button" onClick="{{ dismissSuggest }}">Dismiss</button><span style="font-size: 12px; color: #C9D6E0">The AI never runs commands. You press Enter.</span></div>
+            </div>
+          </sc-if>
+
+          <sc-if value="{{ hasDanger }}" hint-placeholder-val="{{ false }}">
+            <div style="margin: 10px 0 4px; background: rgba(255,138,102,.12); border: 1px solid rgba(255,138,102,.5); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; font-family: Inter, sans-serif; max-width: 760px">
+              <span style="font-family: Sora, sans-serif; font-weight: 600; font-size: 16px">This deletes files for good</span>
+              <span style="font-size: 14px; color: #FFE1D6">“{{ danger }}” removes everything inside that folder without using the Bin. System snapshots don’t cover your personal files, so this can’t be undone.</span>
+              <div style="display: flex; gap: 8px"><button class="btn" type="button" onClick="{{ toBin }}">Move to Bin instead</button><button class="btn" type="button" onClick="{{ cancelDanger }}">Cancel</button><button class="btn" type="button" onClick="{{ runDanger }}" style="border-color: rgba(255,138,102,.6); color: #FFB59D">Run anyway</button></div>
+            </div>
+          </sc-if>
+
+          <form onSubmit="{{ submit }}" style="display: flex; align-items: center; gap: 8px; margin-top: 6px">
+            <span aria-hidden="true" style="color: #FFB59D">kavin@laptop</span><span aria-hidden="true" style="color: #9FD3FF">~</span><span aria-hidden="true" style="color: #C9D6E0">$</span>
+            <label for="cmd" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Command</label>
+            <input id="cmd" type="text" value="{{ input }}" onChange="{{ type }}" autocomplete="off" spellcheck="false" placeholder="type a command, or start with # to ask in plain words" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #EAF0F5; font: 400 14px 'IBM Plex Mono', monospace">
+          </form>
+          <sc-if value="{{ showLive }}" hint-placeholder-val="{{ false }}">
+            <span style="font-family: Inter, sans-serif; font-size: 12px; color: #9FD3FF">{{ live }}</span>
+          </sc-if>
+        </div>
+
+        <div style="height: 40px; flex: none; border-top: 1px solid rgba(255,255,255,.08); display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; color: #C9D6E0">
+          <span>Try:</span>
+          <sc-for list="{{ tries }}" as="x" hint-placeholder-count="5">
+            <button class="mb" type="button" onClick="{{ x.use }}" style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; border: 1px solid rgba(255,255,255,.12)">{{ x.label }}</button>
+          </sc-for>
+        </div>
+      </div>
+
+      <sc-if value="{{ split }}" hint-placeholder-val="{{ false }}">
+        <div style="width: 420px; flex: none; border-left: 1px solid rgba(255,255,255,.1); padding: 18px 20px; display: flex; flex-direction: column; gap: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 13px; color: #C9D6E0">
+          <span style="color: #EAF0F5">Memory · live view</span>
+          <span>Desktop and shell     <span style="color: #9FD3FF">612 MB</span></span>
+          <span>AI core (agentd)      <span style="color: #9FD3FF"> 41 MB</span></span>
+          <span>Local model           <span style="color: #9FD3FF">unloaded</span></span>
+          <span>Browser · 4 tabs      <span style="color: #FFB59D">1.1 GB</span></span>
+          <span>Terminal              <span style="color: #9FD3FF"> 18 MB</span></span>
+          <div style="height: 10px; border-radius: 5px; background: rgba(255,255,255,.1); margin-top: 6px"><div style="width: 24%; height: 10px; border-radius: 5px; background: #9FD3FF"></div></div>
+          <span>1.8 GB of 7.6 GB used · example figures</span>
+        </div>
+      </sc-if>
+    </div>
+  </div>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 16px; display: flex; justify-content: center; z-index: 6">
+    <div class="glass" style="display: flex; align-items: center; gap: 10px; border-radius: 24px; padding: 10px; box-shadow: 0 20px 60px -20px rgba(0,0,0,.6)">
+      <a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; width: 340px; background: rgba(255,255,255,.07); border-radius: 16px; padding: 4px 14px 4px 4px; text-decoration: none; color: #C9D6E0; font-size: 15px; min-height: 40px">
+        <span aria-hidden="true" style="width: 40px; height: 40px; flex: none; border-radius: 12px; background: #FF8A66; display: inline-flex; align-items: center; justify-content: center"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1A0E09" stroke-width="2" aria-hidden="true"><path d="M12 3l2.2 5.3L20 10.5l-5.8 2.2L12 18l-2.2-5.3L4 10.5l5.8-2.2z"></path></svg></span>
+        Ask your computer anything
+      </a>
+      <span aria-hidden="true" style="width: 1px; height: 32px; background: rgba(255,255,255,.16)"></span>
+      <a class="dockbtn" href="AppFiles.dc.html" aria-label="Files" style="background: #3559A8"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></a>
+      <a class="dockbtn" href="AppBrowser.dc.html" aria-label="Browser" style="background: #2F6F86"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"></path></svg></a>
+      <a class="dockbtn" href="AppDocs.dc.html" aria-label="Docs" style="background: #4A6FC9"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM9 12h7M9 16h7"></path></svg></a>
+      <span class="dockbtn" style="background: #1E2A33" aria-label="Terminal, open"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8l4 4-4 4M12 17h7"></path></svg><span aria-hidden="true" style="position: absolute; bottom: -7px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #EAF0F5"></span></span>
+      <a class="dockbtn" href="AppSettings.dc.html" aria-label="Settings" style="background: #56616D"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"></path></svg></a>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const PROMPT = 'kavin@laptop ~ $ ';
+const OUT = {
+  'ls': ['Documents  Downloads  Made  Music  Photos  Videos'],
+  'free -h': ['               total        used        free      shared  buff/cache   available', 'Mem:           7.6Gi       0.9Gi       5.8Gi        92Mi       0.9Gi       6.5Gi', 'Swap:          3.8Gi          0B       3.8Gi  (zram, compressed)'],
+  'df -h /': ['Filesystem      Size  Used Avail Use% Mounted on', '/dev/nvme0n1p2  238G   71G  165G  31% /'],
+  'uname -a': ['Linux laptop 6.x-pikko #1 SMP PREEMPT_DYNAMIC x86_64 GNU/Linux'],
+  'whoami': ['kavin'],
+  'sudo apt update': ['[sudo] password for kavin: (you type it, the AI never does)', 'Hit:1 http://archive.ubuntu.com/ubuntu resolute InRelease', 'Reading package lists... Done', 'All packages are up to date.'],
+  'help': ['Normal Linux terminal. Every command works as usual.', 'Start a line with # to ask in plain words, e.g. # find big files in Downloads', 'Turn on "Explain as I type" to see what a command does before you run it.']
+};
+const ASK = [
+  { re: /big|large|space|size/, cmd: 'du -ah ~/Downloads | sort -rh | head -n 10', parts: [{ bit: 'du -ah ~/Downloads', means: 'lists the size of everything in Downloads' }, { bit: 'sort -rh', means: 'sorts it biggest first' }, { bit: 'head -n 10', means: 'keeps the top 10' }] },
+  { re: /memory|ram|slow|process/, cmd: 'ps aux --sort=-%mem | head -n 8', parts: [{ bit: 'ps aux', means: 'lists every running program' }, { bit: '--sort=-%mem', means: 'puts the ones using most memory first' }, { bit: 'head -n 8', means: 'shows the top few' }] },
+  { re: /install|vlc|app/, cmd: 'flatpak install flathub org.videolan.VLC', parts: [{ bit: 'flatpak install', means: 'installs an app in its own sandbox' }, { bit: 'flathub', means: 'from the main app store' }, { bit: 'org.videolan.VLC', means: 'the VLC media player' }] },
+  { re: /ip|network|wifi|internet/, cmd: 'nmcli device status', parts: [{ bit: 'nmcli', means: 'the network manager tool' }, { bit: 'device status', means: 'shows each network device and if it is connected' }] }
+];
+const EXPLAIN = { 'ls': 'ls lists the files in this folder', 'free': 'free shows how much memory is used', 'df': 'df shows free disk space', 'rm': 'rm deletes files without the Bin', 'sudo': 'sudo runs the next command as administrator and asks for your password', 'apt': 'apt installs and updates system packages', 'cd': 'cd moves to another folder', 'ps': 'ps lists running programs', 'du': 'du measures folder sizes', 'flatpak': 'flatpak installs sandboxed apps' };
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      tab: 0, tabs: ['home', 'server (ssh)', 'bakery-site'], input: '', split: false, explain: true,
+      suggest: null, danger: '',
+      lines: [
+        { k: 'note', text: 'Terminal · bash · Ubuntu 26.04 underneath. Start a line with # to ask in plain words.' },
+        { k: 'cmd', text: PROMPT + 'free -h' },
+        { k: 'out', text: OUT['free -h'][0] }, { k: 'out', text: OUT['free -h'][1] }, { k: 'out', text: OUT['free -h'][2] },
+        { k: 'cmd', text: PROMPT + 'gti status' },
+        { k: 'err', text: 'bash: gti: command not found' },
+        { k: 'note', text: 'Did you mean “git status”? Press Tab to fix it.' }
+      ]
+    };
+  }
+  add(lines) { this.setState({ lines: this.state.lines.concat(lines) }); }
+  run(raw) {
+    const c = raw.trim();
+    if (!c) return;
+    if (c === 'clear') { this.setState({ lines: [], input: '', suggest: null, danger: '' }); return; }
+    if (c.charAt(0) === '#') {
+      const q = c.slice(1).trim();
+      const hit = ASK.find((a) => a.re.test(q.toLowerCase())) || { cmd: 'man -k "' + q.split(' ')[0] + '"', parts: [{ bit: 'man -k', means: 'searches the manual for related commands' }] };
+      this.setState({ suggest: { ask: q, cmd: hit.cmd, parts: hit.parts }, input: '', danger: '' });
+      return;
+    }
+    if (/^rm\s+-[a-z]*r[a-z]*f|^rm\s+-[a-z]*f[a-z]*r/.test(c)) {
+      this.setState({ danger: c, input: '', suggest: null, lines: this.state.lines.concat([{ k: 'cmd', text: PROMPT + c }]) });
+      return;
+    }
+    const out = OUT[c];
+    const more = out ? out.map((t) => ({ k: 'out', text: t })) : [{ k: 'err', text: 'bash: ' + c.split(' ')[0] + ': command not found' }, { k: 'note', text: 'Not a command I know here. Start with # to ask in plain words.' }];
+    if (c === 'sudo apt update') more.push({ k: 'note', text: 'A snapshot was taken before package changes. Say “undo that” to roll back.' });
+    this.setState({ input: '', suggest: null, lines: this.state.lines.concat([{ k: 'cmd', text: PROMPT + c }], more) });
+  }
+  renderVals() {
+    const s = this.state;
+    const first = (s.input || '').trim().split(' ')[0];
+    const live = first && first.charAt(0) !== '#' ? (EXPLAIN[first] || '') : '';
+    const tries = ['ls', 'free -h', 'df -h /', 'sudo apt update', '# find big files in Downloads', '# what is using my memory', 'rm -rf ~/Downloads/old', 'clear'];
+    const dots = ['#9FD3FF', '#FFB59D', '#C9D6E0'];
+    return {
+      tabs: s.tabs.map((n, i) => ({ name: n, on: i === s.tab ? 'true' : 'false', dot: dots[i % 3], pick: () => this.setState({ tab: i }) })),
+      newTab: () => this.setState({ tabs: s.tabs.concat(['tab ' + (s.tabs.length + 1)]), tab: s.tabs.length }),
+      lines: s.lines,
+      input: s.input,
+      type: (e) => this.setState({ input: e.target.value }),
+      submit: (e) => { e.preventDefault(); this.run(s.input); },
+      split: s.split,
+      splitOn: s.split ? 'true' : 'false',
+      toggleSplit: () => this.setState({ split: !s.split }),
+      explainOn: s.explain ? 'true' : 'false',
+      toggleExplain: () => this.setState({ explain: !s.explain }),
+      showLive: s.explain && !!live,
+      live,
+      hasSuggest: !!s.suggest,
+      suggest: s.suggest || { ask: '', cmd: '', parts: [] },
+      insertSuggest: () => this.setState({ input: s.suggest ? s.suggest.cmd : '', suggest: null }),
+      dismissSuggest: () => this.setState({ suggest: null }),
+      hasDanger: !!s.danger,
+      danger: s.danger,
+      cancelDanger: () => this.setState({ danger: '', lines: s.lines.concat([{ k: 'note', text: 'Cancelled. Nothing was deleted.' }]) }),
+      toBin: () => this.setState({ danger: '', lines: s.lines.concat([{ k: 'note', text: 'Moved the folder to the Bin instead. You can restore it for 30 days.' }]) }),
+      runDanger: () => this.setState({ danger: '', lines: s.lines.concat([{ k: 'out', text: '(deleted · example only, nothing real was removed)' }]) }),
+      tries: tries.map((t) => ({ label: t, use: () => this.setState({ input: t }) }))
+    };
+  }
+}
+</script>
+</body>
+</html>

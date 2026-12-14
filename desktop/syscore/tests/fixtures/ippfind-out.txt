@@ -1,0 +1,4 @@
+Hall Printer
+ipp://6afc88a5e601.local:8000/ipp/print
+Hall Printer
+ipps://6afc88a5e601.local:8000/ipp/print

@@ -1,0 +1,485 @@
+Subject: pikko_input_activity_v1: when a person last used a physical device
+
+Only clients without a security context (the trusted socket) can bind it: the
+global is not in the sandbox allow-list and is named in the privileged list.
+Only physical devices count: the virtual-pointer handler flags its input at
+creation (struct input.is_virtual) and the virtual keyboard is flagged by the
+existing keyboard.is_virtual, and neither calls pikko_activity_note().
+
+--- a/include/input/input.h
++++ b/include/input/input.h
+@@ -2,11 +2,14 @@
+ #ifndef LABWC_INPUT_H
+ #define LABWC_INPUT_H
+ 
++#include <stdbool.h>
+ #include <wayland-server-core.h>
+ 
+ struct input {
+ 	struct wlr_input_device *wlr_input_device;
+ 	struct seat *seat;
++	/* Pikko: created by the virtual-pointer manager; never counts as hardware input */
++	bool is_virtual;
+ 	/* Set for pointer/touch devices */
+ 	double scroll_factor;
+ 	struct wl_listener destroy;
+--- a/include/protocols/pikko-input-activity.h
++++ b/include/protocols/pikko-input-activity.h
+@@ -0,0 +1,34 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_INPUT_ACTIVITY_H
++#define LABWC_PIKKO_INPUT_ACTIVITY_H
++
++#include <stdint.h>
++
++struct server;
++
++/* Event kinds of pikko_input_activity_v1.hardware_input. */
++enum pikko_activity_kind {
++	PIKKO_ACTIVITY_KEY = 1,
++	PIKKO_ACTIVITY_MOTION = 2,
++	PIKKO_ACTIVITY_BUTTON = 3,
++	PIKKO_ACTIVITY_SCROLL = 4,
++	PIKKO_ACTIVITY_TOUCH = 5,
++};
++
++/*
++ * pikko_input_activity_v1: when a person last used a physical device.
++ * The global is not in the sandbox allow-list of server_global_filter, so
++ * only clients without a security context (the trusted socket) can bind it.
++ */
++void pikko_input_activity_create(struct server *server);
++
++/*
++ * A physical device produced an event. Callers never call this for devices
++ * created through the virtual-pointer or virtual-keyboard managers.
++ */
++void pikko_activity_note(uint32_t kind);
++
++/* CLOCK_MONOTONIC milliseconds of the last hardware event; 0 if none. */
++uint64_t pikko_activity_last_ms(void);
++
++#endif /* LABWC_PIKKO_INPUT_ACTIVITY_H */
+--- a/protocols/meson.build
++++ b/protocols/meson.build
+@@ -26,6 +26,7 @@
+ 	wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+ 	wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+ 	'cosmic-workspace-unstable-v1.xml',
++	'pikko-input-activity-v1.xml',
+ 	'pikko-toplevel-info-v1.xml',
+ 	'wlr-layer-shell-unstable-v1.xml',
+ 	'wlr-input-inhibitor-unstable-v1.xml',
+--- a/protocols/pikko-input-activity-v1.xml
++++ b/protocols/pikko-input-activity-v1.xml
+@@ -0,0 +1,76 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="pikko_input_activity_v1">
++  <copyright>
++    Copyright 2026 Pikko OS contributors.
++    Licensed under the GNU General Public License, version 2 only, as labwc is.
++  </copyright>
++
++  <description summary="when did a person last touch the keyboard, mouse or screen">
++    Pikko's computer control must stop the moment the person takes over, and
++    must not mistake its own synthetic input for the person. This protocol
++    reports input from physical devices only: events from devices created
++    through the virtual-pointer and virtual-keyboard protocols are never
++    counted. It is advertised only to clients on the trusted socket; clients
++    with a security context never see it.
++
++    Times are CLOCK_MONOTONIC milliseconds as a 64-bit value split into a
++    high and a low 32-bit half. 0 means never.
++  </description>
++
++  <interface name="pikko_input_activity_manager_v1" version="1">
++    <description summary="creates activity objects"/>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the manager">
++        Destroys the manager. Activity objects already created stay valid.
++      </description>
++    </request>
++
++    <request name="get_activity">
++      <description summary="start watching hardware input">
++        Creates an activity object. From now on it receives hardware_input
++        events.
++      </description>
++      <arg name="id" type="new_id" interface="pikko_input_activity_v1"/>
++    </request>
++  </interface>
++
++  <interface name="pikko_input_activity_v1" version="1">
++    <description summary="hardware input, as it happens and as the last time">
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the activity object"/>
++    </request>
++
++    <request name="get_last">
++      <description summary="ask for the time of the last hardware input">
++        The compositor answers with one last event.
++      </description>
++    </request>
++
++    <event name="last">
++      <description summary="time of the last hardware input">
++        time is when the last hardware input happened and now is the
++        compositor's clock at the moment of the answer, so the client can
++        compute an age without sharing a clock. A time of 0 means there has
++        been no hardware input since the compositor started.
++      </description>
++      <arg name="time_hi" type="uint"/>
++      <arg name="time_lo" type="uint"/>
++      <arg name="now_hi" type="uint"/>
++      <arg name="now_lo" type="uint"/>
++    </event>
++
++    <event name="hardware_input">
++      <description summary="a person used a physical device">
++        kind is 1 key, 2 pointer motion, 3 button, 4 scroll, 5 touch. Sent
++        at most once per 10 ms; events inside that window are folded into
++        the one already sent.
++      </description>
++      <arg name="kind" type="uint"/>
++      <arg name="time_hi" type="uint"/>
++      <arg name="time_lo" type="uint"/>
++    </event>
++  </interface>
++</protocol>
+--- a/src/input/cursor.c
++++ b/src/input/cursor.c
+@@ -32,6 +32,7 @@
+ #include "layers.h"
+ #include "menu/menu.h"
+ #include "output.h"
++#include "protocols/pikko-input-activity.h"
+ #include "resistance.h"
+ #include "resize-outlines.h"
+ #include "ssd.h"
+@@ -911,7 +912,21 @@
+ 	return 1.0;
+ }
+ 
++/*
++ * Pikko: only physical pointers count as hardware input. The virtual-pointer
++ * handler flags its device at creation (struct input.is_virtual).
++ */
+ static void
++note_pointer_activity(struct wlr_pointer *pointer, uint32_t kind)
++{
++	struct input *input = pointer->base.data;
++	if (input && input->is_virtual) {
++		return;
++	}
++	pikko_activity_note(kind);
++}
++
++static void
+ handle_motion(struct wl_listener *listener, void *data)
+ {
+ 	/*
+@@ -922,6 +937,7 @@
+ 	struct server *server = seat->server;
+ 	struct wlr_pointer_motion_event *event = data;
+ 	idle_manager_notify_activity(seat->seat);
++	note_pointer_activity(event->pointer, PIKKO_ACTIVITY_MOTION);
+ 	cursor_set_visible(seat, /* visible */ true);
+ 
+ 	if (seat->cursor_scroll_wheel_emulation) {
+@@ -976,6 +992,7 @@
+ 	struct seat *seat = wl_container_of(listener, seat, on_cursor.motion_absolute);
+ 	struct wlr_pointer_motion_absolute_event *event = data;
+ 	idle_manager_notify_activity(seat->seat);
++	note_pointer_activity(event->pointer, PIKKO_ACTIVITY_MOTION);
+ 	cursor_set_visible(seat, /* visible */ true);
+ 
+ 	double lx, ly;
+@@ -1292,6 +1309,7 @@
+ 	struct seat *seat = wl_container_of(listener, seat, on_cursor.button);
+ 	struct wlr_pointer_button_event *event = data;
+ 	idle_manager_notify_activity(seat->seat);
++	note_pointer_activity(event->pointer, PIKKO_ACTIVITY_BUTTON);
+ 	cursor_set_visible(seat, /* visible */ true);
+ 
+ 	bool notify;
+@@ -1439,6 +1457,7 @@
+ 	struct server *server = seat->server;
+ 	struct wlr_pointer_axis_event *event = data;
+ 	idle_manager_notify_activity(seat->seat);
++	note_pointer_activity(event->pointer, PIKKO_ACTIVITY_SCROLL);
+ 	cursor_set_visible(seat, /* visible */ true);
+ 
+ 	/* input->scroll_factor is set for pointer/touch devices */
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -16,6 +16,7 @@
+ #include "input/ime.h"
+ #include "input/key-state.h"
+ #include "labwc.h"
++#include "protocols/pikko-input-activity.h"
+ #include "menu/menu.h"
+ #include "session-lock.h"
+ #include "view.h"
+@@ -620,6 +621,9 @@
+ 	struct wlr_keyboard_key_event *event = data;
+ 	struct wlr_seat *wlr_seat = seat->seat;
+ 	idle_manager_notify_activity(seat->seat);
++	if (!keyboard->is_virtual) {
++		pikko_activity_note(PIKKO_ACTIVITY_KEY);
++	}
+ 
+ 	/* any new press/release cancels current keybind repeat */
+ 	keyboard_cancel_keybind_repeat(keyboard);
+--- a/src/input/touch.c
++++ b/src/input/touch.c
+@@ -15,6 +15,7 @@
+ #include "config/touch.h"
+ #include "idle.h"
+ #include "labwc.h"
++#include "protocols/pikko-input-activity.h"
+ #include "ssd.h"
+ #include "view.h"
+ 
+@@ -84,6 +85,7 @@
+ 	struct wlr_touch_motion_event *event = data;
+ 
+ 	idle_manager_notify_activity(seat->seat);
++	pikko_activity_note(PIKKO_ACTIVITY_TOUCH);
+ 
+ 	int touch_point_count = wl_list_length(&seat->touch_points);
+ 
+@@ -133,6 +135,7 @@
+ 	struct wlr_touch_down_event *event = data;
+ 
+ 	idle_manager_notify_activity(seat->seat);
++	pikko_activity_note(PIKKO_ACTIVITY_TOUCH);
+ 
+ 	/* Compute layout => surface offset and save for this touch point */
+ 	struct touch_point *touch_point = znew(*touch_point);
+@@ -196,6 +199,7 @@
+ 	struct wlr_touch_up_event *event = data;
+ 
+ 	idle_manager_notify_activity(seat->seat);
++	pikko_activity_note(PIKKO_ACTIVITY_TOUCH);
+ 
+ 	/* Remove the touch point from the seat */
+ 	struct touch_point *touch_point, *tmp;
+--- a/src/protocols/meson.build
++++ b/src/protocols/meson.build
+@@ -1,4 +1,5 @@
+ labwc_sources += files(
++  'pikko-input-activity.c',
+   'pikko-toplevel-info.c',
+   'transaction-addon.c',
+ )
+--- a/src/protocols/pikko-input-activity.c
++++ b/src/protocols/pikko-input-activity.c
+@@ -0,0 +1,169 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "protocols/pikko-input-activity.h"
++#include <stdlib.h>
++#include <time.h>
++#include <wayland-server-core.h>
++#include <wlr/util/log.h>
++#include "common/mem.h"
++#include "labwc.h"
++#include "pikko-input-activity-v1-protocol.h"
++
++#define PIKKO_INPUT_ACTIVITY_VERSION 1
++/* hardware_input is sent at most once per this many milliseconds. */
++#define PIKKO_ACTIVITY_MIN_GAP_MS 10
++
++struct pikko_activity_client {
++	struct wl_resource *resource;
++	struct wl_list link;
++};
++
++struct pikko_activity {
++	struct wl_global *global;
++	struct wl_list clients; /* struct pikko_activity_client.link */
++	uint64_t last_ms;
++	uint64_t last_sent_ms;
++	struct wl_listener display_destroy;
++};
++
++/* There is one compositor, and the input handlers have no server at hand. */
++static struct pikko_activity *g_act;
++/* Survives the compositor's teardown: queries after it just read the value. */
++static uint64_t g_last_ms;
++
++static uint64_t
++now_ms(void)
++{
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	uint64_t ms = (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
++	/* 0 means "never", so the clock never reads 0. */
++	return ms ? ms : 1;
++}
++
++uint64_t
++pikko_activity_last_ms(void)
++{
++	return g_last_ms;
++}
++
++void
++pikko_activity_note(uint32_t kind)
++{
++	uint64_t now = now_ms();
++	g_last_ms = now;
++	struct pikko_activity *act = g_act;
++	if (!act) {
++		return;
++	}
++	act->last_ms = now;
++	if (act->last_sent_ms && now - act->last_sent_ms < PIKKO_ACTIVITY_MIN_GAP_MS) {
++		return;
++	}
++	act->last_sent_ms = now;
++	struct pikko_activity_client *c;
++	wl_list_for_each(c, &act->clients, link) {
++		pikko_input_activity_v1_send_hardware_input(c->resource, kind,
++			(uint32_t)(now >> 32), (uint32_t)now);
++	}
++}
++
++static void
++activity_destroy(struct wl_client *client, struct wl_resource *resource)
++{
++	wl_resource_destroy(resource);
++}
++
++static void
++activity_get_last(struct wl_client *client, struct wl_resource *resource)
++{
++	uint64_t last = g_last_ms;
++	uint64_t now = now_ms();
++	pikko_input_activity_v1_send_last(resource,
++		(uint32_t)(last >> 32), (uint32_t)last,
++		(uint32_t)(now >> 32), (uint32_t)now);
++}
++
++static const struct pikko_input_activity_v1_interface activity_impl = {
++	.destroy = activity_destroy,
++	.get_last = activity_get_last,
++};
++
++static void
++activity_resource_destroy(struct wl_resource *resource)
++{
++	struct pikko_activity_client *c = wl_resource_get_user_data(resource);
++	wl_list_remove(&c->link);
++	free(c);
++}
++
++static void
++manager_destroy(struct wl_client *client, struct wl_resource *resource)
++{
++	wl_resource_destroy(resource);
++}
++
++static void
++manager_get_activity(struct wl_client *client, struct wl_resource *resource,
++		uint32_t id)
++{
++	struct pikko_activity *act = wl_resource_get_user_data(resource);
++	struct pikko_activity_client *c = znew(*c);
++	c->resource = wl_resource_create(client, &pikko_input_activity_v1_interface,
++		wl_resource_get_version(resource), id);
++	if (!c->resource) {
++		free(c);
++		wl_resource_post_no_memory(resource);
++		return;
++	}
++	wl_resource_set_implementation(c->resource, &activity_impl, c,
++		activity_resource_destroy);
++	wl_list_insert(&act->clients, &c->link);
++}
++
++static const struct pikko_input_activity_manager_v1_interface manager_impl = {
++	.destroy = manager_destroy,
++	.get_activity = manager_get_activity,
++};
++
++static void
++handle_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++	struct wl_resource *resource = wl_resource_create(client,
++		&pikko_input_activity_manager_v1_interface, version, id);
++	if (!resource) {
++		wl_client_post_no_memory(client);
++		return;
++	}
++	wl_resource_set_implementation(resource, &manager_impl, data, NULL);
++}
++
++static void
++handle_display_destroy(struct wl_listener *listener, void *data)
++{
++	struct pikko_activity *act = wl_container_of(listener, act, display_destroy);
++	wl_list_remove(&act->display_destroy.link);
++	wl_global_destroy(act->global);
++	/*
++	 * Clients are destroyed after this signal and their resource
++	 * destructors still touch the list, so act is left allocated (the
++	 * process is exiting); only the hooks are cut off.
++	 */
++	g_act = NULL;
++}
++
++void
++pikko_input_activity_create(struct server *server)
++{
++	struct pikko_activity *act = znew(*act);
++	wl_list_init(&act->clients);
++	act->global = wl_global_create(server->wl_display,
++		&pikko_input_activity_manager_v1_interface,
++		PIKKO_INPUT_ACTIVITY_VERSION, act, handle_bind);
++	if (!act->global) {
++		wlr_log(WLR_ERROR, "unable to create pikko_input_activity_manager_v1");
++		exit(EXIT_FAILURE);
++	}
++	act->display_destroy.notify = handle_display_destroy;
++	wl_display_add_destroy_listener(server->wl_display, &act->display_destroy);
++	g_act = act;
++}
+--- a/src/seat.c
++++ b/src/seat.c
+@@ -569,6 +569,7 @@
+ 	struct wlr_input_device *device = &pointer->pointer.base;
+ 
+ 	struct input *input = new_pointer(seat, device);
++	input->is_virtual = true;
+ 	device->data = input;
+ 	seat_add_device(seat, input);
+ 	if (event->suggested_output) {
+--- a/src/server.c
++++ b/src/server.c
+@@ -58,6 +58,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "labwc.h"
++#include "protocols/pikko-input-activity.h"
+ #include "protocols/pikko-toplevel-info.h"
+ #include "layers.h"
+ #include "magnifier.h"
+@@ -236,6 +237,7 @@
+ 		"ext_image_copy_capture_manager_v1",
+ 		"ext_output_image_capture_source_manager_v1",
+ 		"pikko_toplevel_info_manager_v1",
++		"pikko_input_activity_manager_v1",
+ 	};
+ 	for (size_t i = 0; i < ARRAY_SIZE(rejected); i++) {
+ 		if (!strcmp(iface->name, rejected[i])) {
+@@ -674,6 +676,7 @@
+ 
+ 	/* Pikko: only clients without a security context can bind it. */
+ 	pikko_toplevel_info_create(server);
++	pikko_input_activity_create(server);
+ 
+ 	server->relative_pointer_manager = wlr_relative_pointer_manager_v1_create(
+ 		server->wl_display);

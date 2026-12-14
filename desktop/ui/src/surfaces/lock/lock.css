@@ -1,0 +1,210 @@
+/* The lock screen: ink, with the date and time, one glass card, the host's
+   password field, the ask box and the status line. Nothing here moves when
+   the password words come and go: every line has its room. */
+.lock {
+  position: fixed;
+  inset: 0;
+  background: var(--ink);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: 1.4;
+  letter-spacing: var(--ls-headline);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  user-select: none;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.clock {
+  margin-top: 8vh;
+  text-align: center;
+}
+.date {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: 24px;
+  letter-spacing: var(--ls-headline);
+  color: var(--peach);
+  min-height: 24px;
+}
+.time {
+  margin: 0;
+  /* type-exception: the lock clock is a picture of the time, not text. */
+  font-family: var(--font-clock);
+  font-size: 168px; /* type-exception: a picture of the time */
+  font-weight: 300;
+  line-height: 168px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  min-height: 168px;
+}
+
+.glass {
+  background: rgba(46, 43, 51, 0.68);
+  border: 1px solid rgba(244, 230, 210, 0.22);
+  border-radius: 16px;
+}
+
+/* Cards grow upward from the password field, so it never moves. */
+.zone {
+  margin-top: 24px;
+  height: 168px;
+  width: 440px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.slept {
+  padding: 14px 18px;
+}
+.label {
+  margin: 0 0 6px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  color: var(--sky);
+}
+.slept-card {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
+}
+.held {
+  margin: 0;
+  padding: 0 4px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-body);
+  color: var(--peach);
+}
+
+.pw-slot {
+  margin-top: 16px;
+  flex: none;
+}
+.say,
+.caps {
+  margin: 0;
+  width: 440px;
+  min-height: 22px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
+  text-align: center;
+}
+.say {
+  margin-top: 8px;
+  color: var(--peach);
+}
+.caps {
+  color: var(--sky);
+}
+
+.ask-box {
+  margin-top: 14px;
+  width: 440px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  padding: 0 8px 0 18px;
+  user-select: text;
+}
+.ask {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 24px;
+  letter-spacing: var(--ls-body);
+  padding: 8px 0;
+}
+.ask::placeholder {
+  color: var(--grey);
+  opacity: 1;
+}
+.ask:focus-visible {
+  outline: none;
+}
+.ask-box:focus-within {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.mic {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: 18px;
+  color: var(--grey);
+  cursor: default;
+}
+
+.reply {
+  margin: 12px 0 0;
+  width: 440px;
+  min-height: 24px;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: 24px;
+  letter-spacing: var(--ls-body);
+  color: var(--mist);
+}
+
+.status {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 32px;
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 20px;
+  letter-spacing: var(--ls-footnote);
+  color: var(--grey);
+}
+
+/* The logo, top centre, resting. */
+.brand {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  translate: -50% 0;
+  color: var(--mist);
+}

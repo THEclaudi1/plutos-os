@@ -1,0 +1,30 @@
+[package]
+name = "pikko-snapup"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Snapshot updates: state machine, retention and plain-words status"
+
+[lib]
+name = "pikko_snapup"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-snapup"
+path = "src/bin/pikko-snapup.rs"
+
+[[bin]]
+name = "pikko-snapup-tonight"
+path = "src/bin/pikko-snapup-tonight.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+toml = "1"
+pikko-os-core = { path = "../core" }
+
+[dev-dependencies]
+tempfile = "3"

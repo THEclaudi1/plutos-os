@@ -1,0 +1,33 @@
+/* Banners: a column of cards 360 px wide at the top right of the surface
+   (which sits at the top right of the main screen, under the menu bar).
+   Each card casts a shadow; nothing else is drawn. */
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.stack {
+  position: absolute;
+  top: 8px;
+  right: 16px;
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.stack .note {
+  box-shadow: 0 18px 48px -16px rgba(0, 0, 0, 0.7);
+  animation: var(--anim-rise-in);
+}
+/* A card that was dismissed or timed out fades before it is dropped (the
+   page keeps it for EXIT, and the others slide up into its place). */
+.stack .note.leaving {
+  animation: var(--anim-rise-out);
+  pointer-events: none;
+}

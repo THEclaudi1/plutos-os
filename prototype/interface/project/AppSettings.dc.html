@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings app</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+button{font-family:Inter,sans-serif;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+.mb{background:none;border:0;color:#EAF0F5;font-size:13px;height:36px;padding:0 8px}
+.mb:hover{background:rgba(255,255,255,.1)}
+.side{display:flex;align-items:center;gap:12px;width:100%;height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:#C9D6E0;font-size:14px;text-align:left}
+.side:hover{background:rgba(255,255,255,.06)}
+.side[data-on="true"]{background:rgba(255,255,255,.12);color:#EAF0F5;font-weight:500}
+.seg{display:inline-flex;background:rgba(255,255,255,.07);border-radius:10px;padding:3px;gap:2px}
+.segb{height:40px;padding:0 14px;border:0;border-radius:8px;background:none;color:#C9D6E0;font-size:13.5px;white-space:nowrap}
+.segb:hover{background:rgba(255,255,255,.07)}
+.segb[data-on="true"]{background:rgba(255,255,255,.18);color:#FFFFFF;font-weight:600}
+.card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:18px;box-sizing:border-box}
+.h{font-family:Sora,sans-serif;font-weight:600;font-size:15px;margin:0 0 4px;color:#EAF0F5}
+.sub{font-size:13px;color:#C9D6E0;margin:0;line-height:1.45}
+.tog{position:relative;width:52px;height:40px;background:none;border:0;padding:0;flex:none}
+.track{position:absolute;left:2px;top:6px;width:48px;height:28px;border-radius:999px;transition:background .15s}
+.knob{position:absolute;top:3px;width:22px;height:22px;border-radius:50%;background:#FFFFFF;transition:left .15s}
+.tile{border:2px solid transparent;border-radius:12px;padding:0;background:none;color:#EAF0F5;text-align:left}
+.tile[data-on="true"]{border-color:#EAF0F5}
+.sw{width:40px;height:40px;border-radius:50%;border:0;padding:0}
+.sw[data-on="true"]{box-shadow:0 0 0 3px #16222D,0 0 0 5px #EAF0F5}
+.btn{height:40px;padding:0 16px;border:0;border-radius:10px;background:rgba(255,255,255,.1);color:#EAF0F5;font-size:13.5px;font-weight:500}
+.btn:hover{background:rgba(255,255,255,.16)}
+.pri{background:#FF8A66;color:#1A0E09;font-weight:600}
+.pri:hover{background:#FF9C7D}
+.chip{height:40px;padding:0 14px;border:1px solid rgba(255,255,255,.14);border-radius:999px;background:rgba(255,255,255,.05);color:#EAF0F5;font-size:13px}
+.chip:hover{background:rgba(255,255,255,.12)}
+.mono{font-family:'IBM Plex Mono',monospace}
+.dev{display:inline-block;background:rgba(159,211,255,.14);color:#9FD3FF;border-radius:999px;padding:3px 10px;font-family:'IBM Plex Mono',monospace;font-size:11.5px}
+.scroll::-webkit-scrollbar{width:8px}.scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:8px}
+.hide{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, sans-serif; color: #EAF0F5;">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+<div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+<svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+
+<!-- Menu bar -->
+<div class="glass" style="position:absolute;left:0;top:0;width:1440px;height:36px;box-sizing:border-box;border-width:0 0 1px 0;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:13px">
+  <div style="display:flex;align-items:center;gap:8px;position:relative;z-index:1">
+    <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+    <span style="font-family:Sora,sans-serif;font-weight:600;font-size:14px;margin-right:6px">Settings</span>
+    <button class="mb">File</button><button class="mb">Edit</button><button class="mb">View</button>
+  </div>
+  <div class="mono" style="position:absolute;left:0;right:0;text-align:center;font-size:12px;pointer-events:none">Fri 27 Nov  11:20</div>
+  <div style="display:flex;align-items:center;gap:16px;position:relative;z-index:1;font-size:13px">
+    <span style="display:flex;align-items:center;gap:6px"><span aria-hidden="true" style="width:7px;height:7px;border-radius:50%;background:#9FD3FF"></span>AI on device</span>
+    <span>Wi-Fi</span><span>81%</span>
+  </div>
+</div>
+
+<!-- Window -->
+<section class="glass" aria-label="Settings" style="position:absolute;left:64px;top:56px;width:1312px;height:740px;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.45);overflow:hidden;display:flex;flex-direction:column">
+  <header style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 16px;border-bottom:1px solid rgba(255,255,255,.08)">
+    <div style="display:flex;align-items:center;gap:10px">
+      <div aria-hidden="true" style="width:28px;height:28px;border-radius:8px;background:#56616D;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"></path></svg></div>
+      <span style="font-family:Sora,sans-serif;font-weight:600;font-size:15px">Settings</span>
+      <span class="mono" style="font-size:12px;color:#C9D6E0">{{ sectionTitle }}</span>
+    </div>
+    <a href="Main.dc.html" aria-label="Close Settings" style="width:40px;height:40px;display:flex;align-items:center;justify-content:center;border-radius:10px;color:#EAF0F5"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+  </header>
+
+  <div style="flex:1;display:flex;min-height:0">
+    <!-- Sidebar -->
+    <nav aria-label="Settings categories" class="scroll" style="width:244px;flex:none;box-sizing:border-box;padding:12px;border-right:1px solid rgba(255,255,255,.08);overflow-y:auto;display:flex;flex-direction:column;gap:2px">
+      <sc-for list="{{ sections }}" as="sec" hint-placeholder-count="12">
+        <button class="side" data-on="{{ sec.on }}" aria-current="{{ sec.on }}" onClick="{{ sec.pick }}"><svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="{{ sec.d }}"></path></svg><span>{{ sec.label }}</span></button>
+      </sc-for>
+    </nav>
+
+    <!-- Content -->
+    <main style="flex:1;min-width:0;display:flex;flex-direction:column">
+      <div style="flex:none;padding:14px 28px 10px;box-sizing:border-box">
+        <form onSubmit="{{ onAsk }}" style="display:flex;align-items:center;gap:10px;height:44px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:0 6px 0 14px">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg>
+          <label for="ask" class="hide">Ask Settings</label>
+          <input id="ask" type="text" value="{{ ask }}" onChange="{{ onAskText }}" placeholder="Ask Settings: make text bigger" style="flex:1;height:40px;background:none;border:0;color:#EAF0F5;font-size:14px;font-family:Inter,sans-serif;outline-offset:4px">
+          <span class="dev">on this device</span>
+          <button type="submit" class="btn pri" style="margin-left:4px">Ask</button>
+        </form>
+        <sc-if value="{{ hasNote }}" hint-placeholder-val="{{ false }}">
+          <div role="status" style="margin-top:10px;display:flex;align-items:center;gap:12px;background:rgba(159,211,255,.08);border:1px solid rgba(159,211,255,.22);border-radius:12px;padding:8px 8px 8px 14px">
+            <span class="dev">on this device</span>
+            <span style="flex:1;font-size:13.5px">{{ askNote }}</span>
+            <button class="btn" onClick="{{ dismissNote }}">Dismiss</button>
+          </div>
+        </sc-if>
+        <sc-if value="{{ noNote }}" hint-placeholder-val="{{ true }}">
+          <div style="margin-top:8px;display:flex;gap:8px;align-items:center">
+            <span class="mono" style="font-size:12px;color:#C9D6E0">Try</span>
+            <sc-for list="{{ suggestions }}" as="sg" hint-placeholder-count="3">
+              <button class="chip" onClick="{{ sg.run }}">{{ sg.label }}</button>
+            </sc-for>
+          </div>
+        </sc-if>
+      </div>
+
+      <div class="scroll" style="flex:1;overflow-y:auto;padding:6px 28px 28px;box-sizing:border-box">
+
+        <!-- PERSONALISE -->
+        <sc-if value="{{ isPersonalise }}" hint-placeholder-val="{{ true }}">
+          <h1 style="font-family:Sora,sans-serif;font-weight:600;font-size:22px;margin:6px 0 14px">Personalise</h1>
+          <div style="display:flex;gap:16px;align-items:stretch">
+            <div class="card" style="width:430px;flex:none">
+              <div style="position:relative;width:394px;height:236px;border-radius:12px;overflow:hidden;background: {{ wallBg }}" aria-label="Preview of your desktop" role="img">
+                <sc-if value="{{ iconsOn }}" hint-placeholder-val="{{ true }}">
+                  <div aria-hidden="true" style="position:absolute;left:46px;top:14px;display:flex;flex-direction:column;gap:12px">
+                    <div style="width:26px;height:26px;border-radius:7px;background:#3559A8"></div>
+                    <div style="width:26px;height:26px;border-radius:7px;background:#C79A55"></div>
+                    <div style="width:26px;height:26px;border-radius:7px;background:#2F6F86"></div>
+                  </div>
+                </sc-if>
+                <div aria-hidden="true" style="position:absolute;left:120px;top:36px;width:210px;height:128px;border-radius:9px;overflow:hidden;box-shadow:0 8px 20px rgba(0,0,0,.35);background: {{ themeBg }}">
+                  <div style="height:20px;background:rgba(128,128,128,.25);display:flex;align-items:center;padding:0 8px;gap:5px"><span style="width:8px;height:8px;border-radius:50%;background: {{ accent }}"></span><span style="width:50px;height:5px;border-radius:3px;background: {{ themeInk }};opacity:.7"></span></div>
+                  <div style="padding:10px;display:flex;flex-direction:column;gap:7px">
+                    <span style="width:150px;height:6px;border-radius:3px;background: {{ themeInk }};opacity:.75"></span>
+                    <span style="width:110px;height:6px;border-radius:3px;background: {{ themeInk }};opacity:.45"></span>
+                    <span style="width:64px;height:20px;border-radius:6px;background: {{ accent }};margin-top:6px"></span>
+                  </div>
+                </div>
+                <div aria-hidden="true" style="position:absolute;{{ dockPos }};border-radius:10px;background:rgba(10,20,30,.7);border:1px solid rgba(255,255,255,.2);display:flex;flex-direction: {{ dockDir }};align-items:center;justify-content:center;gap:6px">
+                  <span style="width:12px;height:12px;border-radius:4px;background:#3559A8"></span><span style="width:12px;height:12px;border-radius:4px;background:#2F6F86"></span><span style="width:12px;height:12px;border-radius:4px;background:#4A6FC9"></span><span style="width:12px;height:12px;border-radius:4px;background:#C79A55"></span><span style="width:12px;height:12px;border-radius:4px;background:#7A5C9E"></span>
+                </div>
+              </div>
+              <p class="mono" style="font-size:12px;color:#C9D6E0;margin:10px 0 0">Live preview: {{ wallName }}, {{ themeName }}, dock {{ dockName }}</p>
+            </div>
+
+            <div style="flex:1;display:flex;flex-direction:column;gap:16px;min-width:0">
+              <div class="card">
+                <h2 class="h">Wallpaper</h2>
+                <div style="display:flex;gap:12px;margin-top:10px">
+                  <sc-for list="{{ walls }}" as="w" hint-placeholder-count="4">
+                    <button class="tile" data-on="{{ w.on }}" aria-pressed="{{ w.on }}" onClick="{{ w.pick }}" style="width:104px">
+                      <span style="display:block;width:100%;height:64px;border-radius:9px;background: {{ w.bg }};overflow:hidden">
+                        <sc-if value="{{ w.isPhotos }}" hint-placeholder-val="{{ false }}">
+                          <span style="display:grid;grid-template-columns:1fr 1fr;width:100%;height:100%"><span style="background:#5E8C6A"></span><span style="background:#C9705A"></span><span style="background:#E3B76A"></span><span style="background:#4A6FA0"></span></span>
+                        </sc-if>
+                      </span>
+                      <span style="display:block;font-size:12.5px;padding:6px 2px 4px">{{ w.name }}</span>
+                    </button>
+                  </sc-for>
+                </div>
+              </div>
+              <div class="card" style="display:flex;gap:24px">
+                <div style="flex:1">
+                  <h2 class="h">Appearance</h2>
+                  <div style="display:flex;gap:10px;margin-top:10px">
+                    <sc-for list="{{ themes }}" as="t" hint-placeholder-count="3">
+                      <button class="tile" data-on="{{ t.on }}" aria-pressed="{{ t.on }}" onClick="{{ t.pick }}" style="width:92px">
+                        <span style="display:block;width:100%;height:44px;border-radius:9px;background: {{ t.bg }}"></span>
+                        <span style="display:block;font-size:12.5px;padding:6px 2px 4px">{{ t.label }}</span>
+                      </button>
+                    </sc-for>
+                  </div>
+                </div>
+                <div style="flex:1">
+                  <h2 class="h">Accent colour</h2>
+                  <div style="display:flex;gap:12px;margin-top:14px">
+                    <sc-for list="{{ accents }}" as="a" hint-placeholder-count="5">
+                      <button class="sw" aria-label="{{ a.name }}" data-on="{{ a.on }}" aria-pressed="{{ a.on }}" onClick="{{ a.pick }}" style="background: {{ a.color }}"></button>
+                    </sc-for>
+                  </div>
+                  <p class="sub" style="margin-top:10px">{{ accentName }}</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px">
+            <div class="card">
+              <h2 class="h">Text size</h2>
+              <p class="sub">Makes words bigger in every app. Now {{ textSize }} px, {{ textLabel }}.</p>
+              <div style="display:flex;align-items:center;gap:10px;margin-top:12px">
+                <button class="btn" aria-label="Make text smaller" onClick="{{ smaller }}" style="width:44px;padding:0;font-size:13px">A-</button>
+                <label for="tsize" class="hide">Text size</label>
+                <input id="tsize" type="range" min="12" max="24" step="1" value="{{ textSize }}" onChange="{{ onTextSize }}" style="flex:1;height:40px;accent-color: {{ accent }}">
+                <button class="btn" aria-label="Make text bigger" onClick="{{ bigger }}" style="width:44px;padding:0;font-size:17px">A+</button>
+              </div>
+              <div style="margin-top:10px;background:#F7F9FA;color:#14202B;border-radius:10px;padding:14px 16px;min-height:78px">
+                <div style="font-size: {{ textPx }}px;line-height:1.4;font-weight:500">Meena’s school fee of ₹ 8,450 is due on 5 December.</div>
+              </div>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:16px">
+              <div class="card" style="display:flex;align-items:center;gap:12px">
+                <div style="flex:1"><h2 class="h">Desktop icons</h2><p class="sub">Show Files, Notes and Browser on the desktop.</p></div>
+                <button class="tog" role="switch" aria-checked="{{ tg.icons.on }}" aria-label="Desktop icons" onClick="{{ toggleIcons }}"><span class="track" style="background: {{ tg.icons.bg }}"><span class="knob" style="left: {{ tg.icons.x }}"></span></span></button>
+              </div>
+              <div class="card">
+                <h2 class="h">Dock position</h2>
+                <p class="sub" style="margin-bottom:10px">Where your apps sit on the screen.</p>
+                <div class="seg" role="group" aria-label="Dock position">
+                  <sc-for list="{{ dockOpts }}" as="o" hint-placeholder-count="3">
+                    <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}</button>
+                  </sc-for>
+                </div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <!-- DISPLAYS -->
+        <sc-if value="{{ isDisplays }}" hint-placeholder-val="{{ false }}">
+          <h1 style="font-family:Sora,sans-serif;font-weight:600;font-size:22px;margin:6px 0 14px">Displays</h1>
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+              <div><h2 class="h">Arrangement</h2><p class="sub">Choose a screen to make it your main display. {{ modeNote }}</p></div>
+              <div style="display:flex;gap:8px">
+                <button class="btn" data-on="{{ leftOn }}" onClick="{{ monLeft }}" style="{{ leftStyle }}">Put monitor on the left</button>
+                <button class="btn" data-on="{{ rightOn }}" onClick="{{ monRight }}" style="{{ rightStyle }}">Put monitor on the right</button>
+              </div>
+            </div>
+            <div style="margin-top:14px;height:214px;border-radius:12px;background:rgba(0,0,0,.28);display:flex;align-items:center;justify-content:center;gap: {{ gapPx }}px">
+              <button aria-label="Built-in display 14 inch, {{ lapMainWord }}" aria-pressed="{{ lapMain }}" onClick="{{ pickLap }}" style="order: {{ lapOrder }};width:176px;height:110px;border-radius:10px;background:#1F3140;border:2px solid {{ lapBorder }};color:#EAF0F5;opacity: {{ lapOpacity }};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;position:relative">
+                <span class="mono" style="position:absolute;left:8px;top:6px;font-size:12px;color:#C9D6E0">1</span>
+                <span style="font-size:14px;font-weight:600">Built-in display</span>
+                <span class="mono" style="font-size:12px;color:#C9D6E0">14 inch · {{ lapState }}</span>
+                <sc-if value="{{ lapMain }}" hint-placeholder-val="{{ true }}"><span style="position:absolute;bottom:0;left:0;right:0;height:8px;background: {{ accent }};border-radius:0 0 8px 8px"></span></sc-if>
+              </button>
+              <button aria-label="27-inch monitor, {{ monMainWord }}" aria-pressed="{{ monMain }}" onClick="{{ pickMon }}" style="order: {{ monOrder }};width:252px;height:146px;border-radius:10px;background:#1F3140;border:2px solid {{ monBorder }};color:#EAF0F5;opacity: {{ monOpacity }};display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;position:relative">
+                <span class="mono" style="position:absolute;left:8px;top:6px;font-size:12px;color:#C9D6E0">2</span>
+                <span style="font-size:15px;font-weight:600">27-inch monitor</span>
+                <span class="mono" style="font-size:12px;color:#C9D6E0">{{ monState }}</span>
+                <sc-if value="{{ monMain }}" hint-placeholder-val="{{ false }}"><span style="position:absolute;bottom:0;left:0;right:0;height:8px;background: {{ accent }};border-radius:0 0 8px 8px"></span></sc-if>
+              </button>
+            </div>
+            <div style="display:flex;gap:18px;margin-top:10px;font-size:12.5px;color:#C9D6E0"><span class="mono">Bar under a screen = main display</span><span class="mono">Order on the left matches order on your desk</span></div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px">
+            <div class="card">
+              <h2 class="h">Main display</h2>
+              <p class="sub" style="margin-bottom:10px">Your taskbar and new windows open here.</p>
+              <div class="seg" role="group" aria-label="Main display">
+                <sc-for list="{{ mainOpts }}" as="o" hint-placeholder-count="2">
+                  <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}</button>
+                </sc-for>
+              </div>
+            </div>
+            <div class="card">
+              <h2 class="h">Screen mode</h2>
+              <p class="sub" style="margin-bottom:10px">How the two screens work together.</p>
+              <div class="seg" role="group" aria-label="Screen mode">
+                <sc-for list="{{ modeOpts }}" as="o" hint-placeholder-count="3">
+                  <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}</button>
+                </sc-for>
+              </div>
+            </div>
+            <div class="card">
+              <h2 class="h">Scale</h2>
+              <p class="sub" style="margin-bottom:10px">Size of everything on {{ mainName }}.</p>
+              <div class="seg" role="group" aria-label="Scale">
+                <sc-for list="{{ scaleOpts }}" as="o" hint-placeholder-count="4">
+                  <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}</button>
+                </sc-for>
+              </div>
+            </div>
+            <div class="card">
+              <h2 class="h">Resolution</h2>
+              <p class="sub" style="margin-bottom:10px">Sharper at higher numbers. Recommended is the middle one.</p>
+              <div class="seg" role="group" aria-label="Resolution">
+                <sc-for list="{{ resOpts }}" as="o" hint-placeholder-count="3">
+                  <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}">{{ o.label }}</button>
+                </sc-for>
+              </div>
+            </div>
+            <div class="card" style="display:flex;align-items:center;gap:12px">
+              <div style="flex:1"><h2 class="h">Night light</h2><p class="sub">Warmer colours from sunset to sunrise, easier on the eyes. {{ nightNote }}</p></div>
+              <button class="tog" role="switch" aria-checked="{{ tg.night.on }}" aria-label="Night light" onClick="{{ toggleNight }}"><span class="track" style="background: {{ tg.night.bg }}"><span class="knob" style="left: {{ tg.night.x }}"></span></span></button>
+            </div>
+            <div class="card" style="display:flex;align-items:center;gap:12px">
+              <div style="flex:1"><h2 class="h">When this monitor is connected</h2><p class="sub">Remember window layout, and put your windows back where they were.</p></div>
+              <button class="tog" role="switch" aria-checked="{{ tg.remember.on }}" aria-label="Remember window layout when the monitor is connected" onClick="{{ toggleRemember }}"><span class="track" style="background: {{ tg.remember.bg }}"><span class="knob" style="left: {{ tg.remember.x }}"></span></span></button>
+            </div>
+          </div>
+          <sc-if value="{{ showRememberTip }}" hint-placeholder-val="{{ true }}">
+            <div style="margin-top:16px;display:flex;align-items:center;gap:14px;background:rgba(159,211,255,.08);border:1px solid rgba(159,211,255,.22);border-radius:14px;padding:14px 16px">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg>
+              <div style="flex:1"><div style="font-size:14px;font-weight:500">I noticed you plug in the monitor most weekday mornings.</div><div class="sub">Want me to remember where your windows go when it connects? <span class="dev" style="margin-left:4px">on this device</span></div></div>
+              <button class="btn pri" onClick="{{ toggleRemember }}">Yes, remember</button>
+            </div>
+          </sc-if>
+        </sc-if>
+
+        <!-- AI & PRIVACY -->
+        <sc-if value="{{ isPrivacy }}" hint-placeholder-val="{{ false }}">
+          <h1 style="font-family:Sora,sans-serif;font-weight:600;font-size:22px;margin:6px 0 4px">AI &amp; privacy</h1>
+          <p class="sub" style="margin-bottom:14px">You decide what I can do. {{ tierSummary }}</p>
+          <div style="display:flex;gap:16px;align-items:flex-start">
+            <div class="card" style="flex:1.45;min-width:0;padding:8px 18px">
+              <div style="padding:10px 0 6px;display:flex;justify-content:space-between;align-items:center"><h2 class="h" style="margin:0">What I may do</h2><span class="mono" style="font-size:12px;color:#C9D6E0">per action</span></div>
+              <sc-for list="{{ tiers }}" as="tr" hint-placeholder-count="8">
+                <div style="display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid rgba(255,255,255,.08)">
+                  <div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:500">{{ tr.name }}</div><div style="font-size:12.5px;color:#C9D6E0;line-height:1.4">{{ tr.desc }}</div></div>
+                  <div class="seg" role="group" aria-label="{{ tr.name }}" style="flex:none">
+                    <sc-for list="{{ tr.opts }}" as="o" hint-placeholder-count="3">
+                      <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}" style="padding:0 11px;font-size:13px">{{ o.label }}</button>
+                    </sc-for>
+                  </div>
+                </div>
+              </sc-for>
+            </div>
+
+            <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:16px">
+              <div class="card">
+                <h2 class="h">Where I think</h2>
+                <p class="sub" style="margin-bottom:12px">{{ cloudNote }}</p>
+                <div class="seg" role="group" aria-label="Where the AI runs" style="display:flex">
+                  <sc-for list="{{ cloudOpts }}" as="o" hint-placeholder-count="2">
+                    <button class="segb" data-on="{{ o.on }}" aria-pressed="{{ o.on }}" onClick="{{ o.pick }}" style="flex:1">{{ o.label }}</button>
+                  </sc-for>
+                </div>
+                <div style="margin-top:12px"><span class="{{ cloudTagClass }}" style="{{ cloudTagStyle }}">{{ cloudTag }}</span></div>
+              </div>
+              <div class="card">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+                  <h2 class="h" style="margin:0">What I remember about you</h2>
+                  <span class="dev">on this device</span>
+                </div>
+                <p class="sub" style="margin:6px 0 8px">Stored only on this computer. Delete anything and I forget it.</p>
+                <sc-for list="{{ memories }}" as="m" hint-placeholder-count="5">
+                  <div style="display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid rgba(255,255,255,.08)">
+                    <span style="flex:1;font-size:13.5px;line-height:1.4">{{ m.text }}</span>
+                    <button class="btn" aria-label="Delete memory: {{ m.text }}" onClick="{{ m.del }}" style="padding:0 12px;display:flex;align-items:center;gap:6px"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></svg>Delete</button>
+                  </div>
+                </sc-for>
+                <sc-if value="{{ noMemories }}" hint-placeholder-val="{{ false }}">
+                  <div style="padding:16px 0 6px;font-size:13.5px;color:#C9D6E0;border-top:1px solid rgba(255,255,255,.08)">I do not remember anything about you right now.</div>
+                </sc-if>
+                <sc-if value="{{ hasMemories }}" hint-placeholder-val="{{ true }}">
+                  <button class="btn" onClick="{{ clearMem }}" style="margin-top:8px">Forget everything</button>
+                </sc-if>
+                <sc-if value="{{ noMemories }}" hint-placeholder-val="{{ false }}">
+                  <button class="btn" onClick="{{ restoreMem }}" style="margin-top:8px">Undo, bring them back</button>
+                </sc-if>
+              </div>
+              <a href="Main.dc.html" style="display:flex;align-items:center;gap:12px;min-height:56px;padding:0 16px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);text-decoration:none;color:#9FD3FF;font-size:14px;font-weight:500">
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:none"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"></path></svg>
+                <span style="flex:1">Open the privacy dashboard</span>
+                <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>
+              </a>
+            </div>
+          </div>
+        </sc-if>
+
+        <!-- OTHER -->
+        <sc-if value="{{ isOther }}" hint-placeholder-val="{{ false }}">
+          <h1 style="font-family:Sora,sans-serif;font-weight:600;font-size:22px;margin:6px 0 4px">{{ other.title }}</h1>
+          <p class="sub" style="margin-bottom:14px">{{ other.blurb }}</p>
+          <div class="card" style="padding:6px 18px;max-width:640px">
+            <sc-for list="{{ other.rows }}" as="r" hint-placeholder-count="4">
+              <div style="display:flex;justify-content:space-between;gap:16px;min-height:52px;align-items:center;border-top:1px solid rgba(255,255,255,.08)">
+                <span style="font-size:14px">{{ r.k }}</span><span class="mono" style="font-size:12.5px;color:#C9D6E0">{{ r.v }}</span>
+              </div>
+            </sc-for>
+          </div>
+          <p class="sub" style="margin-top:12px">This is a short summary. Ask Settings above to change something here.</p>
+        </sc-if>
+      </div>
+    </main>
+  </div>
+</section>
+
+<!-- Dock -->
+<div class="glass" style="position:absolute;bottom:16px;left:50%;transform:translateX(-50%);border-radius:22px;padding:8px 10px;display:flex;align-items:center;gap:10px">
+  <a href="Main.dc.html" style="display:flex;align-items:center;gap:10px;height:44px;padding:0 16px 0 6px;border-radius:999px;background:rgba(255,255,255,.08);color:#EAF0F5;text-decoration:none;font-size:14px"><span aria-hidden="true" style="width:32px;height:32px;border-radius:50%;background:#FF8A66;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#1A0E09" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg></span>Ask your computer anything</a>
+  <span aria-hidden="true" style="width:1px;height:28px;background:rgba(255,255,255,.14)"></span>
+  <button aria-label="Files" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#3559A8;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></button>
+  <button aria-label="Browser" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#2F6F86;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg></button>
+  <button aria-label="Docs" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#4A6FC9;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"></path></svg></button>
+  <button aria-label="Notes" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#C79A55;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5zM9 9h6M9 13h6"></path></svg></button>
+  <button aria-label="Music" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#7A5C9E;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"></path></svg></button>
+  <button aria-label="Settings, open" style="position:relative;width:44px;height:44px;border:0;border-radius:12px;background:#56616D;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"></path></svg><span aria-hidden="true" style="position:absolute;bottom:-6px;left:50%;margin-left:-2px;width:4px;height:4px;border-radius:50%;background:#FFFFFF"></span></button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const SECTIONS = [
+  { id: "personalise", label: "Personalise", d: "M12 3a9 9 0 1 0 0 18c1.5 0 2-1 1.5-2-.6-1.2.2-2.5 1.6-2.5H17a4 4 0 0 0 4-4c0-5-4-9.5-9-9.5z" },
+  { id: "displays", label: "Displays", d: "M3 5h18v11H3zM9 20h6M12 16v4" },
+  { id: "wifi", label: "Wi-Fi & network", d: "M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01" },
+  { id: "bluetooth", label: "Bluetooth", d: "M7 7l10 10-5 4V3l5 4L7 17" },
+  { id: "sound", label: "Sound", d: "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6" },
+  { id: "notifications", label: "Notifications", d: "M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4" },
+  { id: "people", label: "People & kids", d: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M17 5a3 3 0 0 1 0 6M18 14a6 6 0 0 1 4 6" },
+  { id: "privacy", label: "AI & privacy", d: "M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" },
+  { id: "access", label: "Accessibility", d: "M12 4h.01M4 8l8 1.5L20 8M12 9.5V14M9 21l3-7 3 7" },
+  { id: "language", label: "Language & region", d: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" },
+  { id: "updates", label: "Updates & recovery", d: "M20 12a8 8 0 1 1-2.5-5.8M20 4v4h-4" },
+  { id: "about", label: "About", d: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5h.01" }
+];
+const OTHERS = {
+  wifi: { title: "Wi-Fi & network", blurb: "Connected and working well.", rows: [{ k: "Network", v: "Home-Wifi-5G (example)" }, { k: "Signal", v: "Strong" }, { k: "Private Wi-Fi address", v: "On" }, { k: "Known networks", v: "3 saved" }] },
+  bluetooth: { title: "Bluetooth", blurb: "Connect headphones, keyboards and speakers.", rows: [{ k: "Bluetooth", v: "On" }, { k: "Connected", v: "Kavin’s earbuds" }, { k: "Paired devices", v: "4" }] },
+  sound: { title: "Sound", blurb: "Volume and where sound comes out.", rows: [{ k: "Output", v: "Laptop speakers" }, { k: "Volume", v: "60%" }, { k: "Alert sounds", v: "Soft chime" }, { k: "Microphone", v: "Built-in" }] },
+  notifications: { title: "Notifications", blurb: "Choose which apps may interrupt you.", rows: [{ k: "Do not disturb", v: "Off" }, { k: "Quiet hours", v: "10 pm to 6 am" }, { k: "Apps allowed", v: "7 of 9" }] },
+  people: { title: "People & kids", blurb: "Accounts and gentle limits for children.", rows: [{ k: "Priya (you)", v: "Owner" }, { k: "Meena", v: "Kid account, class 8" }, { k: "Screen time for Meena", v: "2 hours a day" }, { k: "Safe search", v: "On" }] },
+  access: { title: "Accessibility", blurb: "Make the computer easier to see, hear and use.", rows: [{ k: "Screen reader", v: "Off" }, { k: "Captions", v: "On for video" }, { k: "Large pointer", v: "Off" }, { k: "Voice control", v: "On, Tamil and English" }] },
+  language: { title: "Language & region", blurb: "Words, date and money formats.", rows: [{ k: "Language", v: "English (India)" }, { k: "Also types in", v: "Tamil" }, { k: "Region", v: "India, Tamil Nadu" }, { k: "Currency", v: "₹ 1,00,000.00" }] },
+  updates: { title: "Updates & recovery", blurb: "Your computer is up to date.", rows: [{ k: "Last checked", v: "Today, 7:40 am" }, { k: "Version", v: "Pikko OS 1.0 (example)" }, { k: "Automatic updates", v: "At night" }, { k: "Restore point", v: "24 Nov" }] },
+  about: { title: "About", blurb: "Details about this computer.", rows: [{ k: "Name", v: "Priya’s laptop" }, { k: "Memory", v: "16 GB" }, { k: "Storage", v: "212 GB free of 512 GB" }, { k: "AI model", v: "Runs on this device" }] }
+};
+const WALLS = [
+  { id: "dawn", name: "Dawn", bg: "linear-gradient(180deg,#0E2A3B 0%,#24505F 40%,#C98A72 74%,#F3C79C 100%)" },
+  { id: "night", name: "Night", bg: "linear-gradient(180deg,#05080F 0%,#10203A 55%,#2A2F5C 100%)" },
+  { id: "monsoon", name: "Monsoon", bg: "linear-gradient(180deg,#2B3A40 0%,#4C6770 55%,#8DA3A5 100%)" },
+  { id: "photos", name: "Your photos", bg: "#5E8C6A" }
+];
+const ACCENTS = [
+  { id: "coral", name: "Coral", color: "#FF8A66" },
+  { id: "sky", name: "Sky blue", color: "#9FD3FF" },
+  { id: "green", name: "Leaf green", color: "#7FD1A6" },
+  { id: "violet", name: "Jasmine violet", color: "#B79CE8" },
+  { id: "amber", name: "Turmeric", color: "#F0C36D" }
+];
+const TIERS = [
+  { id: "read", name: "Read my files to answer questions", desc: "For example, find the school receipt.", def: "do" },
+  { id: "organise", name: "Organise files into folders", desc: "Bills, Receipts and School folders.", def: "ask" },
+  { id: "web", name: "Open websites and read pages", desc: "I read pages as information only.", def: "do" },
+  { id: "forms", name: "Fill in forms", desc: "Name, address, account numbers.", def: "ask" },
+  { id: "send", name: "Send messages or emails", desc: "Always shows you the draft.", def: "ask" },
+  { id: "pay", name: "Pay or buy anything", desc: "Bills, shopping, subscriptions.", def: "off" },
+  { id: "apps", name: "Install or remove apps", desc: "Changes what is on your computer.", def: "ask" },
+  { id: "settings", name: "Change settings", desc: "Like text size or night light.", def: "ask" }
+];
+const MEMS = [
+  { id: "m1", text: "Meena is in class 8 at a school in Coimbatore." },
+  { id: "m2", text: "You pay the electricity bill around the 3rd of each month." },
+  { id: "m3", text: "You read and type in Tamil and English." },
+  { id: "m4", text: "You call your brother Ravi on Sunday evenings." },
+  { id: "m5", text: "You like filter coffee recipes and train times to Madurai." }
+];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    const lv = {};
+    TIERS.forEach((t) => { lv[t.id] = t.def; });
+    this.state = {
+      section: "personalise", wall: "dawn", theme: "dark", accent: "coral", textSize: 16, icons: true, dock: "bottom",
+      side: "right", main: "laptop", mode: "extend", scale: "125", resIdx: 1, night: false, remember: false,
+      levels: lv, cloud: "device", mem: MEMS.map((m) => m.id), ask: "", askNote: ""
+    };
+  }
+  renderVals() {
+    const s = this.state;
+    const set = (p) => () => this.setState(p);
+    const seg = (opts, cur, fn) => opts.map((o) => ({ id: o[0], label: o[1], on: String(cur === o[0]), pick: () => fn(o[0]) }));
+    const accent = (ACCENTS.find((a) => a.id === s.accent) || ACCENTS[0]);
+    const tgl = (on) => ({ on: String(on), bg: on ? accent.color : "rgba(255,255,255,.24)", x: on ? "23px" : "3px" });
+    const wall = WALLS.find((w) => w.id === s.wall);
+
+    const run = (q) => {
+      const t = q.toLowerCase();
+      let p = {}; let note = "I could not find a setting for that. Try “make text bigger”.";
+      if (/text|bigger|larger|font|read/.test(t)) { const v = Math.min(24, s.textSize + 3); p = { textSize: v, section: "personalise" }; note = "Done. I made text bigger, now " + v + " px. You can change it with the slider."; }
+      else if (/dark/.test(t)) { p = { theme: "dark", section: "personalise" }; note = "Done. Dark appearance is on."; }
+      else if (/light|bright/.test(t)) { p = { theme: "light", section: "personalise" }; note = "Done. Light appearance is on."; }
+      else if (/night|warm|eye/.test(t)) { p = { night: true, section: "displays" }; note = "Done. Night light is on from sunset to sunrise."; }
+      else if (/monitor|screen|display|resolution/.test(t)) { p = { section: "displays" }; note = "Here are your displays."; }
+      else if (/remember|privacy|memory|forget/.test(t)) { p = { section: "privacy" }; note = "Here is what I remember, and what I may do."; }
+      this.setState({ ...p, askNote: note, ask: "" });
+    };
+
+    const textLabel = s.textSize === 16 ? "the default" : (s.textSize > 16 ? "bigger than default" : "smaller than default");
+    const themeBgMap = { light: "#F7F9FA", dark: "#1B2733", auto: "linear-gradient(90deg,#F7F9FA 50%,#1B2733 50%)" };
+    const themeInkMap = { light: "#14202B", dark: "#EAF0F5", auto: "#7A8794" };
+    const themeNameMap = { light: "light", dark: "dark", auto: "automatic" };
+    const dockMap = {
+      bottom: { pos: "left:50%;bottom:8px;margin-left:-70px;width:140px;height:28px", dir: "row", name: "at the bottom" },
+      left: { pos: "left:8px;top:50%;margin-top:-70px;width:28px;height:140px", dir: "column", name: "on the left" },
+      right: { pos: "right:8px;top:50%;margin-top:-70px;width:28px;height:140px", dir: "column", name: "on the right" }
+    };
+    const dk = dockMap[s.dock];
+
+    // displays
+    const lapMain = s.main === "laptop";
+    const monMain = s.main === "monitor";
+    const single = s.mode === "single";
+    const mirror = s.mode === "mirror";
+    const lapOff = single && monMain;
+    const monOff = single && !monMain;
+    const monLeft = s.side === "left";
+    const resSets = { laptop: ["1920 × 1200", "2240 × 1400", "2880 × 1800"], monitor: ["1920 × 1080", "2560 × 1440", "3840 × 2160"] };
+    const mainName = lapMain ? "the built-in display" : "the 27-inch monitor";
+    const btnOn = "background:#FF8A66;color:#1A0E09;font-weight:600";
+    const modeNotes = { extend: "Windows can move across both screens.", mirror: "Both screens show the same picture.", single: "Only the main display is in use." };
+
+    // privacy
+    const labels = { do: "Just does it", ask: "Asks first", off: "Off" };
+    const cnt = { do: 0, ask: 0, off: 0 };
+    TIERS.forEach((t) => { cnt[s.levels[t.id]] += 1; });
+    const tiers = TIERS.map((t) => ({
+      name: t.name, desc: t.desc,
+      opts: ["do", "ask", "off"].map((k) => ({ label: labels[k], on: String(s.levels[t.id] === k), pick: () => this.setState({ levels: { ...s.levels, [t.id]: k } }) }))
+    }));
+    const memories = MEMS.filter((m) => s.mem.indexOf(m.id) >= 0).map((m) => ({ text: m.text, del: () => this.setState({ mem: s.mem.filter((x) => x !== m.id) }) }));
+    const both = s.cloud === "both";
+
+    const isMain = ["personalise", "displays", "privacy"].indexOf(s.section) >= 0;
+    const sec = SECTIONS.find((x) => x.id === s.section);
+
+    return {
+      sectionTitle: sec.label,
+      sections: SECTIONS.map((x) => ({ ...x, on: String(s.section === x.id), pick: set({ section: x.id }) })),
+      isPersonalise: s.section === "personalise", isDisplays: s.section === "displays", isPrivacy: s.section === "privacy", isOther: !isMain,
+      other: OTHERS[s.section] || OTHERS.about,
+      ask: s.ask, onAskText: (e) => this.setState({ ask: e.target.value }),
+      onAsk: (e) => { e.preventDefault(); run(s.ask || "make text bigger"); },
+      askNote: s.askNote, hasNote: s.askNote !== "", noNote: s.askNote === "",
+      dismissNote: set({ askNote: "" }),
+      suggestions: ["Make text bigger", "Turn on night light", "Dark mode"].map((l) => ({ label: l, run: () => run(l) })),
+
+      wallBg: wall.bg, wallName: wall.name,
+      themeBg: themeBgMap[s.theme], themeInk: themeInkMap[s.theme], themeName: themeNameMap[s.theme],
+      accent: accent.color, accentName: accent.name + " is used for buttons, switches and highlights.",
+      dockPos: dk.pos, dockDir: dk.dir, dockName: dk.name,
+      iconsOn: s.icons,
+      walls: WALLS.map((w) => ({ ...w, isPhotos: w.id === "photos", on: String(s.wall === w.id), pick: set({ wall: w.id }) })),
+      themes: [["light", "Light", "#F7F9FA"], ["dark", "Dark", "#1B2733"], ["auto", "Automatic", themeBgMap.auto]].map((x) => ({ label: x[1], bg: x[2], on: String(s.theme === x[0]), pick: set({ theme: x[0] }) })),
+      accents: ACCENTS.map((a) => ({ ...a, on: String(s.accent === a.id), pick: set({ accent: a.id }) })),
+      textSize: s.textSize, textPx: s.textSize, textLabel,
+      onTextSize: (e) => this.setState({ textSize: Math.max(12, Math.min(24, parseInt(e.target.value, 10) || 16)) }),
+      smaller: () => this.setState({ textSize: Math.max(12, s.textSize - 1) }),
+      bigger: () => this.setState({ textSize: Math.min(24, s.textSize + 1) }),
+      tg: { icons: tgl(s.icons), night: tgl(s.night), remember: tgl(s.remember) },
+      toggleIcons: set({ icons: !s.icons }),
+      dockOpts: seg([["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]], s.dock, (v) => this.setState({ dock: v })),
+
+      leftOn: String(monLeft), rightOn: String(!monLeft),
+      leftStyle: monLeft ? btnOn : "", rightStyle: !monLeft ? btnOn : "",
+      monLeft: set({ side: "left" }), monRight: set({ side: "right" }),
+      modeNote: modeNotes[s.mode],
+      gapPx: mirror ? 0 : 10,
+      lapOrder: monLeft ? 2 : 1, monOrder: monLeft ? 1 : 2,
+      lapMain: lapMain, monMain: monMain,
+      lapMainWord: lapMain ? "main display" : "not main", monMainWord: monMain ? "main display" : "not main",
+      lapBorder: lapMain ? accent.color : "rgba(255,255,255,.25)", monBorder: monMain ? accent.color : "rgba(255,255,255,.25)",
+      lapOpacity: lapOff ? 0.35 : 1, monOpacity: monOff ? 0.35 : 1,
+      lapState: lapOff ? "Off" : (mirror ? "Same picture" : (lapMain ? "Main" : "Extended")),
+      monState: monOff ? "Off" : (mirror ? "Same picture" : (monMain ? "Main · " + resSets.monitor[s.resIdx] : "Extended · " + resSets.monitor[s.resIdx])),
+      pickLap: set({ main: "laptop" }), pickMon: set({ main: "monitor" }),
+      mainOpts: seg([["laptop", "Built-in display"], ["monitor", "27-inch monitor"]], s.main, (v) => this.setState({ main: v })),
+      modeOpts: seg([["extend", "Extend"], ["mirror", "Mirror"], ["single", "Only one screen"]], s.mode, (v) => this.setState({ mode: v })),
+      mainName,
+      scaleOpts: seg([["100", "100%"], ["125", "125%"], ["150", "150%"], ["175", "175%"]], s.scale, (v) => this.setState({ scale: v })),
+      resOpts: seg(resSets[s.main].map((r, i) => [i, r]), s.resIdx, (v) => this.setState({ resIdx: v })),
+      nightNote: s.night ? "On now: sunset to sunrise." : "Off.",
+      toggleNight: set({ night: !s.night }),
+      toggleRemember: set({ remember: !s.remember }),
+      showRememberTip: !s.remember,
+
+      tiers, tierSummary: cnt.do + " just do it, " + cnt.ask + " ask first, " + cnt.off + " off.",
+      cloudOpts: seg([["device", "Device only"], ["both", "Device + cloud"]], s.cloud, (v) => this.setState({ cloud: v })),
+      cloudNote: both ? "Hard questions may go to a bigger model in the cloud. I ask before sending anything personal." : "Everything stays on this computer. Some very big tasks may be slower.",
+      cloudTag: both ? "made in the cloud, when needed" : "on this device",
+      cloudTagClass: "mono",
+      cloudTagStyle: both ? "display:inline-block;border-radius:999px;padding:3px 10px;font-size:11.5px;background:rgba(255,138,102,.14);color:#FFB59D" : "display:inline-block;border-radius:999px;padding:3px 10px;font-size:11.5px;background:rgba(159,211,255,.14);color:#9FD3FF",
+      memories, noMemories: memories.length === 0, hasMemories: memories.length > 0,
+      clearMem: set({ mem: [] }), restoreMem: set({ mem: MEMS.map((m) => m.id) })
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Camera
+Comment=Take a photo or record a video
+Exec=pikko-camera
+Icon=org.pikkoos.Camera
+Terminal=false
+Categories=Graphics;Photography;
+Keywords=webcam;photo;video;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Camera
+DBusActivatable=false
+X-Pikko-Builtin=true

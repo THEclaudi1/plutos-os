@@ -1,0 +1,27 @@
+/* The desktop's accessibility settings (Task 31, design 9.2.16), set on
+   <html> by a11y.ts from the host's `a11y` event.
+
+   High contrast (`data-hc`): what carries text is solid ink with a mist
+   edge, never a tint over the wallpaper, and every piece of text is at
+   least 7:1 against it. The page itself stays transparent: only the
+   surface's own cards, bars and panels are filled.
+
+   Reduced motion (`data-reduce-motion`): nothing moves; every transition
+   and animation takes no time (an animation shows its last frame). */
+
+[data-hc] {
+  --tint-opacity: 1;
+  --soft: var(--mist);
+  --line: var(--mist);
+  --box: var(--ink);
+}
+
+[data-reduce-motion] *,
+[data-reduce-motion] *::before,
+[data-reduce-motion] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+}

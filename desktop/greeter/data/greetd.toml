@@ -1,0 +1,9 @@
+# Pikko's greetd configuration. greetd's own /etc/greetd/config.toml is never
+# touched: greetd.service.d/pikko.conf points greetd at this file.
+[terminal]
+vt = 1
+switch = true
+
+[default_session]
+command = "/usr/libexec/pikko/pikko-greeter-labwc"
+user = "pikko-greeter"

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Creates the pikko-greeter user and its two folders from this package's own
+# two files. It never enables greetd and never changes which login manager
+# the computer starts: switching it is a separate, deliberate step.
+set -e
+if [ "$1" = configure ]; then
+  systemd-sysusers /usr/lib/sysusers.d/pikko-greeter.conf
+  systemd-tmpfiles --create /usr/lib/tmpfiles.d/pikko-greeter.conf
+fi
+exit 0

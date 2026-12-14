@@ -28,9 +28,20 @@ struct Group {
 
 /// What to do, as plain data, so it can be handed to the thread that posts it.
 pub enum Plan {
-    Click { at: Point, button: Button, count: u8 },
-    Drag { from: Point, to: Point },
-    Scroll { at: Option<Point>, dir: pikko_agent::computer::Dir, amount: u8 },
+    Click {
+        at: Point,
+        button: Button,
+        count: u8,
+    },
+    Drag {
+        from: Point,
+        to: Point,
+    },
+    Scroll {
+        at: Option<Point>,
+        dir: pikko_agent::computer::Dir,
+        amount: u8,
+    },
     Type(Vec<Vec<u16>>),
     Press(KeyStroke),
 }
@@ -86,19 +97,34 @@ impl Builder {
     fn new() -> Result<Self, HelperError> {
         let source = CGEventSource::new(CGEventSourceStateID::Private)
             .ok_or_else(|| HelperError::Failed(CANT_MAKE.into()))?;
-        Ok(Self { source, groups: Vec::new() })
+        Ok(Self {
+            source,
+            groups: Vec::new(),
+        })
     }
 
-    fn group(&mut self, events: Vec<Option<CFRetained<CGEvent>>>, pause_ms: u64) -> Result<(), HelperError> {
+    fn group(
+        &mut self,
+        events: Vec<Option<CFRetained<CGEvent>>>,
+        pause_ms: u64,
+    ) -> Result<(), HelperError> {
         let events = events
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| HelperError::Failed(CANT_MAKE.into()))?;
-        self.groups.push(Group { events, pause: Duration::from_millis(pause_ms) });
+        self.groups.push(Group {
+            events,
+            pause: Duration::from_millis(pause_ms),
+        });
         Ok(())
     }
 
-    fn mouse(&self, kind: CGEventType, p: Point, button: CGMouseButton) -> Option<CFRetained<CGEvent>> {
+    fn mouse(
+        &self,
+        kind: CGEventType,
+        p: Point,
+        button: CGMouseButton,
+    ) -> Option<CFRetained<CGEvent>> {
         CGEvent::new_mouse_event(Some(&self.source), kind, at(p), button)
     }
 
@@ -110,8 +136,16 @@ impl Builder {
     /// One or two clicks at `p`; each press-and-release is one group.
     fn click(&mut self, p: Point, button: Button, count: u8) -> Result<(), HelperError> {
         let (down, up, b) = match button {
-            Button::Left => (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp, CGMouseButton::Left),
-            Button::Right => (CGEventType::RightMouseDown, CGEventType::RightMouseUp, CGMouseButton::Right),
+            Button::Left => (
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGMouseButton::Left,
+            ),
+            Button::Right => (
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+                CGMouseButton::Right,
+            ),
         };
         self.move_to(p)?;
         for n in 1..=i64::from(count.clamp(1, 2)) {
@@ -139,7 +173,10 @@ impl Builder {
             .into_iter()
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| HelperError::Failed(CANT_MAKE.into()))?;
-        self.groups.push(Group { events, pause: Duration::from_millis(40) });
+        self.groups.push(Group {
+            events,
+            pause: Duration::from_millis(40),
+        });
         Ok(())
     }
 
@@ -164,7 +201,9 @@ impl Builder {
             for e in [&down, &up].into_iter().flatten() {
                 // SAFETY: `chunk` is valid UTF-16 of the given length and is
                 // copied by the call.
-                unsafe { CGEvent::keyboard_set_unicode_string(Some(e), chunk.len() as _, chunk.as_ptr()) };
+                unsafe {
+                    CGEvent::keyboard_set_unicode_string(Some(e), chunk.len() as _, chunk.as_ptr())
+                };
             }
             self.group(vec![down, up], 8)?;
         }
@@ -187,5 +226,8 @@ impl Builder {
 /// events come from a private source and are not hardware events.
 pub fn seconds_since_hardware_input() -> f64 {
     // kCGAnyInputEventType is ~0.
-    CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, CGEventType(!0))
+    CGEventSource::seconds_since_last_event_type(
+        CGEventSourceStateID::HIDSystemState,
+        CGEventType(!0),
+    )
 }

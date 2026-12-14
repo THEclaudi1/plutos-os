@@ -1,0 +1,80 @@
+// The slideshow: one slide filling the screen. Right arrow, Space, Enter, Page
+// Down and Down go on; Left, Page Up, Backspace and Up go back; Home and End
+// jump; Esc ends it. The page never leaves this view by itself.
+import { useEffect } from "preact/hooks";
+import { SlideView } from "./SlideView";
+import type { Deck } from "./types";
+
+export type Step = "next" | "prev" | "first" | "last" | "end";
+
+/** What a key means in a slideshow, or null for a key the show ignores. */
+export function stepFor(key: string): Step | null {
+  switch (key) {
+    case "ArrowRight":
+    case "ArrowDown":
+    case "PageDown":
+    case " ":
+    case "Enter":
+      return "next";
+    case "ArrowLeft":
+    case "ArrowUp":
+    case "PageUp":
+    case "Backspace":
+      return "prev";
+    case "Home":
+      return "first";
+    case "End":
+      return "last";
+    case "Escape":
+      return "end";
+    default:
+      return null;
+  }
+}
+
+/** The index after `step`, kept inside the deck. */
+export function move(index: number, count: number, step: Exclude<Step, "end">): number {
+  const last = Math.max(0, count - 1);
+  switch (step) {
+    case "next":
+      return Math.min(last, index + 1);
+    case "prev":
+      return Math.max(0, index - 1);
+    case "first":
+      return 0;
+    case "last":
+      return last;
+  }
+}
+
+/** Keys for a show or presenter view: calls `go` with the new index, `end` on Esc. */
+export function useShowKeys(index: number, count: number, go: (i: number) => void, end: () => void): void {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const step = stepFor(e.key);
+      if (!step) return;
+      e.preventDefault();
+      if (step === "end") end();
+      else go(move(index, count, step));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [index, count, go, end]);
+}
+
+export function Present({ deck, index, go, end }: { deck: Deck; index: number; go: (i: number) => void; end: () => void }) {
+  useShowKeys(index, deck.slides.length, go, end);
+  const slide = deck.slides[index];
+  if (!slide) return null;
+  return (
+    <div class="show" data-testid="slideshow">
+      <div class="show-slide">
+        <SlideView slide={slide} theme={deck.theme} label={`Slide ${index + 1} of ${deck.slides.length}`} />
+      </div>
+      <div class="show-count" aria-live="polite">
+        {index + 1} / {deck.slides.length}
+      </div>
+    </div>
+  );
+}

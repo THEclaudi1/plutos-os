@@ -1,0 +1,6 @@
+# Live session only: the live user has no password, so sudo asks for none (what casper's own
+# live sudo rule does). Installed to /etc/sudoers.d by pikko-live-config.service, which only runs
+# on a live boot (boot=casper); the installer copies the squashfs, never the live overlay, so an
+# installed system never has this file. The 99- prefix sorts it last: it wins over any rule
+# before it.
+pikko ALL=(ALL:ALL) NOPASSWD: ALL

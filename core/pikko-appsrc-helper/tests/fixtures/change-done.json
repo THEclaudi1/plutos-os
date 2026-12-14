@@ -1,0 +1,18 @@
+{
+  "type": "sync",
+  "status-code": 200,
+  "status": "OK",
+  "result": {
+    "id": "42",
+    "kind": "install-snap",
+    "summary": "Install \"vlc\" snap",
+    "status": "Done",
+    "tasks": [
+      {"id": "1", "kind": "download-snap", "summary": "Download snap \"vlc\" (4472) from channel \"stable\"", "status": "Done", "progress": {"label": "", "done": 277643264, "total": 277643264}},
+      {"id": "2", "kind": "mount-snap", "summary": "Mount snap \"vlc\" (4472)", "status": "Done", "progress": {"label": "", "done": 1, "total": 1}}
+    ],
+    "ready": true,
+    "spawn-time": "2026-12-01T10:00:00.000000000Z",
+    "ready-time": "2026-12-01T10:00:20.000000000Z"
+  }
+}

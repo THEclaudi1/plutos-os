@@ -8,7 +8,8 @@
 #     the vendor-named dot folder, or .superpowers/);
 #   - a tracked file under core/, desktop/, os/ or .github/ contains the vendor
 #     name (any case).
-# docs/ and .gitignore are not scanned: they name the rule itself.
+# docs/ and .gitignore are not scanned: they name the rule itself. A quoted
+# cloud model ID ("provider/<name>-model") is not counted.
 # The words are joined from pieces so this file does not hold them.
 set -u
 RANGE="${1:-main..HEAD}"
@@ -38,7 +39,10 @@ fi
 
 while IFS= read -r f; do
   [ -f "$f" ] || continue
-  if grep -qiI "$NAME" -- "$f"; then
+  # A cloud model ID the agent calls ("<provider>/<model>" in quotes) is a
+  # product setting, not authorship: those are set aside (founder's call,
+  # 2026-12-10). Any other use of the name still fails.
+  if grep -iI "$NAME" -- "$f" | grep -viqE "\"[a-z0-9.-]+/${NAME}-[a-z0-9.:-]+\""; then
     echo "vendor name in tracked file: $f"
     fail=1
   fi

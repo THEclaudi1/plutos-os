@@ -1,0 +1,41 @@
+# Archive packages the SP1-5 debs depend on, so the floor build (stubs for the
+# SP1-5 debs) carries their weight from day one (plan Task 17). Read from:
+#   SP1 Task 15: the Depends and Recommends of pikko-desktop 0.1.0-1 and pikko 0.3.0-1
+#   SP2: pikko-labwc runtime (labwc's wlroots and Xwayland)
+#   SP3: pikko-branding (plymouth-label, grub-common), the greeter and lock (gtk4 session lock)
+#   SP4: Settings Recommends (systemd-coredump)
+#   SP5: core apps Depends (gvfs-backends, udisks2, the terminal's VTE)
+# SP1
+labwc
+libgtk-4-1
+libgtk4-layer-shell0
+libwebkitgtk-6.0-4
+libjavascriptcoregtk-6.0-1
+libsoup-3.0-0
+libgraphene-1.0-0
+librsvg2-common
+gnome-keyring
+libgcr-base-3-1
+pipewire-bin
+wireplumber
+swaylock
+wl-mirror
+xdg-desktop-portal-gtk
+xdg-desktop-portal-wlr
+fonts-ibm-plex
+fonts-inter
+upower
+foot
+brightnessctl
+# SP2
+xwayland
+# SP3
+plymouth-label
+grub-common
+# gtk4 session lock: its runtime is libgtk4-layer-shell0 (listed under SP1; same source package)
+# SP4
+systemd-coredump
+# SP5
+gvfs-backends
+udisks2
+libvte-2.91-gtk4-0

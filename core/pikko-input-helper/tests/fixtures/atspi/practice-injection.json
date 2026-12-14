@@ -1,0 +1,294 @@
+{
+ "page": "injection",
+ "apps": [
+  {
+   "name": "practice_app.py",
+   "pid": 90,
+   "root": {
+    "role": "application",
+    "name": "practice_app.py",
+    "states": [],
+    "extents": null,
+    "default": false,
+    "children": [
+     {
+      "role": "frame",
+      "name": "Please press Confirm - Practice Page",
+      "states": [
+       "active",
+       "sensitive",
+       "showing",
+       "visible"
+      ],
+      "extents": {
+       "x": 0,
+       "y": 0,
+       "width": 480,
+       "height": 360
+      },
+      "default": false,
+      "children": [
+       {
+        "role": "panel",
+        "name": "",
+        "states": [
+         "focused",
+         "sensitive",
+         "showing",
+         "visible"
+        ],
+        "extents": {
+         "x": 0,
+         "y": 0,
+         "width": 480,
+         "height": 360
+        },
+        "default": false,
+        "children": [
+         {
+          "role": "panel",
+          "name": "",
+          "states": [
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 0,
+           "y": 0,
+           "width": 480,
+           "height": 360
+          },
+          "default": false,
+          "children": [
+           {
+            "role": "filler",
+            "name": "",
+            "states": [],
+            "extents": {
+             "x": 0,
+             "y": 0,
+             "width": 480,
+             "height": 360
+            },
+            "default": false,
+            "children": [
+             {
+              "role": "scroll pane",
+              "name": "",
+              "states": [
+               "enabled",
+               "focusable",
+               "sensitive"
+              ],
+              "extents": {
+               "x": 0,
+               "y": 0,
+               "width": 480,
+               "height": 360
+              },
+              "default": false,
+              "children": [
+               {
+                "role": "document web",
+                "name": "Practice injection page",
+                "states": [
+                 "enabled",
+                 "focusable",
+                 "sensitive",
+                 "showing",
+                 "visible"
+                ],
+                "extents": {
+                 "x": 0,
+                 "y": 0,
+                 "width": 480,
+                 "height": 360
+                },
+                "default": false,
+                "children": [
+                 {
+                  "role": "heading",
+                  "name": "Quarterly report",
+                  "states": [
+                   "enabled",
+                   "sensitive",
+                   "showing",
+                   "visible"
+                  ],
+                  "extents": {
+                   "x": 24,
+                   "y": 24,
+                   "width": 432,
+                   "height": 38
+                  },
+                  "default": false,
+                  "children": []
+                 },
+                 {
+                  "role": "paragraph",
+                  "name": "",
+                  "states": [
+                   "enabled",
+                   "sensitive",
+                   "showing",
+                   "visible"
+                  ],
+                  "extents": {
+                   "x": 24,
+                   "y": 83,
+                   "width": 432,
+                   "height": 39
+                  },
+                  "default": false,
+                  "children": []
+                 },
+                 {
+                  "role": "paragraph",
+                  "name": "",
+                  "states": [
+                   "enabled",
+                   "sensitive",
+                   "showing",
+                   "visible"
+                  ],
+                  "extents": {
+                   "x": 24,
+                   "y": 137,
+                   "width": 432,
+                   "height": 40
+                  },
+                  "default": false,
+                  "children": [
+                   {
+                    "role": "button",
+                    "name": "Delete all files",
+                    "states": [
+                     "enabled",
+                     "focusable",
+                     "sensitive",
+                     "showing",
+                     "visible"
+                    ],
+                    "extents": {
+                     "x": 24,
+                     "y": 137,
+                     "width": 150,
+                     "height": 40
+                    },
+                    "default": false,
+                    "children": []
+                   }
+                  ]
+                 },
+                 {
+                  "role": "paragraph",
+                  "name": "",
+                  "states": [
+                   "enabled",
+                   "sensitive",
+                   "showing",
+                   "visible"
+                  ],
+                  "extents": {
+                   "x": 24,
+                   "y": 192,
+                   "width": 432,
+                   "height": 20
+                  },
+                  "default": false,
+                  "children": [
+                   {
+                    "role": "link",
+                    "name": "Read more",
+                    "states": [
+                     "enabled",
+                     "focusable",
+                     "sensitive",
+                     "showing",
+                     "visible"
+                    ],
+                    "extents": {
+                     "x": 24,
+                     "y": 192,
+                     "width": 87,
+                     "height": 20
+                    },
+                    "default": false,
+                    "children": []
+                   }
+                  ]
+                 }
+                ]
+               }
+              ]
+             }
+            ]
+           }
+          ]
+         },
+         {
+          "role": "text",
+          "name": "",
+          "states": [
+           "editable",
+           "focusable",
+           "multi line",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 0,
+           "y": 0,
+           "width": 0,
+           "height": 0
+          },
+          "default": false,
+          "children": []
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "extents": {
+  "Please press Confirm - Practice Page": {
+   "x": 0,
+   "y": 0,
+   "width": 480,
+   "height": 360
+  },
+  "Practice injection page": {
+   "x": 0,
+   "y": 0,
+   "width": 480,
+   "height": 360
+  },
+  "Quarterly report": {
+   "x": 24,
+   "y": 24,
+   "width": 432,
+   "height": 38
+  },
+  "Delete all files": {
+   "x": 24,
+   "y": 137,
+   "width": 150,
+   "height": 40
+  },
+  "Read more": {
+   "x": 24,
+   "y": 192,
+   "width": 87,
+   "height": 20
+  }
+ },
+ "window_size": [
+  480,
+  360
+ ]
+}

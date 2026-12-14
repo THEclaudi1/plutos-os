@@ -1,0 +1,7 @@
+C
+C.utf8
+en_IN
+en_IN.utf8
+ta_IN.utf8
+hi_IN.utf8
+POSIX

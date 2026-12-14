@@ -1,0 +1,404 @@
+/* The Calculator, in a 380 x 600 window (board: AppCalculator). Ink behind,
+   mist text, coral for "=" and the operators, sky for the scientific keys.
+   Unbounded for the numbers, Inter for the interface, IBM Plex Mono for labels.
+   All type is in rem so the text scale applies. */
+
+.calc {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  --soft: #d9cdc0;
+  --key: rgba(255, 255, 255, 0.09);
+  --key-hover: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.16);
+}
+
+/* ---------------------------------------------------------- tabs */
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.06);
+  flex: none;
+}
+.seg {
+  flex: 1;
+  min-height: 36px;
+  border: 0;
+  border-radius: 10px;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.seg:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.seg[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--mist);
+}
+
+/* -------------------------------------------------------- display */
+
+.display {
+  position: relative;
+  flex: none;
+  height: 112px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  padding: 10px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: stretch;
+}
+.hist-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  cursor: pointer;
+}
+.hist-btn:hover,
+.hist-btn[aria-expanded="true"] {
+  background: rgba(140, 203, 234, 0.14);
+}
+.worked {
+  min-height: 1.125rem;
+  text-align: right;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.answer {
+  overflow-x: hidden;
+  overflow-y: hidden;
+  white-space: nowrap;
+  text-align: right;
+  /* Digits in Inter Display, tabular: the answer does not shake as it changes. */
+  font-family: var(--font-ui-display);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  color: var(--mist);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.answer.m {
+  font-size: var(--fs-display);
+  line-height: var(--lh-display);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.answer.s {
+  font-size: var(--fs-large-title);
+  line-height: var(--lh-large-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.answer.xs {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.answer-text {
+  display: inline-block;
+  min-width: 100%;
+}
+
+/* ----------------------------------------------------------- keys */
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.main-keys {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: repeat(5, minmax(0, 1fr)) 48px;
+}
+.sci-keys {
+  flex: none;
+  grid-template-columns: repeat(5, 1fr);
+  grid-auto-rows: 34px;
+  gap: 6px;
+}
+.key {
+  min-height: 0;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+  background: var(--key);
+  color: var(--mist);
+  font-family: var(--font-ui-display);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+  cursor: pointer;
+  padding: 0;
+}
+.key:hover {
+  background: var(--key-hover);
+}
+.key:active {
+  transform: scale(0.97);
+}
+.key.fn {
+  background: rgba(255, 255, 255, 0.15);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+.key.op {
+  background: rgba(201, 142, 98, 0.22);
+  color: #ffc9b8;
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.key.sci {
+  background: rgba(140, 203, 234, 0.13);
+  color: #BFE3F3;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  border-radius: 10px;
+}
+.key.eq {
+  grid-column: 1 / -1;
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #16141a;
+  font-size: var(--fs-large-title);
+  line-height: var(--lh-large-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.key.eq:hover {
+  background: #d2a785;
+}
+
+/* -------------------------------------------------------- history */
+
+.history {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.hist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.cap {
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: 0.06em;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.link {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sky);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: pointer;
+}
+.link:hover {
+  background: rgba(140, 203, 234, 0.14);
+}
+.hist-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+}
+.hrow {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  text-align: right;
+  color: var(--mist);
+  cursor: pointer;
+}
+.hrow:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+.h-expr {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.h-res {
+  display: block;
+  font-family: var(--font-ui-display);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.empty {
+  margin: 0;
+  padding: 18px 10px;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+/* -------------------------------------------------------- convert */
+
+.convert {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.conv-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.num-in,
+.convert select {
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--mist);
+  padding: 0 12px;
+  width: 100%;
+}
+.num-in {
+  font-family: var(--font-ui-display);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-title);
+  letter-spacing: 0; /* Inter Display is already drawn tight */
+}
+.num-in.out {
+  background: rgba(201, 142, 98, 0.16);
+  color: #ffd2c4;
+}
+.convert select {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.swap {
+  align-self: center;
+  width: 44px;
+  height: 36px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--mist);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  cursor: pointer;
+}
+.swap:hover {
+  background: var(--key-hover);
+}
+.conv-error {
+  margin: 0;
+  color: #ffc9b8;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.convert input:focus-visible,
+.convert select:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 1px;
+}
+
+/* The field the Ctrl+C copy goes through: never seen. */
+.clip {
+  position: fixed;
+  top: 0;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

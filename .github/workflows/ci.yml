@@ -1,12 +1,28 @@
 name: CI
 on:
   push:
-    branches: [main]
+    # integration-0.4.0 also runs these jobs on every push: its last job, testing-channel,
+    # publishes a test build only once they have all passed (docs/design/2026-12-13-testing-channel.md).
+    branches: [main, integration-0.4.0]
+  # Draft pull requests run the quick checks only (Rust and UI tests, lint,
+  # packaging scripts); the long builds and the session, image and package
+  # tests run once the pull request is marked ready, on every push after that,
+  # and on main. The runners are shared, so drafts no longer queue them.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Mondays: only the labwc-upstream job runs (the others skip on schedule).
+  schedule:
+    - cron: '17 6 * * 1'
 permissions:
   contents: read
+# A newer push to the same branch or pull request cancels the run it replaces
+# (main's runs are kept: each one is a build of record).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -16,13 +32,20 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: clippy
+      # pikko-appsrc-helper links libflatpak and pikko-input-helper libxkbcommon on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
       - run: cargo test --workspace --locked
+      # The helper's own tests, with the test seams its integration tests use.
+      - run: cargo test -p pikko-input-helper --features test-hooks --locked
+      # The phone link with its rig seam (a file for the secret store), and agentd with its.
+      - run: cargo clippy -p pikko-link -p agentd --features pikko-link/test-hooks,agentd/test-hooks --all-targets --locked -- -D warnings
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
   test-macos:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: macos-15
     defaults:
       run:
@@ -38,7 +61,38 @@ jobs:
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+  # The pikko .deb (agentd, pikko and pikko-input-helper) for each
+  # architecture, installed and checked in a clean Ubuntu 26.04.
+  core-package:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f core/docker/package.Dockerfile -t pikko-pkg .
+      - run: docker run --rm pikko-pkg
+
+  # No tool attribution in commit messages or tracked files.
+  no-attribution:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: sh core/docker/no-attribution-test.sh
+      - run: core/docker/no-attribution.sh "origin/${{ github.base_ref }}..HEAD"
+
   packaging-scripts:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -46,4 +100,471 @@ jobs:
       - run: sh core/packaging/brew/bump-formula-test.sh
       - run: sh core/packaging/brew/verify-formula-test.sh
       - run: sh core/packaging/release/check-tag-test.sh
+      - run: sh core/packaging/release/phase-percent-test.sh
+      - run: sh core/packaging/release/phase-packages-test.sh
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils
+      - run: sh core/packaging/release/build-apt-site-test.sh
+      - run: sh core/packaging/release/phase-fetch-test.sh
+      - run: sh core/packaging/release/testing-channel-test.sh
       - run: sh core/packaging/release/workflow-test.sh
+
+  # The third-party notices every package ships (core/packaging/
+  # THIRD-PARTY-NOTICES.txt) match the crates and npm packages locked now.
+  notices:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - run: npm ci --ignore-scripts --prefix desktop/ui
+      - run: python3 tools/third-party-notices.py cargo core/Cargo.toml desktop/Cargo.toml os/Cargo.toml --out "$RUNNER_TEMP/crates.json"
+      - run: python3 tools/third-party-notices.py npm desktop/ui --out "$RUNNER_TEMP/npm.json"
+      - run: python3 tools/third-party-notices.py write "$RUNNER_TEMP/crates.json" "$RUNNER_TEMP/npm.json" --out core/packaging/THIRD-PARTY-NOTICES.txt
+      - name: The committed notices are current
+        run: git diff --exit-code -- core/packaging/THIRD-PARTY-NOTICES.txt || { echo "run tools/third-party-notices.sh and commit core/packaging/THIRD-PARTY-NOTICES.txt" >&2; exit 1; }
+
+  # The Plutos desktop (desktop/). Pure logic on the hosts; everything that
+  # links GTK, WebKit or Wayland runs in Ubuntu 26.04 containers.
+  desktop-logic:
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      # The pure crates: the shell's logic and the apps' (no GTK, WebKit or
+      # Wayland, so they build on macOS too).
+      - run: cargo test --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge
+      - run: cargo clippy --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge --all-targets -- -D warnings
+      # Every workspace is rustfmt-clean (formatting only; once, on Linux).
+      - if: matrix.os == 'ubuntu-24.04'
+        run: for w in core desktop os; do cargo fmt --manifest-path "$w/Cargo.toml" --all --check; done
+      # pikko-bridge: tests, clippy and the generated TypeScript check.
+      - run: bash desktop/bridge/run-tests.sh
+
+  desktop-ui:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
+      # The UI image runs as its own user, which writes dist/ and test-results/.
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - run: chmod -R a+rwX desktop/ui
+      - run: desktop/docker/ui-run.sh npm ci
+      # lint = eslint src + scripts/lint-check.mjs (the markup ban still flags
+      # its fixture).
+      - run: desktop/docker/ui-run.sh npm run lint
+      - run: desktop/docker/ui-run.sh npm run typecheck
+      # Every spec in tests/, the apps' (calculator, notes, ...) included.
+      - run: desktop/docker/ui-run.sh npx playwright test
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-ui-test-results
+          path: desktop/ui/test-results
+          if-no-files-found: ignore
+
+  desktop-session:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
+    # below, none of Plutos's labwc patches), not Ubuntu's own: Ubuntu's wlroots
+    # 0.19.2 corrupts the heap and the compositor crashes at random ("Lost
+    # connection to Wayland compositor"). os/pikko-labwc/wlroots-patches/ has the fix.
+    env:
+      RIG_LABWC: /src/os/pikko-labwc/out/stock/usr/bin/labwc
+    steps:
+      - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "RIG_CACHE_DIR=$RUNNER_TEMP/rig-cache" >> "$GITHUB_ENV"
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      # WebKit's bubblewrap sandbox needs unprivileged user namespaces, which
+      # Ubuntu's AppArmor restricts by default (see desktop/docker/rig-run.sh).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The UI and rig images run as their own users, which write dist/ and
+      # the test output.
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: os/pikko-labwc/build.Dockerfile
+          tag: pikko-labwc-build
+          label: org.pikkoos.labwc.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/rig.Dockerfile
+          tag: pikko-rig
+          label: org.pikkoos.rig.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rig-cache
+          key: rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
+            rig-session-${{ runner.arch }}-
+      - name: Build the rig's compositor (Ubuntu's labwc, wlroots with the fix)
+        run: os/pikko-labwc/build-run.sh --stock
+      - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
+      - run: desktop/docker/ui-run.sh npm ci
+      # With the test page: the rig's shell has test hooks.
+      - run: desktop/docker/ui-run.sh npm run build:test
+      # The Rust tests and clippy (-D warnings, with and without test-hooks)
+      # of the crates that link GTK, WebKit or Wayland: pikko-session,
+      # pikko-web-host and pikko-shell. Only the rig can build them.
+      - run: desktop/docker/rig-run.sh desktop/docker/rig/cargo-tests.sh
+      # Every session test, t_memory included: the memory gate, shell +
+      # compositor PSS of the release build at most 420 MB (ruling P3; the
+      # target stays 300 MB).
+      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/session-tests/run.sh
+      # Every app test (the app host, each built-in app, the Terminal and the
+      # shell wiring: title bars, hiding after two minutes, the default apps).
+      - run: RIG_OUT=/src/test-artifacts/rig-apps desktop/docker/rig-run.sh desktop/docker/app-tests/run.sh
+      # What is kept for the next run: downloaded crates and compiled
+      # dependencies, not the incremental state or this repository's own crates
+      # (they are rebuilt from the changed source anyway).
+      - name: Trim the build cache
+        if: always()
+        run: |
+          c="$RUNNER_TEMP/rig-cache"
+          [ -d "$c" ] || exit 0
+          sudo find "$c" -type d -name incremental -prune -exec rm -rf {} +
+          sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo chmod -R a+rX "$c"
+          du -sh "$c"/* || true
+      - name: Memory
+        if: always()
+        run: |
+          if [ -f test-artifacts/rig/memory.txt ]; then
+            cat test-artifacts/rig/memory.txt
+            { echo '### pikko-mem (release, rig)'; echo; cat test-artifacts/rig/memory.txt; } >>"$GITHUB_STEP_SUMMARY"
+          fi
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-session-output
+          path: test-artifacts/rig
+          if-no-files-found: ignore
+
+  # The pikko-desktop .deb for each architecture. In SP1 it is a CI artifact
+  # only (not in the apt pool or release.yml); testers install it from here.
+  desktop-package:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f desktop/docker/package.Dockerfile -t pikko-desktop-pkg .
+      - run: docker run --rm pikko-desktop-pkg
+      - run: docker run --rm pikko-desktop-pkg bash /pikko-greeter-package-test.sh
+      - run: |
+          mkdir -p debs
+          id="$(docker create pikko-desktop-pkg)"
+          docker cp "$id:/debs/." debs/
+          docker rm "$id"
+          ls -l debs
+      # Testers install from artifacts: only main's build carries the plain
+      # name. A pull request's build (perhaps from a fork) is marked untrusted.
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikko-desktop-${{ matrix.arch }}
+          path: debs/*.deb
+          if-no-files-found: error
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikko-desktop-${{ matrix.arch }}-pr${{ github.event.pull_request.number }}-untrusted
+          path: debs/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # The pikko-apps and pikko-browser .debs (the app host with every built-in
+  # app and the Firefox add-ons, policy and native-messaging host) for each
+  # architecture, built and tested beside pikko and pikko-desktop. A CI
+  # artifact only, as pikko-desktop's is in SP1; the test image's /debs holds
+  # all four.
+  desktop-apps-package:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f desktop/docker/apps-package.Dockerfile -t pikko-apps-pkg .
+      - run: docker run --rm pikko-apps-pkg
+      - run: |
+          mkdir -p debs
+          id="$(docker create pikko-apps-pkg)"
+          docker cp "$id:/debs/." debs/
+          docker rm "$id"
+          ls -l debs
+      # Testers install from artifacts: only main's build carries the plain
+      # name. A pull request's build (perhaps from a fork) is marked untrusted.
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikko-apps-${{ matrix.arch }}
+          path: debs/*.deb
+          if-no-files-found: error
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikko-apps-${{ matrix.arch }}-pr${{ github.event.pull_request.number }}-untrusted
+          path: debs/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # pikko-labwc (os/pikko-labwc): Ubuntu's labwc plus Plutos's patches. Built
+  # without test hooks (the .deb, which must carry no test code) and with them
+  # (the binary the rig runs), then every cc-test runs on it, which includes
+  # SP1's whole session suite and the 40 MB compositor check.
+  os-labwc:
+    if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "RIG_CACHE_DIR=$RUNNER_TEMP/rig-cache" >> "$GITHUB_ENV"
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
+      - name: Free disk space
+        if: matrix.arch == 'amd64'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      # WebKit's bubblewrap sandbox needs unprivileged user namespaces, which
+      # Ubuntu's AppArmor restricts by default (see desktop/docker/rig-run.sh).
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: os/pikko-labwc/build.Dockerfile
+          tag: pikko-labwc-build
+          label: org.pikkoos.labwc.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/ui.Dockerfile
+          tag: pikko-ui
+          label: org.pikkoos.ui.dockerfile
+      - uses: ./.github/actions/image
+        with:
+          dockerfile: desktop/docker/rig.Dockerfile
+          tag: pikko-rig
+          label: org.pikkoos.rig.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rig-cache
+          key: rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
+            rig-labwc-${{ runner.arch }}-
+      - name: Build without test hooks (the shipped .deb)
+        run: |
+          os/pikko-labwc/build-run.sh
+          mkdir -p debs
+          cp os/pikko-labwc/out/pikko-labwc_*.deb debs/
+          # The shipped package has no test code in it.
+          dpkg-deb -x debs/pikko-labwc_*.deb "$RUNNER_TEMP/deb"
+          if grep -q PIKKO_LABWC_TEST_SOCK "$RUNNER_TEMP/deb/usr/bin/labwc"; then
+            echo "the shipped labwc contains the test hooks" >&2
+            exit 1
+          fi
+      - name: Build with test hooks (the rig's labwc)
+        run: os/pikko-labwc/build-run.sh --test-hooks
+      - run: chmod -R a+rwX desktop/ui && mkdir -m 777 test-artifacts
+      - run: desktop/docker/ui-run.sh npm ci
+      # The cc-tests start the rig's shell, which opens the test page.
+      - run: desktop/docker/ui-run.sh npm run build:test
+      # Every cc-test, on the test-hook build.
+      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh
+      # What is kept for the next run: downloaded crates and compiled
+      # dependencies, not the incremental state or this repository's own crates
+      # (they are rebuilt from the changed source anyway).
+      - name: Trim the build cache
+        if: always()
+        run: |
+          c="$RUNNER_TEMP/rig-cache"
+          [ -d "$c" ] || exit 0
+          sudo find "$c" -type d -name incremental -prune -exec rm -rf {} +
+          sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo chmod -R a+rX "$c"
+          du -sh "$c"/* || true
+      # The rig's folders are made inside the container by another user, mode
+      # 0700: the artifact upload cannot read them (EACCES) until they are opened.
+      - if: always()
+        run: sudo chmod -R a+rX test-artifacts || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: os-labwc-output-${{ matrix.arch }}
+          path: test-artifacts/rig
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pikko-labwc-${{ matrix.arch }}
+          path: debs/*.deb
+          if-no-files-found: error
+          retention-days: 7
+
+  # Weekly: has Ubuntu's labwc moved past the version pikko-labwc is cut from?
+  # Fails (exit 1) when it has, so the maintainer is told.
+  labwc-upstream:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: os/pikko-labwc/check-upstream.sh
+
+  # Office fidelity gate (Task 37): every exporter output over the 30-sample
+  # corpus must pass the O and P checks. pikko-export is built on the runner;
+  # the checks (LibreOffice, poppler, the OOXML validator) run in the office
+  # image with no network.
+  core-office:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo build --release --locked --manifest-path core/Cargo.toml -p pikko-export
+      - run: docker build -f core/docker/office.Dockerfile -t pikko-office .
+      - name: Run the fidelity suite
+        run: |
+          set -o pipefail
+          docker run --rm --network none -v "$PWD":/src -w /src pikko-office \
+            core/fidelity/run.sh --junit /src/fidelity-junit.xml /src/core/target/release/pikko-export \
+            | tee fidelity.log
+      # Fails unless the run printed FIDELITY OK 60/60 (30 office files + 30 PDFs).
+      - name: Fidelity gate
+        run: sh core/fidelity/gate.sh fidelity.log 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: fidelity-report
+          path: |
+            fidelity.log
+            fidelity-junit.xml
+          if-no-files-found: ignore
+
+  # Apps from Ubuntu, the Snap Store and Flathub (Task 12): the helper against
+  # a fake PackageKit and a real libflatpak on a local file:// repo. Prints
+  # APPSRC TEST OK.
+  core-appsrc:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f core/docker/appsrc.Dockerfile -t pikko-appsrc .
+      - run: docker run --rm --network none pikko-appsrc | tee appsrc.log
+      - run: grep -qx 'APPSRC TEST OK' appsrc.log
+
+  # The Firefox add-ons, policy and native-messaging host against a real
+  # Firefox (Task 17's image).
+  desktop-firefox:
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f desktop/docker/firefox.Dockerfile -t pikko-firefox .
+      - run: docker run --rm pikko-firefox
+
+  # The testing channel: after every job above has passed on a push to integration-0.4.0,
+  # build the packages as <version>~test<UTC time> and publish them as the apt site's
+  # "testing" suite (.github/workflows/testing.yml). Off until the founder sets the repository
+  # variable PIKKO_TESTING_PUBLISH to true; never on a pull request or any other branch, so
+  # no pull request run can reach the signing key.
+  testing-channel:
+    needs:
+      - test
+      - test-macos
+      - core-package
+      - packaging-scripts
+      - notices
+      - desktop-logic
+      - desktop-ui
+      - desktop-session
+      - desktop-package
+      - desktop-apps-package
+      - os-labwc
+      - core-office
+      - core-appsrc
+      - desktop-firefox
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/integration-0.4.0' && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/testing.yml
+    secrets: inherit

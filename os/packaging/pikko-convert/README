@@ -1,0 +1,24 @@
+pikko-convert
+=============
+
+Switches an Ubuntu 26.04 desktop to the Plutos OS desktop, and back.
+
+Installing this package changes nothing about the running desktop. Only running
+pikko-convert does, and every change is written to /var/lib/pikko/conversion.json
+first, so it can be undone.
+
+  pikko-convert              guided app ("Make Plutos your desktop"; it is the
+                             convert app of pikko-app, from the pikko-apps package)
+  pikko-convert --status     where things stand (add --json for programs)
+  sudo pikko-convert --undo  go back to the Ubuntu desktop
+
+Files
+  /usr/bin/pikko-convert                         the command
+  /usr/libexec/pikko/pikko-convert-helper        the privileged helper: fixed
+        subcommands only (apply, undo, status, remove-gnome), no path or root argument
+  /usr/share/polkit-1/actions/org.pikkoos.convert.policy
+        Ubuntu's own password prompt for the helper
+  /usr/share/applications/pikko-convert.desktop
+
+There are no maintainer scripts. Purging the package removes these files and
+leaves /var/lib/pikko/conversion.json and every home folder alone.

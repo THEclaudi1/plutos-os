@@ -6,17 +6,23 @@ use crate::logic::{CaptureFrame, permission_report};
 use crate::mac::{ax, permissions, screen};
 
 pub fn run() -> std::process::ExitCode {
-    println!("Pikko input helper self-test. This only reads: nothing is captured, moved, opened or saved.\n");
+    println!(
+        "Plutos input helper self-test. This only reads: nothing is captured, moved, opened or saved.\n"
+    );
     let status = permissions();
     print!("{}", permission_report(&status));
 
     let displays = screen::displays();
     println!("\nScreens: {}", displays.len());
     if displays.is_empty() {
-        println!("  None is awake right now (the display may be asleep or off), so nothing on screen can be listed.");
+        println!(
+            "  None is awake right now (the display may be asleep or off), so nothing on screen can be listed."
+        );
     }
     for (i, d) in displays.iter().enumerate() {
-        let scale = CaptureFrame::for_display(d.bounds, d.pixel_width).map(|f| f.scale).unwrap_or(1.0);
+        let scale = CaptureFrame::for_display(d.bounds, d.pixel_width)
+            .map(|f| f.scale)
+            .unwrap_or(1.0);
         println!(
             "  {}: {:.0} x {:.0} points at ({:.0}, {:.0}), {:.2}x scale",
             i + 1,
@@ -43,9 +49,15 @@ pub fn run() -> std::process::ExitCode {
     };
     let rects: Vec<_> = displays.iter().map(|d| d.bounds).collect();
     match ax::frontmost_sample(10, &rects, &never_show) {
-        Ok((bundle, None)) => println!("Front app ({bundle}): on the never-show list, so not read."),
+        Ok((bundle, None)) => {
+            println!("Front app ({bundle}): on the never-show list, so not read.")
+        }
         Ok((bundle, Some(items))) if items.is_empty() => {
-            let app = if bundle.is_empty() { "an app without a bundle id" } else { &bundle };
+            let app = if bundle.is_empty() {
+                "an app without a bundle id"
+            } else {
+                &bundle
+            };
             println!("Front app ({app}): nothing it shows could be read.");
         }
         Ok((bundle, Some(items))) => {

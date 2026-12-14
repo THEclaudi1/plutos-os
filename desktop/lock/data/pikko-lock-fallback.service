@@ -1,0 +1,11 @@
+# The lock screen could not be kept running (pikko-lock.service hit its start
+# limit). It is never unlocked and never left uncovered: the whole session
+# is ended, so the person lands on the login screen (a text console, Ctrl+Alt+F3,
+# also works). Started by pikko-lock.service's OnFailure=, nothing else.
+[Unit]
+Description=Pikko lock screen fallback: end the session
+Documentation=https://github.com/plutos-operating-system/plutos-os
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'exec /usr/bin/loginctl terminate-session "${XDG_SESSION_ID:-self}"'

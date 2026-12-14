@@ -9,21 +9,35 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
-use pikko_agent::ipc::{Request, Response};
-use pikko_agent::paths::{SocketPathError, default_socket};
+use pikko_agent::computer::consent::GsettingsAccess;
+use pikko_agent::computer::service::{
+    ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource,
+};
+use pikko_agent::computer::{ChildLauncher, SystemClock};
+use pikko_agent::genapp::Store;
+use pikko_agent::generate::{LateChooser, ModelAppGenerator, ModelGenerator};
+use pikko_agent::ipc::{Request, Response, wipe};
+use pikko_agent::journal::Journal;
+use pikko_agent::lock::{FileLock, LockWatch};
 use pikko_agent::model::{
     DEFAULT_CLOUD_URL, DEFAULT_LOCAL_URL, ModelChooser, OpenAiCompatClient, SpendTracker,
 };
-use pikko_agent::secrets::{MemoryStore, SecretStore};
-use pikko_agent::service::{Service, load_device_only};
-use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
+use pikko_agent::paths::{SocketPathError, default_socket};
 use pikko_agent::platform::Platform;
+use pikko_agent::prefs::Prefs;
+use pikko_agent::secrets::{MemoryStore, SecretStore};
 use pikko_agent::selfrestart::{self, ExeWatch, InFlight, should_restart};
-use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
+use pikko_agent::service::{Service, load_device_only};
+use pikko_agent::spend_log::CloudLog;
+use pikko_agent::tools::files_write;
+use pikko_agent::tools::storage::{STAGING_KEEP_DAYS, purge_staging};
 use pikko_agent::tools::{default_registry, registry_for};
-use pikko_agent::undo::{load_file_snapshots, CommandRunner, FallbackUndo, SystemRunner, detect_undo_store};
+use pikko_agent::undo::{
+    CommandRunner, FallbackUndo, SystemRunner, detect_undo_store, load_file_snapshots,
+};
+use pikko_agent::updates::{self, GithubLatest, ProcessRunner, Updater, Version};
 use pikko_agent::{Executor, Policy};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader, ReadBuf};
 use tokio::net::{UnixListener, UnixStream};
 
 #[derive(Parser)]
@@ -38,22 +52,64 @@ struct Args {
     /// Never use the cloud.
     #[arg(long)]
     device_only: bool,
+    /// With --fake-system: cloud requests get a canned answer from a pretend
+    /// cloud in this process (test builds only; nothing goes over the network).
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    fake_cloud: bool,
+    /// With --fake-system: a file whose text is the on-device model's answer
+    /// to every window-grouping request (test builds only). There is no
+    /// on-device model in this release, so without it grouping is refused.
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    fake_local_groups: Option<PathBuf>,
+    /// With --fake-system: screen looks are answered by a pretend model in this
+    /// process, which writes the picture it was given to DIR/last.png (the only
+    /// way a screenshot reaches disk; test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "DIR")]
+    fake_vision_dump: Option<PathBuf>,
+    /// The pretend model's answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "TEXT")]
+    fake_vision_text: Option<String>,
+    /// With --fake-system: `do` takes its actions from this JSON file, an array
+    /// of `{"tool": ..., "args": {...}}`, one per model call (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_system", value_name = "FILE")]
+    fake_vision_script: Option<PathBuf>,
+    /// The pretend model takes this long to answer (test builds only).
+    #[cfg(feature = "test-hooks")]
+    #[arg(long, requires = "fake_system", value_name = "MS")]
+    fake_vision_delay_ms: Option<u64>,
+    /// With --fake-vision-script: each action the script plays takes this long
+    /// to arrive, a slow model (debug test builds only).
+    #[cfg(all(feature = "test-hooks", debug_assertions))]
+    #[arg(long, requires = "fake_vision_script", value_name = "MS")]
+    fake_vision_step_delay_ms: Option<u64>,
 }
 
 /// Settings that could redirect where requests go are honoured in debug builds only.
 fn debug_env_or(name: &str, default: &str) -> String {
-    if cfg!(debug_assertions) { env_or(name, default) } else { default.to_string() }
+    if cfg!(debug_assertions) {
+        env_or(name, default)
+    } else {
+        default.to_string()
+    }
 }
 
 fn env_or(name: &str, default: &str) -> String {
-    std::env::var(name).ok().filter(|v| !v.is_empty()).unwrap_or_else(|| default.to_string())
+    std::env::var(name)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| default.to_string())
 }
 
 fn base_dir(var: &str, fallback: &str) -> PathBuf {
     if let Some(d) = std::env::var_os(var).filter(|d| !d.is_empty()) {
         return PathBuf::from(d).join("pikko");
     }
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join(fallback).join("pikko")
 }
 
@@ -72,6 +128,110 @@ fn secret_store() -> Arc<dyn SecretStore> {
     }
 }
 
+/// The session lock: logind on Linux. The Mac's lock isn't watched.
+fn system_lock() -> Arc<dyn LockWatch> {
+    #[cfg(target_os = "linux")]
+    {
+        pikko_agent::lock::LogindLock::spawn()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Arc::new(pikko_agent::lock::NeverLocked)
+    }
+}
+
+/// Screen looking for this service. The switch is always read through
+/// `gsettings`, in the rig too (R9). The helper is `pikko-input-helper` beside
+/// agentd, started with the trusted display from `trusted.env` (R8).
+fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
+    let _ = args;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/nonexistent"));
+    #[allow(unused_mut)]
+    let mut idle = DEFAULT_IDLE_CLOSE;
+    #[cfg(feature = "test-hooks")]
+    if let Some(ms) = std::env::var("PIKKO_CC_IDLE_CLOSE_MS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+    {
+        idle = Duration::from_millis(ms);
+    }
+    #[allow(unused_mut)]
+    let mut vision: Arc<dyn VisionSource> =
+        Arc::new(ChooserVision(service.chooser.vision_handle()));
+    #[cfg(feature = "test-hooks")]
+    {
+        #[cfg(debug_assertions)]
+        let script = args.fake_vision_script.clone();
+        #[cfg(not(debug_assertions))]
+        let script: Option<PathBuf> = None;
+        if args.fake_vision_dump.is_some()
+            || args.fake_vision_text.is_some()
+            || args.fake_vision_delay_ms.is_some()
+            || script.is_some()
+        {
+            let looks = fake::FakeVision {
+                dump: args.fake_vision_dump.clone(),
+                text: args
+                    .fake_vision_text
+                    .clone()
+                    .unwrap_or_else(|| "(pretend screen description)".into()),
+                delay: Duration::from_millis(args.fake_vision_delay_ms.unwrap_or(0)),
+            };
+            let model: Arc<dyn pikko_agent::computer::VisionModel> = match script {
+                #[cfg(debug_assertions)]
+                Some(file) => match fake::ScriptedVision::load(&file, looks) {
+                    Ok(m) => Arc::new(m.with_step_delay(Duration::from_millis(
+                        args.fake_vision_step_delay_ms.unwrap_or(0),
+                    ))),
+                    Err(words) => return Err(std::io::Error::other(words)),
+                },
+                _ => Arc::new(looks),
+            };
+            vision = Arc::new(fake::FakeVisionSource {
+                handle: service.chooser.vision_handle(),
+                model,
+            });
+        }
+    }
+    let computer = ComputerService::new(
+        Arc::new(GsettingsAccess::system()),
+        service.lock.clone(),
+        service.events.clone(),
+        vision,
+        Arc::new(RemoteHelperFactory::new(
+            ChildLauncher::beside_this_program()?,
+            runtime,
+        )),
+        Arc::new(SystemClock),
+        idle,
+    );
+    Ok(service.with_computer(computer))
+}
+
+/// Agent mode is off unless asked for: `PIKKO_AGENT_MODE=1`, or a file named
+/// `agent_mode` in agentd's config folder.
+fn agent_mode_on(config: &Path) -> bool {
+    std::env::var("PIKKO_AGENT_MODE").as_deref() == Ok("1") || config.join("agent_mode").exists()
+}
+
+/// Opens the change journal under `dir`, with the notes it made reported.
+fn open_journal(dir: PathBuf, home: &Path) -> Option<Arc<Journal>> {
+    match Journal::open(dir) {
+        Ok(j) => {
+            for note in j.open_notes.lock().unwrap().iter() {
+                eprintln!("{note}");
+            }
+            Some(Arc::new(j.with_home(home.to_path_buf())))
+        }
+        Err(e) => {
+            eprintln!("I couldn't open the undo journal, so agent mode stays off: {e}");
+            None
+        }
+    }
+}
+
 /// The service, and the staging folder to tidy (if any).
 fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option<PathBuf>)> {
     let cap: f64 = env_or("PIKKO_MONTHLY_CAP_USD", "5").parse().unwrap_or(5.0);
@@ -80,44 +240,113 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         &env_or("PIKKO_LOCAL_MODEL", "llama3.2:3b"),
     ));
     let cloud_url = debug_env_or("PIKKO_CLOUD_URL", DEFAULT_CLOUD_URL);
-    let cloud_model = env_or("PIKKO_CLOUD_MODEL", "openrouter/auto");
+    let cloud_model = env_or("PIKKO_CLOUD_MODEL", pikko_agent::model::DEFAULT_CLOUD_MODEL);
     let fallback_price: f64 = env_or("PIKKO_FALLBACK_USD_PER_TOKEN", "0.00001")
         .parse()
         .unwrap_or(pikko_agent::model::DEFAULT_FALLBACK_USD_PER_TOKEN);
 
     if args.fake_system {
-        let base = socket.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+        let base = socket
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
         let home = base.join("fake-home");
         let staging = base.join("staging");
         fake::seed_home(&home)?;
         let runner: Arc<dyn CommandRunner> = Arc::new(fake::FakeSystem);
         let fake_home = home.clone();
-        let registry = registry_for(Platform::Linux, runner.clone(), staging.clone(), Some(home));
+        let home_for_files = home.clone();
+        let mut registry = registry_for(
+            Platform::Linux,
+            runner.clone(),
+            staging.clone(),
+            Some(home.clone()),
+        );
+        let late = LateChooser::new();
+        let journal = if agent_mode_on(&base) {
+            open_journal(base.join("journal"), &home)
+        } else {
+            None
+        };
+        if let Some(j) = &journal {
+            files_write::register(
+                &mut registry,
+                j.clone(),
+                files_write::Grant::for_home(&home, j.dir()),
+            );
+        }
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            runner.clone(),
+        );
+        pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
+        let made = Arc::new(
+            Store::new(base.join("fake-home/.local/share/pikko/apps"))
+                .with_launchers(base.join("fake-home/.local/share/applications")),
+        );
+        pikko_agent::tools::apps_made::register(
+            &mut registry,
+            Arc::new(ModelAppGenerator::new(late.clone())),
+            made.clone(),
+            staging.clone(),
+        );
         let staging_for_history = staging.clone();
         // The pretend system answers in the Linux formats on every machine.
-        let undo = FallbackUndo::new(staging)
+        let mut undo = FallbackUndo::new(staging)
             .with_platform(Platform::Linux)
             .with_runner(runner)
-            .with_file_roots_fn(Arc::new(move || pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)));
+            .with_made_apps(made.clone())
+            .with_file_roots_fn(Arc::new(move || {
+                pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &fake_home)
+            }));
+        if let Some(j) = &journal {
+            undo = undo.with_journal(j.clone());
+        }
+        let prefs_path = base.join("prefs.toml");
+        let (saved, _) = Prefs::load(&prefs_path);
         let chooser = ModelChooser::new(
-            Arc::new(OpenAiCompatClient::local("http://127.0.0.1:1/v1".into(), "none")),
+            Arc::new(fake::FakeLocal),
             cloud_url,
-            cloud_model,
+            saved.cloud_model.clone(),
             Arc::new(MemoryStore::default()),
-            Arc::new(SpendTracker::new(0.0)),
+            Arc::new(SpendTracker::new(saved.spend_cap_usd)),
         );
-        chooser.set_device_only(true);
+        let chooser = if args.fake_cloud && cfg!(debug_assertions) {
+            chooser.with_cloud_client(Arc::new(fake::FakeCloud))
+        } else {
+            chooser.set_device_only(true);
+            chooser
+        };
+        let chooser = chooser.with_config_file(base.join("config.toml"));
         let executor = Executor::new(Policy::defaults(), registry, Box::new(undo));
         executor.load_history(load_file_snapshots(&staging_for_history));
-        return Ok((
-            Service {
-                executor,
-                chooser,
-                policy_path: None,
-                device_only_path: None,
-            },
-            None,
-        ));
+        // The pretend lock screen: locked while this file exists.
+        let lock = Arc::new(FileLock::new(base.join("fake-locked")));
+        let mut service = Service::new(executor, chooser, lock)
+            .with_made_apps(made)
+            .with_jobs(pikko_agent::standing::JobManager::open(
+                base.join("jobs.json"),
+                Arc::new(pikko_agent::standing::SystemClock),
+            ))
+            .with_prefs_file(prefs_path)
+            .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
+        service.files_home = Some(home_for_files);
+        if let Some(j) = journal {
+            service = service.with_journal(j);
+        }
+        late.set(service.chooser.clone());
+        if let Some(file) = args
+            .fake_local_groups
+            .as_ref()
+            .filter(|_| cfg!(debug_assertions))
+        {
+            service = service.with_group_model(Arc::new(fake::ScriptedLocal(
+                std::fs::read_to_string(file)?,
+            )));
+        }
+        return Ok((with_computer(service, args)?, None));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -128,58 +357,308 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         eprintln!("{n}");
     }
     let staging = data.join("staging");
-    let registry = default_registry(Arc::new(SystemRunner), staging.clone());
+    let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
+    let late = LateChooser::new();
+    let journal = match (agent_mode_on(&config), home_dir.clone()) {
+        (true, Some(home)) => {
+            // Mac: under Application Support, as the design says.
+            let dir = if cfg!(target_os = "macos") && std::env::var_os("XDG_DATA_HOME").is_none() {
+                home.join("Library/Application Support/pikko/journal")
+            } else {
+                data.join("journal")
+            };
+            open_journal(dir, &home)
+        }
+        _ => None,
+    };
+    if let (Some(j), Some(home)) = (&journal, home_dir.as_deref()) {
+        files_write::register(
+            &mut registry,
+            j.clone(),
+            files_write::Grant::for_home(home, j.dir()),
+        );
+    }
+    // ~/.local/share/pikko/apps, with launchers in ~/.local/share/applications.
+    let made = Arc::new(
+        Store::new(data.join("apps")).with_launchers(
+            data.parent()
+                .map(|d| d.join("applications"))
+                .unwrap_or_else(|| data.join("applications")),
+        ),
+    );
+    pikko_agent::tools::apps_made::register(
+        &mut registry,
+        Arc::new(ModelAppGenerator::new(late.clone())),
+        made.clone(),
+        staging.clone(),
+    );
+    // Apps from Ubuntu, the Snap Store and Flathub, through the helper process.
+    let app_sources: Arc<dyn pikko_agent::appsrc_runner::AppSourceRunner> =
+        Arc::new(pikko_agent::appsrc_runner::HelperRunner::new());
+    pikko_agent::tools::apps_install::register(&mut registry, app_sources.clone());
+    if let Some(home) = home_dir.clone() {
+        pikko_agent::tools::docs::register(
+            &mut registry,
+            Arc::new(ModelGenerator::new(late.clone())),
+            home,
+            Arc::new(SystemRunner),
+        );
+    }
     let roots: pikko_agent::undo::RootsFn = Arc::new(move || {
-        home_dir.as_deref().map(pikko_agent::tools::storage::cleanup_roots).unwrap_or_default()
+        home_dir
+            .as_deref()
+            .map(pikko_agent::tools::storage::cleanup_roots)
+            .unwrap_or_default()
     });
-    let undo = detect_undo_store(staging.clone(), roots);
+    let undo = detect_undo_store(
+        staging.clone(),
+        roots,
+        Some(made.clone()),
+        Some(app_sources),
+        journal.clone(),
+    );
+    // The saved choices win. Before any are saved, the environment's cap and
+    // model (or the usual ones) are what the daemon starts with.
+    let prefs_path = config.join("prefs.toml");
+    let (mut prefs, note) = Prefs::load(&prefs_path);
+    if let Some(n) = note {
+        eprintln!("{n}");
+    }
+    if !prefs_path.exists() {
+        prefs.spend_cap_usd = cap;
+        prefs.cloud_model = cloud_model.clone();
+    }
     let chooser = ModelChooser::new(
         local,
         cloud_url,
-        cloud_model,
+        prefs.cloud_model.clone(),
         secret_store(),
-        Arc::new(SpendTracker::with_file(cap, data.join("spend.json"))),
+        Arc::new(SpendTracker::with_file(
+            prefs.spend_cap_usd,
+            data.join("spend.json"),
+        )),
     );
-    let chooser = chooser.with_fallback_price(fallback_price);
+    let chooser = chooser
+        .with_fallback_price(fallback_price)
+        .with_config_file(config.join("config.toml"));
+    // A saved cap beats the PIKKO_MONTHLY_CAP_USD default.
+    let cap_path = data.join("cap_usd");
+    if !prefs_path.exists()
+        && let Some(saved) = pikko_agent::service::load_cap(&cap_path)
+    {
+        chooser.spend().set_cap(saved);
+    }
     let device_only_path = data.join("device_only");
     chooser.set_device_only(args.device_only || load_device_only(&device_only_path));
     let executor = Executor::new(policy, registry, undo);
     executor.load_history(load_file_snapshots(&staging));
     let service = Service {
-        executor,
-        chooser,
         policy_path: Some(policy_path),
         device_only_path: Some(device_only_path),
+        files_home: std::env::var_os("HOME")
+            .filter(|h| !h.is_empty())
+            .map(PathBuf::from),
+        cap_path: Some(cap_path),
+        jobs: pikko_agent::standing::JobManager::open(
+            data.join("jobs.json"),
+            Arc::new(pikko_agent::standing::SystemClock),
+        ),
+        ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
+    }
+    .with_prefs(prefs, Some(prefs_path))
+    .with_cloud_log(CloudLog::load(&data.join("cloud-log.json")));
+    let service = match journal {
+        Some(j) => service.with_journal(j),
+        None => service,
     };
-    Ok((service, Some(staging)))
+    late.set(service.chooser.clone());
+    Ok((with_computer(service, args)?, Some(staging)))
+}
+
+/// The bytes one request line may take.
+const LINE_LIMIT: usize = 64 * 1024;
+
+/// The connection's reader under its `BufReader`: the socket, with each
+/// request's byte budget. Asked to ([`wipe_buffered`]), it gives zeros
+/// once, then the bytes that were waiting behind the wiped line, then the
+/// socket again: that is how the `BufReader`'s own buffer, which a cloud
+/// key passed through, is overwritten.
+struct Wipeable<R> {
+    inner: R,
+    zeros: bool,
+    replay: Vec<u8>,
+}
+
+impl<R: AsyncRead + Unpin> AsyncRead for Wipeable<R> {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let me = self.get_mut();
+        if std::mem::take(&mut me.zeros) {
+            let n = buf.remaining();
+            buf.initialize_unfilled().fill(0);
+            buf.advance(n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        if !me.replay.is_empty() {
+            let n = me.replay.len().min(buf.remaining());
+            buf.put_slice(&me.replay[..n]);
+            me.replay.drain(..n);
+            return std::task::Poll::Ready(Ok(()));
+        }
+        std::pin::Pin::new(&mut me.inner).poll_read(cx, buf)
+    }
+}
+
+/// Overwrites everything `reader` buffered (a line that carried a cloud
+/// key went through it) with zeros. Bytes already waiting behind that line
+/// (a client that sent its next request at once) are kept and read next.
+async fn wipe_buffered<R: AsyncRead + Unpin>(reader: &mut BufReader<Wipeable<R>>) {
+    let waiting = reader.buffer().to_vec();
+    reader.consume(waiting.len());
+    reader.get_mut().zeros = true;
+    if let Ok(zeros) = reader.fill_buf().await {
+        let n = zeros.len();
+        reader.consume(n);
+    }
+    reader.get_mut().zeros = false;
+    reader.get_mut().replay = waiting;
 }
 
 async fn serve_connection(service: Arc<Service>, in_flight: Arc<AtomicUsize>, stream: UnixStream) {
     let (read, mut write) = stream.into_split();
-    let mut reader = BufReader::new(read.take(64 * 1024));
+    let mut reader = BufReader::new(Wipeable {
+        inner: read.take(LINE_LIMIT as u64),
+        zeros: false,
+        replay: Vec::new(),
+    });
     loop {
-        let mut line = String::new();
+        // Room for the longest line up front, so the line is never moved
+        // (a move would leave a copy of a cloud key behind, unwiped).
+        let mut line = String::with_capacity(LINE_LIMIT);
         match reader.read_line(&mut line).await {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
+        let request = serde_json::from_str::<Request>(line.trim());
+        // The line a cloud key arrived in is wiped at once, and so is the
+        // reader's buffer it passed through; the key itself is wiped when
+        // the request is done with it.
+        if let Ok(Request::SetCloudKey { .. }) = request {
+            wipe(std::mem::take(&mut line));
+            wipe_buffered(&mut reader).await;
+        }
+        if let Ok(Request::Subscribe) = request {
+            // From here on the connection only carries events. It never
+            // counts as in flight: an open subscriber must not hold back a
+            // restart, and the client reconnects after one.
+            reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
+            serve_subscriber(&service, &mut reader, &mut write).await;
+            return;
+        }
         // In flight from the moment a full line arrives until the answer is
         // written, so a restart never cuts a reply short.
         let busy = InFlight::enter(&in_flight);
-        let response = match serde_json::from_str::<Request>(line.trim()) {
+        let response = match request {
+            Ok(req @ Request::Ask { stream: true, .. }) => {
+                match handle_streaming(&service, req, &mut write).await {
+                    Some(r) => r,
+                    None => return, // the client went away
+                }
+            }
             Ok(req) => service.handle(req).await,
-            Err(_) => Response::Error { message: "I didn't understand that request.".into() },
+            Err(_) => Response::Error {
+                message: "I didn't understand that request.".into(),
+            },
         };
-        let Ok(mut out) = serde_json::to_string(&response) else { return };
-        out.push('\n');
-        if write.write_all(out.as_bytes()).await.is_err() {
+        if write_line(&mut write, &response).await.is_err() {
             return;
         }
         drop(busy);
         // Allow the next request on this connection its own byte budget.
-        reader.get_mut().set_limit(64 * 1024);
+        reader.get_mut().inner.set_limit(LINE_LIMIT as u64);
     }
+}
+
+/// Writes the current `Status`, then every event as it happens, until the
+/// client hangs up or a write fails. A subscriber that fell behind gets a
+/// fresh `Status` in place of the events it missed. Anything the client sends
+/// meanwhile is read only to notice when it goes away.
+async fn serve_subscriber<R, W>(service: &Service, reader: &mut R, write: &mut W)
+where
+    R: AsyncReadExt + Unpin,
+    W: AsyncWriteExt + Unpin,
+{
+    // Subscribe before reading the state, so nothing that happens in between is missed.
+    let mut rx = service.events.subscribe();
+    let first = Response::Status(service.status().await);
+    if write_line(write, &first).await.is_err() {
+        return;
+    }
+    let mut scratch = [0u8; 1024];
+    loop {
+        // Both branches are cancel-safe; the slower work happens after the select.
+        let next = tokio::select! {
+            next = rx.recv() => next,
+            read = reader.read(&mut scratch) => match read {
+                Ok(0) | Err(_) => return, // the client went away
+                Ok(_) => continue,
+            },
+        };
+        let Some(line) = service.event_line(next).await else {
+            return;
+        };
+        if write_line(write, &line).await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn write_line<W: AsyncWriteExt + Unpin>(
+    write: &mut W,
+    resp: &Response,
+) -> std::io::Result<()> {
+    let mut out = serde_json::to_string(resp).map_err(std::io::Error::other)?;
+    out.push('\n');
+    write.write_all(out.as_bytes()).await
+}
+
+/// Handles a streamed ask: progress lines are written as they happen, always
+/// before the final reply, which is returned for the caller to write. The ask
+/// always runs to the end, even if the client stops reading, so a change is
+/// never cut off half way; `None` means the client went away.
+async fn handle_streaming<W: AsyncWriteExt + Unpin>(
+    service: &Service,
+    req: Request,
+    write: &mut W,
+) -> Option<Response> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Response>();
+    let progress = move |r: Response| {
+        let _ = tx.send(r);
+    };
+    let handling = service.handle_with(req, &progress);
+    tokio::pin!(handling);
+    let mut gone = false;
+    let response = loop {
+        tokio::select! {
+            biased;
+            Some(event) = rx.recv() => {
+                if !gone && write_line(write, &event).await.is_err() {
+                    gone = true;
+                }
+            }
+            response = &mut handling => break response,
+        }
+    };
+    while let Ok(event) = rx.try_recv() {
+        if !gone && write_line(write, &event).await.is_err() {
+            gone = true;
+        }
+    }
+    (!gone).then_some(response)
 }
 
 fn bind(socket: &Path) -> std::io::Result<UnixListener> {
@@ -195,7 +674,9 @@ fn bind(socket: &Path) -> std::io::Result<UnixListener> {
     if let Ok(meta) = std::fs::symlink_metadata(socket) {
         // Only clear out an old socket, never some other kind of file.
         if !meta.file_type().is_socket() {
-            return Err(std::io::Error::other("something else is already at the socket path"));
+            return Err(std::io::Error::other(
+                "something else is already at the socket path",
+            ));
         }
         if std::os::unix::net::UnixStream::connect(socket).is_ok() {
             return Err(std::io::Error::other(
@@ -226,6 +707,14 @@ async fn main() -> std::process::ExitCode {
     // test), and a stamp taken after that would never see a change.
     let mut exe_watch = ExeWatch::current();
     let args = Args::parse();
+    if args.fake_cloud && !cfg!(debug_assertions) {
+        eprintln!("--fake-cloud is only available in test builds.");
+        return std::process::ExitCode::from(2);
+    }
+    if args.fake_local_groups.is_some() && !cfg!(debug_assertions) {
+        eprintln!("--fake-local-groups is only available in test builds.");
+        return std::process::ExitCode::from(2);
+    }
     let socket = match args.socket.clone().map(Ok).unwrap_or_else(default_socket) {
         Ok(s) => s,
         Err(SocketPathError::NotFound) => {
@@ -252,6 +741,15 @@ async fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(1);
         }
     };
+    // Standing jobs run on their clock. The pretend system (tests) starts
+    // no scheduler unless a test build is told to, so the event streams the
+    // tests count stay as they were.
+    let schedule_jobs = !args.fake_system
+        || (cfg!(feature = "test-hooks") && std::env::var("PIKKO_TEST_JOBS").as_deref() == Ok("1"))
+        || (cfg!(debug_assertions) && std::env::var("PIKKO_TEST_AGENT_JOBS").as_deref() == Ok("1"));
+    if schedule_jobs {
+        pikko_agent::standing::spawn_scheduler(service.clone());
+    }
     // Mac: agentd keeps the Homebrew install up to date (Ubuntu uses
     // unattended-upgrades instead).
     let upgrading = Arc::new(AtomicBool::new(false));
@@ -267,10 +765,22 @@ async fn main() -> std::process::ExitCode {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("signal");
     // Removes moved-aside items older than a week, at start and then daily.
     let mut daily = tokio::time::interval(std::time::Duration::from_secs(24 * 3600));
+    // Approvals nobody answered are announced as expired once their time is up.
+    let mut expiry = tokio::time::interval(Duration::from_secs(30));
     let mut exit = std::process::ExitCode::SUCCESS;
     loop {
         tokio::select! {
+            _ = expiry.tick() => {
+                service.executor.sweep_expired();
+                if let Some(computer) = &service.computer {
+                    computer.sweep_expired();
+                }
+            }
             _ = daily.tick() => {
+                if service.journal.is_some() {
+                    let svc = service.clone();
+                    tokio::task::spawn_blocking(move || svc.sweep_journal());
+                }
                 if let Some(dir) = staging.clone() {
                     tokio::task::spawn_blocking(move || {
                         let week = std::time::Duration::from_secs(STAGING_KEEP_DAYS * 86_400);
@@ -317,8 +827,14 @@ fn start_mac_updater(upgrading: Arc<AtomicBool>) {
     // Homebrew that installed it (a Mac can have both /opt/homebrew and
     // /usr/local): the canonical path (Cellar) first, then the path as run.
     let exe = std::env::current_exe().ok();
-    let candidates = exe.iter().flat_map(|e| [std::fs::canonicalize(e).ok(), Some(e.clone())]).flatten();
-    let Some(brew) = candidates.filter_map(|e| updates::brew_for_exe(&e)).find(|b| b.exists()) else {
+    let candidates = exe
+        .iter()
+        .flat_map(|e| [std::fs::canonicalize(e).ok(), Some(e.clone())])
+        .flatten();
+    let Some(brew) = candidates
+        .filter_map(|e| updates::brew_for_exe(&e))
+        .find(|b| b.exists())
+    else {
         eprintln!("Automatic updates are off: this agentd wasn't installed by Homebrew.");
         return;
     };
@@ -346,6 +862,57 @@ fn start_mac_updater(upgrading: Arc<AtomicBool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Final review (core m3): after a cloud key's line the reader's own
+    /// buffer is overwritten, and a request already waiting behind it is
+    /// still read whole, then the socket again.
+    #[tokio::test]
+    async fn the_buffer_a_cloud_key_passed_through_is_wiped() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            256,
+            Wipeable {
+                inner: a.take(LINE_LIMIT as u64),
+                zeros: false,
+                replay: Vec::new(),
+            },
+        );
+        b.write_all(b"{\"type\":\"set_cloud_key\",\"key\":\"sk-secret\"}\n{\"type\":\"status\"}\n")
+            .await
+            .unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        assert!(line.contains("sk-secret"));
+        wipe_buffered(&mut reader).await;
+        // What the BufReader holds now: zeros, then (once read) the next line.
+        let mut next = String::new();
+        reader.read_line(&mut next).await.unwrap();
+        assert_eq!(next, "{\"type\":\"status\"}\n");
+        b.write_all(b"{\"type\":\"history\"}\n").await.unwrap();
+        let mut last = String::new();
+        reader.read_line(&mut last).await.unwrap();
+        assert_eq!(last, "{\"type\":\"history\"}\n");
+    }
+
+    #[tokio::test]
+    async fn wiping_fills_the_whole_buffer_with_zeros() {
+        let (a, mut b) = tokio::io::duplex(4096);
+        let mut reader = BufReader::with_capacity(
+            64,
+            Wipeable {
+                inner: a.take(LINE_LIMIT as u64),
+                zeros: false,
+                replay: Vec::new(),
+            },
+        );
+        b.write_all(b"secret\n").await.unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).await.unwrap();
+        // The wipe's own read: a whole buffer of zeros.
+        reader.get_mut().zeros = true;
+        let got = reader.fill_buf().await.unwrap().to_vec();
+        assert_eq!(got, vec![0u8; 64]);
+    }
 
     #[tokio::test]
     async fn the_socket_is_born_private_even_with_a_wide_open_umask() {

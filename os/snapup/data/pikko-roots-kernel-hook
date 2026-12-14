@@ -1,0 +1,43 @@
+#!/bin/sh
+# Installed as /etc/kernel/postinst.d/zz-pikko-roots and /etc/kernel/postrm.d/zz-pikko-roots.
+# Keeps this root's kernel folder in the shared /boot (/boot/roots/<name>, the place Plutos's menu
+# and pikko-snapup read) in step with the kernels apt installs or removes. It runs after
+# initramfs-tools' own hook, so the initramfs of a new kernel already exists.
+# It does nothing when there is no such folder: inside a snapshot update the staging /boot has no
+# "roots" folder, and snapup collects that update's kernel files itself.
+set -eu
+version="${1:-}"
+[ -n "$version" ] || exit 0
+name=@
+for w in $(cat /proc/cmdline 2>/dev/null); do
+  case $w in pikko.root=*) name=${w#pikko.root=} ;; esac
+done
+case $name in */* | .* | "") exit 0 ;; esac
+dir=/boot/roots/$name
+[ -d "$dir" ] || exit 0
+
+if [ -e "/boot/vmlinuz-$version" ] && [ -e "/boot/initrd.img-$version" ]; then
+  for f in vmlinuz initrd.img config System.map; do
+    [ -e "/boot/$f-$version" ] || continue
+    cp -f "/boot/$f-$version" "$dir/.$f-$version.tmp"
+    mv -f "$dir/.$f-$version.tmp" "$dir/$f-$version"
+  done
+else
+  # removed (or never complete): drop this version from the folder
+  rm -f "$dir/vmlinuz-$version" "$dir/initrd.img-$version" "$dir/config-$version" "$dir/System.map-$version"
+fi
+
+# Links go to the newest complete version, and /boot (1 GiB, shared by every root) keeps only the
+# two newest.
+keep=0
+for k in $(ls "$dir" | sed -n 's/^vmlinuz-//p' | sort -rV); do
+  [ -e "$dir/initrd.img-$k" ] || continue
+  keep=$((keep + 1))
+  if [ "$keep" = 1 ]; then
+    ln -sfn "vmlinuz-$k" "$dir/.vmlinuz.new" && mv -Tf "$dir/.vmlinuz.new" "$dir/vmlinuz"
+    ln -sfn "initrd.img-$k" "$dir/.initrd.new" && mv -Tf "$dir/.initrd.new" "$dir/initrd.img"
+  elif [ "$keep" -gt 2 ]; then
+    rm -f "$dir/vmlinuz-$k" "$dir/initrd.img-$k" "$dir/config-$k" "$dir/System.map-$k"
+  fi
+done
+exit 0

@@ -1,0 +1,17 @@
+[package]
+name = "pikko-bootctl"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Restart this computer into Windows, once, and say what the boot setup looks like"
+
+[[bin]]
+name = "pikko-bootctl"
+path = "src/main.rs"
+
+[dependencies]
+pikko-install = { path = "../install" }
+pikko-os-core = { path = "../core" }
+serde_json = "1"
+libc = "0.2"

@@ -1,0 +1,518 @@
+/* The command bar (board: Launcher). The surface covers its screen's free
+   area; the bar sits centred near the top, 760 px wide, over windows, so it
+   is a solid ink tint (no blur). Everything else is a transparent click
+   catcher. Inter for the interface, Unbounded for the detail pane's title, IBM
+   Plex Mono for group labels, keys and answers. */
+
+:root {
+  --line: rgba(255, 255, 255, 0.13);
+  --soft: #d9cdc0;
+  --box: rgba(255, 255, 255, 0.06);
+}
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.bar {
+  position: absolute;
+  top: 14vh;
+  left: 50%;
+  width: 760px;
+  max-width: calc(100vw - 32px);
+  height: 520px;
+  max-height: calc(100vh - 14vh - 16px);
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+[data-hc] .bar {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+/* Opens and closes with the host (motion.ts): it grows from the top centre,
+   where the eye is, and leaves quicker than it came. */
+.bar {
+  transform-origin: 50% 0;
+}
+[data-motion="enter"] .bar {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .bar {
+  animation: var(--anim-panel-out);
+}
+
+/* The field. */
+.search {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 10px;
+}
+.search .glass {
+  flex: none;
+  color: var(--sky);
+}
+#q {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+  caret-color: var(--sky);
+}
+#q::placeholder {
+  color: #a8a2af;
+}
+#q:focus-visible {
+  outline: none;
+}
+
+/* The modes. */
+.modes {
+  display: flex;
+  gap: 6px;
+  padding: 0 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.mode {
+  height: 26px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: none;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.mode[aria-pressed="true"] {
+  background: rgba(140, 203, 234, 0.16);
+  border-color: rgba(140, 203, 234, 0.45);
+  color: var(--mist);
+}
+.mode:disabled {
+  color: #a8a2af;
+}
+
+/* Results on the left, the selected one's details on the right. */
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.list {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+}
+.group + .group {
+  margin-top: 6px;
+}
+.group-title {
+  padding: 8px 10px 4px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+.option {
+  display: grid;
+  grid-template-columns: 30px minmax(0, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  height: 42px;
+  padding: 0 10px;
+  border-radius: 10px;
+  cursor: default;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.option[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 2px 0 0 var(--sky);
+}
+[data-hc] .option[aria-selected="true"] {
+  outline: 2px solid var(--sky);
+}
+.title,
+.detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.title {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.detail {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--soft);
+}
+
+.tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.tile.big {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+  font-size: var(--fs-large-title);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
+}
+.tile.sky {
+  background: var(--sky);
+}
+.tile.coral {
+  background: var(--coral);
+}
+.tile.peach {
+  background: var(--peach);
+}
+.tile.mist {
+  background: var(--mist);
+}
+.tile.plain {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+
+.empty {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  color: var(--soft);
+}
+
+.pane {
+  flex: none;
+  width: 250px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 22px 20px;
+  border-left: 1px solid var(--line);
+  background: var(--box);
+}
+.pane-title {
+  margin: 6px 0 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  letter-spacing: var(--ls-headline);
+  line-height: 1.3;
+}
+.pane-detail {
+  margin: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--soft);
+}
+.pane-kind {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--sky);
+}
+
+/* The footer: what Enter does, the Actions button and the status line. */
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 44px;
+  padding: 6px 12px 6px 20px;
+  border-top: 1px solid var(--line);
+}
+.notice {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--peach);
+}
+.hint {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--soft);
+}
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  height: 30px;
+  padding: 0 8px 0 12px;
+  border: 0;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.actions:hover,
+.actions[aria-expanded="true"] {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* The Actions menu, over the bottom right of the bar. */
+.menu {
+  position: absolute;
+  right: 12px;
+  bottom: 52px;
+  min-width: 230px;
+  padding: 6px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: var(--ink);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  /* Grows from its corner, the button it came from. */
+  transform-origin: 100% 100%;
+  animation: var(--anim-pop-in);
+}
+.menu.leaving {
+  animation: var(--anim-pop-out);
+  pointer-events: none;
+}
+.menu-item {
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  text-align: left;
+  white-space: nowrap;
+}
+.menu-item:hover,
+.menu-item:focus {
+  background: rgba(255, 255, 255, 0.12);
+}
+/* A named run of items (Windows mode's "Place"). */
+.menu-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+.menu-heading {
+  padding: 2px 12px 4px;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  text-transform: uppercase;
+}
+
+/* Clipboard mode: the password managers' promise, after the modes. */
+.note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.note svg {
+  color: var(--sky);
+}
+
+/* The detail pane's longer text (clipboard text, a snippet). */
+.pane-body {
+  margin: 4px 0 0;
+  max-width: 100%;
+  max-height: 210px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: 1.5;
+  letter-spacing: var(--ls-code);
+  color: var(--mist);
+  -webkit-mask-image: linear-gradient(to bottom, #000 80%, transparent);
+  mask-image: linear-gradient(to bottom, #000 80%, transparent);
+}
+
+/* The snippet editor, in the detail pane's place. */
+.editor {
+  width: 290px;
+  gap: 6px;
+}
+.field-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.editor input,
+.editor textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.editor textarea {
+  flex: 1;
+  min-height: 120px;
+  resize: none;
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  letter-spacing: var(--ls-caption);
+  line-height: 1.5;
+}
+.editor input:focus-visible,
+.editor textarea:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 0;
+}
+.editor-buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.primary,
+.secondary {
+  height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.primary {
+  background: var(--coral);
+  color: var(--ink);
+}
+.secondary {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+}
+
+/* Snippet Delete's question, in the detail pane's place. */
+.ask-delete {
+  width: 290px;
+  gap: 6px;
+}
+.ask-text {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: 1.4;
+  letter-spacing: var(--ls-body);
+  color: var(--mist);
+}
+/* Delete waits a moment before it takes a click. */
+.primary.arming {
+  opacity: 0.45;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+[data-reduce-motion] .primary.arming {
+  transition: none;
+}

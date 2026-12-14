@@ -24,6 +24,8 @@ pub enum Permission {
     Accessibility,
     ScreenRecording,
     InputMonitoring,
+    /// Pikko's own screen-access switch (Settings, AI & privacy), not an OS prompt.
+    PikkoScreenAccess,
 }
 
 impl Permission {
@@ -40,23 +42,35 @@ impl Permission {
             Self::InputMonitoring => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent"
             }
+            // Nothing to open: the switch is in Pikko's own Settings.
+            Self::PikkoScreenAccess => "",
         }
     }
 
     /// What is missing and how to switch it on, in plain words.
     pub fn how_to_turn_on(&self) -> String {
+        if *self == Self::PikkoScreenAccess {
+            return "Plutos can't see or use the screen because screen access is off. To turn it on, \
+                    open Settings, choose AI & privacy, and switch on \"Let Plutos see and use the screen\". \
+                    From a terminal: pikko screen-access on. Then ask me again."
+                .into();
+        }
         let (what, pane) = match self {
             Self::Accessibility => ("use the mouse and keyboard", "Accessibility"),
             Self::ScreenRecording => (
                 "see the screen",
                 "Screen & System Audio Recording (called Screen Recording on older Macs)",
             ),
-            Self::InputMonitoring => ("notice when you use the mouse or keyboard", "Input Monitoring"),
+            Self::InputMonitoring => (
+                "notice when you use the mouse or keyboard",
+                "Input Monitoring",
+            ),
+            Self::PikkoScreenAccess => unreachable!("answered above"),
         };
         format!(
-            "Pikko can't {what} because a permission is switched off. To switch it on: \
+            "Plutos can't {what} because a permission is switched off. To switch it on: \
              open System Settings, choose Privacy & Security, then {pane}, and turn on agentd \
-             (the Pikko service). If you started Pikko by hand from a terminal, macOS asks \
+             (the Plutos service). If you started Plutos by hand from a terminal, macOS asks \
              about that terminal app instead, so turn it on for the terminal app. \
              Then ask me again."
         )
@@ -74,11 +88,21 @@ pub enum HelperError {
     Failed(String),
 }
 
+/// What a session says when its helper died under it.
+pub const HELPER_STOPPED: &str = "The screen helper stopped, so I stopped.";
+
+/// The helper's answer to an action that the person's own keyboard or mouse
+/// cut short (the pause latch tripped); the session pauses instead of giving up.
+pub const INPUT_CUT_SHORT: &str = "Stopped.";
+
 /// What the status bar shows.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", content = "text", rename_all = "snake_case")]
 pub enum BarState {
     Hidden,
+    /// The screen is being looked at (`pikko look`): a dot, no bar. A helper
+    /// with no such dot treats it as `Hidden`.
+    Looking,
     Working,
     Paused,
     NeedsYou(String),
@@ -108,6 +132,19 @@ pub trait InputHelper: Send + Sync {
     async fn bar(&self, state: BarState) -> Result<(), HelperError>;
     /// Stop, pause and resume requests since the last call.
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError>;
+    /// True while the screen is shared with someone else (or a camera is in
+    /// use). Asked once before a session is offered; a helper that cannot tell
+    /// says no, and its own reads still refuse while it is shared.
+    /// `do --even-while-sharing`: tells the helper that, for the session
+    /// that starts now (`true`) or just ended (`false`), a shared screen is
+    /// not a reason to refuse. A helper with no such check ignores it.
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        let _ = allow;
+        Ok(())
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        Ok(false)
+    }
     /// Opens the System Settings pane for `which`. Call this only when the
     /// person asked for it: nothing may open Settings or prompt on its own.
     async fn open_settings(&self, which: Permission) -> Result<(), HelperError> {
@@ -129,9 +166,12 @@ struct State {
     active: bool,
     events: VecDeque<Vec<HelperEvent>>,
     fail: Option<HelperError>,
+    perform_fail: Option<HelperError>,
     performed: Vec<ComputerAction>,
     bars: Vec<BarState>,
     captures: usize,
+    shared: bool,
+    allow_shared: Vec<bool>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -190,6 +230,10 @@ impl FakeHelper {
     pub fn set_focused(&self, e: Option<Element>) {
         self.st().focused = e;
     }
+    /// Makes `shared` answer yes or no.
+    pub fn set_shared(&self, shared: bool) {
+        self.st().shared = shared;
+    }
     pub fn set_user_active(&self, active: bool) {
         self.st().active = active;
     }
@@ -200,6 +244,18 @@ impl FakeHelper {
     /// Makes every call fail as if a permission were switched off.
     pub fn fail_with_permission(&self, which: Permission) {
         self.st().fail = Some(HelperError::PermissionMissing { which });
+    }
+    /// Makes the next `perform` fail with `e` (and only that one).
+    pub fn fail_next_perform(&self, e: HelperError) {
+        self.st().perform_fail = Some(e);
+    }
+    /// Makes every call fail with `e`.
+    pub fn fail_with(&self, e: HelperError) {
+        self.st().fail = Some(e);
+    }
+    /// What `allow_shared` was told, in order.
+    pub fn allow_shared_calls(&self) -> Vec<bool> {
+        self.st().allow_shared.clone()
     }
     pub fn clear_failure(&self) {
         self.st().fail = None;
@@ -239,7 +295,12 @@ impl InputHelper for FakeHelper {
     }
     async fn elements(&self) -> Result<Vec<Element>, HelperError> {
         self.check()?;
-        Ok(self.st().current.as_ref().map(|(e, _)| e.clone()).unwrap_or_default())
+        Ok(self
+            .st()
+            .current
+            .as_ref()
+            .map(|(e, _)| e.clone())
+            .unwrap_or_default())
     }
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
         self.check()?;
@@ -255,6 +316,9 @@ impl InputHelper for FakeHelper {
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
         self.check()?;
+        if let Some(e) = self.st().perform_fail.take() {
+            return Err(e);
+        }
         self.st().performed.push(a.clone());
         Ok(())
     }
@@ -274,5 +338,14 @@ impl InputHelper for FakeHelper {
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         self.check()?;
         Ok(self.st().events.pop_front().unwrap_or_default())
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        self.check()?;
+        Ok(self.st().shared)
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        self.check()?;
+        self.st().allow_shared.push(allow);
+        Ok(())
     }
 }

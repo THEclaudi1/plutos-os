@@ -1,0 +1,10 @@
+# The second greetd, for Switch user: it runs on the next free VT beside the
+# locked session (pikko-greeter-switch.service). It never touches
+# /etc/greetd/config.toml or the main greetd's configuration.
+[terminal]
+vt = "next"
+switch = true
+
+[default_session]
+command = "/usr/libexec/pikko/pikko-greeter-labwc --switch"
+user = "pikko-greeter"

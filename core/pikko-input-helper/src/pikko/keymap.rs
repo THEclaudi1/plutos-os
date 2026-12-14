@@ -1,0 +1,348 @@
+//! Planning key presses for the Pikko desktop (Task 29). Pure: the plan is
+//! made against a `KeyLookup` (the session's real layout on Linux, tables in
+//! the tests), so every platform tests it. Nothing here touches a device.
+
+use pikko_agent::computer::HelperError;
+use pikko_agent::computer::rules::ALLOWED_KEYS;
+
+/// Modifiers a character needs on its key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub shift: bool,
+    /// AltGr (ISO level 3).
+    pub altgr: bool,
+}
+
+/// Linux evdev key codes of the modifier keys the plans press.
+pub const KEY_LEFTCTRL: u32 = 29;
+pub const KEY_LEFTSHIFT: u32 = 42;
+pub const KEY_RIGHTALT: u32 = 100;
+
+/// Characters per `TypeStep::Keys`: a stop is looked for between steps.
+pub const TYPE_CHUNK_CHARS: usize = 20;
+
+pub const CANT_PRESS: &str = "I can't press that key.";
+pub const CANT_TYPE: &str = "I can't type that here.";
+
+/// What the session's keyboard layout can make.
+pub trait KeyLookup {
+    /// The key (evdev code) and modifiers that make `c`, if the layout has it.
+    fn key_for(&self, c: char) -> Option<(u32, Mods)>;
+    /// A key that is the same on every layout, by name ("enter", "tab", ...).
+    fn key_named(&self, name: &str) -> Option<u32>;
+}
+
+/// The evdev codes of the named keys; they sit in the same place on every layout.
+pub fn named_key(name: &str) -> Option<u32> {
+    Some(match name {
+        "escape" => 1,
+        "backspace" => 14,
+        "tab" => 15,
+        "enter" => 28,
+        "space" => 57,
+        "home" => 102,
+        "up" => 103,
+        "pageup" => 104,
+        "left" => 105,
+        "right" => 106,
+        "end" => 107,
+        "down" => 108,
+        "pagedown" => 109,
+        "delete" => 111,
+        _ => return None,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyEvent {
+    Down(u32),
+    Up(u32),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPlan(pub Vec<KeyEvent>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeStep {
+    Keys(KeyPlan),
+    /// Text the keymap cannot make: goes in through AT-SPI.
+    Insert(String),
+}
+
+fn cant_press() -> HelperError {
+    HelperError::Failed(CANT_PRESS.into())
+}
+
+fn mod_keys(m: Mods) -> Vec<u32> {
+    let mut v = Vec::new();
+    if m.shift {
+        v.push(KEY_LEFTSHIFT);
+    }
+    if m.altgr {
+        v.push(KEY_RIGHTALT);
+    }
+    v
+}
+
+/// `held` down in order, then the key down and up, then `held` up in reverse.
+fn chord(held: &[u32], key: u32, out: &mut Vec<KeyEvent>) {
+    out.extend(held.iter().map(|k| KeyEvent::Down(*k)));
+    out.push(KeyEvent::Down(key));
+    out.push(KeyEvent::Up(key));
+    out.extend(held.iter().rev().map(|k| KeyEvent::Up(*k)));
+}
+
+/// The key presses for an allowed combo. `cmd+` is Ctrl here (R10).
+pub fn key_plan(combo: &str, keys: &dyn KeyLookup) -> Result<KeyPlan, HelperError> {
+    let combo = combo.trim().to_lowercase();
+    if !ALLOWED_KEYS.contains(&combo.as_str()) {
+        return Err(cant_press());
+    }
+    let (held, key): (Vec<u32>, &str) = match combo.split_once('+') {
+        Some(("cmd", k)) => (vec![KEY_LEFTCTRL], k),
+        Some(("shift", k)) => (vec![KEY_LEFTSHIFT], k),
+        Some(_) => return Err(cant_press()),
+        None => (Vec::new(), combo.as_str()),
+    };
+    let mut chars = key.chars();
+    let code = match (chars.next(), chars.next()) {
+        (Some(c), None) => keys.key_for(c).map(|(code, _)| code),
+        _ => keys.key_named(key),
+    }
+    .ok_or_else(cant_press)?;
+    let mut out = Vec::new();
+    chord(&held, code, &mut out);
+    Ok(KeyPlan(out))
+}
+
+/// The steps that type `text`: keys in chunks of `TYPE_CHUNK_CHARS`, and
+/// whatever the keymap cannot make as `Insert`s (neighbours merged).
+pub fn type_plan(text: &str, keys: &dyn KeyLookup) -> Vec<TypeStep> {
+    let mut steps: Vec<TypeStep> = Vec::new();
+    let mut chunk: Vec<KeyEvent> = Vec::new();
+    let mut in_chunk = 0usize;
+    let mut insert = String::new();
+    let flush_keys =
+        |chunk: &mut Vec<KeyEvent>, in_chunk: &mut usize, steps: &mut Vec<TypeStep>| {
+            if !chunk.is_empty() {
+                steps.push(TypeStep::Keys(KeyPlan(std::mem::take(chunk))));
+            }
+            *in_chunk = 0;
+        };
+    for c in text.chars() {
+        match keys.key_for(c) {
+            Some((code, mods)) => {
+                if !insert.is_empty() {
+                    steps.push(TypeStep::Insert(std::mem::take(&mut insert)));
+                }
+                chord(&mod_keys(mods), code, &mut chunk);
+                in_chunk += 1;
+                if in_chunk == TYPE_CHUNK_CHARS {
+                    flush_keys(&mut chunk, &mut in_chunk, &mut steps);
+                }
+            }
+            None => {
+                flush_keys(&mut chunk, &mut in_chunk, &mut steps);
+                insert.push(c);
+            }
+        }
+    }
+    flush_keys(&mut chunk, &mut in_chunk, &mut steps);
+    if !insert.is_empty() {
+        steps.push(TypeStep::Insert(insert));
+    }
+    steps
+}
+
+/// Table-driven layouts for the tests (and the Linux `XkbLookup` check).
+#[cfg(test)]
+pub(crate) mod fakes {
+    use super::*;
+    use std::collections::HashMap;
+
+    pub struct Table(pub HashMap<char, (u32, Mods)>);
+
+    impl KeyLookup for Table {
+        fn key_for(&self, c: char) -> Option<(u32, Mods)> {
+            self.0.get(&c).copied()
+        }
+        fn key_named(&self, name: &str) -> Option<u32> {
+            named_key(name)
+        }
+    }
+
+    const NO: Mods = Mods {
+        shift: false,
+        altgr: false,
+    };
+    const SHIFT: Mods = Mods {
+        shift: true,
+        altgr: false,
+    };
+
+    /// Rows of the US layout: (first evdev code, unshifted, shifted).
+    const QWERTY_ROWS: &[(u32, &str, &str)] = &[
+        (2, "1234567890-=", "!@#$%^&*()_+"),
+        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (30, "asdfghjkl;'", "ASDFGHJKL:\""),
+        (44, "zxcvbnm,./", "ZXCVBNM<>?"),
+    ];
+    /// Rows of the French layout (letters that moved, digits on shift).
+    const AZERTY_ROWS: &[(u32, &str, &str)] = &[
+        (2, "&é\"'(-è_çà)=", "1234567890°+"),
+        (16, "azertyuiop^$", "AZERTYUIOP¨£"),
+        (30, "qsdfghjklm", "QSDFGHJKLM"),
+        (44, "wxcvbn,;:!", "WXCVBN?./§"),
+    ];
+
+    fn table(rows: &[(u32, &str, &str)]) -> Table {
+        let mut m = HashMap::new();
+        for (first, plain, shifted) in rows {
+            for (i, c) in plain.chars().enumerate() {
+                m.insert(c, (first + i as u32, NO));
+            }
+            for (i, c) in shifted.chars().enumerate() {
+                m.entry(c).or_insert((first + i as u32, SHIFT));
+            }
+        }
+        m.insert(' ', (57, NO));
+        Table(m)
+    }
+
+    pub fn qwerty() -> Table {
+        table(QWERTY_ROWS)
+    }
+    pub fn azerty() -> Table {
+        table(AZERTY_ROWS)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fakes::{azerty, qwerty};
+    use super::*;
+
+    fn codes(plan: &KeyPlan) -> Vec<KeyEvent> {
+        plan.0.clone()
+    }
+
+    #[test]
+    fn cmd_c_is_ctrl_c() {
+        let q = qwerty();
+        let c = q.key_for('c').unwrap().0;
+        assert_eq!(
+            codes(&key_plan("cmd+c", &q).unwrap()),
+            vec![
+                KeyEvent::Down(KEY_LEFTCTRL),
+                KeyEvent::Down(c),
+                KeyEvent::Up(c),
+                KeyEvent::Up(KEY_LEFTCTRL)
+            ]
+        );
+        assert_eq!(
+            codes(&key_plan("shift+tab", &q).unwrap()),
+            vec![
+                KeyEvent::Down(KEY_LEFTSHIFT),
+                KeyEvent::Down(15),
+                KeyEvent::Up(15),
+                KeyEvent::Up(KEY_LEFTSHIFT)
+            ]
+        );
+        assert_eq!(
+            codes(&key_plan("enter", &q).unwrap()),
+            vec![KeyEvent::Down(28), KeyEvent::Up(28)]
+        );
+    }
+
+    #[test]
+    fn azerty_a_is_a_different_keycode_from_qwerty_a() {
+        let (q, a) = (qwerty(), azerty());
+        assert_ne!(q.key_for('a').unwrap().0, a.key_for('a').unwrap().0);
+        assert_eq!(q.key_for('a').unwrap().0, 30);
+        assert_eq!(a.key_for('a').unwrap().0, 16);
+        // Ctrl+A follows the letter, not the position.
+        let plan = key_plan("cmd+a", &a).unwrap();
+        assert_eq!(plan.0[1], KeyEvent::Down(16));
+        // On AZERTY a digit needs Shift.
+        assert_eq!(
+            a.key_for('1').unwrap().1,
+            Mods {
+                shift: true,
+                altgr: false
+            }
+        );
+    }
+
+    #[test]
+    fn unknown_combo_is_refused() {
+        let q = qwerty();
+        for combo in ["cmd+q", "alt+f4", "ctrl+c", "f5", "", "cmd+", "super+l"] {
+            let e = key_plan(combo, &q).unwrap_err();
+            assert_eq!(e, HelperError::Failed(CANT_PRESS.into()), "{combo}");
+        }
+    }
+
+    #[test]
+    fn every_allowed_combo_has_a_plan_on_both_layouts() {
+        for layout in [qwerty(), azerty()] {
+            for combo in ALLOWED_KEYS {
+                let plan = key_plan(combo, &layout).unwrap_or_else(|e| panic!("{combo}: {e}"));
+                let downs = plan
+                    .0
+                    .iter()
+                    .filter(|e| matches!(e, KeyEvent::Down(_)))
+                    .count();
+                let ups = plan
+                    .0
+                    .iter()
+                    .filter(|e| matches!(e, KeyEvent::Up(_)))
+                    .count();
+                assert_eq!(downs, ups, "{combo} leaves a key down");
+            }
+        }
+    }
+
+    #[test]
+    fn tamil_becomes_an_insert_step() {
+        let q = qwerty();
+        let steps = type_plan("ab தமிழ் cd", &q);
+        assert_eq!(steps.len(), 3, "{steps:?}");
+        assert!(matches!(&steps[0], TypeStep::Keys(_)));
+        assert_eq!(steps[1], TypeStep::Insert("தமிழ்".into()));
+        assert!(matches!(&steps[2], TypeStep::Keys(_)));
+        // The space between the words is a key; only Tamil is inserted.
+        let only = type_plan("தமிழ்", &q);
+        assert_eq!(only, vec![TypeStep::Insert("தமிழ்".into())]);
+    }
+
+    #[test]
+    fn latin_text_is_keys_in_chunks() {
+        let q = qwerty();
+        let text = "a".repeat(45);
+        let steps = type_plan(&text, &q);
+        assert_eq!(steps.len(), 3);
+        let sizes: Vec<usize> = steps
+            .iter()
+            .map(|s| match s {
+                TypeStep::Keys(p) => p.0.len() / 2,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(sizes, vec![20, 20, 5]);
+        // A capital is Shift down, key, key up, Shift up.
+        let steps = type_plan("A", &q);
+        let TypeStep::Keys(p) = &steps[0] else {
+            panic!()
+        };
+        assert_eq!(
+            p.0,
+            vec![
+                KeyEvent::Down(KEY_LEFTSHIFT),
+                KeyEvent::Down(30),
+                KeyEvent::Up(30),
+                KeyEvent::Up(KEY_LEFTSHIFT)
+            ]
+        );
+        assert!(type_plan("", &q).is_empty());
+    }
+}

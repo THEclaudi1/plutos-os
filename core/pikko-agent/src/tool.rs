@@ -17,12 +17,30 @@ pub struct ActionPlan {
     pub summary: String,
     pub details: Vec<String>,
     pub needs_undo: bool,
+    /// The words on the approve button, when something clearer than the default fits.
+    #[serde(default)]
+    pub approve_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Outcome {
-    Done { message: String },
-    Refused { message: String },
+    /// `result` is what the tool produced for whoever asked (an app that used
+    /// `Invoke`); it is `None` for tools that only change something.
+    Done {
+        message: String,
+        #[serde(default)]
+        result: Option<Value>,
+    },
+    Refused {
+        message: String,
+    },
+}
+
+/// What a tool may know about this call when it decides how careful to be.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ToolContext {
+    /// True when work done for this call would be sent to the cloud.
+    pub will_use_cloud: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -50,9 +68,28 @@ pub trait Tool: Send + Sync {
     fn irreversible(&self) -> bool {
         false
     }
+    /// True for a tool that only reads: it never changes anything, so it is
+    /// never held for a yes, takes no snapshot and leaves no change record.
+    fn read_only(&self) -> bool {
+        false
+    }
     /// One plain sentence describing the tool to the model.
     fn description(&self) -> &'static str {
         ""
+    }
+    /// A stricter action this one call falls under, if any (for example a
+    /// tool that normally just runs raises itself to `online.send` when this
+    /// call would send text to the cloud). The executor uses the stricter tier
+    /// of [`action`](Self::action) and this one.
+    fn raise_action(&self, _args: &Value, _ctx: &ToolContext) -> Option<&'static str> {
+        None
+    }
+    /// The places this call would change, as the model gave them, when the
+    /// tool can say. A run with a grant only runs a change by itself when
+    /// every one of them is inside the grant; `None` (the default) means the
+    /// tool cannot say where it works, so the call asks.
+    fn grant_paths(&self, _args: &Value) -> Option<Vec<String>> {
+        None
     }
     async fn plan(&self, args: &Value) -> Result<ActionPlan, ToolError>;
     async fn apply(&self, plan: &ActionPlan, args: &Value) -> Result<Outcome, ToolError>;
@@ -69,12 +106,19 @@ impl Registry {
     }
 
     pub fn register(&mut self, tool: Box<dyn Tool>) {
-        assert!(!tool.name().contains("__"), "tool names must not contain \"__\": {}", tool.name());
+        assert!(
+            !tool.name().contains("__"),
+            "tool names must not contain \"__\": {}",
+            tool.name()
+        );
         self.tools.push(tool);
     }
 
     pub fn get(&self, name: &str) -> Option<&dyn Tool> {
-        self.tools.iter().find(|t| t.name() == name).map(|t| t.as_ref())
+        self.tools
+            .iter()
+            .find(|t| t.name() == name)
+            .map(|t| t.as_ref())
     }
 
     /// Tool definitions in OpenAI tool-call format.

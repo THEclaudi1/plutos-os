@@ -1,0 +1,11 @@
+# Firefox comes from Mozilla's apt repository, not as a snap (plan Task 17).
+# Mozilla's origin is pinned as Mozilla's Linux install page says; Ubuntu's
+# snap-shim firefox package is never installed. There is no pin on snapd:
+# it stays installable (SP7 installs it on the first Snap install).
+Package: *
+Pin: origin packages.mozilla.org
+Pin-Priority: 1000
+
+Package: firefox firefox-l10n-*
+Pin: release o=Ubuntu
+Pin-Priority: -1

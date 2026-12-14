@@ -1,0 +1,7 @@
+# Plutos updates, from the signed Plutos apt site (core/packaging/apt). Same key path as
+# the README's install steps, so the two never disagree.
+Types: deb
+URIs: https://plutos-operating-system.github.io/plutos-os
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/pikko.gpg

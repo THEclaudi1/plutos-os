@@ -12,7 +12,9 @@ const MAX_SOCKET_PATH_BYTES: usize = 100;
 pub enum SocketPathError {
     #[error("I couldn't find a folder for the assistant's socket.")]
     NotFound,
-    #[error("The folder for the assistant's socket is too long. Use --socket to choose a shorter path.")]
+    #[error(
+        "The folder for the assistant's socket is too long. Use --socket to choose a shorter path."
+    )]
     TooLong,
 }
 
@@ -39,7 +41,11 @@ pub fn default_socket_from(
             // while the user's terminal has it, and both must find the same socket.
             let home = non_empty("HOME").ok_or(SocketPathError::NotFound)?;
             let path = PathBuf::from(home).join("Library/Caches/pikko/agentd.sock");
-            if fits(&path) { Ok(path) } else { Err(SocketPathError::TooLong) }
+            if fits(&path) {
+                Ok(path)
+            } else {
+                Err(SocketPathError::TooLong)
+            }
         }
     }
 }

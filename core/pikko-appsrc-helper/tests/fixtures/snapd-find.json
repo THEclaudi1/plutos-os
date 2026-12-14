@@ -1,0 +1,78 @@
+{
+  "type": "sync",
+  "status-code": 200,
+  "status": "OK",
+  "result": [
+    {
+      "id": "RT9mcUhVsRYrDLG8qnvGiy26NKvv6Qkd",
+      "title": "VLC",
+      "summary": "The ultimate media player",
+      "description": "VLC is the VideoLAN project's media player.",
+      "download-size": 277643264,
+      "installed-size": 620756992,
+      "icon": "https://dashboard.snapcraft.io/site_media/appmedia/2016/07/vlc.png",
+      "name": "vlc",
+      "publisher": {
+        "id": "yBzXLuxwoWh5b2tgI8gxjziVNEHLm64z",
+        "username": "videolan",
+        "display-name": "VideoLAN",
+        "validation": "verified"
+      },
+      "developer": "videolan",
+      "status": "available",
+      "type": "app",
+      "version": "3.0.24-rc1",
+      "channel": "stable",
+      "tracking-channel": "latest/stable",
+      "revision": "4472",
+      "confinement": "strict",
+      "categories": [{"featured": true, "name": "photo-and-video"}],
+      "media": [
+        {"type": "icon", "url": "https://dashboard.snapcraft.io/site_media/appmedia/2016/07/vlc.png", "width": 256, "height": 256},
+        {"type": "screenshot", "url": "https://dashboard.snapcraft.io/site_media/appmedia/2016/07/vlc-2.0-poney.jpg"}
+      ],
+      "channels": {
+        "latest/stable": {"revision": "4472", "confinement": "strict", "version": "3.0.24-rc1", "channel": "latest/stable", "epoch": "0", "size": 277643264, "released-at": "2026-03-02T10:15:30.123456Z"}
+      }
+    },
+    {
+      "id": "qwerty",
+      "title": "Fancy Editor",
+      "summary": "An editor that needs the whole computer",
+      "download-size": 90000000,
+      "name": "fancy-editor",
+      "publisher": {"id": "x", "username": "someone", "display-name": "Someone", "validation": "unproven"},
+      "status": "available",
+      "type": "app",
+      "version": "1.2",
+      "channel": "stable",
+      "revision": "17",
+      "confinement": "classic",
+      "icon": "http://example.invalid/insecure.png",
+      "media": [{"type": "icon", "url": "http://example.invalid/insecure.png"}]
+    },
+    {
+      "id": "core-id",
+      "title": "core22",
+      "summary": "Runtime for snaps",
+      "name": "core22",
+      "publisher": {"id": "canonical", "username": "canonical", "display-name": "Canonical", "validation": "verified"},
+      "type": "base",
+      "version": "20240111",
+      "channel": "stable",
+      "revision": "1",
+      "confinement": "strict"
+    },
+    {
+      "id": "bad",
+      "title": "Bad Name",
+      "summary": "Name that fails the id gate",
+      "name": "Bad_Name",
+      "type": "app",
+      "version": "1",
+      "confinement": "strict"
+    }
+  ],
+  "sources": ["snap-store"],
+  "suggested-currency": "USD"
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Prepare the next Pikko update in a snapshot
+Documentation=file:///usr/share/doc/pikko-os/README
+ConditionPathExists=/etc/apt/apt.conf.d/52pikko-auto-updates
+
+[Service]
+Type=oneshot
+# Checks the mode, the window, power, metered connections and whether the computer is idle;
+# does nothing (and says why) when any of them says not now.
+ExecStart=/usr/bin/pikko-snapup run
+Nice=10
+IOSchedulingClass=idle

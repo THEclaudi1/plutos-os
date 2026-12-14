@@ -1,0 +1,9 @@
+[Unit]
+Description=Restart tonight into the prepared Pikko update
+ConditionPathExists=/etc/apt/apt.conf.d/52pikko-auto-updates
+
+[Service]
+Type=oneshot
+# Restarts only when "tonight" was chosen, the computer is idle (logind IdleHint) and on power.
+# Otherwise it exits and the next night tries again. Never forced.
+ExecStart=/usr/bin/pikko-snapup restart-tonight

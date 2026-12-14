@@ -1,0 +1,22 @@
+[Unit]
+Description=Pikko lock screen
+Documentation=https://github.com/plutos-operating-system/plutos-os
+# A lock screen that keeps dying is not restarted forever. Restarts wait
+# longer each time (0.2 s growing to 5 s over five steps); six starts in two
+# minutes is the limit. Past it the unit fails and OnFailure= ends the
+# session (pikko-lock-fallback.service): the screen is never left open, and
+# nothing here ever unlocks. Only pikko-lock itself unlocks, after PAM.
+StartLimitIntervalSec=120
+StartLimitBurst=6
+OnFailure=pikko-lock-fallback.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/pikko/pikko-lock
+EnvironmentFile=%t/pikko/trusted.env
+Restart=on-failure
+RestartSec=0.2
+RestartSteps=5
+RestartMaxDelaySec=5
+
+# No [Install]: the shell starts it.

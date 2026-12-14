@@ -1,0 +1,40 @@
+[package]
+name = "pikko-usbtool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Make-USB tool: verifies the image first, refuses system disks, reads back after writing"
+build = "build.rs"
+
+[lib]
+name = "pikko_usbtool"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-usb"
+path = "src/main.rs"
+
+[features]
+# Test-only: lets the CLI write to a plain file (--allow-file) and take a throwaway
+# public key (--pubkey). Never enabled in release builds.
+test-hooks = []
+
+[dependencies]
+sha2 = "0.11.2"
+minisign-verify = "0.3.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Ioctl",
+  "Win32_Security",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+minisign = "0.7"

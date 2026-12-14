@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Plutos page tools",
+  "version": "1.0.0",
+  "description": "Tracker shield count and page summary through Plutos's assistant.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "browser@pikkoos.org",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "permissions": ["nativeMessaging", "webRequest", "tabs", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "scripts": ["background.js"] },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Plutos",
+    "default_popup": "popup.html"
+  }
+}

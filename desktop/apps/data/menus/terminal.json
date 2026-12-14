@@ -1,0 +1,182 @@
+[
+ {
+  "label": "File",
+  "items": [
+   {
+    "id": "file.new_tab",
+    "label": "New tab",
+    "shortcut": "Ctrl+Shift+T",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.new_window",
+    "label": "New window",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "file.close",
+    "label": "Close",
+    "shortcut": "Ctrl+Shift+W",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Edit",
+  "items": [
+   {
+    "id": "edit.copy",
+    "label": "Copy",
+    "shortcut": "Ctrl+Shift+C",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.paste",
+    "label": "Paste",
+    "shortcut": "Ctrl+Shift+V",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.find",
+    "label": "Find",
+    "shortcut": "Ctrl+Shift+F",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "View",
+  "items": [
+   {
+    "id": "view.split_right",
+    "label": "Split right",
+    "shortcut": "Ctrl+Shift+E",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.split_down",
+    "label": "Split down",
+    "shortcut": "Ctrl+Shift+O",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.zoom",
+    "label": "Zoom",
+    "shortcut": "Ctrl++",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.saved_commands",
+    "label": "Saved commands",
+    "shortcut": "Ctrl+Shift+L",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Terminal",
+  "items": [
+   {
+    "id": "terminal.copy_last_output",
+    "label": "Copy last output",
+    "shortcut": "Ctrl+Shift+Y",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.copy_command",
+    "label": "Copy block command",
+    "shortcut": "Ctrl+Shift+K",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.rerun",
+    "label": "Run block again",
+    "shortcut": "Ctrl+Shift+R",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.prev_block",
+    "label": "Previous block",
+    "shortcut": "Ctrl+Shift+Up",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.next_block",
+    "label": "Next block",
+    "shortcut": "Ctrl+Shift+Down",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.toggle_ask",
+    "label": "Switch Command / Ask",
+    "shortcut": "Ctrl+Shift+Q",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.broadcast",
+    "label": "Broadcast typing",
+    "shortcut": "Ctrl+Shift+B",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.save_command",
+    "label": "Save block command",
+    "shortcut": "Ctrl+Shift+S",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "terminal.toggle_fold",
+    "label": "Fold or unfold output",
+    "shortcut": "Ctrl+Shift+H",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

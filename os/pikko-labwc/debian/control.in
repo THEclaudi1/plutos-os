@@ -1,0 +1,3 @@
+Provides: labwc
+Conflicts: labwc
+Replaces: labwc

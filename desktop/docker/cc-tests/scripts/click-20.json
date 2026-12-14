@@ -1,0 +1,15 @@
+[
+  {
+    "tool": "computer__pointer__click",
+    "args": {
+      "element_name": "Apply"
+    },
+    "repeat": 20
+  },
+  {
+    "tool": "computer__session__done",
+    "args": {
+      "summary": "All done."
+    }
+  }
+]

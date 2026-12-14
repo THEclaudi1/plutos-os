@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Test fixture for `probe shell-action-not-window` only, not a protocol. The
+  real pikko_shell_control_manager_v1 (os/pikko-labwc/protocols/) types the
+  window argument as a zwlr_foreign_toplevel_handle_v1, and the Rust client
+  refuses to send anything else. This binding of the same global types it as
+  the zwlr_foreign_toplevel_manager_v1, so the probe can put an object that is
+  not a window handle on the wire and see the compositor's unknown_window
+  error. Opcodes match the real interface: 0 destroy, 1 window_action.
+-->
+<protocol name="probe_not_a_window">
+  <interface name="pikko_shell_control_manager_v1" version="1">
+    <request name="destroy" type="destructor"/>
+    <request name="window_action">
+      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_manager_v1"/>
+      <arg name="action" type="uint"/>
+    </request>
+  </interface>
+</protocol>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc configuration for the greeter's own compositor (labwc-config(5)).
+  Nothing here lets a person leave the greeter. labwc loads its own default
+  keybinds and mouse bindings (a terminal, a launcher, Alt+F4, the window
+  menus) when a config lists none, so each list holds one binding with no
+  action at all (labwc 0.9 draws even an empty root menu as a small bar, so
+  ShowMenu is not used): an obscure key (XF86Launch9) and a right-click on the
+  desktop. No title bars, no gaps.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+  </core>
+  <theme>
+    <name>Pikko</name>
+    <cornerRadius>0</cornerRadius>
+    <dropShadows>no</dropShadows>
+  </theme>
+  <keyboard>
+    <keybind key="XF86Launch9" />
+  </keyboard>
+  <mouse>
+    <context name="Root">
+      <mousebind button="Right" action="Press" />
+    </context>
+  </mouse>
+</labwc_config>

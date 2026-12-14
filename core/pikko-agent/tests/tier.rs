@@ -29,7 +29,9 @@ fn user_override_round_trips_through_toml() {
     let mut p = Policy::defaults();
     p.set("display.brightness", Tier::AsksFirst).unwrap();
     assert_eq!(
-        Policy::from_toml(&p.to_toml()).unwrap().tier_for("display.brightness"),
+        Policy::from_toml(&p.to_toml())
+            .unwrap()
+            .tier_for("display.brightness"),
         Tier::AsksFirst
     );
 }
@@ -75,13 +77,16 @@ fn a_bad_entry_does_not_reset_the_other_settings() {
 
 #[test]
 fn unknown_tier_words_are_skipped_too() {
-    let p = Policy::from_toml("[tiers]\n\"audio.volume\" = \"sometimes\"\n\"display.brightness\" = \"off\"\n").unwrap();
+    let p = Policy::from_toml(
+        "[tiers]\n\"audio.volume\" = \"sometimes\"\n\"display.brightness\" = \"off\"\n",
+    )
+    .unwrap();
     assert_eq!(p.tier_for("audio.volume"), Tier::JustDoesIt);
     assert_eq!(p.tier_for("display.brightness"), Tier::Off);
 }
 
 mod damaged_settings_file {
-    use pikko_agent::tier::{load_policy, save_policy, Policy, Tier};
+    use pikko_agent::tier::{Policy, Tier, load_policy, save_policy};
 
     fn with_off_volume() -> Policy {
         let mut p = Policy::defaults();
@@ -97,7 +102,11 @@ mod damaged_settings_file {
         save_policy(&path, &with_off_volume()).unwrap(); // second save leaves a .bak of the first
         std::fs::write(&path, "tiers = { \"audio.volume\" = ").unwrap(); // half-written by a power cut
         let (p, notice) = load_policy(&path);
-        assert_eq!(p.tier_for("audio.volume"), Tier::Off, "the user's Off must survive");
+        assert_eq!(
+            p.tier_for("audio.volume"),
+            Tier::Off,
+            "the user's Off must survive"
+        );
         assert!(notice.unwrap().contains("last saved"));
     }
 
@@ -110,7 +119,10 @@ mod damaged_settings_file {
         assert_eq!(p.tier_for("audio.volume"), Tier::AsksFirst);
         assert_eq!(p.tier_for("display.brightness"), Tier::AsksFirst);
         assert!(notice.unwrap().contains("ask before"));
-        assert!(dir.path().join("policy.toml.broken").exists(), "the damaged file is kept for inspection");
+        assert!(
+            dir.path().join("policy.toml.broken").exists(),
+            "the damaged file is kept for inspection"
+        );
     }
 
     #[test]
@@ -126,16 +138,18 @@ mod damaged_settings_file {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("policy.toml");
         save_policy(&path, &with_off_volume()).unwrap();
-        let leftovers: Vec<_> = std::fs::read_dir(dir.path()).unwrap()
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.ends_with(".tmp")).collect();
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
         assert!(leftovers.is_empty());
         assert_eq!(load_policy(&path).0.tier_for("audio.volume"), Tier::Off);
     }
 }
 
 mod safe_mode {
-    use pikko_agent::tier::{load_policy, save_policy, Tier};
+    use pikko_agent::tier::{Tier, load_policy, save_policy};
 
     #[test]
     fn an_unreadable_file_is_treated_as_damaged_not_missing() {

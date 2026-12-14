@@ -6,14 +6,29 @@ struct FakeTool;
 
 #[async_trait]
 impl Tool for FakeTool {
-    fn name(&self) -> &'static str { "test.echo" }
-    fn action(&self) -> &'static str { "test.echo" }
-    fn schema(&self) -> Value { json!({"type":"object","properties":{}}) }
+    fn name(&self) -> &'static str {
+        "test.echo"
+    }
+    fn action(&self) -> &'static str {
+        "test.echo"
+    }
+    fn schema(&self) -> Value {
+        json!({"type":"object","properties":{}})
+    }
     async fn plan(&self, _: &Value) -> Result<ActionPlan, ToolError> {
-        Ok(ActionPlan { action: "test.echo".into(), summary: "Echo".into(), details: vec![], needs_undo: false })
+        Ok(ActionPlan {
+            action: "test.echo".into(),
+            summary: "Echo".into(),
+            details: vec![],
+            needs_undo: false,
+            approve_label: None,
+        })
     }
     async fn apply(&self, _: &ActionPlan, _: &Value) -> Result<Outcome, ToolError> {
-        Ok(Outcome::Done { message: "ok".into() })
+        Ok(Outcome::Done {
+            message: "ok".into(),
+            result: None,
+        })
     }
 }
 
@@ -48,6 +63,12 @@ fn wire_names_fit_openai_function_name_rules() {
         let n = s["function"]["name"].as_str().unwrap();
         assert!(re.is_match(n), "bad wire name {n}");
     }
-    assert_eq!(pikko_agent::tool::wire_name("display.set_brightness"), "display__set_brightness");
-    assert_eq!(pikko_agent::tool::from_wire_name("display__set_brightness"), "display.set_brightness");
+    assert_eq!(
+        pikko_agent::tool::wire_name("display.set_brightness"),
+        "display__set_brightness"
+    );
+    assert_eq!(
+        pikko_agent::tool::from_wire_name("display__set_brightness"),
+        "display.set_brightness"
+    );
 }

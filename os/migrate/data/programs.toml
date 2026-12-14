@@ -1,0 +1,122 @@
+# Windows program name fragments (lower case) to Linux. Every Flatpak id was
+# checked against Flathub's appstream API on 30 Nov 2026.
+
+[[entry]]
+match = ["microsoft office", "microsoft 365", "office 365"]
+maps = [{ kind = "flatpak", id = "org.onlyoffice.desktopeditors", name = "OnlyOffice Desktop Editors" }, { kind = "web", url_name = "Office for the web" }]
+
+[[entry]]
+match = ["firefox"]
+maps = [{ kind = "flatpak", id = "org.mozilla.firefox", name = "Firefox" }]
+
+[[entry]]
+match = ["vlc media player"]
+maps = [{ kind = "flatpak", id = "org.videolan.VLC", name = "VLC" }]
+
+[[entry]]
+match = ["libreoffice"]
+maps = [{ kind = "flatpak", id = "org.libreoffice.LibreOffice", name = "LibreOffice" }]
+
+[[entry]]
+match = ["spotify"]
+maps = [{ kind = "flatpak", id = "com.spotify.Client", name = "Spotify" }]
+
+[[entry]]
+match = ["discord"]
+maps = [{ kind = "flatpak", id = "com.discordapp.Discord", name = "Discord" }]
+
+[[entry]]
+match = ["gimp"]
+maps = [{ kind = "flatpak", id = "org.gimp.GIMP", name = "GIMP" }]
+
+[[entry]]
+match = ["audacity"]
+maps = [{ kind = "flatpak", id = "org.audacityteam.Audacity", name = "Audacity" }]
+
+[[entry]]
+match = ["steam"]
+maps = [{ kind = "flatpak", id = "com.valvesoftware.Steam", name = "Steam" }]
+
+[[entry]]
+match = ["zoom"]
+maps = [{ kind = "flatpak", id = "us.zoom.Zoom", name = "Zoom" }]
+
+[[entry]]
+match = ["slack"]
+maps = [{ kind = "flatpak", id = "com.slack.Slack", name = "Slack" }]
+
+[[entry]]
+match = ["telegram"]
+maps = [{ kind = "flatpak", id = "org.telegram.desktop", name = "Telegram" }]
+
+[[entry]]
+match = ["signal"]
+maps = [{ kind = "flatpak", id = "org.signal.Signal", name = "Signal" }]
+
+[[entry]]
+match = ["inkscape"]
+maps = [{ kind = "flatpak", id = "org.inkscape.Inkscape", name = "Inkscape" }]
+
+[[entry]]
+match = ["blender"]
+maps = [{ kind = "flatpak", id = "org.blender.Blender", name = "Blender" }]
+
+[[entry]]
+match = ["visual studio code"]
+maps = [{ kind = "flatpak", id = "com.visualstudio.code", name = "Visual Studio Code" }]
+
+[[entry]]
+match = ["thunderbird"]
+maps = [{ kind = "flatpak", id = "org.mozilla.Thunderbird", name = "Thunderbird" }]
+
+[[entry]]
+match = ["obs studio"]
+maps = [{ kind = "flatpak", id = "com.obsproject.Studio", name = "OBS Studio" }]
+
+[[entry]]
+match = ["qbittorrent"]
+maps = [{ kind = "flatpak", id = "org.qbittorrent.qBittorrent", name = "qBittorrent" }]
+
+[[entry]]
+match = ["dropbox"]
+maps = [{ kind = "flatpak", id = "com.dropbox.Client", name = "Dropbox" }]
+
+[[entry]]
+match = ["krita"]
+maps = [{ kind = "flatpak", id = "org.kde.krita", name = "Krita" }]
+
+[[entry]]
+match = ["obsidian"]
+maps = [{ kind = "flatpak", id = "md.obsidian.Obsidian", name = "Obsidian" }]
+
+[[entry]]
+match = ["filezilla"]
+maps = [{ kind = "flatpak", id = "org.filezillaproject.Filezilla", name = "FileZilla" }]
+
+[[entry]]
+match = ["microsoft teams"]
+maps = [{ kind = "web", url_name = "Microsoft Teams for the web" }]
+
+[[entry]]
+match = ["whatsapp"]
+maps = [{ kind = "web", url_name = "WhatsApp Web" }]
+
+[[entry]]
+match = ["google chrome", "microsoft edge"]
+maps = [{ kind = "builtin", name = "Plutos web browser" }]
+
+[[entry]]
+match = ["adobe photoshop"]
+maps = [{ kind = "keep", reason = "No Linux version: keep Windows beside it" }]
+
+[[entry]]
+match = ["adobe acrobat"]
+maps = [{ kind = "keep", reason = "No Linux version: keep Windows beside it" }]
+
+[[entry]]
+match = ["autocad"]
+maps = [{ kind = "keep", reason = "No Linux version: keep Windows beside it" }]
+
+[[entry]]
+match = ["tally"]
+maps = [{ kind = "keep", reason = "No Linux version: keep Windows beside it" }]

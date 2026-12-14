@@ -1,0 +1,420 @@
+/* The App store, in a 1000 x 680 window. Ink behind, mist text, coral for the
+   one thing to do, sky for the source. Unbounded for headings, Inter for the
+   interface. All type is in rem so the text scale applies. */
+
+.store {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px 0;
+  --soft: #d9cdc0;
+  --key: rgba(255, 255, 255, 0.09);
+  --key-hover: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.16);
+}
+
+.store h1,
+.store h2,
+.store h3 {
+  margin: 0;
+  font-family: var(--font-heading);
+  color: var(--mist);
+}
+.store h3 {
+  font-family: var(--font-ui); /* 14px: below Unbounded's floor */
+}
+.store h1 {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+  font-weight: var(--fw-semibold);
+}
+.store h2 {
+  font-size: var(--fs-title);
+  line-height: var(--lh-title);
+  letter-spacing: var(--ls-title);
+  font-weight: var(--fw-semibold);
+}
+.store h3 {
+  margin-top: 14px;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  font-weight: var(--fw-semibold);
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding-bottom: 20px;
+}
+.body::-webkit-scrollbar {
+  display: none;
+}
+
+.sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+button {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  color: var(--mist);
+  cursor: pointer;
+  user-select: none;
+}
+button:focus-visible,
+input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Buttons: plain, or `go` (coral, the one thing to do). */
+.store .btn,
+.store .back,
+.store .searchbar button,
+.store .webform button {
+  background: var(--key);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+}
+.store .btn:hover,
+.store .back:hover {
+  background: var(--key-hover);
+}
+.store .btn.go,
+.store .searchbar button.go,
+.store .webform button.go {
+  background: var(--coral);
+  border-color: transparent;
+  color: var(--ink);
+  font-weight: var(--fw-semibold);
+}
+.store [aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+input[type="search"],
+input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  color: var(--mist);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 12px;
+}
+
+.searchbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+/* Segmented sections. */
+.store .segmented {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.06);
+  border-radius: 12px;
+}
+.store .seg {
+  background: transparent;
+  border: 0;
+  border-radius: 9px;
+  padding: 6px 12px;
+}
+.store .seg[aria-checked="true"] {
+  background: var(--key-hover);
+  font-weight: var(--fw-semibold);
+}
+
+.chip {
+  background: var(--key);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.chip:hover {
+  background: var(--key-hover);
+}
+.suggest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.suggest .hint {
+  flex-basis: 100%;
+}
+
+.hint,
+.empty,
+.note {
+  margin: 8px 0;
+  color: var(--soft);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.note {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(140, 203, 234, 0.12);
+  color: var(--sky);
+}
+.notice {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+}
+.error,
+.notice.error {
+  color: var(--peach);
+  background: rgba(201, 142, 98, 0.16);
+}
+.error {
+  margin: 8px 0;
+}
+
+/* Result rows. */
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.row-main.static {
+  cursor: default;
+}
+.row-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.row-name {
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-sum {
+  color: var(--soft);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row-meta {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--grey);
+}
+.source {
+  color: var(--sky);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  margin: 0;
+}
+.verified {
+  color: var(--peach);
+}
+.also {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 60px;
+}
+.also-label {
+  color: var(--grey);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.app-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--key);
+}
+.app-icon.big {
+  width: 72px;
+  height: 72px;
+  border-radius: 16px;
+}
+
+/* One app's page. */
+.detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: flex-start;
+}
+.detail-head {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+.detail-head p {
+  margin: 4px 0 0;
+}
+.detail-sum {
+  margin: 0;
+  color: var(--soft);
+  max-width: 70ch;
+}
+.sizes {
+  display: flex;
+  gap: 16px;
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+.perms {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 70ch;
+}
+.perm {
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.perm.strong {
+  background: rgba(201, 142, 98, 0.2);
+  color: var(--peach);
+  font-weight: var(--fw-semibold);
+}
+.perm.notice {
+  background: rgba(244, 230, 210, 0.12);
+}
+.snapd {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(140, 203, 234, 0.14);
+  color: var(--sky);
+}
+.actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-top: 8px;
+}
+.installed-mark {
+  color: var(--sky);
+  font-weight: var(--fw-semibold);
+}
+.waiting {
+  margin: 0;
+  color: var(--peach);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+/* Websites. */
+.websites {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.webform {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 12px;
+  align-items: center;
+  max-width: 560px;
+}
+.webform button {
+  grid-column: 2;
+  justify-self: start;
+}

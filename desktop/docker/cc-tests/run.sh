@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Runs computer-control tests inside the rig:
+#   desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh [NAME…]
+# NAME runs t_NAME.sh; with no NAME every t_*.sh runs. Every test runs on the
+# trusted-socket layout with the test-hook labwc build; a test that needs
+# stock behaviour unsets RIG_LABWC and RIG_TRUSTED itself.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+cd "$HERE/../../.." || exit 1
+
+export RIG_LABWC=/src/os/pikko-labwc/out/test/usr/bin/labwc
+export RIG_TRUSTED=1
+
+names=("$@")
+if [ "${#names[@]}" -eq 0 ]; then
+  for f in "$HERE"/t_*.sh; do
+    [ -e "$f" ] || continue
+    f="${f##*/t_}"
+    names+=("${f%.sh}")
+  done
+fi
+
+# A test that hangs fails after this many seconds instead of holding the job
+# until CI cancels it. timeout signals the test's whole process group, so the
+# rig it started (labwc, buses, windows) goes with it.
+limit="${CC_TEST_TIMEOUT:-600}"
+
+failed=0
+for name in "${names[@]}"; do
+  if [ ! -f "$HERE/t_$name.sh" ]; then
+    echo "FAIL $name (no such test)"
+    failed=1
+    continue
+  fi
+  # sp1_on_pikko_labwc runs SP1's whole session suite (about 12 minutes on CI).
+  this="$limit"
+  [ "$name" = sp1_on_pikko_labwc ] && this="${CC_SP1_TIMEOUT:-2400}"
+  # Traced into a file (through BASH_ENV, so stderr stays the test's own and only
+  # this one shell is traced, on fd 99: the tests use the low ones): a test cut off by the limit has nothing else to say
+  # where it was stuck, so the last lines of its trace are printed below.
+  trace="${RIG_OUT:-/tmp}/trace-$name.log"
+  mkdir -p "$(dirname "$trace")"
+  : >"$trace"
+  printf '%s\n' 'exec 99>>"$CC_TRACE_FILE"; BASH_XTRACEFD=99; PS4="+ \${BASH_SOURCE##*/}:\$LINENO "; set -x; unset BASH_ENV' >"$trace.env"
+  CC_TRACE_FILE="$trace" BASH_ENV="$trace.env" timeout -k 15 "$this" bash "$HERE/t_$name.sh"
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "PASS $name"
+  elif [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+    echo "FAIL $name (timed out after ${this}s)"
+    echo "--- last 40 lines of the trace of $name"
+    tail -n 40 "$trace" | cut -c1-300
+    failed=1
+  else
+    echo "FAIL $name"
+    failed=1
+  fi
+done
+
+if [ "$failed" -ne 0 ]; then
+  exit 1
+fi
+echo "ALL CC TESTS PASSED"

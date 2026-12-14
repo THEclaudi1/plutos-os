@@ -1,0 +1,284 @@
+// The conversation home's thread: its items, how an agentd card or a host
+// event becomes one, and the words for a job's schedule. Pure functions
+// (no DOM), so tests can read them.
+import type { AgentCard } from "../../gen/AgentCard";
+import type { HomeFile } from "../../gen/HomeFile";
+import type { HomeJob } from "../../gen/HomeJob";
+import type { HomeJobSpec } from "../../gen/HomeJobSpec";
+import type { HomeReviewLine } from "../../gen/HomeReviewLine";
+import type { HomeReviewState } from "../../gen/HomeReviewState";
+import type { HomeSchedule } from "../../gen/HomeSchedule";
+import type { Where } from "../../gen/Where";
+
+/** Saved with the thread: the host checks `v`, `id` and `kind`, keeps the
+ * newest 400 items within 512 KB, and swaps each file's token for its path. */
+export const THREAD_VERSION = 1;
+
+type Base = { id: string; at: number };
+export type Item = Base &
+  (
+    | { kind: "me"; text: string }
+    | { kind: "assistant"; text: string; place?: Where | null; change_id?: string | null; undone?: boolean }
+    | { kind: "brief"; lines: string[]; made: string }
+    | { kind: "file"; token: string; name: string; folder: string; size_kb: number | null; modified_unix: number | null }
+    | {
+        kind: "approval";
+        approval: string;
+        summary: string;
+        details: string[];
+        not_run: string[];
+        approve_label: string;
+        place: Where | null;
+        job?: string;
+        /** Waiting for an answer. */
+        open: boolean;
+        answer?: "approved" | "declined" | "expired";
+      }
+    | { kind: "progress"; job: string; run: string; name: string; step: number; of: number; lines: string[]; open: boolean }
+    | { kind: "review"; run: string; job: string; name: string; rev: number }
+    | { kind: "job_draft"; spec: HomeJobSpec; state: "draft" | "started" | "dropped"; open: boolean }
+    | { kind: "notice"; text: string; action?: "start_assistant" | "retry" }
+  );
+
+export type Thread = { v: number; items: Item[] };
+
+export const EMPTY_THREAD: Thread = { v: THREAD_VERSION, items: [] };
+
+/** The host's reply text as a thread, or an empty one. */
+export function parseThread(json: string): Thread {
+  try {
+    const t = JSON.parse(json) as Thread;
+    if (t.v === THREAD_VERSION && Array.isArray(t.items)) return t;
+  } catch {
+    /* an unreadable thread starts over */
+  }
+  return { v: THREAD_VERSION, items: [] };
+}
+
+let counter = 0;
+export function newId(prefix: string): string {
+  counter += 1;
+  return `${prefix}${Date.now().toString(36)}${counter}`;
+}
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+/** What an agentd card turns into in the thread. `working` is not kept: it
+ * is the "Thinking…" line, shown from the page's own state. */
+export function itemFromCard(card: AgentCard, job?: string): Item | null {
+  const at = nowSecs();
+  switch (card.kind) {
+    case "working":
+      return null;
+    case "done":
+      return { id: newId("a"), at, kind: "assistant", text: card.message, place: card.place, change_id: card.change_id };
+    case "needs_approval":
+      return {
+        id: `ap-${card.id}`,
+        at,
+        kind: "approval",
+        approval: card.id,
+        summary: card.summary,
+        details: card.details,
+        not_run: card.not_run,
+        approve_label: card.approve_label,
+        place: card.place,
+        job,
+        open: true,
+      };
+    case "refused":
+      return { id: newId("n"), at, kind: "notice", text: card.message };
+    case "error":
+      return { id: newId("n"), at, kind: "notice", text: card.message, action: "retry" };
+    case "assistant_off":
+      return card.safe_mode === null
+        ? { id: newId("n"), at, kind: "notice", text: "Plutos's assistant isn't running. Asks wait until it's back.", action: "start_assistant" }
+        : { id: newId("n"), at, kind: "notice", text: card.safe_mode };
+    case "assistant_too_old":
+      return { id: newId("n"), at, kind: "notice", text: "Plutos's assistant needs an update." };
+  }
+}
+
+export function fileItem(f: HomeFile): Item {
+  return {
+    id: newId("f"),
+    at: nowSecs(),
+    kind: "file",
+    token: f.token,
+    name: f.name,
+    folder: f.folder,
+    size_kb: f.size_kb,
+    modified_unix: f.modified_unix,
+  };
+}
+
+// ------------------------------------------------------------ jobs
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
+const DAY_NAMES: Record<string, string> = {
+  mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday",
+};
+
+/** "Every day at 8:00" / "Sundays at 18:00" / "When you ask". */
+export function scheduleWords(s: HomeSchedule): string {
+  switch (s.kind) {
+    case "daily":
+      return `Every day at ${s.at}`;
+    case "weekly":
+      return `${DAY_NAMES[s.day]}s at ${s.at}`;
+    case "manual":
+      return "When you ask";
+  }
+}
+
+const SCOPE_WORDS = { files: "Your files", documents: "Your documents", apps: "Your apps", storage: "Disk space" } as const;
+export function scopeWords(scope: keyof typeof SCOPE_WORDS): string {
+  return SCOPE_WORDS[scope];
+}
+
+/** One line for a job in the rail: what it is doing, or when it runs next. */
+export function railLine(j: HomeJob): string {
+  if (j.state === "running") {
+    return j.step !== null && j.of !== null ? `Step ${j.step} of ${j.of}` + (j.status ? `. ${j.status}` : "") : j.status || "Working";
+  }
+  if (j.state === "waiting") return j.status || "Needs your OK";
+  if (j.state === "paused") return "Paused";
+  return j.status || scheduleWords(j.schedule);
+}
+
+const PERIOD_AT: Record<string, string> = { morning: "08:00", evening: "18:00", night: "21:00", afternoon: "15:00" };
+
+function clock(text: string): string | null {
+  const m = /\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i.exec(text);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] ?? "0");
+  const ap = m[3]?.toLowerCase();
+  if (ap === "pm" && h < 12) h += 12;
+  if (ap === "am" && h === 12) h = 0;
+  if (h > 23 || min > 59) return null;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
+/** A standing job drafted from what the person typed, when it reads as one
+ * ("Every Sunday evening, check my assignments"; "Keep my Downloads tidy").
+ * A local rule, not the model: the person reads and changes the card before
+ * anything starts. `null` when the text is an ordinary ask. */
+export function draftFrom(text: string): HomeJobSpec | null {
+  const t = text.trim().replace(/\s+/g, " ");
+  if (t.length < 8 || t.length > 400) return null;
+  const every = /\b(?:every|each)\s+(day|morning|evening|night|afternoon|weekday|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b(?:\s+(morning|evening|night|afternoon))?/i.exec(t);
+  const keep = /^(?:please\s+|can you\s+|could you\s+)?keep\b/i.test(t);
+  if (!every && !keep) return null;
+  let schedule: HomeSchedule = { kind: "daily", at: "08:00" };
+  if (every) {
+    const word = every[1]!.toLowerCase();
+    const period = (every[2] ?? (PERIOD_AT[word] ? word : "")).toLowerCase();
+    const at = clock(t) ?? PERIOD_AT[period] ?? (DAYS.some((d) => word.startsWith(d)) ? "18:00" : "08:00");
+    const day = DAYS.find((d) => word.startsWith(d));
+    schedule = day ? { kind: "weekly", day, at } : { kind: "daily", at };
+  }
+  const what = t.replace(/^(?:please\s+|can you\s+|could you\s+)/i, "").replace(/[.?!]+$/, "");
+  const words = what.replace(/\b(?:every|each)\b.*?(?:,|\s)(?=[a-z]+\b)/i, "").split(" ");
+  const name = words.slice(0, 5).join(" ");
+  return {
+    name: name.charAt(0).toUpperCase() + name.slice(1),
+    what: what.charAt(0).toUpperCase() + what.slice(1) + ".",
+    schedule,
+    looks_at: ["files", "documents"],
+    does: "Looks, tells you what it found, and waits for you.",
+    asks_first: ["Anything that changes or deletes something"],
+    never: ["Send messages", "Spend money"],
+  };
+}
+
+export const EXAMPLES = ["Find my physics notes", "Every Sunday evening, check my assignments", "Free up space on this computer"];
+
+export function greeting(d: Date, name: string): string {
+  const h = d.getHours();
+  const part = h < 5 ? "Good evening" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  return name ? `${part}, ${name}` : part;
+}
+
+export function sizeWords(kb: number | null): string {
+  if (kb === null) return "";
+  return kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+}
+
+/** The kind of file a name says, for the card's line and icon. */
+export function fileKind(name: string): "Spreadsheet" | "Document" | "Slides" | "PDF" | "Picture" | "File" {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (["xlsx", "xls", "ods", "csv"].includes(ext)) return "Spreadsheet";
+  if (["docx", "doc", "odt", "txt", "md", "rtf"].includes(ext)) return "Document";
+  if (["pptx", "ppt", "odp"].includes(ext)) return "Slides";
+  if (ext === "pdf") return "PDF";
+  if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "Picture";
+  return "File";
+}
+
+// ------------------------------------------------------------ the review card
+
+/** A change that has a panel: created, moved (or renamed) and trashed. */
+export function diffable(l: HomeReviewLine): boolean {
+  return l.what === "created" || l.what === "moved" || l.what === "trashed";
+}
+
+/** How many changes the card counts: those still in place. */
+export function changeCount(lines: HomeReviewLine[]): number {
+  return lines.length;
+}
+
+/** A home-relative folder as words: "Documents › Physics"; the home itself is "Home". */
+export function dirWords(d: string | null): string {
+  if (!d) return "Home";
+  return d.split("/").filter(Boolean).join(" › ") || "Home";
+}
+
+/** "5 changes to check", and what the card is once it is answered. */
+export function reviewTitle(state: HomeReviewState, n: number): string {
+  const c = `${n} ${n === 1 ? "change" : "changes"}`;
+  switch (state) {
+    case "open":
+      return `${c} to check`;
+    case "accepted":
+      return `${c} accepted`;
+    case "partly_undone":
+      return `${c}, some put back`;
+    case "all_undone":
+      return `${c} put back`;
+    case "closed_kept":
+      return `${c} kept`;
+  }
+}
+
+/** A day, like "14 January" (this year) or "14 January 2027". */
+export function whenWords(unix: number): string {
+  const d = new Date(unix * 1000);
+  const same = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString([], { day: "numeric", month: "long", ...(same ? {} : { year: "numeric" }) });
+}
+
+/** A line's sentence: `verb`, the bold name, `rest`; and a small note under it. */
+export function lineWords(l: HomeReviewLine): { verb: string; rest: string; note: string } {
+  const sameDir = l.from_dir === l.to_dir;
+  switch (l.what) {
+    case "created":
+      return { verb: "Created", rest: l.to_dir ? ` in ${dirWords(l.to_dir)}` : "", note: l.summary_line };
+    case "moved":
+      return sameDir
+        ? { verb: "Renamed", rest: "", note: l.summary_line }
+        : { verb: "Moved", rest: ` to ${dirWords(l.to_dir)}`, note: `From ${dirWords(l.from_dir)}` };
+    case "trashed":
+      return { verb: "Moved", rest: " to the undo area", note: `From ${dirWords(l.from_dir)}` };
+    case "edited":
+      return { verb: "Changed", rest: "", note: l.summary_line };
+    case "ran":
+      return { verb: "Ran", rest: "", note: l.summary_line };
+    case "screen":
+      return { verb: "Used the screen in", rest: "", note: l.summary_line };
+    case "drafted":
+      return { verb: "Drafted", rest: "", note: l.summary_line };
+    case "scheduled":
+      return { verb: "Scheduled", rest: "", note: l.summary_line };
+  }
+}

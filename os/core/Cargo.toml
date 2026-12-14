@@ -1,0 +1,23 @@
+[package]
+name = "pikko-os-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[features]
+# Test builds only: PIKKO_CONVERT_FAIL_AT=<n> makes `apply` exit(137) before
+# step n is marked Done. Never enabled in a package.
+fault-injection = []
+
+[[example]]
+name = "convert-crash-harness"
+required-features = ["fault-injection"]
+
+[[example]]
+name = "convert-table-harness"

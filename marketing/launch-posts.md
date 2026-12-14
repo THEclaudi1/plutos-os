@@ -10,7 +10,7 @@ Before posting:
 - Follow the wording rules in `README.md`: no "world's first", never promise "no malware", and label targets as targets.
 - Post on one site per day, and stay around for the first two hours to answer comments.
 
-Link to share: https://pikkoos.github.io (it has the interactive mock-up, the real demo video and the install steps).
+Link to share: https://plutos-operating-system.github.io (it has the interactive mock-up, the real demo video and the install steps).
 
 ---
 
@@ -18,11 +18,11 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 
 **Title** (80 characters at most):
 
-> Show HN: Pikko – an AI that runs your computer, asks first, and can undo
+> Show HN: Plutos – an AI that runs your computer, asks first, and can undo
 
 **Text:**
 
-> Hi HN. I'm building Pikko OS, a free, open-source (Apache-2.0) Linux desktop where you say what you need and the computer does it.
+> Hi HN. I'm building Plutos OS, a free, open-source (Apache-2.0) Linux desktop where you say what you need and the computer does it.
 >
 > [One or two sentences, in your own words, on why you started it.]
 >
@@ -39,8 +39,8 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 >
 > I'd love feedback on the permission-tier model, on the undo design, and from anyone who knows Wayland or Ubuntu packaging.
 >
-> Site: https://pikkoos.github.io
-> Code: https://github.com/pikkoos/pikko-os
+> Site: https://plutos-operating-system.github.io
+> Code: https://github.com/plutos-operating-system/plutos-os
 
 ---
 
@@ -52,7 +52,7 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 
 **Text:**
 
-> Pikko is an open-source (Apache-2.0) AI core for Linux, with a Mac assistant mode. The idea is that a small local model is enough to run your computer, provided it can't do anything dangerous by accident.
+> Plutos is an open-source (Apache-2.0) AI core for Linux, with a Mac assistant mode. The idea is that a small local model is enough to run your computer, provided it can't do anything dangerous by accident.
 >
 > How it's set up:
 > - **Fixed patterns first.** Simple requests such as "free up space" or a volume change never reach a model.
@@ -62,8 +62,8 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 >
 > [What you'd like to learn from this community, for example which small models people find reliable at tool calling.]
 >
-> Demo and install: https://pikkoos.github.io
-> Code: https://github.com/pikkoos/pikko-os
+> Demo and install: https://plutos-operating-system.github.io
+> Code: https://github.com/plutos-operating-system/plutos-os
 
 ---
 
@@ -71,17 +71,17 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 
 **Title:**
 
-> Pikko: an open-source AI core for Ubuntu that asks before risky changes and snapshots everything (early preview)
+> Plutos: an open-source AI core for Ubuntu that asks before risky changes and snapshots everything (early preview)
 
 **Text:**
 
 > [One or two sentences, in your own words, on who you are and why you're building it.]
 >
-> Pikko OS is meant to become a Linux desktop for people who find Windows hard: you ask, it does. Today it's an early preview of the core, a Rust service plus the `pikko` command, packaged as a signed apt repository for Ubuntu 26.04. It works with btrfs/snapper snapshots, PipeWire (`wpctl`) and `brightnessctl`. Removing it (`sudo apt purge pikko`) never touches your files or settings.
+> Plutos OS is meant to become a Linux desktop for people who find Windows hard: you ask, it does. Today it's an early preview of the core, a Rust service plus the `pikko` command, packaged as a signed apt repository for Ubuntu 26.04. It works with btrfs/snapper snapshots, PipeWire (`wpctl`) and `brightnessctl`. Removing it (`sudo apt purge pikko`) never touches your files or settings.
 >
 > It's Apache-2.0, and I'm looking for help with Wayland (the shell comes next), packaging and accessibility. There are some good first issues on GitHub.
 >
-> https://pikkoos.github.io, https://github.com/pikkoos/pikko-os
+> https://plutos-operating-system.github.io, https://github.com/plutos-operating-system/plutos-os
 
 ---
 

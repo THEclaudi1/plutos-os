@@ -1,0 +1,33 @@
+#!/bin/sh
+# TEMPORARY (live preview): Task 19 Part B (pikko-live-config.service, greetd-live.toml)
+# and the sign-in track's greeter (SP3 M2) replace this.
+# casper runs casper-bottom scripts on live boots only (boot=casper), so an installed
+# system never gets this: there greetd keeps the package's own config.
+# Writes greetd's config into the live root so greetd's initial_session signs the live
+# user straight into the Plutos session; after logging out greetd shows a text login.
+
+PREREQ=""
+DESCRIPTION="Signing the live user into the Plutos session..."
+
+prereqs()
+{
+       echo "$PREREQ"
+}
+
+case $1 in
+prereqs)
+       prereqs
+       exit 0
+       ;;
+esac
+
+. /scripts/casper-functions
+
+log_begin_msg "$DESCRIPTION"
+
+template=/root/usr/lib/pikko/live-preview/greetd-live-preview.toml
+if [ -f "$template" ] && [ -d /root/etc/greetd ] && [ -n "$USERNAME" ]; then
+    sed "s/@USERNAME@/$USERNAME/" "$template" > /root/etc/greetd/config.toml
+fi
+
+log_end_msg

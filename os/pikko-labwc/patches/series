@@ -1,0 +1,11 @@
+# Applied in order by build.sh.
+0001-trusted-socket-dir.patch
+0002-pikko-toplevel-info.patch
+0003-pikko-input-activity.patch
+0004-test-hooks.patch
+0006-release-virtual-input-on-destroy.patch
+0007-pikko-shell-control.patch
+0008-window-placement-memory.patch
+0009-sticky-keys.patch
+0010-orca-keyboard-monitor.patch
+0011-window-animations.patch

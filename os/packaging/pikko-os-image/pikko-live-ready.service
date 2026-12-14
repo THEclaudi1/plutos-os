@@ -1,0 +1,11 @@
+[Unit]
+Description=Pikko OS live session: say the system has started (tests watch for this line)
+ConditionKernelCommandLine=boot=casper
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "PIKKO LIVE READY" >/dev/console'
+
+[Install]
+WantedBy=multi-user.target

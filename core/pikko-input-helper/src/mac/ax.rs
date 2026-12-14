@@ -22,10 +22,10 @@ use objc2_core_graphics::{
 };
 use pikko_agent::computer::{Element, ElementId, HelperError, NeverShow, Point, Rect};
 
+use crate::logic::{Got, frame_state, got_from_error, node_answered, window_title_known};
 use crate::logic::{
     NameParts, OUTLINE_CAP, element_id, element_name, hit_target, is_secure, order_for_redaction,
 };
-use crate::logic::{Got, frame_state, got_from_error, node_answered, window_title_known};
 use crate::walk::{
     AppCtx, AppRead, Budget, DefaultButton, ListedWindow, NodeInfo, Tree, describe_private,
     embedded_web_framework, hidden_whole_app, hide_unread_windows, hide_whole, read_app, reconcile,
@@ -158,11 +158,16 @@ fn ax_error_code(v: &CFType) -> Option<i32> {
 }
 
 fn string(v: &Option<CFRetained<CFType>>) -> String {
-    v.as_deref().and_then(|v| v.downcast_ref::<CFString>()).map(|s| s.to_string()).unwrap_or_default()
+    v.as_deref()
+        .and_then(|v| v.downcast_ref::<CFString>())
+        .map(|s| s.to_string())
+        .unwrap_or_default()
 }
 
 fn boolean(v: &Option<CFRetained<CFType>>) -> Option<bool> {
-    v.as_deref().and_then(|v| v.downcast_ref::<CFBoolean>()).map(CFBoolean::as_bool)
+    v.as_deref()
+        .and_then(|v| v.downcast_ref::<CFBoolean>())
+        .map(CFBoolean::as_bool)
 }
 
 fn ax_value<T: Default>(v: &Option<CFRetained<CFType>>, kind: AXValueType) -> Option<T> {
@@ -194,7 +199,12 @@ fn pid_of(el: &AXUIElement) -> Option<i32> {
 }
 
 fn rect(r: CGRect) -> Rect {
-    Rect { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height }
+    Rect {
+        x: r.origin.x,
+        y: r.origin.y,
+        width: r.size.width,
+        height: r.size.height,
+    }
 }
 
 fn app_element(pid: i32) -> CFRetained<AXUIElement> {
@@ -212,7 +222,6 @@ fn system_wide() -> CFRetained<AXUIElement> {
     unsafe { sys.set_messaging_timeout(APP_TIMEOUT_SECS) };
     sys
 }
-
 
 /// Sets a true/false attribute to true on another app's element.
 fn set_true(el: &AXUIElement, name: &str) {
@@ -238,7 +247,8 @@ const NODE_ATTRS: &[&str] = &[
 ];
 
 fn node_names() -> CFRetained<CFArray<CFString>> {
-    let names: Vec<CFRetained<CFString>> = NODE_ATTRS.iter().map(|n| CFString::from_str(n)).collect();
+    let names: Vec<CFRetained<CFString>> =
+        NODE_ATTRS.iter().map(|n| CFString::from_str(n)).collect();
     CFArray::from_retained_objects(&names)
 }
 
@@ -252,10 +262,19 @@ fn read_node(
     if v.len() != NODE_ATTRS.len() {
         return None;
     }
-    let get = |name: &str| &v[NODE_ATTRS.iter().position(|n| *n == name).expect("listed attribute")];
+    let get = |name: &str| {
+        &v[NODE_ATTRS
+            .iter()
+            .position(|n| *n == name)
+            .expect("listed attribute")]
+    };
     let s = |name: &str| string(&get(name).value());
     let role = s("AXRole");
-    let frame_got = frame_state(get("AXFrame").got(), get("AXPosition").got(), get("AXSize").got());
+    let frame_got = frame_state(
+        get("AXFrame").got(),
+        get("AXPosition").got(),
+        get("AXSize").got(),
+    );
     let answered = node_answered(
         &role,
         get("AXRole").got(),
@@ -285,13 +304,22 @@ fn read_node(
         placeholder: &placeholder,
         secure,
     });
-    let frame = ax_value::<CGRect>(&get("AXFrame").value(), AXValueType::CGRect).map(rect).or_else(|| {
-        let p = ax_value::<CGPoint>(&get("AXPosition").value(), AXValueType::CGPoint)?;
-        let s = ax_value::<CGSize>(&get("AXSize").value(), AXValueType::CGSize)?;
-        Some(rect(CGRect { origin: p, size: s }))
-    });
+    let frame = ax_value::<CGRect>(&get("AXFrame").value(), AXValueType::CGRect)
+        .map(rect)
+        .or_else(|| {
+            let p = ax_value::<CGPoint>(&get("AXPosition").value(), AXValueType::CGPoint)?;
+            let s = ax_value::<CGSize>(&get("AXSize").value(), AXValueType::CGSize)?;
+            Some(rect(CGRect { origin: p, size: s }))
+        });
     let enabled = boolean(&get("AXEnabled").value()).unwrap_or(true);
-    let info = NodeInfo { role, title, name, secure, frame, enabled };
+    let info = NodeInfo {
+        role,
+        title,
+        name,
+        secure,
+        frame,
+        enabled,
+    };
     Some((info, children(&get("AXChildren").value())))
 }
 
@@ -315,7 +343,9 @@ struct AxTree {
 
 impl AxTree {
     fn new() -> Self {
-        Self { names: node_names() }
+        Self {
+            names: node_names(),
+        }
     }
 }
 
@@ -349,7 +379,12 @@ pub fn frontmost_pid() -> Option<i32> {
         .and_then(|a| a.downcast::<AXUIElement>().ok())
         .and_then(|a| pid_of(&a));
     let me = std::process::id() as i32;
-    focused.or_else(|| on_screen_windows().into_iter().find(|w| w.layer == 0 && w.pid != me).map(|w| w.pid))
+    focused.or_else(|| {
+        on_screen_windows()
+            .into_iter()
+            .find(|w| w.layer == 0 && w.pid != me)
+            .map(|w| w.pid)
+    })
 }
 
 // ---- The element list -------------------------------------------------------
@@ -373,12 +408,21 @@ fn exe_of(pid: i32) -> String {
 /// Every on-screen window, as the window server lists it right now.
 pub fn on_screen_windows() -> Vec<ListedWindow> {
     let opts = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
-    let Some(list) = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) else { return Vec::new() };
+    let Some(list) = CGWindowListCopyWindowInfo(opts, kCGNullWindowID) else {
+        return Vec::new();
+    };
     // SAFETY: the window list is an array of dictionaries keyed by strings.
     let list: &CFArray<CFDictionary<CFString, CFType>> = unsafe { list.cast_unchecked() };
     // SAFETY: these are constant strings exported by CoreGraphics.
-    let (k_pid, k_num, k_layer, k_bounds, k_alpha) =
-        unsafe { (kCGWindowOwnerPID, kCGWindowNumber, kCGWindowLayer, kCGWindowBounds, kCGWindowAlpha) };
+    let (k_pid, k_num, k_layer, k_bounds, k_alpha) = unsafe {
+        (
+            kCGWindowOwnerPID,
+            kCGWindowNumber,
+            kCGWindowLayer,
+            kCGWindowBounds,
+            kCGWindowAlpha,
+        )
+    };
     let mut bundles: std::collections::HashMap<i32, String> = std::collections::HashMap::new();
     let mut exes: std::collections::HashMap<i32, String> = std::collections::HashMap::new();
     (0..list.len())
@@ -400,7 +444,10 @@ pub fn on_screen_windows() -> Vec<ListedWindow> {
                 bounds: rect(r),
                 bundle: bundles.entry(pid).or_insert_with(|| bundle_of(pid)).clone(),
                 exe: exes.entry(pid).or_insert_with(|| exe_of(pid)).clone(),
-                alpha: d.get(k_alpha).and_then(|a| a.downcast_ref::<CFNumber>()?.as_f64()).unwrap_or(1.0),
+                alpha: d
+                    .get(k_alpha)
+                    .and_then(|a| a.downcast_ref::<CFNumber>()?.as_f64())
+                    .unwrap_or(1.0),
             })
         })
         .collect()
@@ -439,12 +486,21 @@ fn read_one_app(
         }
     }
     let mut tree = AxTree::new();
-    let ctx = AppCtx { pid, bundle, never_show, screens, max_depth: MAX_DEPTH, list: true };
+    let ctx = AppCtx {
+        pid,
+        bundle,
+        never_show,
+        screens,
+        max_depth: MAX_DEPTH,
+        list: true,
+    };
     // No answer at all leaves no roots, so every window of the app is hidden.
     let roots = children(&attr(&app, "AXChildren"));
     let mut read = read_app(&mut tree, &roots, &ctx, budget);
     // Status items live outside the app's children; they are matched, not listed.
-    if let Some(extras) = attr(&app, "AXExtrasMenuBar").and_then(|e| e.downcast::<AXUIElement>().ok()) {
+    if let Some(extras) =
+        attr(&app, "AXExtrasMenuBar").and_then(|e| e.downcast::<AXUIElement>().ok())
+    {
         let ctx = AppCtx { list: false, ..ctx };
         let more = read_app(&mut tree, &[extras], &ctx, budget);
         read.elements.extend(more.elements);
@@ -487,11 +543,17 @@ pub fn elements(
         }
     }
 
-    let mut budget = Budget { nodes_left: NODE_BUDGET, deadline: Some(Instant::now() + TIME_BUDGET) };
+    let mut budget = Budget {
+        nodes_left: NODE_BUDGET,
+        deadline: Some(Instant::now() + TIME_BUDGET),
+    };
     let mut out = Vec::new();
     for pid in order {
         let theirs: Vec<&ListedWindow> = acc.must_match.iter().filter(|w| w.pid == pid).collect();
-        let bundle = theirs.first().map(|w| w.bundle.clone()).unwrap_or_else(|| bundle_of(pid));
+        let bundle = theirs
+            .first()
+            .map(|w| w.bundle.clone())
+            .unwrap_or_else(|| bundle_of(pid));
         let read = read_one_app(pid, &bundle, never_show, screens, &mut budget, true);
         out.extend(read.elements);
         out.extend(hide_unread_windows(&theirs, &read.surfaces, &on_screen));
@@ -508,7 +570,8 @@ fn ancestry(el: CFRetained<AXUIElement>) -> Vec<CFRetained<AXUIElement>> {
     let mut chain = vec![el];
     while chain.len() < MAX_DEPTH * 2 {
         let last = chain.last().expect("never empty");
-        let Some(parent) = attr(last, "AXParent").and_then(|p| p.downcast::<AXUIElement>().ok()) else {
+        let Some(parent) = attr(last, "AXParent").and_then(|p| p.downcast::<AXUIElement>().ok())
+        else {
             break;
         };
         if string(&attr(&parent, "AXRole")) == "AXApplication" {
@@ -540,7 +603,9 @@ fn describe(
     let el = chain.get(index)?;
     let pid = pid_of(el)?;
     let bundle = bundle_of(pid);
-    let window = chain.iter().find(|e| string(&attr(e, "AXRole")) == "AXWindow");
+    let window = chain
+        .iter()
+        .find(|e| string(&attr(e, "AXRole")) == "AXWindow");
     // Never-show apps, notification banners and Stage Manager are private:
     // the app is enough for the rules, and nothing inside is read (M4).
     if let Some(private) = describe_private(pid, &bundle, "", never_show) {
@@ -552,7 +617,10 @@ fn describe(
     if title.as_ref().is_some_and(|t| !window_title_known(t.got())) {
         return None;
     }
-    let window_title = title.and_then(|t| t.value()).map(|v| string(&Some(v))).unwrap_or_default();
+    let window_title = title
+        .and_then(|t| t.value())
+        .map(|v| string(&Some(v)))
+        .unwrap_or_default();
     if let Some(private) = describe_private(pid, &bundle, &window_title, never_show) {
         return Some(private);
     }
@@ -565,14 +633,21 @@ fn describe(
         Some(path) => element_id(pid, &path),
         None => ElementId(format!("{pid}:?")),
     };
-    let defaults = window.map(|w| default_button_of(w)).unwrap_or(DefaultButton::Known(None));
+    let defaults = window
+        .map(|w| default_button_of(w))
+        .unwrap_or(DefaultButton::Known(None));
     let default_button = matches!(&defaults, DefaultButton::Known(Some(b)) if **b == **el);
     let default_button_unknown = matches!(defaults, DefaultButton::Unknown);
     Some(Element {
         id,
         role: n.role,
         name: n.name,
-        frame: n.frame.unwrap_or(Rect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 }),
+        frame: n.frame.unwrap_or(Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        }),
         secure: n.secure,
         enabled: n.enabled,
         app_bundle: bundle,
@@ -588,7 +663,8 @@ pub fn element_at(p: Point, never_show: &NeverShow) -> Result<Option<Element>, H
     let sys = system_wide();
     let mut out: *const AXUIElement = std::ptr::null();
     // SAFETY: `out` is a valid place for the answer; it is only read on success.
-    let err = unsafe { sys.copy_element_at_position(p.x as f32, p.y as f32, NonNull::from(&mut out)) };
+    let err =
+        unsafe { sys.copy_element_at_position(p.x as f32, p.y as f32, NonNull::from(&mut out)) };
     if err != AXError::Success {
         return Ok(None);
     }
@@ -604,7 +680,8 @@ pub fn element_at(p: Point, never_show: &NeverShow) -> Result<Option<Element>, H
 
 /// The element with keyboard focus.
 pub fn focused(never_show: &NeverShow) -> Result<Option<Element>, HelperError> {
-    let Some(el) = attr(&system_wide(), "AXFocusedUIElement").and_then(|e| e.downcast::<AXUIElement>().ok())
+    let Some(el) =
+        attr(&system_wide(), "AXFocusedUIElement").and_then(|e| e.downcast::<AXUIElement>().ok())
     else {
         return Ok(None);
     };
@@ -623,14 +700,25 @@ pub fn frontmost_sample(
     never_show: &NeverShow,
 ) -> Result<(String, Option<Vec<RoleAndName>>), HelperError> {
     let Some(pid) = frontmost_pid() else {
-        return Err(HelperError::Failed("I couldn't find which app is in front.".into()));
+        return Err(HelperError::Failed(
+            "I couldn't find which app is in front.".into(),
+        ));
     };
     let bundle = bundle_of(pid);
     if hidden_whole_app(&bundle, never_show) {
         return Ok((bundle, None));
     }
-    let mut budget = Budget { nodes_left: 2_000, deadline: Some(Instant::now() + TIME_BUDGET) };
+    let mut budget = Budget {
+        nodes_left: 2_000,
+        deadline: Some(Instant::now() + TIME_BUDGET),
+    };
     let read = read_one_app(pid, &bundle, never_show, screens, &mut budget, false);
-    let items = read.elements.into_iter().filter(|e| !e.secure).take(n).map(|e| (e.role, e.name)).collect();
+    let items = read
+        .elements
+        .into_iter()
+        .filter(|e| !e.secure)
+        .take(n)
+        .map(|e| (e.role, e.name))
+        .collect();
     Ok((bundle, Some(items)))
 }

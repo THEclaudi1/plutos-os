@@ -8,7 +8,11 @@ const BG: Rgba<u8> = Rgba([200, 100, 50, 255]);
 fn el(id: &str, bundle: &str, title: &str, secure: bool, frame: Rect) -> Element {
     Element {
         id: ElementId(id.into()),
-        role: if secure { "AXSecureTextField".into() } else { "AXWindow".into() },
+        role: if secure {
+            "AXSecureTextField".into()
+        } else {
+            "AXWindow".into()
+        },
         name: String::new(),
         frame,
         secure,
@@ -23,23 +27,35 @@ fn el(id: &str, bundle: &str, title: &str, secure: bool, frame: Rect) -> Element
 fn capture(w: u32, h: u32, origin: Point, scale: f64) -> Capture {
     let img = RgbaImage::from_pixel(w, h, BG);
     let mut png = Vec::new();
-    img.write_to(&mut Cursor::new(&mut png), ImageFormat::Png).unwrap();
+    img.write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+        .unwrap();
     Capture { png, origin, scale }
 }
 
 fn decode(png: &[u8]) -> RgbaImage {
-    image::load_from_memory_with_format(png, ImageFormat::Png).unwrap().to_rgba8()
+    image::load_from_memory_with_format(png, ImageFormat::Png)
+        .unwrap()
+        .to_rgba8()
 }
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
-    Rect { x, y, width: w, height: h }
+    Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
 }
 
 /// Every pixel is black inside `inside` (pixels) and BG outside.
 fn check(img: &RgbaImage, inside: (u32, u32, u32, u32)) {
     let (x0, y0, x1, y1) = inside;
     for (x, y, p) in img.enumerate_pixels() {
-        let want = if x >= x0 && x < x1 && y >= y0 && y < y1 { Rgba([0, 0, 0, 255]) } else { BG };
+        let want = if x >= x0 && x < x1 && y >= y0 && y < y1 {
+            Rgba([0, 0, 0, 255])
+        } else {
+            BG
+        };
         assert_eq!(*p, want, "pixel {x},{y}");
     }
 }
@@ -47,7 +63,13 @@ fn check(img: &RgbaImage, inside: (u32, u32, u32, u32)) {
 #[test]
 fn secure_field_is_blacked_out() {
     let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
-    let field = el("f", "com.apple.mail", "Login", true, rect(20.0, 10.0, 30.0, 15.0));
+    let field = el(
+        "f",
+        "com.apple.mail",
+        "Login",
+        true,
+        rect(20.0, 10.0, 30.0, 15.0),
+    );
     let out = redact(&cap, &[field], &NeverShow::default());
     check(&decode(&out), (20, 10, 50, 25));
 }
@@ -55,8 +77,20 @@ fn secure_field_is_blacked_out() {
 #[test]
 fn never_show_window_blacked_out() {
     let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
-    let win = el("w", "com.1password.1password", "Vault", false, rect(40.0, 40.0, 40.0, 20.0));
-    let other = el("o", "com.apple.mail", "Inbox", false, rect(0.0, 0.0, 10.0, 10.0));
+    let win = el(
+        "w",
+        "com.1password.1password",
+        "Vault",
+        false,
+        rect(40.0, 40.0, 40.0, 20.0),
+    );
+    let other = el(
+        "o",
+        "com.apple.mail",
+        "Inbox",
+        false,
+        rect(0.0, 0.0, 10.0, 10.0),
+    );
     let out = redact(&cap, &[win, other], &NeverShow::default());
     check(&decode(&out), (40, 40, 80, 60));
 }
@@ -64,7 +98,13 @@ fn never_show_window_blacked_out() {
 #[test]
 fn notification_banner_blacked_out() {
     let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
-    let b = el("n", "com.apple.notificationcenterui", "", false, rect(60.0, 0.0, 40.0, 20.0));
+    let b = el(
+        "n",
+        "com.apple.notificationcenterui",
+        "",
+        false,
+        rect(60.0, 0.0, 40.0, 20.0),
+    );
     let out = redact(&cap, &[b], &NeverShow::default());
     check(&decode(&out), (60, 0, 100, 20));
 }
@@ -73,7 +113,13 @@ fn notification_banner_blacked_out() {
 fn redaction_handles_hidpi_scale_2() {
     // Capture starts at point (100, 50); 2 pixels per point.
     let cap = capture(200, 160, Point { x: 100.0, y: 50.0 }, 2.0);
-    let field = el("f", "com.apple.mail", "Login", true, rect(110.0, 60.0, 20.0, 10.0));
+    let field = el(
+        "f",
+        "com.apple.mail",
+        "Login",
+        true,
+        rect(110.0, 60.0, 20.0, 10.0),
+    );
     let out = redact(&cap, &[field], &NeverShow::default());
     // pixels: x (110-100)*2=20 .. 60, y (60-50)*2=20 .. 40
     check(&decode(&out), (20, 20, 60, 40));
@@ -91,7 +137,13 @@ fn partly_offscreen_rect_is_clipped_and_untouched_capture_is_unchanged() {
 
 #[tokio::test]
 async fn fake_helper_scripts_and_records() {
-    let e = el("a", "com.apple.mail", "Inbox", false, rect(0.0, 0.0, 5.0, 5.0));
+    let e = el(
+        "a",
+        "com.apple.mail",
+        "Inbox",
+        false,
+        rect(0.0, 0.0, 5.0, 5.0),
+    );
     let cap = capture(4, 4, Point { x: 0.0, y: 0.0 }, 1.0);
     let fake = FakeHelper::new();
     fake.set_screens(vec![rect(0.0, 0.0, 1440.0, 900.0)]);
@@ -104,13 +156,18 @@ async fn fake_helper_scripts_and_records() {
     assert_eq!(fake.screens().await.unwrap().len(), 1);
     assert_eq!(fake.elements().await.unwrap(), vec![e.clone()]);
     assert_eq!(fake.capture(None).await.unwrap().png, cap.png);
-    assert_eq!(fake.element_at(Point { x: 1.0, y: 1.0 }).await.unwrap(), Some(e.clone()));
+    assert_eq!(
+        fake.element_at(Point { x: 1.0, y: 1.0 }).await.unwrap(),
+        Some(e.clone())
+    );
     assert_eq!(fake.focused().await.unwrap(), Some(e));
     assert!(fake.user_active_since(Instant::now()).await.unwrap());
     assert_eq!(fake.events().await.unwrap(), vec![HelperEvent::Stop]);
     assert!(fake.events().await.unwrap().is_empty());
 
-    let act = ComputerAction::Press { combo: "enter".into() };
+    let act = ComputerAction::Press {
+        combo: "enter".into(),
+    };
     fake.perform(&act).await.unwrap();
     fake.bar(BarState::Working).await.unwrap();
     assert_eq!(fake.performed(), vec![act]);
@@ -118,10 +175,18 @@ async fn fake_helper_scripts_and_records() {
 
     fake.fail_with_permission(Permission::Accessibility);
     assert!(matches!(
-        fake.perform(&ComputerAction::Press { combo: "tab".into() }).await,
-        Err(HelperError::PermissionMissing { which: Permission::Accessibility })
+        fake.perform(&ComputerAction::Press {
+            combo: "tab".into()
+        })
+        .await,
+        Err(HelperError::PermissionMissing {
+            which: Permission::Accessibility
+        })
     ));
-    assert!(matches!(fake.screens().await, Err(HelperError::PermissionMissing { .. })));
+    assert!(matches!(
+        fake.screens().await,
+        Err(HelperError::PermissionMissing { .. })
+    ));
     assert_eq!(fake.performed().len(), 1);
 }
 
@@ -169,6 +234,94 @@ fn nan_frame_on_secure_field_fails_closed() {
 
 #[test]
 fn undecodable_png_fails_closed() {
-    let cap = Capture { png: vec![1, 2, 3, 4], origin: Point { x: 0.0, y: 0.0 }, scale: 1.0 };
+    let cap = Capture {
+        png: vec![1, 2, 3, 4],
+        origin: Point { x: 0.0, y: 0.0 },
+        scale: 1.0,
+    };
     assert!(redact(&cap, &[], &NeverShow::default()).is_empty());
+}
+
+#[test]
+fn negative_origin_frame_is_blacked_correctly() {
+    // A second screen to the left: the capture starts at x = -100.
+    let cap = capture(
+        100,
+        80,
+        Point {
+            x: -100.0,
+            y: -20.0,
+        },
+        1.0,
+    );
+    let field = el("f", "x", "t", true, rect(-90.0, -10.0, 30.0, 15.0));
+    let out = redact(&cap, &[field], &NeverShow::default());
+    check(&decode(&out), (10, 10, 40, 25));
+}
+
+#[test]
+fn fractional_frame_rounds_outwards() {
+    let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
+    let field = el("f", "x", "t", true, rect(10.4, 20.6, 10.2, 5.1));
+    let out = redact(&cap, &[field], &NeverShow::default());
+    // x 10.4..20.6 -> 10..21, y 20.6..25.7 -> 20..26
+    check(&decode(&out), (10, 20, 21, 26));
+}
+
+#[test]
+fn several_must_hide_elements_are_all_blacked() {
+    let cap = capture(100, 80, Point { x: 0.0, y: 0.0 }, 1.0);
+    let a = el("a", "x", "t", true, rect(0.0, 0.0, 10.0, 10.0));
+    let b = el(
+        "b",
+        "org.keepassxc.KeePassXC",
+        "Vault",
+        false,
+        rect(50.0, 0.0, 10.0, 10.0),
+    );
+    let c = el(
+        "c",
+        "org.pikkoos.shell.banner",
+        "",
+        false,
+        rect(0.0, 60.0, 10.0, 10.0),
+    );
+    let out = decode(&redact(&cap, &[a, b, c], &NeverShow::default()));
+    for (x, y) in [(5, 5), (55, 5), (5, 65)] {
+        assert_eq!(*out.get_pixel(x, y), Rgba([0, 0, 0, 255]), "{x},{y}");
+    }
+    assert_eq!(*out.get_pixel(30, 30), BG);
+}
+
+#[test]
+fn private_window_title_is_must_hide() {
+    let w = el(
+        "w",
+        "org.mozilla.firefox",
+        "Example - Private Browsing",
+        false,
+        rect(0.0, 0.0, 5.0, 5.0),
+    );
+    assert!(must_hide(&w, &NeverShow::default()));
+    let w = el(
+        "w",
+        "org.mozilla.firefox",
+        "Example",
+        false,
+        rect(0.0, 0.0, 5.0, 5.0),
+    );
+    assert!(!must_hide(&w, &NeverShow::default()));
+}
+
+#[test]
+fn banner_owner_is_must_hide() {
+    for owner in [
+        "org.pikkoos.shell.banner",
+        "com.apple.notificationcenterui",
+        "ORG.PIKKOOS.SHELL.BANNER",
+    ] {
+        let b = el("n", owner, "", false, rect(0.0, 0.0, 5.0, 5.0));
+        assert!(must_hide(&b, &NeverShow::default()), "{owner}");
+    }
+    assert!(NOTIFICATION_OWNERS.contains(&"org.pikkoos.shell.banner"));
 }

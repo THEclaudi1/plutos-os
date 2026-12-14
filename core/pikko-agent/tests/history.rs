@@ -5,8 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use pikko_agent::tools::default_registry;
 use pikko_agent::platform::Platform;
+use pikko_agent::tools::default_registry;
 use pikko_agent::tools::registry_for;
 use pikko_agent::undo::{FakeRunner, FallbackUndo, load_file_snapshots};
 use pikko_agent::{Executor, Policy, Submit, Tier, ToolCall};
@@ -14,7 +14,8 @@ use serde_json::json;
 
 fn age(path: &Path, days: u64) {
     let f = fs::OpenOptions::new().write(true).open(path).unwrap();
-    f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400)).unwrap();
+    f.set_modified(SystemTime::now() - Duration::from_secs(days * 86_400))
+        .unwrap();
 }
 
 struct Env {
@@ -31,21 +32,43 @@ fn env() -> Env {
     fs::create_dir_all(home.join("Downloads")).unwrap();
     fs::write(home.join("Downloads/old.deb"), b"deb-bytes").unwrap();
     age(&home.join("Downloads/old.deb"), 40);
-    Env { _tmp: tmp, home, staging: base.join("staging"), runner: FakeRunner::new("fake,backlight,500,50%,1000") }
+    Env {
+        _tmp: tmp,
+        home,
+        staging: base.join("staging"),
+        runner: FakeRunner::new("fake,backlight,500,50%,1000"),
+    }
 }
 
 fn executor(e: &Env, policy: Policy) -> Executor {
     let runner: Arc<dyn pikko_agent::undo::CommandRunner> = Arc::new(e.runner.clone());
-    let reg = registry_for(Platform::Linux, runner.clone(), e.staging.clone(), Some(e.home.clone()));
+    let reg = registry_for(
+        Platform::Linux,
+        runner.clone(),
+        e.staging.clone(),
+        Some(e.home.clone()),
+    );
     let undo = FallbackUndo::new(e.staging.clone())
         .with_platform(Platform::Linux)
         .with_runner(runner)
-        .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(Platform::Linux, &e.home));
+        .with_file_roots(pikko_agent::tools::storage::cleanup_roots_for(
+            Platform::Linux,
+            &e.home,
+        ));
     Executor::new(policy, reg, Box::new(undo))
 }
 
 async fn approve(exec: &Executor, tool: &str, args: serde_json::Value) {
-    match exec.submit(ToolCall { tool: tool.into(), args }, false).await {
+    match exec
+        .submit(
+            ToolCall {
+                tool: tool.into(),
+                args,
+            },
+            false,
+        )
+        .await
+    {
         Submit::NeedsApproval { id, .. } => {
             exec.approve(id).await.unwrap();
         }
@@ -111,7 +134,10 @@ async fn undo_history_survives_a_restart() {
     assert_eq!(again.history().len(), 1);
     let msg = again.undo_last().await.unwrap();
     assert!(msg.starts_with("Put back"), "{msg}");
-    assert_eq!(fs::read(e.home.join("Downloads/old.deb")).unwrap(), b"deb-bytes");
+    assert_eq!(
+        fs::read(e.home.join("Downloads/old.deb")).unwrap(),
+        b"deb-bytes"
+    );
 
     // Once put back, it is not offered again after another restart.
     let third = executor(&e, Policy::defaults());
@@ -122,4 +148,39 @@ async fn undo_history_survives_a_restart() {
 #[test]
 fn default_registry_still_builds() {
     let _ = default_registry(Arc::new(FakeRunner::new("")), "/tmp/x".into());
+}
+
+#[tokio::test]
+async fn an_undo_id_from_before_a_restart_undoes_nothing() {
+    let e = env();
+    let exec = executor(&e, Policy::defaults());
+    let id = match exec
+        .submit(
+            ToolCall {
+                tool: "storage.cleanup".into(),
+                args: json!({}),
+            },
+            false,
+        )
+        .await
+    {
+        Submit::NeedsApproval { id, .. } => id,
+        other => panic!("{other:?}"),
+    };
+    let old_change = exec.approve(id).await.unwrap().1.unwrap();
+    drop(exec);
+
+    let again = executor(&e, Policy::defaults());
+    again.load_history(load_file_snapshots(&e.staging));
+    let err = again.undo_change(old_change).await.unwrap_err();
+    assert_eq!(err.to_string(), "That change can't be put back any more.");
+    assert!(
+        !e.home.join("Downloads/old.deb").exists(),
+        "nothing was put back"
+    );
+    // The change itself is still there to undo, under its new id.
+    let new_change = again.history()[0].change_id;
+    assert_ne!(new_change, old_change);
+    again.undo_change(new_change).await.unwrap();
+    assert!(e.home.join("Downloads/old.deb").exists());
 }

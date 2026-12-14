@@ -1,0 +1,14 @@
+# Tells the user once, at sign-in, if Notes kept unsaved work from last time.
+# It only counts: Notes' own start-up recovers the drafts.
+[Unit]
+Description=Pikko unsaved-notes notice
+PartOf=pikko-session.target
+After=pikko-shell.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pikko-drafts --scan
+Slice=session.slice
+
+[Install]
+WantedBy=pikko-session.target

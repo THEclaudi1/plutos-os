@@ -1,0 +1,23 @@
+[package]
+name = "pikko-recovery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "The plain numbered recovery menu on the boot entry 'Plutos recovery'"
+
+[lib]
+name = "pikko_recovery"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-recovery"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+pikko-snapup = { path = "../snapup" }
+
+[dev-dependencies]
+tempfile = "3"

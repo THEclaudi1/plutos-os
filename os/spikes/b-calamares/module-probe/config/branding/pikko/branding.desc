@@ -1,0 +1,31 @@
+---
+componentName:  pikko
+welcomeStyleCalamares: true
+windowExpanding: normal
+windowSize: 900px,560px
+windowPlacement: center
+sidebar: widget
+navigation: widget
+strings:
+    productName:         Pikko OS
+    shortProductName:    Pikko
+    version:             "1"
+    shortVersion:        "1"
+    versionedName:       Pikko OS 1
+    shortVersionedName:  Pikko 1
+    bootloaderEntryName: Pikko
+    productUrl:          https://example.invalid/
+    supportUrl:          https://example.invalid/support
+    knownIssuesUrl:      https://example.invalid/issues
+    releaseNotesUrl:     https://example.invalid/notes
+    donateUrl:           https://example.invalid/donate
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "logo.png"
+slideshow:               "show.qml"
+style:
+    sidebarBackground:    "#FF8A66"
+    sidebarText:          "#1A1A1A"
+    sidebarTextSelect:    "#FFFFFF"
+    sidebarTextHighlight: "#FFD9CC"

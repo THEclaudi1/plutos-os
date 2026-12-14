@@ -1,0 +1,14 @@
+[package]
+name = "pikko-appsrc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Plutos app catalogue model shared by the Ubuntu, Snap Store and Flathub backends (pure logic, no network)"
+
+[dependencies]
+serde = { version = "~1.0", features = ["derive"] }
+quick-xml = "0.41"
+
+[dev-dependencies]
+serde_json = "~1.0"

@@ -4,14 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tier {
-    JustDoesIt,
-    AsksFirst,
-    Off,
-    UserOnly,
-}
+pub use pikko_ipc::Tier;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PolicyError {
@@ -35,18 +28,52 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("bluetooth.*", Tier::JustDoesIt),
     ("text.size", Tier::JustDoesIt),
     ("printers.*", Tier::JustDoesIt),
+    ("media.*", Tier::JustDoesIt),
+    ("music.play_mix", Tier::JustDoesIt),
+    ("docs.create", Tier::JustDoesIt),
+    ("docs.rewrite", Tier::JustDoesIt),
+    ("docs.export", Tier::JustDoesIt),
+    // Going back to a kept version of a made app takes nothing away.
+    ("apps.revert", Tier::JustDoesIt),
+    ("files.find", Tier::JustDoesIt),
     // Asks first.
+    // Agent mode's file tools. Deleting always asks; the others ask until the
+    // run grant lets a job's reversible changes run on their own.
+    ("files.write", Tier::AsksFirst),
+    ("files.move", Tier::AsksFirst),
+    ("files.delete", Tier::AsksFirst),
     ("storage.delete", Tier::AsksFirst),
     ("storage.purge", Tier::AsksFirst),
     ("apps.install", Tier::AsksFirst),
     ("apps.remove", Tier::AsksFirst),
+    ("apps.uninstall", Tier::AsksFirst),
+    ("apps.make", Tier::AsksFirst),
+    ("apps.change", Tier::AsksFirst),
+    ("apps.remove_made", Tier::AsksFirst),
     ("network.disconnect", Tier::AsksFirst),
     ("online.send", Tier::AsksFirst),
 ];
 
+/// The stricter of two tiers: `UserOnly`, then `Off`, then `AsksFirst`, then `JustDoesIt`.
+pub fn stricter(a: Tier, b: Tier) -> Tier {
+    fn rank(t: Tier) -> u8 {
+        match t {
+            Tier::JustDoesIt => 0,
+            Tier::AsksFirst => 1,
+            Tier::Off => 2,
+            Tier::UserOnly => 3,
+        }
+    }
+    if rank(b) > rank(a) { b } else { a }
+}
+
 /// Exact names beat any pattern; longer `prefix.*` patterns beat shorter ones.
 fn specificity(pattern: &str) -> usize {
-    if pattern.ends_with(".*") { pattern.matches('.').count() } else { 100 }
+    if pattern.ends_with(".*") {
+        pattern.matches('.').count()
+    } else {
+        100
+    }
 }
 
 fn matches(pattern: &str, action: &str) -> bool {
@@ -66,8 +93,13 @@ fn default_tier(action: &str) -> Option<Tier> {
 
 /// Actions that change or remove things must never run without asking.
 fn must_ask(action: &str) -> bool {
-    ["storage.", "apps.", "online."].iter().any(|p| action.starts_with(p))
+    // Every kept version of a made app stays, so going back to one may just happen.
+    (["storage.", "apps.", "online."]
+        .iter()
+        .any(|p| action.starts_with(p))
+        && action != "apps.revert")
         || action == "network.disconnect"
+        || action == "files.delete"
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -88,7 +120,10 @@ pub struct Policy {
 
 impl Policy {
     pub fn defaults() -> Policy {
-        Policy { overrides: BTreeMap::new(), safe_mode: false }
+        Policy {
+            overrides: BTreeMap::new(),
+            safe_mode: false,
+        }
     }
 
     pub fn tier_for(&self, action: &str) -> Tier {
@@ -111,14 +146,22 @@ impl Policy {
             .max_by_key(|(rank, _)| *rank)
             .map(|(_, t)| t)
             .unwrap_or(Tier::AsksFirst);
-        if tier == Tier::JustDoesIt && (self.safe_mode || must_ask(action)) { Tier::AsksFirst } else { tier }
+        if tier == Tier::JustDoesIt && (self.safe_mode || must_ask(action)) {
+            Tier::AsksFirst
+        } else {
+            tier
+        }
     }
 
     pub fn set(&mut self, action: &str, tier: Tier) -> Result<(), PolicyError> {
         if tier == Tier::UserOnly || default_tier(action) == Some(Tier::UserOnly) {
             return Err(PolicyError::UserOnly(action.to_string()));
         }
-        let tier = if tier == Tier::JustDoesIt && must_ask(action) { Tier::AsksFirst } else { tier };
+        let tier = if tier == Tier::JustDoesIt && must_ask(action) {
+            Tier::AsksFirst
+        } else {
+            tier
+        };
         self.overrides.insert(action.to_string(), tier);
         Ok(())
     }
@@ -136,16 +179,21 @@ impl Policy {
     /// Reads the user's file entry by entry. A bad entry is skipped (and
     /// mentioned on stderr) and never costs the user their other settings.
     pub fn from_toml(text: &str) -> Result<Policy, PolicyError> {
-        let doc: toml::Table = text.parse().map_err(|e: toml::de::Error| PolicyError::Parse(e.to_string()))?;
+        let doc: toml::Table = text
+            .parse()
+            .map_err(|e: toml::de::Error| PolicyError::Parse(e.to_string()))?;
         let mut policy = Policy::defaults();
-        policy.safe_mode = doc.get("safe_mode").and_then(|v| v.as_bool()).unwrap_or(false);
+        policy.safe_mode = doc
+            .get("safe_mode")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let Some(tiers) = doc.get("tiers").and_then(|t| t.as_table()) else {
             return Ok(policy);
         };
         for (action, value) in tiers {
-            let tier = value
-                .as_str()
-                .and_then(|s| serde_json::from_value::<Tier>(serde_json::Value::String(s.to_string())).ok());
+            let tier = value.as_str().and_then(|s| {
+                serde_json::from_value::<Tier>(serde_json::Value::String(s.to_string())).ok()
+            });
             match tier {
                 Some(t) => {
                     if policy.set(action, t).is_err() {
@@ -159,7 +207,10 @@ impl Policy {
     }
 
     pub fn to_toml(&self) -> String {
-        let file = PolicyFile { safe_mode: self.safe_mode, tiers: self.overrides.clone() };
+        let file = PolicyFile {
+            safe_mode: self.safe_mode,
+            tiers: self.overrides.clone(),
+        };
         toml::to_string(&file).unwrap_or_default()
     }
 
@@ -172,7 +223,13 @@ impl Policy {
             }
         }
         names.sort();
-        names.into_iter().map(|n| { let t = self.tier_for(&n); (n, t) }).collect()
+        names
+            .into_iter()
+            .map(|n| {
+                let t = self.tier_for(&n);
+                (n, t)
+            })
+            .collect()
     }
 }
 
@@ -198,7 +255,13 @@ pub fn load_policy(path: &std::path::Path) -> (Policy, Option<String>) {
     {
         // Put the good copy back as the real file, so the next start finds it.
         let _ = save_policy(path, &p);
-        return (p, Some("Your permission settings were damaged, so I restored your last saved settings.".into()));
+        return (
+            p,
+            Some(
+                "Your permission settings were damaged, so I restored your last saved settings."
+                    .into(),
+            ),
+        );
     }
     let mut p = Policy::defaults();
     p.safe_mode = true;

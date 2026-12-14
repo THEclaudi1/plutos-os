@@ -23,7 +23,10 @@ impl SecretStore for MemoryStore {
         self.items.lock().unwrap().get(name).cloned()
     }
     fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
-        self.items.lock().unwrap().insert(name.to_string(), value.to_string());
+        self.items
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), value.to_string());
         Ok(())
     }
 }
@@ -89,12 +92,17 @@ impl MacKeychainStore {
 #[cfg(target_os = "macos")]
 impl SecretStore for MacKeychainStore {
     fn get(&self, name: &str) -> Option<String> {
-        let bytes = security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, name).ok()?;
+        let bytes =
+            security_framework::passwords::get_generic_password(KEYCHAIN_SERVICE, name).ok()?;
         String::from_utf8(bytes).ok()
     }
 
     fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
-        security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, name, value.as_bytes())
-            .map_err(|e| SecretError(e.to_string()))
+        security_framework::passwords::set_generic_password(
+            KEYCHAIN_SERVICE,
+            name,
+            value.as_bytes(),
+        )
+        .map_err(|e| SecretError(e.to_string()))
     }
 }

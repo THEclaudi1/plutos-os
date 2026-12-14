@@ -1,0 +1,12 @@
+Package: pikko-branding
+Version: @VERSION@
+Architecture: all
+Section: misc
+Priority: optional
+Maintainer: Pikko OS <packages@pikko.invalid>
+Depends: plymouth, plymouth-label, grub-common
+Recommends: fonts-inter
+Description: Plutos OS boot screen and GRUB theme
+ The Plymouth and GRUB themes for Plutos OS, plus pikko-boot-theme, a helper
+ that switches to them and back. Installing this package changes nothing about
+ how the computer boots; run "pikko-boot-theme enable" to switch.

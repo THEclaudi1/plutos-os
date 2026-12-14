@@ -1,0 +1,645 @@
+/* The dock (board: Main) and its cards (boards: Main, Control).
+   The dock is a glass pill over this screen's blurred wallpaper strip,
+   16 px above the bottom; it and its 8 px gap make the 96 px the surface
+   reserves. Cards, chips and notices float above it, over windows, so they
+   are a solid ink tint (no blur there). Type: Inter for the interface, Unbounded
+   for card headings, IBM Plex Mono for the where-tag and labels. */
+
+:root {
+  --dock-height: 96px;
+  --pill-height: 72px;
+  --pill-bottom: 16px;
+  --card-tint: rgba(46, 43, 51, var(--tint-opacity));
+  --line: rgba(255, 255, 255, 0.12);
+  --soft: #d9cdc0;
+}
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------ the pill */
+
+.dock {
+  position: fixed;
+  left: 50%;
+  bottom: var(--pill-bottom);
+  transform: translateX(-50%);
+  height: var(--pill-height);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 11px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  box-shadow: 0 20px 60px -20px rgba(0, 0, 0, 0.6);
+  isolation: isolate;
+  max-width: calc(100vw - 32px);
+}
+
+/* Auto-hide: out of sight, the dock sits below the screen's edge, clear.
+   It comes up over --dur-base (--ease-enter) and goes over --dur-fast
+   (--ease-exit), by `translate` and opacity only (`transform` stays the
+   centring); `visibility` only waits for the fade to end so nothing hidden
+   can be focused or read out. The page starts in the state it is in (no
+   animation on load). */
+.dock[data-autohide="true"] {
+  transition:
+    translate var(--dur-fast) var(--ease-exit),
+    opacity var(--dur-fast) var(--ease-exit),
+    visibility 0s var(--ease-exit) var(--dur-fast);
+}
+.dock[data-autohide="true"][data-shown="false"] {
+  translate: 0 calc(100% + var(--pill-bottom) + 24px);
+  opacity: 0;
+  visibility: hidden;
+}
+.dock[data-autohide="true"][data-shown="true"] {
+  transition:
+    translate var(--dur-base) var(--ease-enter),
+    opacity var(--dur-base) var(--ease-enter),
+    visibility 0s;
+}
+/* Reduced motion: no slide, a plain fade. */
+@media (prefers-reduced-motion: reduce) {
+  .dock[data-autohide="true"] {
+    transition:
+      opacity var(--dur-fast) var(--ease-standard),
+      visibility 0s var(--ease-standard) var(--dur-fast);
+  }
+  .dock[data-autohide="true"][data-shown="true"] {
+    transition:
+      opacity var(--dur-fast) var(--ease-standard),
+      visibility 0s;
+  }
+  .dock[data-autohide="true"][data-shown="false"] {
+    translate: none;
+  }
+}
+
+.dock .glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+.dock .glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(22, 20, 26, 0.62);
+}
+[data-hc] .dock .glass::after {
+  background: var(--ink);
+}
+/* High contrast: the dock itself is solid ink under its text. */
+[data-hc] .dock {
+  background: var(--ink);
+}
+
+.ask {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 520px;
+  flex: 0 1 520px;
+  min-width: 240px;
+  padding: 4px 4px 4px 6px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.07);
+}
+.ask:focus-within {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.spark {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--coral);
+  color: #16141a;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ask input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  caret-color: var(--coral);
+}
+.ask input::placeholder {
+  color: #c5b8a8;
+  opacity: 1;
+}
+/* The ring is on the whole field, not the bare text box. */
+.ask:has(input:focus-visible) {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.mic {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.mic:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+}
+
+.sep {
+  flex: none;
+  width: 1px;
+  height: 32px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.apps {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.app {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.app:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.all-apps,
+.overview-btn {
+  flex: none;
+  color: var(--soft);
+}
+.all-apps:hover,
+.overview-btn:hover {
+  color: var(--mist);
+}
+.app:active {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.tile.sky {
+  background: var(--sky);
+}
+.tile.coral {
+  background: var(--coral);
+}
+.tile.peach {
+  background: var(--peach);
+}
+.tile.mist {
+  background: var(--mist);
+}
+
+/* Running: a dot under the app; brighter for the one in front. */
+.dot {
+  position: absolute;
+  bottom: 3px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: rgba(244, 230, 210, 0.7);
+}
+.app[data-active="true"] .dot {
+  width: 12px;
+  margin-left: -6px;
+  border-radius: 2px;
+  background: var(--mist);
+}
+
+/* While the dock holds the keyboard: a clear layer over the screen that
+   takes the click that gives it back. */
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+/* ------------------------------------------- above the dock: one column */
+
+.overlay {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--dock-height) + 8px);
+  transform: translateX(-50%);
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.notice {
+  margin: 0;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--card-tint);
+  border: 1px solid var(--line);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.chip {
+  min-height: 40px;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--card-tint);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.chip:hover {
+  border-color: var(--coral);
+}
+
+.cards {
+  width: 100%;
+}
+
+/* ------------------------------------------------------------- cards */
+
+.card {
+  animation: var(--anim-land-in);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 560px;
+  padding: 20px 22px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--card-tint);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+[data-hc] .card {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* A card agentd raised by itself: said in the shell's words, in peach,
+   with a peach edge, so it never passes for the answer to an ask. */
+.card.pushed {
+  border-color: rgba(244, 230, 210, 0.55);
+  box-shadow:
+    inset 3px 0 0 var(--peach),
+    0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.asker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 6px;
+  background: rgba(244, 230, 210, 0.16);
+  color: var(--peach);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.asker::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--peach);
+}
+
+.where {
+  align-self: flex-start;
+  padding: 3px 10px;
+  border-radius: 6px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+}
+.where.device {
+  background: rgba(140, 203, 234, 0.14);
+  color: var(--sky);
+}
+.where.cloud {
+  background: rgba(201, 142, 98, 0.14);
+  color: var(--coral);
+}
+
+.card-heading {
+  margin: 0;
+  flex: none;
+  font-family: var(--font-heading);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  line-height: 1.3;
+  letter-spacing: var(--ls-title);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.card-heading:focus {
+  outline: none;
+}
+.card[data-kind="working"] {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  align-items: center;
+}
+.card[data-kind="working"] .card-heading {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+.card-body,
+.card-note {
+  margin: 0;
+  color: var(--soft);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+.card-note {
+  color: var(--peach);
+}
+
+/* An approval's summary never pushes its list away: at most six lines,
+   the rest scrolls, with a fade and a cue while there is more. */
+.card-heading.clamped {
+  max-height: calc(1.3em * 6);
+  overflow-y: auto;
+}
+.card-heading.more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.3em), transparent);
+}
+.card-heading.clamped:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.details,
+.not-run ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  font-size: var(--fs-body);
+  font-variant-numeric: tabular-nums;
+  border-radius: 6px;
+}
+/* The list takes the room left; it never shrinks below its first items
+   (set on the element), and a fade says there is more below. */
+.details {
+  flex: 1 1 auto;
+}
+.details.more {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+.details:focus-visible,
+.not-run ul:focus-visible {
+  outline-offset: 0;
+}
+.details li,
+.not-run li {
+  padding: 10px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  overflow-wrap: anywhere;
+}
+.details li:last-child,
+.not-run li:last-child {
+  border-bottom: 0;
+}
+.more-cue {
+  flex: none;
+  margin: -6px 0 0;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+}
+.not-run {
+  flex: none;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.05);
+}
+.not-run ul {
+  max-height: 96px;
+}
+.not-run .label {
+  margin: 0 0 2px;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+}
+.not-run li {
+  padding: 6px 0;
+  color: var(--soft);
+  font-size: var(--fs-body);
+}
+
+.card-actions {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.btn.go {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #16141a;
+  font-weight: var(--fw-semibold);
+}
+.btn.go:hover {
+  background: #d2a786;
+}
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+}
+/* A new card's buttons, before they take clicks. */
+.btn.arming {
+  opacity: 0.45;
+  transition: opacity var(--dur-base) var(--ease-standard);
+}
+[data-reduce-motion] .btn.arming {
+  transition: none;
+}
+
+.queue-cue {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--card-tint);
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Working: the logo with its moon orbiting, in the colour of where it runs. */
+.pulse {
+  flex: none;
+  display: flex;
+  color: var(--grey);
+}
+.pulse.device {
+  color: var(--sky);
+}
+.pulse.cloud {
+  color: var(--coral);
+}
+
+/* The tour (first-run): one chip above the ask bar with a pointer down at
+   it, and a small close for the person who wants none of it. */
+.tour {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.tour-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.tour .chip {
+  border-color: var(--coral);
+}
+.tour-x {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--card-tint);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  cursor: pointer;
+}
+.tour-x:hover {
+  border-color: var(--coral);
+}
+.tour-pointer {
+  width: 0;
+  height: 0;
+  border-left: 8px solid transparent;
+  border-right: 8px solid transparent;
+  border-top: 10px solid var(--coral);
+}

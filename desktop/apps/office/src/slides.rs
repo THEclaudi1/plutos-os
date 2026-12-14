@@ -1,0 +1,628 @@
+//! Slides' module: one `SlidesModule` per `pikko-app slides` process, with one
+//! small session per window.
+//!
+//! A deck lives in Pikko's own format (`pikko-doc`, extension `.pikkoslides`).
+//! The page holds the editor and the show; the module opens, validates and
+//! writes files, runs `pikko-export` with a fixed command line, and is the
+//! only thing that asks agentd for `docs.create` (through the locked-down
+//! `Invoker`, in the Docs module that this one borrows for the dock flow).
+//!
+//! Safety rules this file keeps:
+//! - a save writes a temporary file beside the target and renames it over, so
+//!   a power cut leaves the old file or the new one, never half of one;
+//! - a body is parsed with the format's strict parser and `validate`d before
+//!   anything is written; a refused body changes nothing;
+//! - an export never overwrites (a numbered name is used instead) and runs
+//!   `pikko-export` with a fixed command line, no shell, no agentd;
+//! - nothing leaves the device unless the person asks: the only request to
+//!   the assistant is "make a deck from this document", and a cloud one asks
+//!   first, on the shell's dock, never in this window (ruling P35). The
+//!   document's path exists only inside that one request;
+//! - while a slideshow runs the module holds the shell's notifications
+//!   (`Shell1.SetPresenting`), through one lasting bus connection so the shell
+//!   can drop the hold if this process dies.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::future::Future;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pikko_app_bridge::roots::Roots;
+use pikko_app_bridge::{HandoffStep, SlideExportFormat};
+use pikko_apps_common::chunks::{Assembler, ChunkError, UploadId};
+use pikko_apps_common::tokens::{existing_file, save_target};
+use pikko_doc::{
+    AssetId, Body, Container, Deck, FORMAT_VERSION, Kind, Layout, MAX_ASSET_BYTES, MAX_BODY_BYTES,
+    MAX_SLIDES, MAX_UNPACKED_BYTES, Run, Slide, Theme, load, save, validate,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use crate::onlyoffice::Handoff;
+
+use crate::docs::{
+    DocsModule, GENERIC, MakeStart, Waiter, file_name, lock, mime_of, save_words, stem,
+    write_atomic,
+};
+
+/// The extension of Pikko's own deck files.
+pub const EXTENSION: &str = "pikkoslides";
+/// Where the installed export helper is (fixed; the module never searches).
+pub use crate::docs::EXPORT_PROGRAM;
+/// The words sent with a document when a deck is made from it. Fixed: the
+/// page chooses the document, never the request.
+pub const FROM_DOCUMENT_PROMPT: &str = "Make a slide deck from this document.";
+
+const EXPORT_TIMEOUT: Duration = Duration::from_secs(120);
+const MAX_SESSIONS: usize = 16;
+const MAX_PICTURE_BYTES: usize = MAX_UNPACKED_BYTES - MAX_BODY_BYTES - 1024 * 1024;
+const MAX_EXPORT_NAMES: u32 = 99;
+
+const TOO_BIG_TO_SAVE: &str = "This deck is too big to save. The limit is 5 MB of text, so remove some slides or split it into two decks.";
+const SAVE_FIRST: &str = "Save the deck first.";
+const CHOOSE_FIRST: &str = "Choose where to save first.";
+const NOT_UNDERSTOOD: &str = "That deck couldn't be understood, so nothing was saved.";
+const HANDOFF: &str =
+    "Slides opens its own decks. PowerPoint and other Office files can be edited in OnlyOffice.";
+const OFFICE_EXTENSIONS: &[&str] = &[
+    "pptx", "ppt", "potx", "odp", "docx", "doc", "odt", "rtf", "xlsx", "xls", "ods",
+];
+
+/// The shell's notification hold for a slideshow. The real one calls
+/// `Shell1.SetPresenting` on one lasting session-bus connection; tests give a
+/// fake that records the calls.
+pub trait PresentingHold: Send + Sync + 'static {
+    fn set_presenting(
+        &self,
+        on: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+}
+
+/// The real hold: `Shell1.SetPresenting` over a session-bus connection that
+/// lives as long as this value. The shell records this connection's name and
+/// also drops the hold if the name disappears (a crash).
+#[derive(Default)]
+pub struct ShellHold {
+    conn: Mutex<Option<zbus::Connection>>,
+}
+
+impl PresentingHold for ShellHold {
+    fn set_presenting(
+        &self,
+        on: bool,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            const FAIL: &str = "I couldn't reach the desktop to hold notifications.";
+            let cached = self.conn.lock().map_err(|_| FAIL.to_owned())?.clone();
+            let conn = match cached {
+                Some(c) => c,
+                None => {
+                    let c = zbus::Connection::session()
+                        .await
+                        .map_err(|_| FAIL.to_owned())?;
+                    if let Ok(mut slot) = self.conn.lock() {
+                        *slot = Some(c.clone());
+                    }
+                    c
+                }
+            };
+            conn.call_method(
+                Some(pikko_shell_core::shellctl::BUS_NAME),
+                pikko_shell_core::shellctl::PATH,
+                Some(pikko_shell_core::shellctl::INTERFACE),
+                pikko_shell_core::shellctl::SET_PRESENTING,
+                &(on,),
+            )
+            .await
+            .map(|_| ())
+            .map_err(|_| FAIL.to_owned())
+        })
+    }
+}
+
+struct Session {
+    /// The file the deck lives in; `None` until the first save.
+    target: Option<PathBuf>,
+    /// Where `SlidesSaveAs` chose; becomes `target` once a save succeeds.
+    pending: Option<PathBuf>,
+    assets: BTreeMap<AssetId, Vec<u8>>,
+    uploads: Assembler,
+    /// The token and script of the body last handed to the page.
+    body: Option<(String, Vec<u8>)>,
+    used: u64,
+}
+
+impl Session {
+    fn new(used: u64) -> Session {
+        Session {
+            target: None,
+            pending: None,
+            assets: BTreeMap::new(),
+            uploads: Assembler::new(),
+            body: None,
+            used,
+        }
+    }
+
+    fn picture_bytes(&self) -> usize {
+        self.assets.values().map(Vec::len).sum()
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    sessions: HashMap<u32, Session>,
+    tick: u64,
+}
+
+pub struct SlidesModule {
+    inner: Mutex<Inner>,
+    export_program: PathBuf,
+    handoff: Handoff,
+    /// The dock flow for `docs.create` (one question at a time) is Docs'.
+    maker: Arc<DocsModule>,
+    hold: Arc<dyn PresentingHold>,
+    /// Windows with a slideshow running.
+    presenting: tokio::sync::Mutex<HashSet<u32>>,
+}
+
+/// A blank deck: one title slide.
+pub fn blank() -> Deck {
+    Deck {
+        format_version: FORMAT_VERSION,
+        title: "Untitled".to_owned(),
+        theme: Theme::Pikko,
+        slides: vec![Slide {
+            layout: Layout::Title,
+            title: vec![Run::plain("Untitled")],
+            body: Vec::new(),
+            right: Vec::new(),
+            image: None,
+            notes: String::new(),
+        }],
+    }
+}
+
+fn chunk_words(e: ChunkError) -> String {
+    match e {
+        ChunkError::OverCap => TOO_BIG_TO_SAVE.to_owned(),
+        other => other.words().to_owned(),
+    }
+}
+
+impl SlidesModule {
+    /// `maker` is the Docs module that runs the dock flow for a deck made
+    /// from a document; `hold` is the shell's notification hold.
+    pub fn new(
+        maker: Arc<DocsModule>,
+        export_program: PathBuf,
+        hold: Arc<dyn PresentingHold>,
+    ) -> Arc<SlidesModule> {
+        Arc::new(SlidesModule {
+            inner: Mutex::new(Inner::default()),
+            handoff: Handoff::new(export_program.clone()),
+            export_program,
+            maker,
+            hold,
+            presenting: tokio::sync::Mutex::new(HashSet::new()),
+        })
+    }
+
+    /// Runs `f` on window `win`'s session, making it (and dropping the least
+    /// recently used one past [`MAX_SESSIONS`]) when there is none.
+    fn with<T>(
+        &self,
+        win: u32,
+        f: impl FnOnce(&mut Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut inner = lock(&self.inner)?;
+        inner.tick += 1;
+        let tick = inner.tick;
+        if !inner.sessions.contains_key(&win) {
+            if inner.sessions.len() >= MAX_SESSIONS
+                && let Some(oldest) = inner
+                    .sessions
+                    .iter()
+                    .min_by_key(|(_, s)| s.used)
+                    .map(|(k, _)| *k)
+            {
+                inner.sessions.remove(&oldest);
+            }
+            inner.sessions.insert(win, Session::new(tick));
+        }
+        let s = inner
+            .sessions
+            .get_mut(&win)
+            .ok_or_else(|| GENERIC.to_owned())?;
+        s.used = tick;
+        f(s)
+    }
+
+    /// A file for the dynamic resolver: `slides/body/<token>` or
+    /// `slides/asset/<sha256>`.
+    pub fn content(&self, key: &str) -> Option<(Vec<u8>, &'static str)> {
+        let inner = self.inner.lock().ok()?;
+        if let Some(token) = key.strip_prefix("slides/body/") {
+            return inner.sessions.values().find_map(|s| {
+                s.body
+                    .as_ref()
+                    .filter(|(t, _)| t == token)
+                    .map(|(_, b)| (b.clone(), "text/javascript"))
+            });
+        }
+        if let Some(hex) = key.strip_prefix("slides/asset/") {
+            let id = AssetId(hex.to_owned());
+            if !id.is_well_formed() {
+                return None;
+            }
+            return inner.sessions.values().find_map(|s| {
+                let bytes = s.assets.get(&id)?;
+                Some((bytes.clone(), mime_of(bytes)?))
+            });
+        }
+        None
+    }
+
+    // ------------------------------------------------------ open and new
+
+    /// The reply for a deck now open in `win`. The body is served as a script
+    /// that hands the text to `JSON.parse` (the page may not fetch).
+    fn hand_over(s: &mut Session, deck: &Deck, name: &str, saved: bool) -> Result<Value, String> {
+        let body = serde_json::to_vec(deck).map_err(|_| GENERIC.to_owned())?;
+        if body.len() > MAX_BODY_BYTES {
+            return Err("That deck is too big to open.".to_owned());
+        }
+        let text = String::from_utf8(body).map_err(|_| GENERIC.to_owned())?;
+        let literal = serde_json::to_string(&text).map_err(|_| GENERIC.to_owned())?;
+        let script = format!("window.__pikkoSlidesBody=JSON.parse({literal});");
+        let token = Uuid::new_v4().simple().to_string();
+        let url = format!("pikko://app/slides/body/{token}");
+        s.body = Some((token, script.into_bytes()));
+        Ok(json!({ "body_url": url, "name": name, "saved": saved }))
+    }
+
+    /// A new, blank, unsaved deck.
+    pub fn new_deck(&self, win: u32) -> Result<Value, String> {
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            Self::hand_over(s, &blank(), "Untitled", false)
+        })
+    }
+
+    /// A new, unsaved deck that starts as a copy of a template from the
+    /// package (`path` is the package's own file, never a page's). It has no
+    /// file behind it, so Save asks where to keep it.
+    pub fn new_from_template(&self, win: u32, path: &Path, title: &str) -> Result<Value, String> {
+        let c = crate::docs::read_template(path, Kind::Deck)?;
+        let Body::Deck(deck) = c.body else {
+            return Err("That template isn't a slide deck.".to_owned());
+        };
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            s.assets = c.assets;
+            Self::hand_over(s, &deck, title, false)
+        })
+    }
+
+    /// Opens a file the person chose. `path` came from a token the host
+    /// resolved; it is checked against `roots` again here. A PowerPoint or
+    /// other Office file is not imported: the reply says so (`handoff`).
+    pub fn open(&self, win: u32, path: &Path, roots: &Roots) -> Result<Value, String> {
+        let path = existing_file(roots, path)?;
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if OFFICE_EXTENSIONS.contains(&ext.as_str()) {
+            return Ok(
+                json!({ "handoff": "onlyoffice", "message": HANDOFF, "name": file_name(&path) }),
+            );
+        }
+        match ext.as_str() {
+            EXTENSION => {}
+            "pikkodoc" => return Err("That's a document. Open it in Docs.".to_owned()),
+            "pikkosheet" => return Err("That's a spreadsheet. Open it in Sheets.".to_owned()),
+            _ => return Err("Slides can't open that kind of file.".to_owned()),
+        }
+        let len = std::fs::metadata(&path)
+            .map_err(|_| "That file isn't available any more.".to_owned())?
+            .len();
+        if len > (MAX_UNPACKED_BYTES as u64) + 1024 * 1024 {
+            return Err("That deck is too big to open.".to_owned());
+        }
+        let bytes = std::fs::read(&path).map_err(|_| "I couldn't read that file.".to_owned())?;
+        let c = load(&bytes).map_err(|e| e.to_string())?;
+        validate(&c).map_err(|e| e.to_string())?;
+        let Body::Deck(deck) = c.body else {
+            return Err("That file isn't a slide deck.".to_owned());
+        };
+        let name = stem(&path);
+        self.with(win, |s| {
+            let used = s.used;
+            *s = Session::new(used);
+            s.assets = c.assets;
+            s.target = Some(path);
+            Self::hand_over(s, &deck, &name, true)
+        })
+    }
+
+    // ------------------------------------------------------------- uploads
+
+    /// Opens an upload of exactly `total` bytes; `{ upload }`. Over the cap is
+    /// refused in plain words and nothing is opened.
+    pub fn save_begin(&self, win: u32, total: u32) -> Result<Value, String> {
+        self.with(win, |s| {
+            let id = s
+                .uploads
+                .begin(total as usize, MAX_BODY_BYTES)
+                .map_err(chunk_words)?;
+            Ok(json!({ "upload": id.0 }))
+        })
+    }
+
+    pub fn save_chunk(&self, win: u32, upload: u32, seq: u32, text: &str) -> Result<Value, String> {
+        self.with(win, |s| {
+            s.uploads
+                .put(UploadId(upload), seq, text)
+                .map_err(chunk_words)?;
+            Ok(Value::Null)
+        })
+    }
+
+    /// The upload is whole: parse, validate and write the deck's file.
+    pub fn save_end(&self, win: u32, upload: u32, roots: &Roots) -> Result<Value, String> {
+        let (target, bytes) = self.with(win, |s| {
+            let text = s.uploads.finish(UploadId(upload)).map_err(chunk_words)?;
+            let deck: Deck = serde_json::from_str(&text).map_err(|_| NOT_UNDERSTOOD.to_owned())?;
+            let c = container_of(s, deck);
+            validate(&c).map_err(|e| e.to_string())?;
+            let bytes = save(&c).map_err(|e| e.to_string())?;
+            let target = s
+                .pending
+                .clone()
+                .or_else(|| s.target.clone())
+                .ok_or_else(|| CHOOSE_FIRST.to_owned())?;
+            Ok((target, bytes))
+        })?;
+        // Checked again just before writing: inside the roots, a plain name,
+        // our own extension, and not a link or a folder.
+        let target = save_target(roots, &target, EXTENSION)?;
+        write_atomic(&target, &bytes).map_err(|e| save_words(&e))?;
+        let name = file_name(&target);
+        self.with(win, |s| {
+            s.target = Some(target);
+            s.pending = None;
+            Ok(())
+        })?;
+        Ok(json!({ "name": name, "saved": true }))
+    }
+
+    /// Keeps a place chosen by the Save As dialog for the next save.
+    pub fn choose_target(&self, win: u32, path: PathBuf) -> Result<Value, String> {
+        let name = file_name(&path);
+        self.with(win, |s| {
+            s.pending = Some(path);
+            Ok(json!({ "name": name }))
+        })
+    }
+
+    // ------------------------------------------------------------ pictures
+
+    /// Keeps a PNG or JPEG the person chose. `path` came from a token the
+    /// host resolved. The picture is checked the way a save would check it.
+    pub fn add_image(&self, win: u32, path: &Path, roots: &Roots) -> Result<Value, String> {
+        let path = existing_file(roots, path)?;
+        let len = std::fs::metadata(&path)
+            .map_err(|_| "That file isn't available any more.".to_owned())?
+            .len();
+        if len > MAX_ASSET_BYTES as u64 {
+            return Err("That picture is over 20 MB.".to_owned());
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(&path)
+            .and_then(|f| f.take(MAX_ASSET_BYTES as u64 + 1).read_to_end(&mut bytes))
+            .map_err(|_| "I couldn't read that picture.".to_owned())?;
+        if bytes.len() > MAX_ASSET_BYTES {
+            return Err("That picture is over 20 MB.".to_owned());
+        }
+        if mime_of(&bytes).is_none() {
+            return Err("Slides can use PNG and JPEG pictures.".to_owned());
+        }
+        let id = AssetId::of(&bytes);
+        let mut probe_deck = blank();
+        probe_deck.slides.push(Slide {
+            layout: Layout::Picture,
+            title: Vec::new(),
+            body: Vec::new(),
+            right: Vec::new(),
+            image: Some(id.clone()),
+            notes: String::new(),
+        });
+        let mut probe = Container {
+            kind: Kind::Deck,
+            body: Body::Deck(probe_deck),
+            assets: BTreeMap::new(),
+        };
+        probe.assets.insert(id.clone(), bytes.clone());
+        validate(&probe).map_err(|e| e.to_string())?;
+        self.with(win, |s| {
+            if !s.assets.contains_key(&id) && s.picture_bytes() + bytes.len() > MAX_PICTURE_BYTES {
+                return Err("This deck already holds as many pictures as it can.".to_owned());
+            }
+            s.assets.insert(id.clone(), bytes);
+            Ok(json!({ "asset": id.0, "url": format!("pikko://app/slides/asset/{}", id.0) }))
+        })
+    }
+
+    // -------------------------------------------------------------- export
+
+    /// Writes a PowerPoint or PDF copy beside the saved deck. Never over
+    /// another file: a taken name gets a number. No assistant is involved.
+    pub async fn export(
+        &self,
+        win: u32,
+        format: SlideExportFormat,
+        roots: &Roots,
+    ) -> Result<Value, String> {
+        let target = self.with(win, |s| {
+            s.target.clone().ok_or_else(|| SAVE_FIRST.to_owned())
+        })?;
+        let input = existing_file(roots, &target).map_err(|_| SAVE_FIRST.to_owned())?;
+        let word = match format {
+            SlideExportFormat::Pptx => "pptx",
+            SlideExportFormat::Pdf => "pdf",
+        };
+        let dir = input
+            .parent()
+            .ok_or_else(|| GENERIC.to_owned())?
+            .to_path_buf();
+        let base = stem(&input);
+        let mut out = None;
+        for n in 1..=MAX_EXPORT_NAMES {
+            let name = if n == 1 {
+                format!("{base}.{word}")
+            } else {
+                format!("{base} ({n}).{word}")
+            };
+            let candidate = dir.join(&name);
+            if std::fs::symlink_metadata(&candidate).is_err() {
+                out = Some((candidate, name));
+                break;
+            }
+        }
+        let Some((out, name)) = out else {
+            return Err(
+                "There are too many copies of this deck in that folder already.".to_owned(),
+            );
+        };
+        // Fixed command line: input, format word, output. No `--replace`.
+        let mut child = tokio::process::Command::new(&self.export_program)
+            .arg(&input)
+            .arg(word)
+            .arg(&out)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|_| "Exporting isn't installed on this computer.".to_owned())?;
+        let status = tokio::time::timeout(EXPORT_TIMEOUT, child.wait())
+            .await
+            .map_err(|_| "That took too long, so I stopped. Nothing was changed.".to_owned())?
+            .map_err(|_| GENERIC.to_owned())?;
+        if !status.success() {
+            return Err("I couldn't make that copy. Your deck wasn't changed.".to_owned());
+        }
+        Ok(json!({ "name": name, "format": word }))
+    }
+
+    // ------------------------------------------------------- OnlyOffice
+
+    /// Heavy editing in OnlyOffice, on a copy of the saved deck. The page
+    /// saves first; the copy is not synced back.
+    pub async fn edit_in_onlyoffice(
+        &self,
+        win: u32,
+        step: HandoffStep,
+        roots: &Roots,
+    ) -> Result<Value, String> {
+        match step {
+            HandoffStep::Check => Ok(self.handoff.check().await),
+            HandoffStep::Install => self.handoff.install(),
+            HandoffStep::Open => {
+                let target = self.with(win, |s| {
+                    s.target.clone().ok_or_else(|| SAVE_FIRST.to_owned())
+                })?;
+                let input = existing_file(roots, &target).map_err(|_| SAVE_FIRST.to_owned())?;
+                self.handoff.open(&input, "pptx").await
+            }
+        }
+    }
+
+    // ------------------------------------------------- make from a document
+
+    /// Sends `docs.create { kind: "deck" }` with `args` (built by the host
+    /// from [`FROM_DOCUMENT_PROMPT`] and the document's token, so the path
+    /// exists only inside this call). Made on this device at once (with no
+    /// model, the template deck with placeholders), or the question is on the
+    /// dock and [`SlidesModule::from_document_wait`] is called next.
+    pub async fn from_document_start(
+        &self,
+        agent: &pikko_shell_core::agent::AgentClient,
+        args: Value,
+    ) -> Result<MakeStart, String> {
+        self.maker.make_start(agent, args).await
+    }
+
+    /// Waits for how the approval ended; on approval, the new deck's path.
+    pub async fn from_document_wait(
+        &self,
+        w: Waiter,
+    ) -> Result<(PathBuf, Option<&'static str>), String> {
+        self.maker.make_wait(w).await
+    }
+
+    // ----------------------------------------------------------- presenting
+
+    /// A slideshow starts in `win` at slide `from` (0-based). Notifications
+    /// are held first; if the hold can't be made the show does not start, so
+    /// nothing private pops up on a projector.
+    pub async fn present(&self, win: u32, from: u32) -> Result<Value, String> {
+        if from as usize >= MAX_SLIDES {
+            return Err("That slide isn't in this deck.".to_owned());
+        }
+        let mut on = self.presenting.lock().await;
+        if on.is_empty() {
+            self.hold.set_presenting(true).await.map_err(|_| {
+                "I couldn't stop notifications from popping up, so I didn't start the slideshow."
+                    .to_owned()
+            })?;
+        }
+        on.insert(win);
+        Ok(json!({ "presenting": true, "from": from }))
+    }
+
+    /// The slideshow in `win` is over. The shell's hold ends with the last one.
+    pub async fn end_present(&self, win: u32) -> Result<Value, String> {
+        let mut on = self.presenting.lock().await;
+        if on.remove(&win) && on.is_empty() {
+            self.hold.set_presenting(false).await?;
+        }
+        Ok(Value::Null)
+    }
+
+    /// Every slideshow is over (the app is hidden or its last window closed).
+    pub async fn end_all(&self) {
+        let mut on = self.presenting.lock().await;
+        if !on.is_empty() {
+            on.clear();
+            let _ = self.hold.set_presenting(false).await;
+        }
+    }
+}
+
+/// `deck` with the pictures of session `s` it uses.
+fn container_of(s: &Session, deck: Deck) -> Container {
+    let used: Vec<&AssetId> = deck
+        .slides
+        .iter()
+        .filter_map(|sl| sl.image.as_ref())
+        .collect();
+    let assets = s
+        .assets
+        .iter()
+        .filter(|(id, _)| used.contains(id))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Container {
+        kind: Kind::Deck,
+        body: Body::Deck(deck),
+        assets,
+    }
+}

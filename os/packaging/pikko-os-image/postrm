@@ -1,0 +1,8 @@
+#!/bin/sh
+# Gives Ubuntu's os-release back when the package goes.
+set -e
+case "$1" in
+  remove|abort-install|disappear)
+    dpkg-divert --package pikko-os-image --rename --divert /usr/lib/os-release.ubuntu --remove /usr/lib/os-release
+    ;;
+esac

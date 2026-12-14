@@ -1,0 +1,16 @@
+# Plutos Terminal: the rc file bash starts with (bash --rcfile ... -i).
+# First, keep the two private values out of the environment, so nothing the
+# person runs, their own .bashrc included, ever inherits them.
+if [ -n "${PIKKO_TERMINAL_FIFO-}" ]; then
+  __pikko_fifo=$PIKKO_TERMINAL_FIFO
+  __pikko_nonce=${PIKKO_TERMINAL_NONCE-}
+  unset PIKKO_TERMINAL_FIFO PIKKO_TERMINAL_NONCE
+fi
+# Then what an ordinary interactive bash loads.
+[ -r /etc/bash.bashrc ] && . /etc/bash.bashrc
+[ -r "$HOME/.bashrc" ] && . "$HOME/.bashrc"
+# Then the integration, after the person's own prompt and traps are in place.
+# It sits next to this file (the rig points PIKKO_TERMINAL_DATA at a copy).
+__pikko_dir=${BASH_SOURCE[0]%/*}
+[ -r "$__pikko_dir/integration.bash" ] && . "$__pikko_dir/integration.bash"
+unset __pikko_dir

@@ -1,0 +1,28 @@
+pikko-os-image
+==============
+
+Settings that make the Plutos OS image Plutos OS. Only the image installs this
+package; a converted Ubuntu desktop never does, so its /etc/os-release stays
+Ubuntu's.
+
+  /usr/lib/os-release            Plutos OS identity (ID=pikko, ID_LIKE=ubuntu,
+                                 UBUNTU_CODENAME kept). Ubuntu's file is put
+                                 aside as /usr/lib/os-release.ubuntu (a dpkg
+                                 diversion, the package's only script work).
+  /etc/apt/sources.list.d/pikko.sources
+  /etc/apt/keyrings/pikko.gpg    Plutos updates from the signed Plutos apt site
+                                 (the same key path as the README's steps).
+  /usr/share/icons/hicolor/scalable/apps/pikko.svg
+                                 the LOGO icon os-release names.
+  /etc/apt/sources.list.d/mozilla.sources
+  /usr/share/keyrings/packages.mozilla.org.asc
+  /etc/apt/preferences.d/pikko-firefox-from-mozilla
+  /etc/apt/apt.conf.d/52pikko-firefox-from-mozilla
+                                 Firefox from Mozilla's apt repository, kept up
+                                 to date by unattended-upgrades; Ubuntu's snap
+                                 shim is pinned out. snapd is not pinned: it
+                                 installs on the first Snap install.
+  /etc/systemd/zram-generator.conf, /usr/lib/systemd/oomd.conf.d/50-pikko.conf
+                                 zram swap and systemd-oomd.
+  pikko-live-ready.service       live session only (boot=casper): prints
+                                 PIKKO LIVE READY on the console for tests.

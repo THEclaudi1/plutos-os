@@ -1,0 +1,20 @@
+/* Pikko's design tokens. Colours and type from the design; fonts come from
+   Ubuntu's packages (fonts-inter, fonts-sora, fonts-ibm-plex), never fetched. */
+:root {
+  --coral: #FF8A66; /* cloud, primary buttons */
+  --sky: #9FD3FF; /* "on this device" */
+  --ink: #0B1520;
+  --peach: #FFE2BE;
+  --mist: #EAF0F5;
+  --grey: #9AA6B2; /* neutral: "Thinking…", the hollow "Assistant off" ring */
+
+  --font-heading: "Sora", "Inter", sans-serif;
+  --font-ui: "Inter", sans-serif;
+  --font-mono: "IBM Plex Mono", monospace;
+
+  --focus-ring: 2px solid var(--sky);
+  /* Over windows: a solid tint at about 88% opacity instead of blur. */
+  --tint-opacity: 0.88;
+  --titlebar-height: 40px;
+  --menubar-height: 32px;
+}

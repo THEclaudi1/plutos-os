@@ -80,14 +80,20 @@ fn the_schedule_matches_the_design() {
     assert_eq!(CHECK_EVERY, Duration::from_secs(6 * 3600));
     assert_eq!(HTTP_TIMEOUT, Duration::from_secs(10));
     assert_eq!(BREW_TIMEOUT, Duration::from_secs(15 * 60));
-    assert_eq!(LATEST_RELEASE_URL, "https://api.github.com/repos/pikkoos/pikko-os/releases/latest");
+    assert_eq!(
+        LATEST_RELEASE_URL,
+        "https://api.github.com/repos/plutos-operating-system/plutos-os/releases/latest"
+    );
 }
 
 // ------------------------------------------------------------ decisions
 
 #[test]
 fn a_newer_tag_means_upgrade() {
-    assert_eq!(decide(&v("0.2.0"), "v0.2.1"), Ok(Decision::Upgrade(v("0.2.1"))));
+    assert_eq!(
+        decide(&v("0.2.0"), "v0.2.1"),
+        Ok(Decision::Upgrade(v("0.2.1")))
+    );
 }
 
 #[test]
@@ -109,8 +115,10 @@ fn a_tag_that_is_not_a_version_is_an_error_not_an_upgrade() {
 // ------------------------------------------------------------ settings
 
 fn env_from(pairs: &[(&str, &Path)]) -> impl Fn(&str) -> Option<OsString> {
-    let map: Vec<(String, OsString)> =
-        pairs.iter().map(|(k, p)| (k.to_string(), p.as_os_str().to_os_string())).collect();
+    let map: Vec<(String, OsString)> = pairs
+        .iter()
+        .map(|(k, p)| (k.to_string(), p.as_os_str().to_os_string()))
+        .collect();
     move |k| map.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone())
 }
 
@@ -122,12 +130,17 @@ fn settings_live_with_the_other_pikko_settings() {
         Some(PathBuf::from("/home/a/.config/pikko/updates.toml"))
     );
     assert_eq!(
-        settings_path_from(&env_from(&[("HOME", home), ("XDG_CONFIG_HOME", Path::new("/x"))])),
+        settings_path_from(&env_from(&[
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", Path::new("/x"))
+        ])),
         Some(PathBuf::from("/x/pikko/updates.toml"))
     );
     assert_eq!(
         status_path_from(&env_from(&[("HOME", Path::new("/Users/a"))])),
-        Some(PathBuf::from("/Users/a/Library/Caches/pikko/update-status.json"))
+        Some(PathBuf::from(
+            "/Users/a/Library/Caches/pikko/update-status.json"
+        ))
     );
     assert_eq!(settings_path_from(&env_from(&[])), None);
 }
@@ -139,11 +152,17 @@ fn updates_are_on_unless_turned_off() {
     assert!(load_auto_updates(&p), "missing file means on");
     save_auto_updates(&p, false).unwrap();
     assert!(!load_auto_updates(&p));
-    assert_eq!(std::fs::read_to_string(&p).unwrap(), "auto_updates = false\n");
+    assert_eq!(
+        std::fs::read_to_string(&p).unwrap(),
+        "auto_updates = false\n"
+    );
     save_auto_updates(&p, true).unwrap();
     assert!(load_auto_updates(&p));
     std::fs::write(&p, "not toml at all [").unwrap();
-    assert!(load_auto_updates(&p), "an unreadable file keeps the default");
+    assert!(
+        load_auto_updates(&p),
+        "an unreadable file keeps the default"
+    );
 }
 
 #[test]
@@ -171,7 +190,10 @@ fn status_round_trips_and_is_private() {
     };
     save_status(&p, &s).unwrap();
     assert_eq!(load_status(&p), Some(s));
-    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
     std::fs::write(&p, "{broken").unwrap();
     assert_eq!(load_status(&p), None);
 }
@@ -180,9 +202,23 @@ fn status_round_trips_and_is_private() {
 fn every_outcome_reads_as_plain_words() {
     let cases = [
         (CheckOutcome::UpToDate, "up to date"),
-        (CheckOutcome::Upgraded { to: "0.2.1".into() }, "updated to 0.2.1"),
-        (CheckOutcome::UpgradeFailed { to: "0.2.1".into(), message: "boom".into() }, "boom"),
-        (CheckOutcome::CheckFailed { message: "offline".into() }, "offline"),
+        (
+            CheckOutcome::Upgraded { to: "0.2.1".into() },
+            "updated to 0.2.1",
+        ),
+        (
+            CheckOutcome::UpgradeFailed {
+                to: "0.2.1".into(),
+                message: "boom".into(),
+            },
+            "boom",
+        ),
+        (
+            CheckOutcome::CheckFailed {
+                message: "offline".into(),
+            },
+            "offline",
+        ),
         (CheckOutcome::NoBrew, "Homebrew"),
     ];
     for (o, want) in cases {
@@ -196,14 +232,19 @@ fn every_outcome_reads_as_plain_words() {
 async fn the_latest_tag_is_read_without_identifiers() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
-        .and(path("/repos/pikkoos/pikko-os/releases/latest"))
+        .and(path(
+            "/repos/plutos-operating-system/plutos-os/releases/latest",
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "tag_name": "v0.2.1", "name": "Pikko v0.2.1"
+            "tag_name": "v0.2.1", "name": "Plutos v0.2.1"
         })))
         .expect(1)
         .mount(&server)
         .await;
-    let url = format!("{}/repos/pikkoos/pikko-os/releases/latest", server.uri());
+    let url = format!(
+        "{}/repos/plutos-operating-system/plutos-os/releases/latest",
+        server.uri()
+    );
     let src = GithubLatest::new(url, "0.2.0").unwrap();
     assert_eq!(src.latest_tag().await, Ok("v0.2.1".to_string()));
 
@@ -245,7 +286,8 @@ async fn a_slow_server_times_out() {
         )
         .mount(&server)
         .await;
-    let src = GithubLatest::with_timeout(server.uri(), "0.2.0", Duration::from_millis(200)).unwrap();
+    let src =
+        GithubLatest::with_timeout(server.uri(), "0.2.0", Duration::from_millis(200)).unwrap();
     let started = std::time::Instant::now();
     assert!(src.latest_tag().await.is_err());
     assert!(started.elapsed() < Duration::from_secs(2));
@@ -257,7 +299,7 @@ async fn a_slow_server_times_out() {
 fn the_upgrade_command_is_fixed() {
     let inv = brew_upgrade(PathBuf::from("/opt/homebrew/bin/brew"));
     assert_eq!(inv.program, PathBuf::from("/opt/homebrew/bin/brew"));
-    assert_eq!(inv.args, vec!["upgrade".to_string(), "pikkoos/tap/pikko".to_string()]);
+    assert_eq!(inv.args, vec!["upgrade".to_string(), "pikko".to_string()]);
     assert_eq!(
         inv.set_env,
         vec![
@@ -267,7 +309,10 @@ fn the_upgrade_command_is_fixed() {
             ("HOMEBREW_AUTO_UPDATE_SECS".to_string(), "300".to_string()),
         ]
     );
-    assert_eq!(inv.remove_env, vec!["HOMEBREW_NO_INSTALL_CLEANUP".to_string()]);
+    assert_eq!(
+        inv.remove_env,
+        vec!["HOMEBREW_NO_INSTALL_CLEANUP".to_string()]
+    );
     assert_eq!(inv.timeout, BREW_TIMEOUT);
 }
 
@@ -276,26 +321,48 @@ fn the_version_check_command_is_fixed() {
     let inv = brew_list_versions(PathBuf::from("/usr/local/bin/brew"));
     assert_eq!(inv.program, PathBuf::from("/usr/local/bin/brew"));
     assert_eq!(inv.args, vec!["list", "--versions", "pikko"]);
-    assert_eq!(inv.set_env, vec![("NONINTERACTIVE".to_string(), "1".to_string())]);
+    assert_eq!(
+        inv.set_env,
+        vec![("NONINTERACTIVE".to_string(), "1".to_string())]
+    );
     assert_eq!(inv.timeout, Duration::from_secs(60));
 }
 
 #[test]
 fn installed_versions_are_read_from_brew_list() {
-    assert_eq!(installed_versions("pikko 0.2.0 0.2.1\n"), vec![v("0.2.0"), v("0.2.1")]);
+    assert_eq!(
+        installed_versions("pikko 0.2.0 0.2.1\n"),
+        vec![v("0.2.0"), v("0.2.1")]
+    );
     assert_eq!(installed_versions("pikko 0.2.1"), vec![v("0.2.1")]);
     assert_eq!(installed_versions(""), vec![]);
-    assert_eq!(installed_versions("other 9.9.9\npikko 0.2.0_1\n"), vec![v("0.2.0")], "brew revisions are ignored");
+    assert_eq!(
+        installed_versions("other 9.9.9\npikko 0.2.0_1\n"),
+        vec![v("0.2.0")],
+        "brew revisions are ignored"
+    );
 }
 
 #[test]
 fn brew_comes_from_the_prefix_that_installed_agentd() {
     // A Mac can have both Homebrews; use the one that owns this agentd.
     let b = |exe: &str| brew_for_exe(Path::new(exe));
-    assert_eq!(b("/opt/homebrew/Cellar/pikko/0.2.0/bin/agentd"), Some(PathBuf::from("/opt/homebrew/bin/brew")));
-    assert_eq!(b("/opt/homebrew/opt/pikko/bin/agentd"), Some(PathBuf::from("/opt/homebrew/bin/brew")));
-    assert_eq!(b("/usr/local/Cellar/pikko/0.2.0/bin/agentd"), Some(PathBuf::from("/usr/local/bin/brew")));
-    assert_eq!(b("/usr/local/opt/pikko/bin/agentd"), Some(PathBuf::from("/usr/local/bin/brew")));
+    assert_eq!(
+        b("/opt/homebrew/Cellar/pikko/0.2.0/bin/agentd"),
+        Some(PathBuf::from("/opt/homebrew/bin/brew"))
+    );
+    assert_eq!(
+        b("/opt/homebrew/opt/pikko/bin/agentd"),
+        Some(PathBuf::from("/opt/homebrew/bin/brew"))
+    );
+    assert_eq!(
+        b("/usr/local/Cellar/pikko/0.2.0/bin/agentd"),
+        Some(PathBuf::from("/usr/local/bin/brew"))
+    );
+    assert_eq!(
+        b("/usr/local/opt/pikko/bin/agentd"),
+        Some(PathBuf::from("/usr/local/bin/brew"))
+    );
     // Not a Homebrew install, or not one of the two standard prefixes.
     assert_eq!(b("/Users/a/code/pikko-os/core/target/release/agentd"), None);
     assert_eq!(b("/opt/homebrew/Cellar/pikko-other/1.0.0/bin/agentd"), None);
@@ -312,19 +379,37 @@ fn the_process_runner_reports_success_failure_and_timeouts() {
         remove_env: vec!["HOME".into()],
         timeout: Duration::from_millis(timeout_ms),
     };
-    assert_eq!(ProcessRunner.run(&inv("/usr/bin/true", &[], 5000)), Ok(String::new()));
-    assert_eq!(ProcessRunner.run(&inv("/bin/sh", &["-c", "echo pikko 0.2.1"], 5000)), Ok("pikko 0.2.1\n".into()));
-    assert!(ProcessRunner.run(&inv("/usr/bin/false", &[], 5000)).is_err());
+    assert_eq!(
+        ProcessRunner.run(&inv("/usr/bin/true", &[], 5000)),
+        Ok(String::new())
+    );
+    assert_eq!(
+        ProcessRunner.run(&inv("/bin/sh", &["-c", "echo pikko 0.2.1"], 5000)),
+        Ok("pikko 0.2.1\n".into())
+    );
+    assert!(
+        ProcessRunner
+            .run(&inv("/usr/bin/false", &[], 5000))
+            .is_err()
+    );
     let started = std::time::Instant::now();
-    let err = ProcessRunner.run(&inv("/bin/sleep", &["5"], 200)).unwrap_err();
+    let err = ProcessRunner
+        .run(&inv("/bin/sleep", &["5"], 200))
+        .unwrap_err();
     assert!(err.contains("took too long"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(3));
-    assert!(ProcessRunner.run(&inv("/nonexistent/brew", &[], 1000)).is_err());
+    assert!(
+        ProcessRunner
+            .run(&inv("/nonexistent/brew", &[], 1000))
+            .is_err()
+    );
     // The environment is set exactly as asked: env prints it.
     let out = std::env::temp_dir().join(format!("pikko-env-{}", std::process::id()));
     let _ = std::fs::remove_file(&out);
     let script = format!("env > {}", out.display());
-    ProcessRunner.run(&inv("/bin/sh", &["-c", &script], 5000)).unwrap();
+    ProcessRunner
+        .run(&inv("/bin/sh", &["-c", &script], 5000))
+        .unwrap();
     let env = std::fs::read_to_string(&out).unwrap();
     std::fs::remove_file(&out).unwrap();
     assert!(env.contains("PIKKO_T=yes"));
@@ -348,8 +433,16 @@ fn a_timeout_stops_the_whole_process_group_and_never_hangs() {
     let started = std::time::Instant::now();
     let err = ProcessRunner.run(&inv).unwrap_err();
     assert!(err.contains("took too long"), "{err}");
-    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
-    let pid: i32 = std::fs::read_to_string(&pidfile).unwrap().trim().parse().unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    let pid: i32 = std::fs::read_to_string(&pidfile)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
     std::thread::sleep(Duration::from_millis(200));
     let alive = unsafe { libc::kill(pid, 0) } == 0;
     assert!(!alive, "the grandchild was left running");
@@ -377,7 +470,11 @@ fn output_held_open_by_an_escaped_process_does_not_block_past_the_deadline() {
     };
     let started = std::time::Instant::now();
     assert!(ProcessRunner.run(&inv).is_err());
-    assert!(started.elapsed() < Duration::from_secs(6), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < Duration::from_secs(6),
+        "{:?}",
+        started.elapsed()
+    );
     if let Ok(pid) = std::fs::read_to_string(&pidfile) {
         unsafe { libc::kill(pid.trim().parse().unwrap(), libc::SIGKILL) };
     }
@@ -422,7 +519,11 @@ impl Runner for FakeRunner {
         if self.panic {
             panic!("runner blew up");
         }
-        if inv.args[0] == "upgrade" { self.upgrade.clone() } else { self.list.clone() }
+        if inv.args[0] == "upgrade" {
+            self.upgrade.clone()
+        } else {
+            self.list.clone()
+        }
     }
 }
 
@@ -449,7 +550,12 @@ fn setup(answer: Result<&str, &str>, runner: FakeRunner, brew: bool) -> Setup {
         brew: brew.then(|| PathBuf::from("/opt/homebrew/bin/brew")),
         upgrading: Default::default(),
     };
-    Setup { _dir: dir, updater, source, runner }
+    Setup {
+        _dir: dir,
+        updater,
+        source,
+        runner,
+    }
 }
 
 #[tokio::test]
@@ -471,10 +577,19 @@ async fn a_newer_release_runs_brew_upgrade_once_and_records_it() {
     assert_eq!(st.latest.as_deref(), Some("0.2.1"));
     let seen = s.runner.seen.lock().unwrap();
     assert_eq!(seen.len(), 2);
-    assert_eq!(seen[0], brew_upgrade(PathBuf::from("/opt/homebrew/bin/brew")));
-    assert_eq!(seen[1], brew_list_versions(PathBuf::from("/opt/homebrew/bin/brew")));
+    assert_eq!(
+        seen[0],
+        brew_upgrade(PathBuf::from("/opt/homebrew/bin/brew"))
+    );
+    assert_eq!(
+        seen[1],
+        brew_list_versions(PathBuf::from("/opt/homebrew/bin/brew"))
+    );
     assert_eq!(load_status(&s.updater.status), Some(st));
-    assert!(!s.updater.upgrading.load(SeqCst), "the busy flag is cleared afterwards");
+    assert!(
+        !s.updater.upgrading.load(SeqCst),
+        "the busy flag is cleared afterwards"
+    );
 }
 
 #[tokio::test]
@@ -489,7 +604,11 @@ async fn up_to_date_runs_nothing() {
 async fn a_network_failure_is_recorded_quietly() {
     let s = setup(Err("offline"), FakeRunner::default(), true);
     let st = s.updater.check_once().await.unwrap();
-    assert!(matches!(st.outcome, CheckOutcome::CheckFailed { .. }), "{:?}", st.outcome);
+    assert!(
+        matches!(st.outcome, CheckOutcome::CheckFailed { .. }),
+        "{:?}",
+        st.outcome
+    );
     assert_eq!(st.latest, None);
     assert!(s.runner.seen.lock().unwrap().is_empty());
     assert_eq!(load_status(&s.updater.status), Some(st));
@@ -497,12 +616,18 @@ async fn a_network_failure_is_recorded_quietly() {
 
 #[tokio::test]
 async fn a_failed_upgrade_is_recorded() {
-    let runner = FakeRunner { upgrade: Err("brew said no".into()), ..Default::default() };
+    let runner = FakeRunner {
+        upgrade: Err("brew said no".into()),
+        ..Default::default()
+    };
     let s = setup(Ok("v0.2.1"), runner, true);
     let st = s.updater.check_once().await.unwrap();
     assert_eq!(
         st.outcome,
-        CheckOutcome::UpgradeFailed { to: "0.2.1".into(), message: "brew said no".into() }
+        CheckOutcome::UpgradeFailed {
+            to: "0.2.1".into(),
+            message: "brew said no".into()
+        }
     );
     assert!(!s.updater.upgrading.load(SeqCst));
 }
@@ -510,20 +635,34 @@ async fn a_failed_upgrade_is_recorded() {
 #[tokio::test]
 async fn brew_saying_already_installed_is_not_an_upgrade() {
     // The tap hasn't caught up yet: brew exits 0 but nothing changed.
-    let runner = FakeRunner { list: Ok("pikko 0.2.0\n".into()), ..Default::default() };
+    let runner = FakeRunner {
+        list: Ok("pikko 0.2.0\n".into()),
+        ..Default::default()
+    };
     let s = setup(Ok("v0.2.1"), runner, true);
     let st = s.updater.check_once().await.unwrap();
     assert_eq!(st.outcome, CheckOutcome::NotInTapYet { to: "0.2.1".into() });
-    assert!(st.outcome.words().contains("the tap doesn't have 0.2.1 yet"), "{}", st.outcome.words());
+    assert!(
+        st.outcome
+            .words()
+            .contains("the tap doesn't have 0.2.1 yet"),
+        "{}",
+        st.outcome.words()
+    );
 }
 
 #[tokio::test]
 async fn an_unconfirmed_upgrade_is_not_recorded_as_done() {
-    let runner = FakeRunner { list: Err("brew list failed".into()), ..Default::default() };
+    let runner = FakeRunner {
+        list: Err("brew list failed".into()),
+        ..Default::default()
+    };
     let s = setup(Ok("v0.2.1"), runner, true);
     let st = s.updater.check_once().await.unwrap();
     match st.outcome {
-        CheckOutcome::UpgradeFailed { message, .. } => assert!(message.contains("couldn't confirm"), "{message}"),
+        CheckOutcome::UpgradeFailed { message, .. } => {
+            assert!(message.contains("couldn't confirm"), "{message}")
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -538,10 +677,17 @@ async fn a_prerelease_from_github_is_ignored() {
 
 #[tokio::test]
 async fn the_busy_flag_resets_even_if_the_runner_panics() {
-    let runner = FakeRunner { panic: true, ..Default::default() };
+    let runner = FakeRunner {
+        panic: true,
+        ..Default::default()
+    };
     let s = setup(Ok("v0.2.1"), runner, true);
     let st = s.updater.check_once().await.unwrap();
-    assert!(matches!(st.outcome, CheckOutcome::UpgradeFailed { .. }), "{:?}", st.outcome);
+    assert!(
+        matches!(st.outcome, CheckOutcome::UpgradeFailed { .. }),
+        "{:?}",
+        st.outcome
+    );
     assert!(!s.updater.upgrading.load(SeqCst));
 }
 
@@ -583,14 +729,20 @@ fn turning_ubuntu_updates_off_and_on_renames_the_drop_in() {
     apt_set(d, false).unwrap();
     assert_eq!(apt_state(d), AptState::Off);
     assert!(!d.join(APT_DROPIN).exists());
-    assert_eq!(std::fs::read_to_string(d.join(APT_DROPIN_DISABLED)).unwrap(), APT_DROPIN_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(d.join(APT_DROPIN_DISABLED)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
     apt_set(d, false).unwrap(); // already off is fine
     assert_eq!(apt_state(d), AptState::Off);
 
     apt_set(d, true).unwrap();
     assert_eq!(apt_state(d), AptState::On);
     assert!(!d.join(APT_DROPIN_DISABLED).exists());
-    assert_eq!(std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(), APT_DROPIN_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
 }
 
 #[test]
@@ -599,7 +751,10 @@ fn turning_on_with_nothing_there_writes_the_standard_drop_in() {
     apt_set(dir.path(), true).unwrap();
     let p = dir.path().join(APT_DROPIN);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), APT_DROPIN_CONTENT);
-    assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o644);
+    assert_eq!(
+        std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
 }
 
 #[test]
@@ -608,11 +763,24 @@ fn turning_on_writes_the_shipped_drop_in_not_an_old_copy() {
     let d = dir.path();
     std::fs::write(d.join(APT_DROPIN_DISABLED), "// an old version\n").unwrap();
     apt_set(d, true).unwrap();
-    assert_eq!(std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(), APT_DROPIN_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
     assert!(!d.join(APT_DROPIN_DISABLED).exists());
-    assert_eq!(std::fs::metadata(d.join(APT_DROPIN)).unwrap().permissions().mode() & 0o777, 0o644);
+    assert_eq!(
+        std::fs::metadata(d.join(APT_DROPIN))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o644
+    );
     // Nothing else is left behind for apt to complain about.
-    let names: Vec<_> = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let names: Vec<_> = std::fs::read_dir(d)
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
     assert_eq!(names, vec![std::ffi::OsString::from(APT_DROPIN)]);
 }
 
@@ -622,15 +790,24 @@ fn turning_on_refreshes_a_locally_changed_drop_in() {
     let d = dir.path();
     std::fs::write(d.join(APT_DROPIN), "// edited\n").unwrap();
     apt_set(d, true).unwrap();
-    assert_eq!(std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(), APT_DROPIN_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(d.join(APT_DROPIN)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
 }
 
 #[test]
 fn the_periodic_unattended_upgrade_setting_is_read_from_apt_config() {
     let dump = "APT::Periodic \"\";\nAPT::Periodic::Update-Package-Lists \"1\";\nAPT::Periodic::Unattended-Upgrade \"1\";\n";
     assert_eq!(unattended_upgrade_period(dump).as_deref(), Some("1"));
-    assert_eq!(unattended_upgrade_period("APT::Periodic::Unattended-Upgrade \"0\";").as_deref(), Some("0"));
-    assert_eq!(unattended_upgrade_period("APT::Periodic::Unattended-Upgrade-Extra \"1\";"), None);
+    assert_eq!(
+        unattended_upgrade_period("APT::Periodic::Unattended-Upgrade \"0\";").as_deref(),
+        Some("0")
+    );
+    assert_eq!(
+        unattended_upgrade_period("APT::Periodic::Unattended-Upgrade-Extra \"1\";"),
+        None
+    );
     assert_eq!(unattended_upgrade_period(""), None);
 }
 
@@ -644,7 +821,10 @@ fn a_stray_disabled_copy_is_cleared_when_both_exist() {
     apt_set(d, true).unwrap();
     assert!(!d.join(APT_DROPIN_DISABLED).exists());
     apt_set(d, false).unwrap();
-    assert_eq!(std::fs::read_to_string(d.join(APT_DROPIN_DISABLED)).unwrap(), APT_DROPIN_CONTENT);
+    assert_eq!(
+        std::fs::read_to_string(d.join(APT_DROPIN_DISABLED)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
 }
 
 #[test]
@@ -659,5 +839,104 @@ fn without_permission_the_answer_is_needs_root() {
     if !root {
         assert!(matches!(r, Err(AptError::NeedsRoot("off"))), "{r:?}");
     }
-    assert!(AptError::NeedsRoot("off").to_string().contains("sudo pikko updates off"));
+    assert!(
+        AptError::NeedsRoot("off")
+            .to_string()
+            .contains("sudo pikko updates off")
+    );
+}
+
+// ------------------------------------------------------------ the testing channel
+
+const STABLE_SOURCES: &str = "Types: deb\nURIs: https://apt.example.test/pikko\nSuites: stable\nComponents: main\nSigned-By: /etc/apt/keyrings/other.gpg\n";
+
+#[test]
+fn the_testing_source_copies_the_stable_address_and_key_and_names_the_testing_suite() {
+    let text = testing_sources_content(Some(STABLE_SOURCES));
+    assert!(
+        text.contains("\nURIs: https://apt.example.test/pikko\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSigned-By: /etc/apt/keyrings/other.gpg\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\nSuites: testing\n") && !text.contains("Suites: stable"),
+        "{text}"
+    );
+    // No package file: the published address and key.
+    let text = testing_sources_content(None);
+    assert!(
+        text.contains("URIs: https://plutos-operating-system.github.io/plutos-os\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Signed-By: /etc/apt/keyrings/pikko.gpg\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn testing_adds_a_source_and_a_pattern_and_stable_removes_them() {
+    let conf = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(src.path().join(APT_SOURCES_STABLE), STABLE_SOURCES).unwrap();
+    std::fs::write(conf.path().join(APT_DROPIN), APT_DROPIN_CONTENT).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Stable);
+
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Testing);
+    let pattern = std::fs::read_to_string(conf.path().join(APT_TESTING_DROPIN)).unwrap();
+    assert!(
+        pattern.contains("\"origin=Pikko,codename=testing\";"),
+        "{pattern}"
+    );
+    // The package's own file is not touched.
+    assert_eq!(
+        std::fs::read_to_string(src.path().join(APT_SOURCES_STABLE)).unwrap(),
+        STABLE_SOURCES
+    );
+    assert_eq!(
+        std::fs::read_to_string(conf.path().join(APT_DROPIN)).unwrap(),
+        APT_DROPIN_CONTENT
+    );
+    // Twice is the same.
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+
+    channel_set(conf.path(), src.path(), Channel::Stable).unwrap();
+    assert_eq!(channel_state(src.path()), Channel::Stable);
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+    channel_set(conf.path(), src.path(), Channel::Stable).unwrap(); // already stable is fine
+}
+
+#[test]
+fn the_testing_pattern_follows_automatic_updates_off_and_on() {
+    let conf = tempfile::tempdir().unwrap();
+    let src = tempfile::tempdir().unwrap();
+    std::fs::write(conf.path().join(APT_DROPIN), APT_DROPIN_CONTENT).unwrap();
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+
+    apt_set(conf.path(), false).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+    // Still on the testing channel: only the automatic part waits.
+    assert_eq!(channel_state(src.path()), Channel::Testing);
+    // Choosing testing while updates are off keeps the pattern aside too.
+    channel_set(conf.path(), src.path(), Channel::Testing).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+
+    apt_set(conf.path(), true).unwrap();
+    assert!(conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
+}
+
+#[test]
+fn a_computer_that_never_chose_testing_gets_no_testing_file_from_on_or_off() {
+    let conf = tempfile::tempdir().unwrap();
+    apt_set(conf.path(), true).unwrap();
+    apt_set(conf.path(), false).unwrap();
+    assert!(!conf.path().join(APT_TESTING_DROPIN).exists());
+    assert!(!conf.path().join(APT_TESTING_DROPIN_DISABLED).exists());
 }

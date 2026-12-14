@@ -3,6 +3,9 @@ node_modules/
 target/
 build/
 dist/
+# Playwright's per-run output (goldens live in desktop/ui/tests/goldens)
+test-results/
+playwright-report/
 *.log
 .env
 
@@ -17,3 +20,9 @@ marketing/audio/
 
 # Local working notes
 .superpowers/
+test-artifacts/
+
+# The OOXML checker's dotnet build output (core/fidelity/run.sh builds it in place).
+core/fidelity/check_ooxml/obj/
+core/fidelity/check_ooxml/bin/
+__pycache__/

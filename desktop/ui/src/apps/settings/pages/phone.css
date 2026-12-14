@@ -1,0 +1,63 @@
+/* Control from your phone. A phone's name is outside text: clamped and
+   isolated, never trusted to fit. */
+.phone .phone-name {
+  display: inline-block;
+  max-width: 22rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  unicode-bidi: isolate;
+  font-weight: var(--fw-semibold);
+}
+.phone-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.phone-qr-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.25rem;
+}
+.phone-qr {
+  width: 14rem;
+  height: 14rem;
+  border-radius: 0.5rem;
+  background: #fff;
+}
+.phone-left {
+  font-variant-numeric: tabular-nums;
+}
+.phone-allow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--coral);
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.5rem;
+}
+.phone-allow-h,
+.phone-allow-d {
+  margin: 0;
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.phone-code {
+  font-size: var(--fs-headline);
+  letter-spacing: 0.2em;
+  font-variant-numeric: tabular-nums;
+}
+.phone-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}

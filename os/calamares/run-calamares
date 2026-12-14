@@ -1,0 +1,21 @@
+#!/bin/sh
+# run-calamares MODE RUNDIR CFGDIR [calamares args...]
+# Runs Calamares on CFGDIR. MODE "watch" (the first run) stops it as soon as the choices view has
+# saved the armed Advanced choice: a QML view cannot close Calamares, and nothing has been changed
+# yet at that point. MODE "once" (the Advanced run) is never stopped. Called by pikko-installer with
+# constants only. Always exits 0: the launcher looks at the choice and the done marker, not at this.
+mode="$1"; run="$2"; cfg="$3"; shift 3
+prep="$(dirname "$0")/modules/pikko-preflight/prep.py"
+calamares -c "$cfg" "$@" &
+pid=$!
+if [ "$mode" = watch ]; then
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$(python3 "$prep" --next "$run" 2>/dev/null)" = advanced ]; then
+      kill "$pid" 2>/dev/null
+      break
+    fi
+    sleep 0.5
+  done
+fi
+wait "$pid" 2>/dev/null
+exit 0

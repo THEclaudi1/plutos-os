@@ -1,0 +1,126 @@
+Subject: listen on the private trusted socket folder
+
+--- a/src/server.c
++++ b/src/server.c
+@@ -1,9 +1,14 @@
+ // SPDX-License-Identifier: GPL-2.0-only
+ #define _POSIX_C_SOURCE 200809L
+ #include "config.h"
++#include <errno.h>
+ #include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
+ #include <string.h>
++#include <sys/stat.h>
+ #include <sys/wait.h>
++#include <unistd.h>
+ #include <wlr/backend/headless.h>
+ #include <wlr/backend/multi.h>
+ #include <wlr/render/allocator.h>
+@@ -724,13 +729,97 @@
+ #if HAVE_XWAYLAND
+ 	xwayland_server_init(server, server->compositor);
+ #endif
++}
++
++/*
++ * Pikko: with PIKKO_WL_DIR set, the Wayland socket lives in that folder,
++ * which must be ours with mode 0700 (created here if missing). Returns the
++ * absolute socket path (caller frees), or NULL after logging why not.
++ */
++static char *
++pikko_join(const char *dir, const char *name)
++{
++	size_t len = strlen(dir) + strlen(name) + 2;
++	char *path = malloc(len);
++	if (path) {
++		snprintf(path, len, "%s/%s", dir, name);
++	}
++	return path;
++}
++
++static char *
++pikko_trusted_socket(struct server *server, const char *dir)
++{
++	struct stat st;
++	if (mkdir(dir, 0700) < 0 && errno != EEXIST) {
++		wlr_log_errno(WLR_ERROR, "PIKKO_WL_DIR %s: cannot create folder", dir);
++		return NULL;
++	}
++	if (lstat(dir, &st) < 0) {
++		wlr_log_errno(WLR_ERROR, "PIKKO_WL_DIR %s: cannot inspect folder", dir);
++		return NULL;
++	}
++	if (!S_ISDIR(st.st_mode)) {
++		wlr_log(WLR_ERROR, "PIKKO_WL_DIR %s: not a folder", dir);
++		return NULL;
++	}
++	if (st.st_uid != geteuid()) {
++		wlr_log(WLR_ERROR, "PIKKO_WL_DIR %s: folder is owned by another user", dir);
++		return NULL;
++	}
++	if ((st.st_mode & 07777) != 0700) {
++		wlr_log(WLR_ERROR, "PIKKO_WL_DIR %s: folder mode is %04o, must be 0700",
++			dir, (unsigned int)(st.st_mode & 07777));
++		return NULL;
++	}
++
++	char *path = pikko_join(dir, "wayland-0");
++	if (!path) {
++		wlr_log(WLR_ERROR, "PIKKO_WL_DIR %s: out of memory", dir);
++		return NULL;
++	}
++	if (wl_display_add_socket(server->wl_display, path) == 0) {
++		return path;
++	}
++	wlr_log(WLR_INFO, "PIKKO_WL_DIR %s: absolute socket name refused, "
++		"using XDG_RUNTIME_DIR for the socket", dir);
++	free(path);
++	path = NULL;
++
++	/* Fallback: point XDG_RUNTIME_DIR at the folder around add_socket_auto only. */
++	char *saved = getenv("XDG_RUNTIME_DIR");
++	char *saved_copy = saved ? strdup(saved) : NULL;
++	setenv("XDG_RUNTIME_DIR", dir, true);
++	const char *name = wl_display_add_socket_auto(server->wl_display);
++	if (saved_copy) {
++		setenv("XDG_RUNTIME_DIR", saved_copy, true);
++		free(saved_copy);
++	} else {
++		unsetenv("XDG_RUNTIME_DIR");
++	}
++	if (!name) {
++		wlr_log(WLR_ERROR, "PIKKO_WL_DIR %s: unable to open wayland socket", dir);
++		return NULL;
++	}
++	return pikko_join(dir, name);
+ }
+ 
+ void
+ server_start(struct server *server)
+ {
+ 	/* Add a Unix socket to the Wayland display. */
+-	const char *socket = wl_display_add_socket_auto(server->wl_display);
++	const char *socket;
++	char *pikko_socket = NULL;
++	const char *pikko_dir = getenv("PIKKO_WL_DIR");
++	if (pikko_dir && *pikko_dir) {
++		pikko_socket = pikko_trusted_socket(server, pikko_dir);
++		if (!pikko_socket) {
++			exit(EXIT_FAILURE);
++		}
++		socket = pikko_socket;
++	} else {
++		socket = wl_display_add_socket_auto(server->wl_display);
++	}
+ 	if (!socket) {
+ 		wlr_log_errno(WLR_ERROR, "unable to open wayland socket");
+ 		exit(EXIT_FAILURE);
+@@ -753,6 +842,7 @@
+ 	} else {
+ 		wlr_log(WLR_DEBUG, "WAYLAND_DISPLAY=%s", socket);
+ 	}
++	free(pikko_socket);
+ }
+ 
+ void

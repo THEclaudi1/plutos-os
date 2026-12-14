@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Music
+Comment=Play your music
+Exec=pikko-app music %U
+Icon=org.pikkoos.Music
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=songs;audio;player;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Music
+DBusActivatable=false
+X-Pikko-Builtin=true

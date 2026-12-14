@@ -1,0 +1,34 @@
+---
+componentName:  pikko
+welcomeStyleCalamares: true
+# Full screen: the boot menu's "Install Plutos OS" opens the installer at once, and it
+# fills the screen from the dock too. windowSize applies if the window is ever un-fullscreened.
+windowExpanding: fullscreen
+windowSize: 1000px,820px
+windowPlacement: center
+sidebar: none
+navigation: widget
+strings:
+    productName:         Plutos OS
+    shortProductName:    Plutos
+    version:             "1"
+    shortVersion:        "1"
+    versionedName:       Plutos OS 1
+    shortVersionedName:  Plutos 1
+    bootloaderEntryName: Pikko
+    productUrl:          https://pikko.example/
+    supportUrl:          https://pikko.example/help
+    knownIssuesUrl:      https://pikko.example/help
+    releaseNotesUrl:     https://pikko.example/help
+    donateUrl:           https://pikko.example/
+images:
+    productLogo:         "logo.png"
+    productIcon:         "logo.png"
+    productWelcome:      "logo.png"
+slideshow:               "show.qml"
+slideshowAPI:            1
+style:
+    sidebarBackground:    "#2E2B33"
+    sidebarText:          "#F4E6D2"
+    sidebarTextSelect:    "#16141A"
+    sidebarTextHighlight: "#C98E62"

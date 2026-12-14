@@ -1,0 +1,12 @@
+PRETTY_NAME="Pikko OS @VERSION@"
+NAME="Pikko OS"
+VERSION_ID="@VERSION_ID@"
+VERSION="@VERSION@"
+VERSION_CODENAME=resolute
+ID=pikko
+ID_LIKE=ubuntu
+HOME_URL="https://github.com/plutos-operating-system/plutos-os"
+SUPPORT_URL="https://github.com/plutos-operating-system/plutos-os"
+BUG_REPORT_URL="https://github.com/plutos-operating-system/plutos-os/issues"
+UBUNTU_CODENAME=resolute
+LOGO=pikko

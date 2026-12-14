@@ -1,0 +1,140 @@
+//! Matching compositor windows to AT-SPI apps (R15). Pure: no bus, no
+//! display. The helper is a binary crate, so the modules under test are
+//! included from `src/` as they are.
+#![allow(dead_code, unused_imports)]
+
+#[path = "../src/logic.rs"]
+mod logic;
+#[path = "support/pikko_mods.rs"]
+mod pikko;
+#[path = "../src/walk.rs"]
+mod walk;
+
+use pikko::atspi::{AtspiApp, NodeRef};
+use pikko::windows::{CompWindow, Match, match_windows, scope_app_id, to_listed};
+use pikko_agent::computer::Rect;
+
+const UUID: &str = "0f6c1c1e-5d2b-4c53-9a53-2b4f3c8d7e11";
+
+fn win(id: u32, pid: i32, app_id: &str) -> CompWindow {
+    CompWindow {
+        id,
+        pid,
+        app_id: app_id.into(),
+        title: "t".into(),
+        rect: Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 300.0,
+            height: 200.0,
+        },
+        output: "HEADLESS-1".into(),
+        stacking: 3,
+        state: 1,
+    }
+}
+
+fn app(i: usize, pid: Option<i32>) -> AtspiApp {
+    AtspiApp {
+        root: NodeRef {
+            bus: format!(":1.{i}"),
+            path: "/root".into(),
+        },
+        name: format!("app{i}"),
+        pid,
+    }
+}
+
+fn no_scope(_: i32) -> Option<String> {
+    None
+}
+
+#[test]
+fn window_matches_by_pid() {
+    let apps = [app(0, Some(100)), app(1, Some(200))];
+    let (m, unmatched) = match_windows(&[win(7, 200, "whatever")], &apps, &no_scope);
+    assert_eq!(m, vec![Match { window: 7, app: 1 }]);
+    assert!(unmatched.is_empty());
+}
+
+#[test]
+fn flatpak_window_matches_by_scope_app_id() {
+    // The window's pid is the sandbox proxy's; the app's pid is its own.
+    let apps = [app(0, Some(300)), app(1, Some(400))];
+    let scope = |pid: i32| (pid == 400).then(|| "org.gnome.TextEditor".to_string());
+    let (m, unmatched) = match_windows(&[win(5, 999, "org.gnome.TextEditor")], &apps, &scope);
+    assert_eq!(m, vec![Match { window: 5, app: 1 }]);
+    assert!(unmatched.is_empty());
+}
+
+#[test]
+fn window_with_no_match_is_returned_for_hiding() {
+    let apps = [app(0, Some(100)), app(1, None)];
+    let scope = |_: i32| Some("org.example.Other".to_string());
+    let (m, unmatched) = match_windows(
+        &[win(1, 100, "a"), win(2, 555, "org.gnome.TextEditor")],
+        &apps,
+        &scope,
+    );
+    assert_eq!(m, vec![Match { window: 1, app: 0 }]);
+    assert_eq!(unmatched, vec![2]);
+}
+
+#[test]
+fn two_apps_for_one_pid_is_ambiguous_and_hides_both() {
+    let apps = [app(0, Some(100)), app(1, Some(100))];
+    let (m, unmatched) = match_windows(&[win(1, 100, "x"), win(2, 100, "y")], &apps, &no_scope);
+    assert!(m.is_empty());
+    assert_eq!(unmatched, vec![1, 2]);
+}
+
+#[test]
+fn two_apps_with_one_scope_id_is_ambiguous_too() {
+    let apps = [app(0, Some(10)), app(1, Some(11))];
+    let scope = |_: i32| Some("org.gnome.TextEditor".to_string());
+    let (m, unmatched) = match_windows(&[win(1, 999, "org.gnome.TextEditor")], &apps, &scope);
+    assert!(m.is_empty());
+    assert_eq!(unmatched, vec![1]);
+}
+
+#[test]
+fn snap_window_matches_by_scope_name() {
+    let line = format!(
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-{UUID}.scope"
+    );
+    let name = scope_app_id(&line).expect("a snap scope");
+    assert_eq!(name, "firefox");
+    let apps = [app(0, Some(50)), app(1, Some(60))];
+    let scope = |pid: i32| (pid == 60).then(|| name.clone());
+    for app_id in ["firefox", "firefox_firefox"] {
+        let (m, unmatched) = match_windows(&[win(9, 1, app_id)], &apps, &scope);
+        assert_eq!(
+            m,
+            vec![Match { window: 9, app: 1 }],
+            "window app id {app_id}"
+        );
+        assert!(unmatched.is_empty());
+    }
+    let (m, unmatched) = match_windows(&[win(9, 1, "chromium_chromium")], &apps, &scope);
+    assert!(m.is_empty());
+    assert_eq!(unmatched, vec![9]);
+}
+
+#[test]
+fn listed_window_carries_the_compositor_fields() {
+    let l = to_listed(&win(42, 77, "org.gnome.Nautilus"), "/usr/bin/nautilus");
+    assert_eq!((l.pid, l.number, l.layer), (77, 42, 3));
+    assert_eq!(
+        l.bounds,
+        Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 300.0,
+            height: 200.0
+        }
+    );
+    assert_eq!(
+        (l.bundle.as_str(), l.exe.as_str(), l.alpha),
+        ("org.gnome.Nautilus", "/usr/bin/nautilus", 1.0)
+    );
+}

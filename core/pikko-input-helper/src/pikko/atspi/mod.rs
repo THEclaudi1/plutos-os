@@ -1,0 +1,231 @@
+//! Reading the AT-SPI tree of the Pikko desktop (Task 15).
+//!
+//! `AtspiRead` is the narrow seam to the accessibility bus: `ZbusAtspi` (Linux
+//! only, in `proxies.rs`) talks to the real bus, `FixtureAtspi` plays back a
+//! recorded or made-up tree so everything above it is tested on any system.
+//! `AtspiTree` (in `tree.rs`) turns a reader plus the compositor's window list
+//! into the `walk::Tree` the shared walker reads.
+
+pub mod tree;
+
+#[cfg(target_os = "linux")]
+pub mod proxies;
+
+use std::collections::HashMap;
+
+use pikko_agent::computer::Rect;
+use serde_json::Value;
+
+#[cfg(target_os = "linux")]
+#[allow(unused_imports)]
+pub use proxies::ZbusAtspi;
+#[allow(unused_imports)] // used from Task 19 on
+pub use tree::AtspiTree;
+
+/// One accessible object: the unique bus name of its app and its object path.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NodeRef {
+    pub bus: String,
+    pub path: String,
+}
+
+/// What one accessible object says about itself, before translation.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Raw {
+    /// `Accessible.GetRoleName`, e.g. "push button", "frame", "password text".
+    pub role: String,
+    pub name: String,
+    /// State names with spaces ("multi line"); the default-button state is
+    /// "default".
+    pub states: Vec<String>,
+    pub children: Vec<NodeRef>,
+    /// `Component.GetExtents(WINDOW)`: relative to the window the object is
+    /// drawn in. None if the object has no extents.
+    pub rel_extents: Option<Rect>,
+    pub is_default: bool,
+}
+
+/// An application on the accessibility bus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AtspiApp {
+    pub root: NodeRef,
+    pub name: String,
+    pub pid: Option<i32>,
+}
+
+pub trait AtspiRead {
+    /// The object's details, or None if it didn't answer in time.
+    fn raw(&mut self, n: &NodeRef) -> Option<Raw>;
+    /// Every application on the bus, or None if the registry didn't answer.
+    fn app_roots(&mut self) -> Option<Vec<AtspiApp>>;
+    /// Types `text` into an editable object at its caret.
+    fn insert_text(&mut self, n: &NodeRef, text: &str) -> Result<(), String>;
+    /// A new read starts: per-read limits begin again.
+    fn begin_read(&mut self) {}
+}
+
+struct FixtureNode {
+    raw: Raw,
+    unanswered: bool,
+}
+
+/// A recorded (or made-up) tree. JSON shape, as `atspi_record.py` writes it:
+/// `{"apps":[{"name","pid","root":NODE}]}` with
+/// `NODE = {"role","name","states":[..],"extents":{"x","y","width","height"}|null,
+/// "default":bool,"children":[NODE..]}`. A node with `"unanswered":true`
+/// answers nothing (as a hung app). Nodes get bus `:fixture.<app index>` and
+/// the path `/0`, `/0/<child>`, `/0/<child>/<grandchild>`.
+#[derive(Default)]
+pub struct FixtureAtspi {
+    nodes: HashMap<NodeRef, FixtureNode>,
+    order: Vec<NodeRef>,
+    apps: Vec<AtspiApp>,
+    /// Every `raw` call made, in order.
+    pub raw_calls: Vec<NodeRef>,
+    /// Every successful `insert_text`.
+    pub inserted: Vec<(NodeRef, String)>,
+}
+
+fn rect_of(v: &Value) -> Option<Rect> {
+    let o = v.as_object()?;
+    let f = |k: &str| o.get(k).and_then(Value::as_f64);
+    Some(Rect {
+        x: f("x")?,
+        y: f("y")?,
+        width: f("width")?,
+        height: f("height")?,
+    })
+}
+
+impl FixtureAtspi {
+    pub fn from_json(s: &str) -> Result<Self, String> {
+        let v: Value = serde_json::from_str(s).map_err(|e| format!("fixture is not JSON: {e}"))?;
+        let apps = v
+            .get("apps")
+            .and_then(Value::as_array)
+            .ok_or("fixture has no \"apps\" list")?;
+        let mut out = FixtureAtspi::default();
+        for (i, app) in apps.iter().enumerate() {
+            let bus = format!(":fixture.{i}");
+            let root = NodeRef {
+                bus: bus.clone(),
+                path: "/0".into(),
+            };
+            out.add(&root, app.get("root").ok_or("app without a root")?)?;
+            out.apps.push(AtspiApp {
+                root,
+                name: app
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                pid: app
+                    .get("pid")
+                    .and_then(Value::as_i64)
+                    .and_then(|p| i32::try_from(p).ok()),
+            });
+        }
+        Ok(out)
+    }
+
+    fn add(&mut self, at: &NodeRef, v: &Value) -> Result<(), String> {
+        let str_of = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let states: Vec<String> = v
+            .get("states")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let kids: &[Value] = v
+            .get("children")
+            .and_then(Value::as_array)
+            .map_or(&[], Vec::as_slice);
+        let children: Vec<NodeRef> = (0..kids.len())
+            .map(|i| NodeRef {
+                bus: at.bus.clone(),
+                path: format!("{}/{i}", at.path),
+            })
+            .collect();
+        let is_default = v.get("default").and_then(Value::as_bool).unwrap_or(false)
+            || states.iter().any(|s| s == "default");
+        let raw = Raw {
+            role: str_of("role"),
+            name: str_of("name"),
+            states,
+            children: children.clone(),
+            rel_extents: v.get("extents").and_then(rect_of),
+            is_default,
+        };
+        let unanswered = v
+            .get("unanswered")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        self.order.push(at.clone());
+        self.nodes
+            .insert(at.clone(), FixtureNode { raw, unanswered });
+        for (child, kv) in children.iter().zip(kids) {
+            self.add(child, kv)?;
+        }
+        Ok(())
+    }
+
+    /// The first node (in tree order) with this role name and name.
+    pub fn find(&self, role: &str, name: &str) -> Option<NodeRef> {
+        self.order
+            .iter()
+            .find(|n| {
+                self.nodes
+                    .get(*n)
+                    .is_some_and(|f| f.raw.role == role && f.raw.name == name)
+            })
+            .cloned()
+    }
+
+    /// Every node in tree order.
+    pub fn all(&self) -> Vec<NodeRef> {
+        self.order.clone()
+    }
+
+    pub fn apps(&self) -> &[AtspiApp] {
+        &self.apps
+    }
+
+    /// Makes a node stop answering.
+    pub fn hang(&mut self, n: &NodeRef) {
+        if let Some(f) = self.nodes.get_mut(n) {
+            f.unanswered = true;
+        }
+    }
+}
+
+impl AtspiRead for FixtureAtspi {
+    fn raw(&mut self, n: &NodeRef) -> Option<Raw> {
+        self.raw_calls.push(n.clone());
+        let f = self.nodes.get(n)?;
+        if f.unanswered {
+            None
+        } else {
+            Some(f.raw.clone())
+        }
+    }
+
+    fn app_roots(&mut self) -> Option<Vec<AtspiApp>> {
+        Some(self.apps.clone())
+    }
+
+    fn insert_text(&mut self, n: &NodeRef, text: &str) -> Result<(), String> {
+        let f = self
+            .nodes
+            .get(n)
+            .filter(|f| !f.unanswered)
+            .ok_or("no such object")?;
+        if !f.raw.states.iter().any(|s| s == "editable") {
+            return Err("not editable".into());
+        }
+        self.inserted.push((n.clone(), text.to_string()));
+        Ok(())
+    }
+}

@@ -7,7 +7,8 @@ use pikko_agent::{ActionPlan, Outcome, UndoStore};
 use serde_json::json;
 
 const SINK: &str = "@DEFAULT_AUDIO_SINK@";
-const HINT: &str = "I can't change brightness on this Mac yet. Install the helper with: brew install brightness";
+const HINT: &str =
+    "I can't change brightness on this Mac yet. Install the helper with: brew install brightness";
 
 fn v(args: &[&str]) -> Vec<String> {
     args.iter().map(|s| s.to_string()).collect()
@@ -29,16 +30,31 @@ fn mac_argv() {
     let p = Platform::Mac;
     assert_eq!(p.brightness_get(), v(&["brightness", "-l"]));
     assert_eq!(p.brightness_set(60), v(&["brightness", "0.60"]));
-    assert_eq!(p.volume_get(), v(&["osascript", "-e", "get volume settings"]));
-    assert_eq!(p.volume_set(40), v(&["osascript", "-e", "set volume output volume 40"]));
-    assert_eq!(p.mute_set(true), v(&["osascript", "-e", "set volume output muted true"]));
-    assert_eq!(p.mute_set(false), v(&["osascript", "-e", "set volume output muted false"]));
+    assert_eq!(
+        p.volume_get(),
+        v(&["osascript", "-e", "get volume settings"])
+    );
+    assert_eq!(
+        p.volume_set(40),
+        v(&["osascript", "-e", "set volume output volume 40"])
+    );
+    assert_eq!(
+        p.mute_set(true),
+        v(&["osascript", "-e", "set volume output muted true"])
+    );
+    assert_eq!(
+        p.mute_set(false),
+        v(&["osascript", "-e", "set volume output muted false"])
+    );
 }
 
 #[test]
 fn linux_parsers_keep_their_behaviour() {
     let p = Platform::Linux;
-    assert_eq!(p.parse_brightness("intel_backlight,backlight,500,50%,1000"), Some(50));
+    assert_eq!(
+        p.parse_brightness("intel_backlight,backlight,500,50%,1000"),
+        Some(50)
+    );
     assert_eq!(p.parse_brightness("garbage"), None);
     assert_eq!(p.parse_volume("Volume: 0.35"), Some((35, false)));
     assert_eq!(p.parse_volume("Volume: 0.20 [MUTED]"), Some((20, true)));
@@ -48,7 +64,10 @@ fn linux_parsers_keep_their_behaviour() {
 #[test]
 fn mac_parsers() {
     let p = Platform::Mac;
-    assert_eq!(p.parse_brightness("display 0: brightness 0.750000"), Some(75));
+    assert_eq!(
+        p.parse_brightness("display 0: brightness 0.750000"),
+        Some(75)
+    );
     assert_eq!(
         p.parse_brightness("display 0: active: yes\ndisplay 0: brightness 0.050000\n"),
         Some(5)
@@ -58,7 +77,10 @@ fn mac_parsers() {
     assert_eq!(p.parse_volume(out), Some((40, false)));
     let out = "output volume:0, input volume:75, alert volume:100, output muted:true";
     assert_eq!(p.parse_volume(out), Some((0, true)));
-    assert_eq!(p.parse_volume("output volume:missing value, input volume:3"), None);
+    assert_eq!(
+        p.parse_volume("output volume:missing value, input volume:3"),
+        None
+    );
 }
 
 #[test]
@@ -71,7 +93,11 @@ fn missing_tool_hints() {
 #[tokio::test]
 async fn mac_brightness_without_the_helper_gives_the_plain_hint() {
     let runner = FakeRunner::new("").with_missing("brightness");
-    let reg = default_registry_for(Platform::Mac, Arc::new(runner.clone()), "/tmp/pikko-x".into());
+    let reg = default_registry_for(
+        Platform::Mac,
+        Arc::new(runner.clone()),
+        "/tmp/pikko-x".into(),
+    );
     for (tool, args) in [
         ("display.set_brightness", json!({"percent": 40})),
         ("display.adjust_brightness", json!({"delta": 10})),
@@ -81,35 +107,56 @@ async fn mac_brightness_without_the_helper_gives_the_plain_hint() {
             Ok(plan) => t.apply(&plan, &args).await,
             Err(e) => Err(e),
         };
-        let msg = result.map(|o: Outcome| format!("{o:?}")).unwrap_err().to_string();
+        let msg = result
+            .map(|o: Outcome| format!("{o:?}"))
+            .unwrap_err()
+            .to_string();
         assert_eq!(msg, HINT, "{tool}");
     }
 }
 
 #[tokio::test]
 async fn mac_volume_tools_use_osascript() {
-    let runner = FakeRunner::new("output volume:40, input volume:75, alert volume:100, output muted:false");
-    let reg = default_registry_for(Platform::Mac, Arc::new(runner.clone()), "/tmp/pikko-x".into());
+    let runner =
+        FakeRunner::new("output volume:40, input volume:75, alert volume:100, output muted:false");
+    let reg = default_registry_for(
+        Platform::Mac,
+        Arc::new(runner.clone()),
+        "/tmp/pikko-x".into(),
+    );
     let t = reg.get("audio.adjust_volume").unwrap();
     let args = json!({"delta": 10});
     let plan = t.plan(&args).await.unwrap();
     assert_eq!(plan.summary, "Set volume to 50%");
     t.apply(&plan, &args).await.unwrap();
-    assert_eq!(runner.calls().last().unwrap(), &v(&["osascript", "-e", "set volume output volume 50"]));
+    assert_eq!(
+        runner.calls().last().unwrap(),
+        &v(&["osascript", "-e", "set volume output volume 50"])
+    );
     let m = reg.get("audio.mute").unwrap();
     let args = json!({"on": true});
     let plan = m.plan(&args).await.unwrap();
     m.apply(&plan, &args).await.unwrap();
-    assert_eq!(runner.calls().last().unwrap(), &v(&["osascript", "-e", "set volume output muted true"]));
+    assert_eq!(
+        runner.calls().last().unwrap(),
+        &v(&["osascript", "-e", "set volume output muted true"])
+    );
 }
 
 fn plan(action: &str) -> ActionPlan {
-    ActionPlan { action: action.into(), summary: "x".into(), details: vec![], needs_undo: true }
+    ActionPlan {
+        action: action.into(),
+        summary: "x".into(),
+        details: vec![],
+        needs_undo: true,
+        approve_label: None,
+    }
 }
 
 #[tokio::test]
 async fn mac_undo_restores_both_volume_and_mute() {
-    let runner = FakeRunner::new("output volume:40, input volume:75, alert volume:100, output muted:true");
+    let runner =
+        FakeRunner::new("output volume:40, input volume:75, alert volume:100, output muted:true");
     let store = FallbackUndo::new("/tmp/none".into())
         .with_platform(Platform::Mac)
         .with_runner(Arc::new(runner.clone()));
@@ -120,14 +167,22 @@ async fn mac_undo_restores_both_volume_and_mute() {
     }
     store.restore(&snap).await.unwrap();
     let calls = runner.calls();
-    assert_eq!(calls[calls.len() - 2], v(&["osascript", "-e", "set volume output volume 40"]));
-    assert_eq!(calls.last().unwrap(), &v(&["osascript", "-e", "set volume output muted true"]));
+    assert_eq!(
+        calls[calls.len() - 2],
+        v(&["osascript", "-e", "set volume output volume 40"])
+    );
+    assert_eq!(
+        calls.last().unwrap(),
+        &v(&["osascript", "-e", "set volume output muted true"])
+    );
 }
 
 #[tokio::test]
 async fn mac_brightness_undo_without_the_helper_fails_safely() {
     let runner: Arc<dyn CommandRunner> = Arc::new(FakeRunner::new("").with_missing("brightness"));
-    let store = FallbackUndo::new("/tmp/none".into()).with_platform(Platform::Mac).with_runner(runner);
+    let store = FallbackUndo::new("/tmp/none".into())
+        .with_platform(Platform::Mac)
+        .with_runner(runner);
     let err = store.before(&plan("display.brightness")).await.unwrap_err();
     assert_eq!(err.to_string(), HINT);
 }

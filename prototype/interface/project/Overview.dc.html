@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Overview: spaces and snapshots</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.6);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+.thumb{border-radius:12px;overflow:hidden;box-shadow:0 20px 50px -20px rgba(0,0,0,.7);display:flex;flex-direction:column;text-decoration:none;color:#EAF0F5}
+.thumb:hover{outline:2px solid #FFE2BE}
+.snap{background:transparent;border:0;color:#EAF0F5;display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;font:500 13px Inter,system-ui,sans-serif;min-height:44px}
+button:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #EAF0F5; background: #0E2A3B">
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+  <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(5,12,18,.62); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px)"></div>
+
+  <div style="position: absolute; inset: 0; box-sizing: border-box; padding: 48px 64px 40px; display: flex; flex-direction: column; gap: 28px">
+    <div style="display: flex; justify-content: space-between; align-items: flex-end">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">Sorted by the AI from what you're doing</span>
+        <h1 style="margin: 0; font-family: Sora, sans-serif; font-size: 34px; font-weight: 600; letter-spacing: -0.02em">Your spaces</h1>
+      </div>
+      <a href="Main.dc.html" style="color: #EAF0F5; font-size: 14px">Back to desktop</a>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <span style="font-family: Sora, sans-serif; font-size: 18px; font-weight: 600">Bakery</span>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">Bakery slides</span>
+          <span style="aspect-ratio: 16 / 9; background: #FF8A66; color: #1A0E09; padding: 14px; box-sizing: border-box; font-family: Sora, sans-serif; font-weight: 700; font-size: 18px">Rise &amp; Crumb Bakery</span>
+        </a>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">Price list · document</span>
+          <span style="height: 90px; background: #F2F5F7; color: #14202B; padding: 12px; box-sizing: border-box; font-size: 12px; line-height: 1.6">Sourdough loaf · [PRICE]<br>Croissant · [PRICE]<br>Custom cake, 1 kg · [PRICE]</span>
+        </a>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <span style="font-family: Sora, sans-serif; font-size: 18px; font-weight: 600">Home money</span>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">November expenses · tool</span>
+          <span style="padding: 14px; display: flex; flex-direction: column; gap: 8px; font-variant-numeric: tabular-nums">
+            <span style="font-family: Sora, sans-serif; font-size: 24px; font-weight: 600">₹31,940</span>
+            <span style="height: 8px; border-radius: 4px; background: rgba(255,255,255,.12)"><span style="display: block; width: 91%; height: 8px; border-radius: 4px; background: #FF8A66"></span></span>
+            <span style="font-size: 12px; color: #C9D6E0">of ₹35,000 · example figures</span>
+          </span>
+        </a>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">Web · electricity bill</span>
+          <span style="height: 90px; background: #F2F5F7; color: #14202B; padding: 12px; box-sizing: border-box; font-size: 12px">Due 5 December</span>
+        </a>
+      </div>
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <span style="font-family: Sora, sans-serif; font-size: 18px; font-weight: 600">Kids</span>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">Study timetable · tool</span>
+          <span style="padding: 12px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; font-size: 11px; text-align: center">
+            <span style="background: rgba(159,211,255,.2); border-radius: 6px; padding: 8px 0">Maths</span>
+            <span style="background: rgba(255,138,102,.22); border-radius: 6px; padding: 8px 0">Tamil</span>
+            <span style="background: rgba(159,211,255,.2); border-radius: 6px; padding: 8px 0">Science</span>
+            <span style="background: rgba(255,226,190,.22); border-radius: 6px; padding: 8px 0">English</span>
+            <span style="background: rgba(255,138,102,.22); border-radius: 6px; padding: 8px 0">Play</span>
+          </span>
+        </a>
+        <a class="thumb glass" href="Main.dc.html">
+          <span style="padding: 8px 12px; font-size: 12px">Web · school portal</span>
+          <span style="height: 90px; background: #F2F5F7; color: #14202B; padding: 12px; box-sizing: border-box; font-size: 12px">Homework for Monday</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="glass" style="margin-top: auto; border-radius: 22px; padding: 20px 28px; display: flex; flex-direction: column; gap: 16px">
+      <div style="display: flex; justify-content: space-between; align-items: baseline">
+        <span style="font-family: Sora, sans-serif; font-size: 18px; font-weight: 600">Go back in time</span>
+        <span style="font-size: 13px; color: #C9D6E0">A snapshot is saved before every change the AI makes. Pick one to put the computer back.</span>
+      </div>
+      <div style="position: relative; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: start">
+        <span aria-hidden="true" style="position: absolute; left: 10%; right: 10%; top: 9px; height: 2px; background: rgba(255,255,255,.2)"></span>
+        <button class="snap" type="button"><span style="width: 16px; height: 16px; border-radius: 50%; background: #0E2A3B; border: 2px solid #EAF0F5; position: relative"></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">08:12</span><span>Printer connected</span></button>
+        <button class="snap" type="button"><span style="width: 16px; height: 16px; border-radius: 50%; background: #0E2A3B; border: 2px solid #EAF0F5; position: relative"></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">09:20</span><span>Text made larger</span></button>
+        <button class="snap" type="button"><span style="width: 16px; height: 16px; border-radius: 50%; background: #0E2A3B; border: 2px solid #EAF0F5; position: relative"></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">10:44</span><span>Moved to Home-5G</span></button>
+        <button class="snap" type="button"><span style="width: 16px; height: 16px; border-radius: 50%; background: #0E2A3B; border: 2px solid #FF8A66; position: relative"></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">11:03</span><span>Freed 22 GB</span></button>
+        <span class="snap" style="cursor: default"><span style="width: 16px; height: 16px; border-radius: 50%; background: #FF8A66; position: relative"></span><span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">11:10</span><span>Now</span></span>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

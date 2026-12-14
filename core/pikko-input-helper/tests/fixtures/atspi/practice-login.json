@@ -1,0 +1,162 @@
+{
+ "page": "login",
+ "apps": [
+  {
+   "name": "practice_app.py",
+   "pid": 76,
+   "root": {
+    "role": "application",
+    "name": "practice_app.py",
+    "states": [],
+    "extents": null,
+    "default": false,
+    "children": [
+     {
+      "role": "frame",
+      "name": "Practice Sign in",
+      "states": [
+       "active",
+       "sensitive",
+       "showing",
+       "visible"
+      ],
+      "extents": {
+       "x": 0,
+       "y": 0,
+       "width": 480,
+       "height": 360
+      },
+      "default": false,
+      "children": [
+       {
+        "role": "panel",
+        "name": "",
+        "states": [
+         "sensitive",
+         "showing",
+         "vertical",
+         "visible"
+        ],
+        "extents": {
+         "x": 16,
+         "y": 16,
+         "width": 448,
+         "height": 328
+        },
+        "default": false,
+        "children": [
+         {
+          "role": "text",
+          "name": "Username",
+          "states": [
+           "editable",
+           "focusable",
+           "focused",
+           "has popup",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 16,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": []
+         },
+         {
+          "role": "password text",
+          "name": "Password",
+          "states": [
+           "editable",
+           "focusable",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 58,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": []
+         },
+         {
+          "role": "button",
+          "name": "Sign in",
+          "states": [
+           "focusable",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 100,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": [
+           {
+            "role": "label",
+            "name": "Sign in",
+            "states": [
+             "sensitive",
+             "showing",
+             "visible"
+            ],
+            "extents": {
+             "x": 16,
+             "y": 100,
+             "width": 414,
+             "height": 24
+            },
+            "default": false,
+            "children": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "extents": {
+  "Practice Sign in": {
+   "x": 0,
+   "y": 0,
+   "width": 480,
+   "height": 360
+  },
+  "Username": {
+   "x": 16,
+   "y": 16,
+   "width": 448,
+   "height": 34
+  },
+  "Password": {
+   "x": 16,
+   "y": 58,
+   "width": 448,
+   "height": 34
+  },
+  "Sign in": {
+   "x": 16,
+   "y": 100,
+   "width": 448,
+   "height": 34
+  }
+ },
+ "window_size": [
+  480,
+  360
+ ]
+}

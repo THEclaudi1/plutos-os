@@ -31,7 +31,9 @@ pub async fn run(stream: std::os::unix::net::UnixStream, helper: &dyn InputHelpe
     if stream.set_nonblocking(true).is_err() {
         return;
     }
-    let Ok(stream) = tokio::net::UnixStream::from_std(stream) else { return };
+    let Ok(stream) = tokio::net::UnixStream::from_std(stream) else {
+        return;
+    };
     serve_connection(helper, stream).await;
 }
 
@@ -54,7 +56,10 @@ mod tests {
         unsafe { libc::fcntl(fd, libc::F_SETFD, 0) };
         assert!(!cloexec(fd));
         let stream = take_socket(fd).expect("a socket");
-        assert!(cloexec(stream.as_raw_fd()), "open -a children must not inherit agentd's line");
+        assert!(
+            cloexec(stream.as_raw_fd()),
+            "open -a children must not inherit agentd's line"
+        );
     }
 
     #[test]

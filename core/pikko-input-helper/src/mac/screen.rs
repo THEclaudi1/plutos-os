@@ -10,18 +10,18 @@ use objc2::AnyThread;
 use objc2::rc::Retained;
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGDirectDisplayID,
-    CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGGetActiveDisplayList, CGImage,
-    CGImageAlphaInfo, CGImageByteOrderInfo, CGMainDisplayID, kCGColorSpaceSRGB,
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGDirectDisplayID, CGDisplayBounds,
+    CGDisplayCopyDisplayMode, CGDisplayMode, CGGetActiveDisplayList, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo, CGMainDisplayID, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCDisplay, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
     SCWindow,
 };
-use pikko_agent::computer::{Capture, HelperError, Rect};
+use pikko_agent::computer::{Capture, Element, HelperError, NeverShow, Rect};
 
-use crate::logic::CaptureFrame;
+use crate::logic::{CaptureFrame, refuse_hidden_target, window_named};
 
 const WAIT: Duration = Duration::from_secs(5);
 const NO_SCREEN: &str = "I couldn't take a picture of the screen.";
@@ -36,7 +36,12 @@ pub struct Display {
 }
 
 fn rect(r: CGRect) -> Rect {
-    Rect { x: r.origin.x, y: r.origin.y, width: r.size.width, height: r.size.height }
+    Rect {
+        x: r.origin.x,
+        y: r.origin.y,
+        width: r.size.width,
+        height: r.size.height,
+    }
 }
 
 /// Every active display. Needs no permission and shows nothing.
@@ -55,7 +60,11 @@ pub fn displays() -> Vec<Display> {
             let bounds = rect(CGDisplayBounds(id));
             let mode = CGDisplayCopyDisplayMode(id);
             let pixel_width = CGDisplayMode::pixel_width(mode.as_deref());
-            Display { id, bounds, pixel_width }
+            Display {
+                id,
+                bounds,
+                pixel_width,
+            }
         })
         .collect()
 }
@@ -69,11 +78,13 @@ unsafe impl<T> Send for Handoff<T> {}
 
 fn shareable_content() -> Result<Retained<SCShareableContent>, HelperError> {
     let (tx, rx) = mpsc::sync_channel(1);
-    let done = RcBlock::new(move |content: *mut SCShareableContent, _err: *mut NSError| {
-        // SAFETY: the pointer is valid for this call; retaining keeps it alive after.
-        let content = unsafe { Retained::retain(content) };
-        let _ = tx.try_send(Handoff(content));
-    });
+    let done = RcBlock::new(
+        move |content: *mut SCShareableContent, _err: *mut NSError| {
+            // SAFETY: the pointer is valid for this call; retaining keeps it alive after.
+            let content = unsafe { Retained::retain(content) };
+            let _ = tx.try_send(Handoff(content));
+        },
+    );
     // SAFETY: the block lives until ScreenCaptureKit has called it; it is
     // retained by the call.
     unsafe { SCShareableContent::getShareableContentWithCompletionHandler(&done) };
@@ -83,7 +94,10 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, HelperError> {
     }
 }
 
-fn screenshot(filter: &SCContentFilter, frame: &CaptureFrame) -> Result<Retained<CGImage>, HelperError> {
+fn screenshot(
+    filter: &SCContentFilter,
+    frame: &CaptureFrame,
+) -> Result<Retained<CGImage>, HelperError> {
     // SAFETY: plain object creation and setters on a configuration we own.
     let config = unsafe {
         let c = SCStreamConfiguration::new();
@@ -129,12 +143,19 @@ fn png(image: &CGImage) -> Result<Vec<u8>, HelperError> {
         CGBitmapContextCreate(buf.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), info)
     }
     .ok_or_else(fail)?;
-    let all = CGRect { origin: CGPoint { x: 0.0, y: 0.0 }, size: CGSize { width: w as f64, height: h as f64 } };
+    let all = CGRect {
+        origin: CGPoint { x: 0.0, y: 0.0 },
+        size: CGSize {
+            width: w as f64,
+            height: h as f64,
+        },
+    };
     CGContext::draw_image(Some(&ctx), all, Some(image));
     drop(ctx);
     let img = image::RgbaImage::from_raw(w as u32, h as u32, buf).ok_or_else(fail)?;
     let mut out = Vec::new();
-    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png).map_err(|_| fail())?;
+    img.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|_| fail())?;
     Ok(out)
 }
 
@@ -146,13 +167,16 @@ fn display_for(displays: &[Display], r: &Rect) -> Option<Display> {
 /// Takes one screenshot: the main display, or the on-screen window whose
 /// title contains `window` (any capitals). Call only with Screen Recording
 /// granted, or macOS would ask the person.
-pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
+pub fn capture(window: Option<&str>, never_show: &NeverShow) -> Result<Capture, HelperError> {
     let displays = displays();
     let content = shareable_content()?;
     let (filter, frame) = match window {
         None => {
             let main = CGMainDisplayID();
-            let d = displays.iter().find(|d| d.id == main).ok_or_else(|| HelperError::Failed(NO_SCREEN.into()))?;
+            let d = displays
+                .iter()
+                .find(|d| d.id == main)
+                .ok_or_else(|| HelperError::Failed(NO_SCREEN.into()))?;
             // SAFETY: reading properties of objects ScreenCaptureKit gave us.
             let sc: Retained<SCDisplay> = unsafe { content.displays() }
                 .iter()
@@ -162,7 +186,13 @@ pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
                 .ok_or_else(|| HelperError::Failed(NO_SCREEN.into()))?;
             let none: Retained<NSArray<SCWindow>> = NSArray::new();
             // SAFETY: a new filter over a display we were given, excluding nothing.
-            let f = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &sc, &none) };
+            let f = unsafe {
+                SCContentFilter::initWithDisplay_excludingWindows(
+                    SCContentFilter::alloc(),
+                    &sc,
+                    &none,
+                )
+            };
             (f, frame)
         }
         Some(title) => {
@@ -173,18 +203,38 @@ pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
                 .find(|w| unsafe {
                     w.isOnScreen()
                         && w.windowLayer() == 0
-                        && w.title().is_some_and(|t| t.to_string().to_lowercase().contains(&want))
+                        && w.title()
+                            .is_some_and(|t| t.to_string().to_lowercase().contains(&want))
                 })
                 .ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
+            // M3: the window found, by its own title and owner, may be one that must stay
+            // hidden even though the words asked for didn't say so.
+            // SAFETY: as above.
+            let found = Element {
+                app_bundle: unsafe { w.owningApplication() }
+                    .map(|a| unsafe { a.bundleIdentifier() }.to_string())
+                    .unwrap_or_default(),
+                ..window_named(
+                    &unsafe { w.title() }
+                        .map(|t| t.to_string())
+                        .unwrap_or_default(),
+                )
+            };
+            if let Some(refused) = refuse_hidden_target(&found, never_show) {
+                return Err(refused);
+            }
             // SAFETY: as above.
             let bounds = rect(unsafe { w.frame() });
-            let d = display_for(&displays, &bounds).ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
+            let d = display_for(&displays, &bounds)
+                .ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
             let scale = d.pixel_width as f64 / d.bounds.width;
             let px = (bounds.width * scale).round();
             let frame = CaptureFrame::for_display(bounds, px.max(0.0) as usize)
                 .ok_or_else(|| HelperError::Failed(NO_WINDOW.into()))?;
             // SAFETY: a new filter over one window we were given.
-            let f = unsafe { SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &w) };
+            let f = unsafe {
+                SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &w)
+            };
             (f, frame)
         }
     };
@@ -202,5 +252,9 @@ pub fn capture(window: Option<&str>) -> Result<Capture, HelperError> {
     } else {
         frame
     };
-    Ok(Capture { png: png(&image)?, origin: frame.origin, scale: frame.scale })
+    Ok(Capture {
+        png: png(&image)?,
+        origin: frame.origin,
+        scale: frame.scale,
+    })
 }

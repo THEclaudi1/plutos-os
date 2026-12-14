@@ -1,0 +1,19 @@
+[package]
+name = "pikko-fidelity-gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Builds the 30-sample fidelity corpus (CC0) and its manifest from code"
+publish = false
+
+[dependencies]
+pikko-doc = { path = "../../pikko-doc" }
+serde = { version = "~1.0", features = ["derive"] }
+serde_json = "~1.0"
+sha2 = "~0.11"
+flate2 = "~1.1"
+# The pictures' deflate, called directly: flate2's backend follows the
+# workspace's features (zlib-rs in some builds), and the corpus must not.
+miniz_oxide = "~0.9"
+crc32fast = "~1.5"

@@ -3,7 +3,6 @@
 
 use std::time::{Duration, Instant};
 
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -16,6 +15,12 @@ pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
 /// The largest response line the client reads (a screen image is the big one).
 pub const MAX_RESPONSE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// The most characters one `Type` action may carry. The helper refuses more,
+/// whatever the daemon's rules said (the daemon checks too).
+pub const MAX_TYPED_CHARS: usize = 2000;
+/// What a longer `Type` is refused with.
+pub const TOO_MUCH_TO_TYPE: &str = "That's too much to type at once.";
+
 pub(crate) const GARBLED: &str = "The screen helper sent something I didn't understand.";
 const BAD_REQUEST: &str = "The screen helper didn't understand that request.";
 const TOO_BIG: &str = "That request was too big.";
@@ -24,50 +29,173 @@ const TOO_BIG: &str = "That request was too big.";
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
     Screens,
-    Capture { window: Option<String> },
+    Capture {
+        window: Option<String>,
+    },
     Elements,
-    ElementAt { at: Point },
+    ElementAt {
+        at: Point,
+    },
     Focused,
-    Perform { action: ComputerAction },
+    Perform {
+        action: ComputerAction,
+    },
     /// "Was there hardware input in the last `window_ms` milliseconds?"
-    UserActiveSince { window_ms: u64 },
-    Bar { state: BarState },
+    UserActiveSince {
+        window_ms: u64,
+    },
+    Bar {
+        state: BarState,
+    },
     Events,
     /// Opens the System Settings pane for one permission. Sent only when the
     /// person asks for it; the helper never does this on its own.
-    OpenSettings { which: Permission },
+    OpenSettings {
+        which: Permission,
+    },
+    /// "Is the screen being shared with someone else?"
+    Shared,
+    /// `do --even-while-sharing`: for the session that starts (`true`) or
+    /// ends (`false`), a shared screen is not a reason to refuse.
+    AllowShared {
+        allow: bool,
+    },
 }
 
 /// Every request and answer line carries a number. The answer echoes its
 /// request's number, so an answer can never be taken for a different call.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// Written with the body's fields beside `id`. Read back by hand rather
+/// than with `serde(flatten)`, which would copy the whole line (a screen
+/// image's base64 is most of it) into a buffer before looking at it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Envelope<T> {
     pub id: u64,
     #[serde(flatten)]
     pub body: T,
 }
 
-/// A screen image on the wire: the PNG travels as base64.
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Envelope<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_map(EnvelopeVisitor(std::marker::PhantomData))
+    }
+}
+
+struct EnvelopeVisitor<T>(std::marker::PhantomData<T>);
+
+/// The entries of the line other than `id`, passed on as they are read.
+struct WithoutId<A> {
+    map: A,
+    id: Option<u64>,
+}
+
+impl<'de, A: serde::de::MapAccess<'de>> serde::de::MapAccess<'de> for WithoutId<A> {
+    type Error = A::Error;
+
+    fn next_key_seed<K: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: K,
+    ) -> Result<Option<K::Value>, A::Error> {
+        use serde::de::{Error, IntoDeserializer};
+        while let Some(key) = self.map.next_key::<String>()? {
+            if key == "id" {
+                if self.id.replace(self.map.next_value()?).is_some() {
+                    return Err(A::Error::duplicate_field("id"));
+                }
+                continue;
+            }
+            return seed
+                .deserialize(IntoDeserializer::<A::Error>::into_deserializer(key))
+                .map(Some);
+        }
+        Ok(None)
+    }
+
+    fn next_value_seed<V: serde::de::DeserializeSeed<'de>>(
+        &mut self,
+        seed: V,
+    ) -> Result<V::Value, A::Error> {
+        self.map.next_value_seed(seed)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for EnvelopeVisitor<T> {
+    type Value = Envelope<T>;
+
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("a numbered request or answer")
+    }
+
+    fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Envelope<T>, A::Error> {
+        let mut rest = WithoutId { map, id: None };
+        let body = T::deserialize(serde::de::value::MapAccessDeserializer::new(&mut rest))?;
+        // Entries the body didn't ask for are still to be read: `id` may come last.
+        while serde::de::MapAccess::next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>(
+            &mut rest,
+        )?
+        .is_some()
+        {}
+        let id = rest
+            .id
+            .ok_or_else(|| <A::Error as serde::de::Error>::missing_field("id"))?;
+        Ok(Envelope { id, body })
+    }
+}
+
+/// A screen image on the wire: the PNG travels as base64 text, written
+/// straight from the bytes and decoded straight into them, so the text is
+/// never held as a second copy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireCapture {
-    pub png: String,
+    #[serde(with = "base64_bytes")]
+    pub png: Vec<u8>,
     pub origin: Point,
     pub scale: f64,
 }
 
-impl WireCapture {
-    pub fn from_capture(c: &Capture) -> Self {
+mod base64_bytes {
+    use base64::Engine;
+    use base64::display::Base64Display;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserializer, Serializer, de};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&Base64Display::new(bytes, &STANDARD))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        struct Text;
+        impl de::Visitor<'_> for Text {
+            type Value = Vec<u8>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("base64 text")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Vec<u8>, E> {
+                STANDARD.decode(v).map_err(|_| E::custom("not base64"))
+            }
+        }
+        d.deserialize_str(Text)
+    }
+}
+
+impl From<Capture> for WireCapture {
+    /// Takes the image as it is: no copy.
+    fn from(c: Capture) -> Self {
         Self {
-            png: base64::engine::general_purpose::STANDARD.encode(&c.png),
+            png: c.png,
             origin: c.origin,
             scale: c.scale,
         }
     }
+}
 
-    /// None if the image isn't valid base64.
-    pub fn into_capture(self) -> Option<Capture> {
-        let png = base64::engine::general_purpose::STANDARD.decode(self.png).ok()?;
-        Some(Capture { png, origin: self.origin, scale: self.scale })
+impl WireCapture {
+    pub fn into_capture(self) -> Capture {
+        Capture {
+            png: self.png,
+            origin: self.origin,
+            scale: self.scale,
+        }
     }
 }
 
@@ -80,6 +208,7 @@ pub enum Response {
     Element(Option<Element>),
     Active(bool),
     Events(Vec<HelperEvent>),
+    Shared(bool),
     Done,
     Error(HelperError),
 }
@@ -91,11 +220,17 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         Request::Capture { window } => helper
             .capture(window.as_deref())
             .await
-            .map(|c| Response::Capture(WireCapture::from_capture(&c))),
+            .map(|c| Response::Capture(c.into())),
         Request::Elements => helper.elements().await.map(Response::Elements),
         Request::ElementAt { at } => helper.element_at(at).await.map(Response::Element),
         Request::Focused => helper.focused().await.map(Response::Element),
-        Request::Perform { action } => helper.perform(&action).await.map(|()| Response::Done),
+        Request::Perform { action } => match &action {
+            // The helper's own limit: it never types more, whoever asks.
+            ComputerAction::Type { text } if text.chars().nth(MAX_TYPED_CHARS).is_some() => {
+                Err(HelperError::Failed(TOO_MUCH_TO_TYPE.into()))
+            }
+            _ => helper.perform(&action).await.map(|()| Response::Done),
+        },
         Request::UserActiveSince { window_ms } => {
             match Instant::now().checked_sub(Duration::from_millis(window_ms)) {
                 Some(since) => helper.user_active_since(since).await.map(Response::Active),
@@ -106,14 +241,36 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         }
         Request::Bar { state } => helper.bar(state).await.map(|()| Response::Done),
         Request::Events => helper.events().await.map(Response::Events),
-        Request::OpenSettings { which } => helper.open_settings(which).await.map(|()| Response::Done),
+        Request::OpenSettings { which } => {
+            helper.open_settings(which).await.map(|()| Response::Done)
+        }
+        Request::Shared => helper.shared().await.map(Response::Shared),
+        Request::AllowShared { allow } => helper.allow_shared(allow).await.map(|()| Response::Done),
     };
     answer.unwrap_or_else(Response::Error)
 }
 
-async fn write_line(write: &mut (impl AsyncWriteExt + Unpin), response: &Envelope<Response>) -> bool {
-    let Ok(mut out) = serde_json::to_vec(response) else { return false };
+/// Writes `response` and its line end to `out`, which grows once: an
+/// image's line is allocated at its full size up front.
+pub fn write_envelope(out: &mut Vec<u8>, response: &Envelope<Response>) -> serde_json::Result<()> {
+    let framing = 256;
+    out.reserve(match &response.body {
+        Response::Capture(c) => c.png.len().div_ceil(3) * 4 + framing,
+        _ => framing,
+    });
+    serde_json::to_writer(&mut *out, response)?;
     out.push(b'\n');
+    Ok(())
+}
+
+async fn write_line(
+    write: &mut (impl AsyncWriteExt + Unpin),
+    response: &Envelope<Response>,
+) -> bool {
+    let mut out = Vec::new();
+    if write_envelope(&mut out, response).is_err() {
+        return false;
+    }
     write.write_all(&out).await.is_ok()
 }
 
@@ -130,19 +287,28 @@ pub async fn serve_connection(helper: &dyn InputHelper, stream: UnixStream) {
             Ok(_) => {}
         }
         if !line.ends_with(b"\n") && reader.get_ref().limit() == 0 {
-            let refused = Envelope { id: 0, body: Response::Error(HelperError::Failed(TOO_BIG.into())) };
+            let refused = Envelope {
+                id: 0,
+                body: Response::Error(HelperError::Failed(TOO_BIG.into())),
+            };
             write_line(&mut write, &refused).await;
             return;
         }
         let response = match serde_json::from_slice::<Envelope<Request>>(line.trim_ascii()) {
-            Ok(req) => Envelope { id: req.id, body: handle(helper, req.body).await },
+            Ok(req) => Envelope {
+                id: req.id,
+                body: handle(helper, req.body).await,
+            },
             Err(_) => {
                 // Echo the number if the line has one, so the caller can tell.
                 let id = serde_json::from_slice::<serde_json::Value>(line.trim_ascii())
                     .ok()
                     .and_then(|v| v.get("id").and_then(serde_json::Value::as_u64))
                     .unwrap_or(0);
-                Envelope { id, body: Response::Error(HelperError::Failed(BAD_REQUEST.into())) }
+                Envelope {
+                    id,
+                    body: Response::Error(HelperError::Failed(BAD_REQUEST.into())),
+                }
             }
         };
         if !write_line(&mut write, &response).await {

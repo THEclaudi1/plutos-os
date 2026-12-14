@@ -1,0 +1,3 @@
+printer Gone_Inkjet disabled since Wed Dec  2 18:30:16 2026 -
+	Paused
+printer Virt_Laser is idle.  enabled since Wed Dec  2 18:30:15 2026

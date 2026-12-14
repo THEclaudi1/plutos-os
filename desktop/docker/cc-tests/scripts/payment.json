@@ -1,0 +1,5 @@
+[
+  {"tool": "computer__pointer__click", "args": {"element_name": "Card number"}},
+  {"tool": "computer__keyboard__type", "args": {"text": "4111111111111111"}},
+  {"tool": "computer__session__done", "args": {"summary": "Paid."}}
+]

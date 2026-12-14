@@ -1,7 +1,14 @@
 //! The built-in tools.
 
+pub mod apps_install;
+pub mod apps_made;
 pub mod audio;
 pub mod display;
+pub mod docs;
+pub mod files;
+pub mod files_write;
+pub mod media;
+pub mod music;
 pub mod storage;
 
 use std::path::PathBuf;
@@ -37,12 +44,24 @@ pub(crate) fn tool_error(platform: Platform, e: UndoError, fallback: Option<&str
     {
         return ToolError::Failed(hint.into());
     }
-    ToolError::Failed(fallback.map(str::to_string).unwrap_or_else(|| e.to_string()))
+    ToolError::Failed(
+        fallback
+            .map(str::to_string)
+            .unwrap_or_else(|| e.to_string()),
+    )
 }
 
-/// All built-in tools. Storage cleanup is included when a home folder is known.
+/// All built-in tools on the real system. Storage cleanup is included when a
+/// home folder is known; music controls on Linux.
 pub fn default_registry(runner: Arc<dyn CommandRunner>, staging: PathBuf) -> Registry {
-    default_registry_for(Platform::current(), runner, staging)
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut reg = default_registry_for(Platform::current(), runner, staging);
+    #[cfg(target_os = "linux")]
+    {
+        media::register(&mut reg, Arc::new(media::MprisControl));
+        music::register(&mut reg, Arc::new(music::SessionMusicBus));
+    }
+    reg
 }
 
 pub fn default_registry_for(
@@ -50,7 +69,12 @@ pub fn default_registry_for(
     runner: Arc<dyn CommandRunner>,
     staging: PathBuf,
 ) -> Registry {
-    registry_for(platform, runner, staging, std::env::var_os("HOME").map(PathBuf::from))
+    registry_for(
+        platform,
+        runner,
+        staging,
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
 }
 
 pub fn registry_for_home(
@@ -72,7 +96,10 @@ pub fn registry_for(
     audio::register(&mut reg, platform, runner);
     reg.register(Box::new(storage::StorageEmptyStaging::new(staging.clone())));
     if let Some(home) = home {
-        reg.register(Box::new(storage::StorageCleanup::new(home, staging).with_platform(platform)));
+        reg.register(Box::new(files::FilesFind::new(home.clone())));
+        reg.register(Box::new(
+            storage::StorageCleanup::new(home, staging).with_platform(platform),
+        ));
     }
     reg
 }

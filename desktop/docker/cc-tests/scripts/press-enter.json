@@ -1,0 +1,4 @@
+[
+  {"tool": "computer__keyboard__press", "args": {"combo": "enter"}},
+  {"tool": "computer__session__done", "args": {"summary": "Pressed it."}}
+]

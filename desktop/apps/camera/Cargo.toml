@@ -1,0 +1,36 @@
+[package]
+name = "pikko-camera"
+description = "Plutos Camera: the window behind the Camera app (live preview, photo, video, document scan, check before a call). Linux only."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+build = "build.rs"
+
+[features]
+default = []
+# Test rig only, never packaged: PIKKO_CAMERA_TEST_SOURCE=1 uses a test picture and
+# tone in place of the camera portal, and PIKKO_SCAN_BIN names the scan helper.
+test-hooks = ["pikko-web-host/test-hooks"]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-camera"
+path = "src/main.rs"
+
+[dependencies]
+pikko-app-bridge = { path = "../../app-bridge" }
+pikko-camera-core = { path = "../camera-core", features = ["capture"] }
+pikko-web-host = { path = "../../web-host" }
+async-channel = "2.5"
+chrono = { workspace = true }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gstreamer = "0.25"
+gtk4.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+serde_json = "1"
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+webkit6.workspace = true

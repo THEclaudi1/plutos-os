@@ -1,0 +1,18 @@
+[package]
+name = "pikko-login"
+description = "Plutos sign-in work: login (stub from the shared scaffolding; its task fills this in)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Linux only: the crate is empty elsewhere so the workspace still builds on macOS.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+pikko-signin-core = { path = "../signin-core" }
+futures-util = "0.3"
+rustix = { version = "1", features = ["process"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+async-io = "2"

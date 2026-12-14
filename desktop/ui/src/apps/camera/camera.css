@@ -1,0 +1,151 @@
+/* Camera: a short strip of controls under the native preview. Ink behind, coral for the one
+   thing to do, sky for "on this device". Type is in rem so the text scale applies. */
+.camera {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  --key: rgba(255, 255, 255, 0.09);
+  --key-hover: rgba(255, 255, 255, 0.16);
+  --line: rgba(255, 255, 255, 0.16);
+}
+.camera [hidden] {
+  display: none !important;
+}
+.camera button,
+.camera select {
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  color: var(--mist);
+}
+.camera button {
+  cursor: pointer;
+}
+.camera button:focus-visible,
+.camera select:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.camera [disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.cam-bar,
+.cam-row,
+.cam-meter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.cam-device {
+  margin-inline-start: auto;
+  color: var(--sky);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.cam-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+.cam-key {
+  background: var(--key);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.375rem 0.75rem;
+  min-height: 2rem;
+}
+.cam-key:hover:not([disabled]) {
+  background: var(--key-hover);
+}
+.cam-key[aria-selected="true"] {
+  border-color: var(--sky);
+  background: rgba(140, 203, 234, 0.18);
+}
+.cam-shutter {
+  background: var(--coral);
+  border: 0;
+  border-radius: 999px;
+  min-height: 2.5rem;
+  padding: 0.5rem 1.5rem;
+  color: var(--ink) !important;
+  font-weight: var(--fw-bold) !important;
+}
+.cam-shutter:hover:not([disabled]) {
+  filter: brightness(1.08);
+}
+.cam-rec {
+  background: var(--mist);
+}
+.cam-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--mist);
+}
+.cam-look {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--grey);
+}
+.cam-look select {
+  background: var(--key);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.25rem 0.5rem;
+}
+.cam-hint {
+  margin: 0.25rem 0 0;
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.cam-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.cam-meter {
+  flex: 1;
+  min-width: 8rem;
+  height: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--key);
+}
+.cam-meter-fill {
+  /* As wide as the meter and slid in from the left (the meter clips it). */
+  height: 100%;
+  background: var(--sky);
+  transition: translate var(--dur-fast) var(--ease-standard);
+}
+.cam-card,
+.cam-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  background: rgba(201, 142, 98, 0.22);
+  color: var(--mist);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.cam-card p,
+.cam-notice span {
+  flex: 1;
+  margin: 0;
+}
+.cam-notice {
+  background: var(--key);
+}

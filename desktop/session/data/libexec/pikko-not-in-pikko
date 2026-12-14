@@ -1,0 +1,7 @@
+#!/bin/sh
+# ExecCondition for GNOME background services Plutos skips: exits 1 (skip the
+# unit) when XDG_CURRENT_DESKTOP starts with "Pikko", 0 (run it) otherwise.
+case "${XDG_CURRENT_DESKTOP:-}" in
+  Pikko*) exit 1 ;;
+esac
+exit 0

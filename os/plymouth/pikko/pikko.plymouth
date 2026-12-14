@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Plutos
+Description=Plutos OS boot, shutdown and update screen (the logo builds once, then holds)
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/pikko
+ScriptFile=/usr/share/plymouth/themes/pikko/pikko.script

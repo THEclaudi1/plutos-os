@@ -1,0 +1,18 @@
+[package]
+name = "pikko-live-note"
+description = "The Try-mode note: one line on a layer-shell surface, top centre, saying nothing on this computer is touched."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "Apache-2.0"
+publish = false
+
+# Its own workspace: this crate needs GTK 4 and gtk4-layer-shell, which the rest of os/
+# (built on a Mac and in the plain build role) does not. build-debs.sh builds it with
+# its own cargo call; the same gtk4 and gtk4-layer-shell versions as desktop/Cargo.toml.
+[workspace]
+
+# No network crate belongs here: the note only draws one line.
+[dependencies]
+gtk4 = { version = "0.11", features = ["v4_22"] }
+gtk4-layer-shell = "0.9"

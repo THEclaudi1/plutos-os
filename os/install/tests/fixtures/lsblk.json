@@ -1,0 +1,7 @@
+{"blockdevices": [
+ {"name":"loop0","size":1000,"type":"loop","rm":false,"model":null},
+ {"name":"sr0","size":1000,"type":"rom","rm":true,"model":"DVD"},
+ {"name":"nvme0n1","size":536870912000,"type":"disk","rm":false,"model":"Samsung SSD 980  ",
+  "children":[{"name":"nvme0n1p1","size":272629760,"type":"part","rm":false,"model":null}]},
+ {"name":"sda","size":31914983424,"type":"disk","rm":true,"model":"USB stick"}
+]}

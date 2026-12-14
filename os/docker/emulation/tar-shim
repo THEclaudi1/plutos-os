@@ -1,0 +1,34 @@
+#!/bin/sh
+# GNU tar 1.35 fails under Rosetta (an unimplemented syscall): extracting gives "Cannot open /
+# Cannot mkdir: Function not implemented", and creating from a file list gives "Cannot stat".
+# So on an arm64 host building amd64 inside the container, dpkg-source -x, dpkg-deb -x/-R and
+# dpkg-deb --build fail. This shim, installed first on PATH only in that case
+# (release-resumable.sh does it), runs bsdtar for extraction and creation, translating the
+# GNU options dpkg passes. Everything else (listing) goes to GNU tar. Native builds never use it.
+# Known loss: dpkg-deb's "--mode u+rw,go=rX" for the control archive is dropped (bsdtar has no
+# such option), so the control files keep the modes they have in the tree.
+mode=other
+case "${1:-}" in
+  --extract | -x* | x*) mode=x ;;
+  --create | -c* | c*) mode=c ;;
+esac
+[ "$mode" = other ] && exec /usr/bin/tar "$@"
+n=$#
+i=0
+while [ "$i" -lt "$n" ]; do
+  a="$1"; shift; i=$((i + 1))
+  case "$a" in
+    --anchored | --no-wildcards-match-slash | --no-unquote | --clamp-mtime | --warning=*) ;;
+    --mode) shift; i=$((i + 1)) ;;
+    --mode=*) ;;
+    --format=*) set -- "$@" "--format" "$(echo "${a#--format=}" | sed s/^gnu$/gnutar/)" ;;
+    --owner) set -- "$@" "--uname" "${1%%:*}" "--uid" "${1##*:}"; shift; i=$((i + 1)) ;;
+    --owner=*) v="${a#--owner=}"; set -- "$@" "--uname" "${v%%:*}" "--uid" "${v##*:}" ;;
+    --group) set -- "$@" "--gname" "${1%%:*}" "--gid" "${1##*:}"; shift; i=$((i + 1)) ;;
+    --group=*) v="${a#--group=}"; set -- "$@" "--gname" "${v%%:*}" "--gid" "${v##*:}" ;;
+    --no-recursion) set -- "$@" "-n" ;;
+    --mtime) set -- "$@" "--mtime" "$1"; shift; i=$((i + 1)) ;;
+    *) set -- "$@" "$a" ;;
+  esac
+done
+exec bsdtar "$@"

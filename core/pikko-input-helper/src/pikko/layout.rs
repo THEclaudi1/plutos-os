@@ -1,0 +1,328 @@
+//! Screens and pictures, as plain numbers (every platform compiles this).
+//! Layout positions and sizes are logical points; a frame's pixels are
+//! `scale` times as many as the points it covers.
+
+use pikko_agent::computer::{HelperError, Rect};
+
+/// One screen as the compositor lays it out.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputInfo {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub logical_w: i32,
+    pub logical_h: i32,
+    /// Pixels per point.
+    pub scale: f64,
+}
+
+impl OutputInfo {
+    /// From the mode in pixels and the scale: 3840x2160 at 2 is 1920x1080 points.
+    pub fn from_mode(name: &str, x: i32, y: i32, pixel_w: i32, pixel_h: i32, scale: f64) -> Self {
+        let s = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        Self {
+            name: name.to_string(),
+            x,
+            y,
+            logical_w: (f64::from(pixel_w) / s).round() as i32,
+            logical_h: (f64::from(pixel_h) / s).round() as i32,
+            scale: s,
+        }
+    }
+
+    pub fn rect(&self) -> Rect {
+        Rect {
+            x: f64::from(self.x),
+            y: f64::from(self.y),
+            width: f64::from(self.logical_w),
+            height: f64::from(self.logical_h),
+        }
+    }
+}
+
+/// An uncompressed picture, four bytes a pixel in R, G, B, A order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RgbaFrame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+/// Every screen as a rectangle in logical points, in the order given.
+pub fn screens_from(outputs: &[OutputInfo]) -> Vec<Rect> {
+    outputs.iter().map(OutputInfo::rect).collect()
+}
+
+/// The pixel box `(left, top, width, height)` of `window` (layout points)
+/// inside a frame of `out`, clipped to the frame. None if nothing of the
+/// window is on this output.
+pub fn window_pixels(
+    frame_w: u32,
+    frame_h: u32,
+    out: &OutputInfo,
+    window: Rect,
+) -> Option<(u32, u32, u32, u32)> {
+    let all = [window.x, window.y, window.width, window.height];
+    if !all.iter().all(|v| v.is_finite()) || window.width <= 0.0 || window.height <= 0.0 {
+        return None;
+    }
+    let left = ((window.x - f64::from(out.x)) * out.scale).floor().max(0.0);
+    let top = ((window.y - f64::from(out.y)) * out.scale).floor().max(0.0);
+    let right = ((window.x + window.width - f64::from(out.x)) * out.scale)
+        .ceil()
+        .min(f64::from(frame_w));
+    let bottom = ((window.y + window.height - f64::from(out.y)) * out.scale)
+        .ceil()
+        .min(f64::from(frame_h));
+    if right <= left || bottom <= top {
+        return None;
+    }
+    Some((
+        left as u32,
+        top as u32,
+        (right - left) as u32,
+        (bottom - top) as u32,
+    ))
+}
+
+/// The part of `frame` (the whole of `out`) that `window` covers.
+pub fn crop_window(frame: &RgbaFrame, out: &OutputInfo, window: Rect) -> Option<RgbaFrame> {
+    let (left, top, w, h) = window_pixels(frame.width, frame.height, out, window)?;
+    if frame.rgba.len() < frame.width as usize * frame.height as usize * 4 {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(w as usize * h as usize * 4);
+    for row in top..top + h {
+        let start = (row as usize * frame.width as usize + left as usize) * 4;
+        rgba.extend_from_slice(&frame.rgba[start..start + w as usize * 4]);
+    }
+    Some(RgbaFrame {
+        width: w,
+        height: h,
+        rgba,
+    })
+}
+
+/// A PNG of the frame.
+pub fn frame_to_png(f: &RgbaFrame) -> Result<Vec<u8>, HelperError> {
+    let bad = || HelperError::Failed("I couldn't make a picture of the screen.".into());
+    if f.width == 0 || f.height == 0 || f.rgba.len() != f.width as usize * f.height as usize * 4 {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba.clone()).ok_or_else(bad)?;
+    img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|_| bad())?;
+    Ok(out)
+}
+
+/// How a shared-memory pixel is laid out in memory (byte order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Px {
+    /// B, G, R, A: wl_shm Argb8888 on little-endian machines.
+    Bgra,
+    /// B, G, R, X: Xrgb8888.
+    Bgrx,
+    /// R, G, B, A: Abgr8888.
+    Rgba,
+    /// R, G, B, X: Xbgr8888.
+    Rgbx,
+}
+
+/// Rows of `stride` bytes read from shared memory, as an RGBA frame. `x`
+/// formats get a full alpha. `y_invert` says the rows came bottom first.
+pub fn frame_from_shm(
+    data: &[u8],
+    width: u32,
+    height: u32,
+    stride: u32,
+    px: Px,
+    y_invert: bool,
+) -> Option<RgbaFrame> {
+    let (w, h, stride) = (width as usize, height as usize, stride as usize);
+    if w == 0 || h == 0 || stride < w.checked_mul(4)? || data.len() < stride.checked_mul(h)? {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(w * h * 4);
+    for r in 0..h {
+        let row = if y_invert { h - 1 - r } else { r };
+        for p in data[row * stride..row * stride + w * 4].chunks_exact(4) {
+            let (r, g, b, a) = match px {
+                Px::Bgra => (p[2], p[1], p[0], p[3]),
+                Px::Bgrx => (p[2], p[1], p[0], 255),
+                Px::Rgba => (p[0], p[1], p[2], p[3]),
+                Px::Rgbx => (p[0], p[1], p[2], 255),
+            };
+            rgba.extend_from_slice(&[r, g, b, a]);
+        }
+    }
+    Some(RgbaFrame {
+        width,
+        height,
+        rgba,
+    })
+}
+
+/// The output at the layout's origin-most position: leftmost, then topmost.
+pub fn origin_most(outputs: &[OutputInfo]) -> Option<&OutputInfo> {
+    outputs
+        .iter()
+        .min_by(|a, b| (a.x, a.y, &a.name).cmp(&(b.x, b.y, &b.name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn out(name: &str, x: i32, w: i32, h: i32, scale: f64) -> OutputInfo {
+        OutputInfo {
+            name: name.into(),
+            x,
+            y: 0,
+            logical_w: w,
+            logical_h: h,
+            scale,
+        }
+    }
+
+    fn solid(w: u32, h: u32, rgba: [u8; 4]) -> RgbaFrame {
+        RgbaFrame {
+            width: w,
+            height: h,
+            rgba: rgba.repeat((w * h) as usize),
+        }
+    }
+
+    fn put(f: &mut RgbaFrame, x: u32, y: u32, rgba: [u8; 4]) {
+        let i = ((y * f.width + x) * 4) as usize;
+        f.rgba[i..i + 4].copy_from_slice(&rgba);
+    }
+
+    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn screens_are_logical_points_with_scale() {
+        let o = OutputInfo::from_mode("HDMI-1", 0, 0, 3840, 2160, 2.0);
+        assert_eq!((o.logical_w, o.logical_h), (1920, 1080));
+        assert_eq!(screens_from(&[o]), vec![rect(0.0, 0.0, 1920.0, 1080.0)]);
+    }
+
+    #[test]
+    fn two_outputs_lay_out_side_by_side() {
+        let a = out("HEADLESS-1", 0, 1440, 900, 1.0);
+        let b = out("HEADLESS-2", 1440, 1440, 900, 1.0);
+        assert_eq!(
+            screens_from(&[a, b]),
+            vec![
+                rect(0.0, 0.0, 1440.0, 900.0),
+                rect(1440.0, 0.0, 1440.0, 900.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_screen_need_not_start_at_zero() {
+        // What the rig leaves after `rig_output_remove HEADLESS-1` (R26).
+        let only = out("HEADLESS-2", 1440, 1440, 900, 1.0);
+        assert_eq!(
+            screens_from(std::slice::from_ref(&only)),
+            vec![rect(1440.0, 0.0, 1440.0, 900.0)]
+        );
+        assert_eq!(origin_most(std::slice::from_ref(&only)), Some(&only));
+    }
+
+    #[test]
+    fn the_origin_most_output_is_leftmost_then_topmost() {
+        let a = out("B", 1440, 1440, 900, 1.0);
+        let b = out("A", 0, 1440, 900, 1.0);
+        assert_eq!(origin_most(&[a, b.clone()]), Some(&b));
+        assert_eq!(origin_most(&[]), None);
+    }
+
+    #[test]
+    fn crop_window_cuts_the_right_pixels_at_scale_2() {
+        // A 400x200 point screen at 1000,0 is 800x400 pixels.
+        let o = out("X", 1000, 400, 200, 2.0);
+        let mut f = solid(800, 400, [0, 0, 0, 255]);
+        // The window covers points (1010,20)-(1030,40): pixels (20,40)-(60,80).
+        for y in 40..80 {
+            for x in 20..60 {
+                put(&mut f, x, y, [9, 8, 7, 255]);
+            }
+        }
+        let c = crop_window(&f, &o, rect(1010.0, 20.0, 20.0, 20.0)).unwrap();
+        assert_eq!((c.width, c.height), (40, 40));
+        assert!(c.rgba.chunks_exact(4).all(|p| p == [9, 8, 7, 255]));
+    }
+
+    #[test]
+    fn crop_window_clips_to_the_output() {
+        let o = out("X", 0, 100, 100, 1.0);
+        let f = solid(100, 100, [1, 2, 3, 255]);
+        let c = crop_window(&f, &o, rect(90.0, 90.0, 50.0, 50.0)).unwrap();
+        assert_eq!((c.width, c.height), (10, 10));
+    }
+
+    #[test]
+    fn crop_outside_the_output_is_none() {
+        let o = out("X", 0, 100, 100, 1.0);
+        let f = solid(100, 100, [1, 2, 3, 255]);
+        assert!(crop_window(&f, &o, rect(100.0, 0.0, 10.0, 10.0)).is_none());
+        assert!(crop_window(&f, &o, rect(-50.0, 0.0, 10.0, 10.0)).is_none());
+        assert!(crop_window(&f, &o, rect(f64::NAN, 0.0, 10.0, 10.0)).is_none());
+        assert!(crop_window(&f, &o, rect(0.0, 0.0, 0.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn png_round_trips() {
+        let mut f = solid(3, 2, [10, 20, 30, 255]);
+        put(&mut f, 2, 1, [200, 100, 50, 255]);
+        let png = frame_to_png(&f).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        let back = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+            .unwrap()
+            .to_rgba8();
+        assert_eq!((back.width(), back.height()), (3, 2));
+        assert_eq!(back.into_raw(), f.rgba);
+    }
+
+    #[test]
+    fn a_frame_that_does_not_add_up_is_not_a_picture() {
+        let bad = RgbaFrame {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 3],
+        };
+        assert!(frame_to_png(&bad).is_err());
+    }
+
+    #[test]
+    fn shm_pixels_become_rgba() {
+        // Two pixels a row, stride 12 (4 bytes of padding), two rows.
+        let data = [
+            1, 2, 3, 0, 4, 5, 6, 0, 99, 99, 99, 99, 7, 8, 9, 0, 10, 11, 12, 0, 99, 99, 99, 99,
+        ];
+        let f = frame_from_shm(&data, 2, 2, 12, Px::Bgrx, false).unwrap();
+        assert_eq!(
+            f.rgba,
+            vec![3, 2, 1, 255, 6, 5, 4, 255, 9, 8, 7, 255, 12, 11, 10, 255]
+        );
+        let flipped = frame_from_shm(&data, 2, 2, 12, Px::Rgbx, true).unwrap();
+        assert_eq!(
+            flipped.rgba,
+            vec![7, 8, 9, 255, 10, 11, 12, 255, 1, 2, 3, 255, 4, 5, 6, 255]
+        );
+        assert!(frame_from_shm(&data[..10], 2, 2, 12, Px::Bgra, false).is_none());
+    }
+}

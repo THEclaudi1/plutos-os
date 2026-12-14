@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Plutos (preview)
+Comment=The Plutos desktop, an early preview
+Exec=/usr/bin/pikko-session
+TryExec=/usr/bin/pikko-session
+Type=Application
+DesktopNames=Pikko;wlroots

@@ -1,0 +1,793 @@
+Subject: pikko_toplevel_info_v1: window list with ids, client-area geometry, pid and stacking
+
+Only clients without a security context (the trusted socket) can bind it: the
+global is not in the sandbox allow-list and is named in the privileged list.
+
+--- a/include/protocols/pikko-toplevel-info.h
++++ b/include/protocols/pikko-toplevel-info.h
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_TOPLEVEL_INFO_H
++#define LABWC_PIKKO_TOPLEVEL_INFO_H
++
++struct server;
++struct view;
++
++/*
++ * pikko_toplevel_info_v1: the window list Pikko's computer control reads.
++ * The global is not in the sandbox allow-list of server_global_filter, so
++ * only clients without a security context (the trusted socket) can bind it.
++ */
++void pikko_toplevel_info_create(struct server *server);
++
++/* A view mapped (and is listed in toplevel lists). Idempotent. */
++void pikko_toplevel_view_mapped(struct view *view);
++/* A view unmapped or is being destroyed: its clients get `closed`. Idempotent. */
++void pikko_toplevel_view_gone(struct view *view);
++/* Geometry, stacking or state may have changed; sent at most once per frame. */
++void pikko_toplevel_schedule(void);
++
++#endif /* LABWC_PIKKO_TOPLEVEL_INFO_H */
+--- a/protocols/meson.build
++++ b/protocols/meson.build
+@@ -26,6 +26,7 @@
+ 	wl_protocol_dir / 'staging/ext-image-capture-source/ext-image-capture-source-v1.xml',
+ 	wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+ 	'cosmic-workspace-unstable-v1.xml',
++	'pikko-toplevel-info-v1.xml',
+ 	'wlr-layer-shell-unstable-v1.xml',
+ 	'wlr-input-inhibitor-unstable-v1.xml',
+ 	'wlr-output-power-management-unstable-v1.xml',
+--- a/protocols/pikko-toplevel-info-v1.xml
++++ b/protocols/pikko-toplevel-info-v1.xml
+@@ -0,0 +1,124 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="pikko_toplevel_info_v1">
++  <copyright>
++    Copyright 2026 Pikko OS contributors.
++    Licensed under the GNU General Public License, version 2 only, as labwc is.
++  </copyright>
++
++  <description summary="window list with ids, geometry, pid and stacking">
++    Pikko's own window list for computer control. It is advertised only to
++    clients on the trusted socket; clients with a security context never see
++    it. Geometry is the client area (the xdg window geometry, without the
++    server-side title bar and borders) in layout points.
++  </description>
++
++  <interface name="pikko_toplevel_info_manager_v1" version="1">
++    <description summary="lists every mapped window and keeps the list current">
++      After subscribe the compositor sends one toplevel event for every window
++      that is mapped now and one for each window that maps later.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the manager">
++        Destroys the manager. Toplevel objects already created stay valid
++        until they are destroyed or the window closes.
++      </description>
++    </request>
++
++    <request name="subscribe">
++      <description summary="start sending windows">
++        Starts the stream described above. A second call does nothing.
++      </description>
++    </request>
++
++    <event name="toplevel">
++      <description summary="a window exists">
++        A new window. Its state follows as the toplevel's own events,
++        ending with done.
++      </description>
++      <arg name="toplevel" type="new_id" interface="pikko_toplevel_info_v1"/>
++    </event>
++
++    <event name="finished">
++      <description summary="the manager will send no more events">
++        Sent when the compositor shuts the manager down. The client should
++        destroy it.
++      </description>
++    </event>
++  </interface>
++
++  <interface name="pikko_toplevel_info_v1" version="1">
++    <description summary="one window">
++      Each change to a window is sent as the fields that changed, always in
++      this order: id (first event only), app_id, title, geometry, pid (first
++      event only), stacking, state, then done. The first batch carries every
++      field. Geometry events are sent at most once per frame while a window
++      moves or resizes.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the toplevel object"/>
++    </request>
++
++    <event name="id">
++      <description summary="the compositor's id for the window">
++        labwc's view id. It stays the same for the window's life.
++      </description>
++      <arg name="id" type="uint"/>
++    </event>
++
++    <event name="app_id">
++      <description summary="application id (WM_CLASS for X11 windows)"/>
++      <arg name="app_id" type="string"/>
++    </event>
++
++    <event name="title">
++      <description summary="window title"/>
++      <arg name="title" type="string"/>
++    </event>
++
++    <event name="geometry">
++      <description summary="client-area rectangle in layout points">
++        The client area, without the server-side title bar and borders.
++        output names the output that holds most of it.
++      </description>
++      <arg name="output" type="string"/>
++      <arg name="x" type="int"/>
++      <arg name="y" type="int"/>
++      <arg name="width" type="int"/>
++      <arg name="height" type="int"/>
++    </event>
++
++    <event name="pid">
++      <description summary="process id of the window's client">
++        0 if unknown. Xwayland windows report the X client's pid, Wayland
++        clients the pid of the connection.
++      </description>
++      <arg name="pid" type="uint"/>
++    </event>
++
++    <event name="stacking">
++      <description summary="position in the stack">
++        0 is the topmost window.
++      </description>
++      <arg name="stacking" type="uint"/>
++    </event>
++
++    <event name="state">
++      <description summary="window state bits">
++        Bits: 1 focused, 2 minimised, 4 maximised, 8 fullscreen.
++      </description>
++      <arg name="state" type="uint"/>
++    </event>
++
++    <event name="done">
++      <description summary="the batch of changes is complete"/>
++    </event>
++
++    <event name="closed">
++      <description summary="the window is gone">
++        No more events follow. The client should destroy the object.
++      </description>
++    </event>
++  </interface>
++</protocol>
+--- a/src/protocols/meson.build
++++ b/src/protocols/meson.build
+@@ -1,4 +1,5 @@
+ labwc_sources += files(
++  'pikko-toplevel-info.c',
+   'transaction-addon.c',
+ )
+ 
+--- a/src/protocols/pikko-toplevel-info.c
++++ b/src/protocols/pikko-toplevel-info.c
+@@ -0,0 +1,518 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "protocols/pikko-toplevel-info.h"
++#include <assert.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wayland-server-core.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/util/box.h>
++#include <wlr/util/log.h>
++#include "common/macros.h"
++#include "common/mem.h"
++#include "labwc.h"
++#include "output.h"
++#include "pikko-toplevel-info-v1-protocol.h"
++#include "view.h"
++
++#define PIKKO_TOPLEVEL_INFO_VERSION 1
++/* One flush per frame at 60 Hz. */
++#define PIKKO_FLUSH_MS 16
++
++enum {
++	PIKKO_STATE_FOCUSED = 1,
++	PIKKO_STATE_MINIMIZED = 2,
++	PIKKO_STATE_MAXIMIZED = 4,
++	PIKKO_STATE_FULLSCREEN = 8,
++};
++
++struct pikko_snapshot {
++	uint32_t id;
++	char *app_id;
++	char *title;
++	char *output;
++	struct wlr_box geo;
++	uint32_t pid;
++	uint32_t stacking;
++	uint32_t state;
++};
++
++struct pikko_manager {
++	struct server *server;
++	struct wl_global *global;
++	struct wl_event_source *timer;
++	bool armed;
++	struct wl_list clients;   /* struct pikko_client.link */
++	struct wl_list handles;   /* struct pikko_handle.link */
++	struct wl_list toplevels; /* struct pikko_toplevel.link */
++	struct wl_listener display_destroy;
++};
++
++struct pikko_client {
++	struct pikko_manager *mgr;
++	struct wl_resource *resource;
++	struct wl_list link;
++	bool subscribed;
++};
++
++struct pikko_toplevel {
++	struct pikko_manager *mgr;
++	struct view *view;
++	struct wl_list link;
++	struct pikko_snapshot now; /* computed at the start of a flush */
++	struct wl_listener new_app_id, new_title, new_outputs, maximized,
++		minimized, fullscreened, activated;
++};
++
++/* One client's object for one window. */
++struct pikko_handle {
++	struct pikko_manager *mgr;
++	struct pikko_client *owner; /* NULL once the manager object is destroyed */
++	struct pikko_toplevel *top; /* NULL once the window is gone */
++	struct wl_resource *resource;
++	struct wl_list link;
++	bool sent_any;
++	struct pikko_snapshot sent;
++};
++
++/* There is one compositor, and view.c's hooks have no server at hand. */
++static struct pikko_manager *g_mgr;
++
++static void
++snapshot_clear(struct pikko_snapshot *s)
++{
++	free(s->app_id);
++	free(s->title);
++	free(s->output);
++	memset(s, 0, sizeof(*s));
++}
++
++static char *
++dup_or_empty(const char *s)
++{
++	return xstrdup(s ? s : "");
++}
++
++static const char *
++output_holding_most(struct pikko_manager *mgr, const struct wlr_box *geo,
++		struct view *view)
++{
++	struct output *output;
++	struct wlr_output *best = NULL;
++	int64_t best_area = 0;
++	wl_list_for_each(output, &mgr->server->outputs, link) {
++		if (!output_is_usable(output)) {
++			continue;
++		}
++		struct wlr_box box, hit;
++		wlr_output_layout_get_box(mgr->server->output_layout,
++			output->wlr_output, &box);
++		if (!wlr_box_intersection(&hit, &box, geo)) {
++			continue;
++		}
++		int64_t area = (int64_t)hit.width * hit.height;
++		if (area > best_area) {
++			best_area = area;
++			best = output->wlr_output;
++		}
++	}
++	if (!best && view->output && output_is_usable(view->output)) {
++		best = view->output->wlr_output;
++	}
++	return best ? best->name : "";
++}
++
++static struct pikko_toplevel *
++toplevel_of(struct pikko_manager *mgr, struct view *view)
++{
++	struct pikko_toplevel *top;
++	wl_list_for_each(top, &mgr->toplevels, link) {
++		if (top->view == view) {
++			return top;
++		}
++	}
++	return NULL;
++}
++
++static void
++compute_snapshots(struct pikko_manager *mgr)
++{
++	struct pikko_toplevel *top;
++	wl_list_for_each(top, &mgr->toplevels, link) {
++		struct view *view = top->view;
++		struct pikko_snapshot *s = &top->now;
++		snapshot_clear(s);
++		s->id = (uint32_t)view->creation_id;
++		s->app_id = dup_or_empty(view->app_id);
++		s->title = dup_or_empty(view->title);
++		/* view->current is the surface geometry: the client area. */
++		s->geo = view->current;
++		s->output = dup_or_empty(output_holding_most(mgr, &s->geo, view));
++		pid_t pid = view->impl->get_pid ? view->impl->get_pid(view) : 0;
++		s->pid = pid > 0 ? (uint32_t)pid : 0;
++		s->state = 0;
++		if (mgr->server->active_view == view) {
++			s->state |= PIKKO_STATE_FOCUSED;
++		}
++		if (view->minimized) {
++			s->state |= PIKKO_STATE_MINIMIZED;
++		}
++		if (view->maximized == VIEW_AXIS_BOTH) {
++			s->state |= PIKKO_STATE_MAXIMIZED;
++		}
++		if (view->fullscreen) {
++			s->state |= PIKKO_STATE_FULLSCREEN;
++		}
++	}
++	/* Stacking: server->views is ordered front to back. */
++	uint32_t index = 0;
++	struct view *view;
++	wl_list_for_each(view, &mgr->server->views, link) {
++		struct pikko_toplevel *t = toplevel_of(mgr, view);
++		if (t) {
++			t->now.stacking = index++;
++		}
++	}
++}
++
++static void
++send_changes(struct pikko_handle *h)
++{
++	struct pikko_snapshot *n = &h->top->now;
++	struct pikko_snapshot *o = &h->sent;
++	struct wl_resource *r = h->resource;
++	bool first = !h->sent_any;
++	bool any = false;
++
++	if (first) {
++		pikko_toplevel_info_v1_send_id(r, n->id);
++		any = true;
++	}
++	if (first || strcmp(n->app_id, o->app_id)) {
++		pikko_toplevel_info_v1_send_app_id(r, n->app_id);
++		any = true;
++	}
++	if (first || strcmp(n->title, o->title)) {
++		pikko_toplevel_info_v1_send_title(r, n->title);
++		any = true;
++	}
++	if (first || strcmp(n->output, o->output) || n->geo.x != o->geo.x
++			|| n->geo.y != o->geo.y || n->geo.width != o->geo.width
++			|| n->geo.height != o->geo.height) {
++		pikko_toplevel_info_v1_send_geometry(r, n->output, n->geo.x,
++			n->geo.y, n->geo.width, n->geo.height);
++		any = true;
++	}
++	if (first) {
++		pikko_toplevel_info_v1_send_pid(r, n->pid);
++	}
++	if (first || n->stacking != o->stacking) {
++		pikko_toplevel_info_v1_send_stacking(r, n->stacking);
++		any = true;
++	}
++	if (first || n->state != o->state) {
++		pikko_toplevel_info_v1_send_state(r, n->state);
++		any = true;
++	}
++	if (any) {
++		pikko_toplevel_info_v1_send_done(r);
++	}
++
++	snapshot_clear(o);
++	*o = *n;
++	o->app_id = xstrdup(n->app_id);
++	o->title = xstrdup(n->title);
++	o->output = xstrdup(n->output);
++	h->sent_any = true;
++}
++
++static const struct pikko_toplevel_info_v1_interface toplevel_impl;
++
++static void
++handle_free(struct pikko_handle *h)
++{
++	wl_list_remove(&h->link);
++	snapshot_clear(&h->sent);
++	free(h);
++}
++
++static void
++handle_resource_destroy(struct wl_resource *resource)
++{
++	struct pikko_handle *h = wl_resource_get_user_data(resource);
++	if (h->top && h->owner) {
++		/*
++		 * The client dropped its object but the window and the manager
++		 * live on: keep a tombstone so flush() does not announce the
++		 * window to that client again.
++		 */
++		h->resource = NULL;
++		return;
++	}
++	handle_free(h);
++}
++
++static void
++toplevel_destroy(struct wl_client *client, struct wl_resource *resource)
++{
++	wl_resource_destroy(resource);
++}
++
++static const struct pikko_toplevel_info_v1_interface toplevel_impl = {
++	.destroy = toplevel_destroy,
++};
++
++static bool
++client_has_handle(struct pikko_manager *mgr, struct pikko_client *pc,
++		struct pikko_toplevel *top)
++{
++	struct pikko_handle *h;
++	wl_list_for_each(h, &mgr->handles, link) {
++		if (h->owner == pc && h->top == top) {
++			return true;
++		}
++	}
++	return false;
++}
++
++static void
++create_handle(struct pikko_manager *mgr, struct pikko_client *pc,
++		struct pikko_toplevel *top)
++{
++	struct wl_client *client = wl_resource_get_client(pc->resource);
++	struct pikko_handle *h = znew(*h);
++	h->mgr = mgr;
++	h->owner = pc;
++	h->top = top;
++	h->resource = wl_resource_create(client, &pikko_toplevel_info_v1_interface,
++		wl_resource_get_version(pc->resource), 0);
++	if (!h->resource) {
++		free(h);
++		wl_client_post_no_memory(client);
++		return;
++	}
++	wl_resource_set_implementation(h->resource, &toplevel_impl, h,
++		handle_resource_destroy);
++	wl_list_insert(&mgr->handles, &h->link);
++	pikko_toplevel_info_manager_v1_send_toplevel(pc->resource, h->resource);
++}
++
++static void
++flush(struct pikko_manager *mgr)
++{
++	compute_snapshots(mgr);
++
++	struct pikko_client *pc;
++	struct pikko_toplevel *top;
++	wl_list_for_each(pc, &mgr->clients, link) {
++		if (!pc->subscribed) {
++			continue;
++		}
++		/* Oldest window first, so a new client sees them in map order. */
++		wl_list_for_each_reverse(top, &mgr->toplevels, link) {
++			if (!client_has_handle(mgr, pc, top)) {
++				create_handle(mgr, pc, top);
++			}
++		}
++	}
++
++	struct pikko_handle *h;
++	wl_list_for_each(h, &mgr->handles, link) {
++		if (h->top && h->resource) {
++			send_changes(h);
++		}
++	}
++}
++
++static int
++handle_timer(void *data)
++{
++	struct pikko_manager *mgr = data;
++	mgr->armed = false;
++	flush(mgr);
++	return 0;
++}
++
++static bool
++anyone_listening(struct pikko_manager *mgr)
++{
++	return !wl_list_empty(&mgr->clients);
++}
++
++void
++pikko_toplevel_schedule(void)
++{
++	struct pikko_manager *mgr = g_mgr;
++	if (!mgr || mgr->armed || !anyone_listening(mgr)) {
++		return;
++	}
++	mgr->armed = true;
++	wl_event_source_timer_update(mgr->timer, PIKKO_FLUSH_MS);
++}
++
++static void
++handle_view_change(struct wl_listener *listener, void *data)
++{
++	pikko_toplevel_schedule();
++}
++
++static void
++connect(struct wl_signal *signal, struct wl_listener *listener)
++{
++	listener->notify = handle_view_change;
++	wl_signal_add(signal, listener);
++}
++
++void
++pikko_toplevel_view_mapped(struct view *view)
++{
++	struct pikko_manager *mgr = g_mgr;
++	if (!mgr || !view->foreign_toplevel || toplevel_of(mgr, view)) {
++		return;
++	}
++	struct pikko_toplevel *top = znew(*top);
++	top->mgr = mgr;
++	top->view = view;
++	wl_list_insert(&mgr->toplevels, &top->link);
++	connect(&view->events.new_app_id, &top->new_app_id);
++	connect(&view->events.new_title, &top->new_title);
++	connect(&view->events.new_outputs, &top->new_outputs);
++	connect(&view->events.maximized, &top->maximized);
++	connect(&view->events.minimized, &top->minimized);
++	connect(&view->events.fullscreened, &top->fullscreened);
++	connect(&view->events.activated, &top->activated);
++	pikko_toplevel_schedule();
++}
++
++void
++pikko_toplevel_view_gone(struct view *view)
++{
++	struct pikko_manager *mgr = g_mgr;
++	if (!mgr) {
++		return;
++	}
++	struct pikko_toplevel *top = toplevel_of(mgr, view);
++	if (!top) {
++		return;
++	}
++	struct pikko_handle *h, *tmp;
++	wl_list_for_each_safe(h, tmp, &mgr->handles, link) {
++		if (h->top != top) {
++			continue;
++		}
++		h->top = NULL;
++		if (h->resource) {
++			pikko_toplevel_info_v1_send_closed(h->resource);
++		} else {
++			handle_free(h);
++		}
++	}
++	wl_list_remove(&top->new_app_id.link);
++	wl_list_remove(&top->new_title.link);
++	wl_list_remove(&top->new_outputs.link);
++	wl_list_remove(&top->maximized.link);
++	wl_list_remove(&top->minimized.link);
++	wl_list_remove(&top->fullscreened.link);
++	wl_list_remove(&top->activated.link);
++	wl_list_remove(&top->link);
++	snapshot_clear(&top->now);
++	free(top);
++	/* Windows behind it moved up one. */
++	pikko_toplevel_schedule();
++}
++
++static void
++manager_destroy(struct wl_client *client, struct wl_resource *resource)
++{
++	wl_resource_destroy(resource);
++}
++
++static void
++manager_subscribe(struct wl_client *client, struct wl_resource *resource)
++{
++	struct pikko_client *pc = wl_resource_get_user_data(resource);
++	if (pc->subscribed) {
++		return;
++	}
++	pc->subscribed = true;
++	flush(pc->mgr);
++}
++
++static const struct pikko_toplevel_info_manager_v1_interface manager_impl = {
++	.destroy = manager_destroy,
++	.subscribe = manager_subscribe,
++};
++
++static void
++manager_resource_destroy(struct wl_resource *resource)
++{
++	struct pikko_client *pc = wl_resource_get_user_data(resource);
++	struct pikko_handle *h, *tmp;
++	/* Toplevel objects outlive the manager object. */
++	wl_list_for_each_safe(h, tmp, &pc->mgr->handles, link) {
++		if (h->owner != pc) {
++			continue;
++		}
++		h->owner = NULL;
++		if (!h->resource) {
++			handle_free(h);
++		}
++	}
++	wl_list_remove(&pc->link);
++	free(pc);
++}
++
++static void
++handle_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++	struct pikko_manager *mgr = data;
++	struct pikko_client *pc = znew(*pc);
++	pc->mgr = mgr;
++	pc->resource = wl_resource_create(client,
++		&pikko_toplevel_info_manager_v1_interface, version, id);
++	if (!pc->resource) {
++		free(pc);
++		wl_client_post_no_memory(client);
++		return;
++	}
++	wl_resource_set_implementation(pc->resource, &manager_impl, pc,
++		manager_resource_destroy);
++	wl_list_insert(&mgr->clients, &pc->link);
++}
++
++static void
++handle_display_destroy(struct wl_listener *listener, void *data)
++{
++	struct pikko_manager *mgr = wl_container_of(listener, mgr, display_destroy);
++	wl_list_remove(&mgr->display_destroy.link);
++	wl_global_destroy(mgr->global);
++	wl_event_source_remove(mgr->timer);
++	mgr->timer = NULL;
++	/*
++	 * Clients are destroyed after this signal and their resource
++	 * destructors still use mgr, so mgr is left allocated (the process is
++	 * exiting); only the hooks are cut off.
++	 */
++	g_mgr = NULL;
++}
++
++void
++pikko_toplevel_info_create(struct server *server)
++{
++	struct pikko_manager *mgr = znew(*mgr);
++	mgr->server = server;
++	wl_list_init(&mgr->clients);
++	wl_list_init(&mgr->handles);
++	wl_list_init(&mgr->toplevels);
++	mgr->timer = wl_event_loop_add_timer(server->wl_event_loop,
++		handle_timer, mgr);
++	mgr->global = wl_global_create(server->wl_display,
++		&pikko_toplevel_info_manager_v1_interface,
++		PIKKO_TOPLEVEL_INFO_VERSION, mgr, handle_bind);
++	if (!mgr->timer || !mgr->global) {
++		wlr_log(WLR_ERROR, "unable to create pikko_toplevel_info_manager_v1");
++		exit(EXIT_FAILURE);
++	}
++	mgr->display_destroy.notify = handle_display_destroy;
++	wl_display_add_destroy_listener(server->wl_display, &mgr->display_destroy);
++	g_mgr = mgr;
++}
+--- a/src/server.c
++++ b/src/server.c
+@@ -58,6 +58,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "labwc.h"
++#include "protocols/pikko-toplevel-info.h"
+ #include "layers.h"
+ #include "magnifier.h"
+ #include "menu/menu.h"
+@@ -234,6 +235,7 @@
+ 		"ext_workspace_manager_v1",
+ 		"ext_image_copy_capture_manager_v1",
+ 		"ext_output_image_capture_source_manager_v1",
++		"pikko_toplevel_info_manager_v1",
+ 	};
+ 	for (size_t i = 0; i < ARRAY_SIZE(rejected); i++) {
+ 		if (!strcmp(iface->name, rejected[i])) {
+@@ -670,6 +672,9 @@
+ 
+ 	idle_manager_create(server->wl_display);
+ 
++	/* Pikko: only clients without a security context can bind it. */
++	pikko_toplevel_info_create(server);
++
+ 	server->relative_pointer_manager = wlr_relative_pointer_manager_v1_create(
+ 		server->wl_display);
+ 	server->constraints = wlr_pointer_constraints_v1_create(
+--- a/src/view-impl-common.c
++++ b/src/view-impl-common.c
+@@ -3,6 +3,7 @@
+ #include "view-impl-common.h"
+ #include "foreign-toplevel/foreign.h"
+ #include "labwc.h"
++#include "protocols/pikko-toplevel-info.h"
+ #include "view.h"
+ #include "window-rules.h"
+ 
+@@ -32,6 +33,8 @@
+ 		}
+ 	}
+ 
++	pikko_toplevel_view_mapped(view);
++
+ 	wlr_log(WLR_DEBUG, "[map] identifier=%s, title=%s",
+ 		view->app_id, view->title);
+ }
+@@ -40,6 +43,7 @@
+ view_impl_unmap(struct view *view)
+ {
+ 	view_update_visibility(view);
++	pikko_toplevel_view_gone(view);
+ 
+ 	/*
+ 	 * Destroy the foreign toplevel handle so the unmapped view
+--- a/src/view.c
++++ b/src/view.c
+@@ -22,6 +22,7 @@
+ #include "menu/menu.h"
+ #include "output.h"
+ #include "placement.h"
++#include "protocols/pikko-toplevel-info.h"
+ #include "regions.h"
+ #include "resize-indicator.h"
+ #include "session-lock.h"
+@@ -576,6 +577,7 @@
+ 	view_update_outputs(view);
+ 	ssd_update_geometry(view->ssd);
+ 	cursor_update_focus(view->server);
++	pikko_toplevel_schedule();
+ 	if (rc.resize_indicator && view->server->grabbed_view == view) {
+ 		resize_indicator_update(view);
+ 	}
+@@ -2261,6 +2263,7 @@
+ #endif
+ 	cursor_update_focus(view->server);
+ 	desktop_update_top_layer_visibility(view->server);
++	pikko_toplevel_schedule();
+ }
+ 
+ void
+@@ -2275,6 +2278,7 @@
+ 
+ 	cursor_update_focus(view->server);
+ 	desktop_update_top_layer_visibility(view->server);
++	pikko_toplevel_schedule();
+ }
+ 
+ struct view *
+@@ -2532,6 +2536,7 @@
+ 	struct server *server = view->server;
+ 
+ 	wl_signal_emit_mutable(&view->events.destroy, NULL);
++	pikko_toplevel_view_gone(view);
+ 	snap_constraints_invalidate(view);
+ 
+ 	if (view->mappable.connected) {

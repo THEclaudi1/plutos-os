@@ -1,0 +1,12 @@
+*
+!core
+!desktop
+!os
+core/target
+desktop/target
+desktop/ui/node_modules
+desktop/ui/dist
+desktop/ui/test-results
+os/target
+os/live/pikko-live-note/target
+os/pikko-labwc/out

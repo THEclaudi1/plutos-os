@@ -1,0 +1,133 @@
+/* The notification history: a panel 360 px wide at the top right of the
+   surface (which covers its screen's free area), over windows, so a solid
+   ink tint (no blur). Everything else is a transparent click catcher. It
+   scrolls inside when there are many, without a scroll bar. */
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 360px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.panel:focus {
+  outline: none;
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+/* Grows from its top right corner, under the menu bar's clock. */
+.panel {
+  transform-origin: 100% 0;
+}
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+.clear {
+  min-height: 30px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: pointer;
+}
+.clear:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.group-title {
+  margin: 4px 2px 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #d9cdc0;
+}
+
+/* In the panel the cards sit on its tint: a lighter box, no second tint. */
+.panel .note {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: transparent;
+}
+[data-hc] .panel .note {
+  border-color: var(--mist);
+}
+
+.muted {
+  margin: 0;
+  padding: 8px 2px;
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  color: #d9cdc0;
+}
+
+.notice {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--peach);
+}
+.notice:empty {
+  display: none;
+}

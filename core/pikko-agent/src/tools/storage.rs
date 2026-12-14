@@ -33,7 +33,9 @@ pub fn human_size(bytes: u64) -> String {
 }
 
 fn tree_size(path: &Path) -> u64 {
-    let Ok(meta) = fs::symlink_metadata(path) else { return 0 };
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
     if meta.is_dir() {
         fs::read_dir(path)
             .map(|rd| rd.flatten().map(|e| tree_size(&e.path())).sum())
@@ -50,7 +52,10 @@ pub fn cleanup_roots(home: &Path) -> Vec<PathBuf> {
 
 pub fn cleanup_roots_for(platform: Platform, home: &Path) -> Vec<PathBuf> {
     let d = platform.cleanup_dirs(home);
-    [d.downloads, d.cache, d.trash].iter().filter_map(|p| p.canonicalize().ok()).collect()
+    [d.downloads, d.cache, d.trash]
+        .iter()
+        .filter_map(|p| p.canonicalize().ok())
+        .collect()
 }
 
 #[derive(Clone)]
@@ -62,7 +67,11 @@ pub struct StorageCleanup {
 
 impl StorageCleanup {
     pub fn new(home: PathBuf, staging: PathBuf) -> Self {
-        StorageCleanup { home, staging, platform: Platform::current() }
+        StorageCleanup {
+            home,
+            staging,
+            platform: Platform::current(),
+        }
     }
 
     pub fn with_platform(mut self, platform: Platform) -> Self {
@@ -152,7 +161,10 @@ impl StorageCleanup {
             return Ok(None); // pipes, sockets and devices are left alone
         }
         let canonical = path.canonicalize().map_err(|_| ())?;
-        let inside = self.roots().iter().any(|r| canonical.starts_with(r) && canonical != *r);
+        let inside = self
+            .roots()
+            .iter()
+            .any(|r| canonical.starts_with(r) && canonical != *r);
         if inside { Ok(Some(canonical)) } else { Err(()) }
     }
 }
@@ -174,6 +186,7 @@ impl StorageCleanup {
             ),
             details: items.iter().map(|p| p.display().to_string()).collect(),
             needs_undo: true,
+            approve_label: Some(format!("Free up {}", human_size(total))),
         })
     }
 
@@ -186,13 +199,17 @@ impl StorageCleanup {
                 Ok(None) => {} // already moved aside by the undo store
                 Err(()) => {
                     return Ok(Outcome::Refused {
-                        message: "I won't touch files outside Downloads, the app cache and the Bin."
-                            .into(),
+                        message:
+                            "I won't touch files outside Downloads, the app cache and the Bin."
+                                .into(),
                     });
                 }
             }
         }
-        let batch = self.staging.join("cleanup").join(Uuid::new_v4().simple().to_string());
+        let batch = self
+            .staging
+            .join("cleanup")
+            .join(Uuid::new_v4().simple().to_string());
         for (n, p) in paths.iter().enumerate() {
             move_path(p, &batch.join(n.to_string()))
                 .map_err(|e| ToolError::Failed(e.to_string()))?;
@@ -202,14 +219,19 @@ impl StorageCleanup {
                 "Cleared {} items. They're kept safe, and Undo puts them back.",
                 plan.details.len()
             ),
+            result: None,
         })
     }
 }
 
 #[async_trait]
 impl Tool for StorageCleanup {
-    fn name(&self) -> &'static str { "storage.cleanup" }
-    fn action(&self) -> &'static str { "storage.delete" }
+    fn name(&self) -> &'static str {
+        "storage.cleanup"
+    }
+    fn action(&self) -> &'static str {
+        "storage.delete"
+    }
     fn description(&self) -> &'static str {
         "Free up disk space by moving old installers, app caches and Bin contents to a safe folder."
     }
@@ -298,9 +320,15 @@ impl StorageEmptyStaging {
 
 #[async_trait]
 impl Tool for StorageEmptyStaging {
-    fn name(&self) -> &'static str { "storage.empty_staging" }
-    fn action(&self) -> &'static str { "storage.purge" }
-    fn irreversible(&self) -> bool { true }
+    fn name(&self) -> &'static str {
+        "storage.empty_staging"
+    }
+    fn action(&self) -> &'static str {
+        "storage.purge"
+    }
+    fn irreversible(&self) -> bool {
+        true
+    }
     fn description(&self) -> &'static str {
         "Permanently delete everything in the recoverable area. This can't be undone."
     }
@@ -311,12 +339,20 @@ impl Tool for StorageEmptyStaging {
     async fn plan(&self, _args: &Value) -> Result<ActionPlan, ToolError> {
         let me = self.clone();
         let listing: Vec<(PathBuf, u64)> = tokio::task::spawn_blocking(move || {
-            me.batches().into_iter().map(|p| { let n = tree_size(&p); (p, n) }).collect()
+            me.batches()
+                .into_iter()
+                .map(|p| {
+                    let n = tree_size(&p);
+                    (p, n)
+                })
+                .collect()
         })
         .await
         .map_err(|_| ToolError::Failed("The scan was interrupted.".into()))?;
         if listing.is_empty() {
-            return Err(ToolError::Failed("There's nothing in the recoverable area.".into()));
+            return Err(ToolError::Failed(
+                "There's nothing in the recoverable area.".into(),
+            ));
         }
         let total: u64 = listing.iter().map(|(_, n)| n).sum();
         Ok(ActionPlan {
@@ -331,25 +367,32 @@ impl Tool for StorageEmptyStaging {
                 .map(|(p, n)| format!("{} ({})", p.display(), human_size(*n)))
                 .collect(),
             needs_undo: false,
+            approve_label: None,
         })
     }
 
     async fn apply(&self, plan: &ActionPlan, _args: &Value) -> Result<Outcome, ToolError> {
         if !self.staging.is_absolute() || self.staging.components().count() < 3 {
-            return Ok(Outcome::Refused { message: "I won't empty that folder.".into() });
+            return Ok(Outcome::Refused {
+                message: "I won't empty that folder.".into(),
+            });
         }
         let cleanup = self.staging.join("cleanup");
         let mut chosen = Vec::new();
         for line in &plan.details {
             let path = PathBuf::from(line.rsplit_once(" (").map(|(p, _)| p).unwrap_or(line));
             let parent = path.parent();
-            let is_batch = (parent == Some(self.staging.as_path()) || parent == Some(cleanup.as_path()))
+            let is_batch = (parent == Some(self.staging.as_path())
+                || parent == Some(cleanup.as_path()))
                 && path != cleanup
-                && fs::symlink_metadata(&path).map(|m| m.is_dir()).unwrap_or(false);
+                && fs::symlink_metadata(&path)
+                    .map(|m| m.is_dir())
+                    .unwrap_or(false);
             if !is_batch && path.symlink_metadata().is_ok() {
                 return Ok(Outcome::Refused {
-                    message: "That isn't something I put in the recoverable area, so I won't delete it."
-                        .into(),
+                    message:
+                        "That isn't something I put in the recoverable area, so I won't delete it."
+                            .into(),
                 });
             }
             chosen.push(path);
@@ -362,7 +405,10 @@ impl Tool for StorageEmptyStaging {
                     })?;
                 }
             }
-            Ok(Outcome::Done { message: "Emptied. That space is free now.".into() })
+            Ok(Outcome::Done {
+                message: "Emptied. That space is free now.".into(),
+                result: None,
+            })
         })
         .await
         .map_err(|_| ToolError::Failed("The cleanup was interrupted.".into()))?

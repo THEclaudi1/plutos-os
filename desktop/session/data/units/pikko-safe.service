@@ -1,0 +1,31 @@
+# Plutos's safe desktop (design 9.5.6). pikko-shell.service starts it
+# (OnFailure=) once systemd gives up restarting the shell: three starts in
+# 60 seconds. pikko-safe is a native GTK card (no WebKit, nothing from the
+# shell) with Try again, Open Terminal and Log out, and on a converted machine
+# (pikko-convert --status --json says can_undo) Go back to the Ubuntu desktop,
+# which runs pkexec on the conversion helper's undo (so this unit must not set
+# NoNewPrivileges). Like the shell it gets
+# labwc's real socket from trusted.env (layer shell). It restarts itself on
+# failure, within a limit of its own, and its own failure starts nothing:
+# labwc's root menu still offers Terminal and Log out.
+#
+# The start limit (5 starts in 10 s) stops a crashing card within about
+# 5 s, yet a user can never reach it: every card after a Try again needs 3
+# shell starts with 2 RestartSec=1 waits between them, plus the card's
+# 600 ms arming, so cards start at most every 2.6 s, 4 in any 10 s.
+# (Clean exits count as starts too, so a long window would eventually
+# refuse the card to someone who keeps pressing Try again.)
+[Unit]
+Description=Pikko safe desktop
+PartOf=graphical-session.target
+After=graphical-session.target
+StartLimitIntervalSec=10
+StartLimitBurst=5
+
+[Service]
+Type=simple
+EnvironmentFile=%t/pikko/trusted.env
+ExecStart=/usr/libexec/pikko/pikko-safe
+Restart=on-failure
+RestartSec=1
+Slice=session.slice

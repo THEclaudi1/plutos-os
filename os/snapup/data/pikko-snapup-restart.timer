@@ -1,0 +1,11 @@
+[Unit]
+Description=Tonight's restart for a prepared Pikko update
+ConditionPathExists=/etc/apt/apt.conf.d/52pikko-auto-updates
+
+[Timer]
+OnCalendar=*-*-* 01:00:00
+RandomizedDelaySec=10min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -16,13 +16,24 @@ fn restart_only_when_idle() {
     let just = Duration::from_secs(1);
     assert!(should_restart(just, 0, 0, false));
     assert!(!should_restart(just, 1, 0, false), "never mid-request");
-    assert!(!should_restart(just, 0, 0, true), "never while an update is running");
-    assert!(!should_restart(just, 0, 2, false), "waits for pending approvals");
+    assert!(
+        !should_restart(just, 0, 0, true),
+        "never while an update is running"
+    );
+    assert!(
+        !should_restart(just, 0, 2, false),
+        "waits for pending approvals"
+    );
 }
 
 #[test]
 fn pending_approvals_wait_at_most_the_grace_period() {
-    assert!(!should_restart(APPROVAL_GRACE - Duration::from_secs(1), 0, 1, false));
+    assert!(!should_restart(
+        APPROVAL_GRACE - Duration::from_secs(1),
+        0,
+        1,
+        false
+    ));
     assert!(should_restart(APPROVAL_GRACE, 0, 1, false));
     // ...but even then never mid-request.
     assert!(!should_restart(APPROVAL_GRACE * 3, 1, 1, false));
@@ -48,14 +59,21 @@ fn a_program_replaced_by_rename_is_noticed_and_timed_from_first_sight() {
     std::fs::rename(dir.path().join("agentd.new"), &exe).unwrap();
     let t0 = Instant::now();
     assert_eq!(w.replaced_for(t0), Some(Duration::ZERO));
-    assert_eq!(w.replaced_for(t0 + Duration::from_secs(90)), Some(Duration::from_secs(90)));
+    assert_eq!(
+        w.replaced_for(t0 + Duration::from_secs(90)),
+        Some(Duration::from_secs(90))
+    );
 }
 
 #[test]
 fn a_symlink_that_now_points_elsewhere_counts_as_replaced() {
     // Homebrew: opt/pikko -> Cellar/pikko/<version>, flipped on upgrade.
     let dir = tempfile::tempdir().unwrap();
-    let (a, b, link) = (dir.path().join("a"), dir.path().join("b"), dir.path().join("agentd"));
+    let (a, b, link) = (
+        dir.path().join("a"),
+        dir.path().join("b"),
+        dir.path().join("agentd"),
+    );
     std::fs::write(&a, b"a").unwrap();
     std::fs::write(&b, b"b").unwrap();
     std::os::unix::fs::symlink(&a, &link).unwrap();

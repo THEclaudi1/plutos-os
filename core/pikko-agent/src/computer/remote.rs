@@ -35,18 +35,27 @@ pub trait Launch: Send + Sync {
 pub struct ChildLauncher {
     program: PathBuf,
     args: Vec<String>,
+    env: Vec<(String, String)>,
+    remove_env: Vec<String>,
 }
 
 impl ChildLauncher {
     /// `program --fd 3`.
     pub fn new(program: impl Into<PathBuf>) -> Self {
-        Self { program: program.into(), args: vec!["--fd".into(), "3".into()] }
+        Self {
+            program: program.into(),
+            args: vec!["--fd".into(), "3".into()],
+            env: Vec::new(),
+            remove_env: Vec::new(),
+        }
     }
 
     /// `pikko-input-helper` in the same folder as the running program (agentd).
     pub fn beside_this_program() -> std::io::Result<Self> {
         let me = std::env::current_exe()?;
-        let dir = me.parent().ok_or_else(|| std::io::Error::other("no folder for this program"))?;
+        let dir = me
+            .parent()
+            .ok_or_else(|| std::io::Error::other("no folder for this program"))?;
         Ok(Self::new(dir.join("pikko-input-helper")))
     }
 
@@ -55,7 +64,20 @@ impl ChildLauncher {
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self { args: args.into_iter().map(Into::into).collect(), ..self }
+        Self {
+            args: args.into_iter().map(Into::into).collect(),
+            ..self
+        }
+    }
+
+    /// Sets `vars` on the child only (this program's own environment is not
+    /// touched) and removes the names in `remove` from the child's.
+    pub fn with_env(self, vars: Vec<(String, String)>, remove: Vec<String>) -> Self {
+        Self {
+            env: vars,
+            remove_env: remove,
+            ..self
+        }
     }
 
     pub fn program(&self) -> &Path {
@@ -82,7 +104,15 @@ impl Launch for ChildLauncher {
         let (ours, theirs) = StdStream::pair()?;
         let fd = theirs.as_raw_fd();
         let mut cmd = std::process::Command::new(&self.program);
-        cmd.args(&self.args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
+        cmd.args(&self.args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null());
+        for name in &self.remove_env {
+            cmd.env_remove(name);
+        }
+        for (name, value) in &self.env {
+            cmd.env(name, value);
+        }
         // SAFETY: the closure runs in the child between fork and exec and only
         // calls dup2 and fcntl, which are async-signal-safe. It puts the
         // child's end at fd 3 without close-on-exec, so the program keeps it.
@@ -93,7 +123,11 @@ impl Launch for ChildLauncher {
                 } else {
                     libc::dup2(fd, 3) != -1
                 };
-                if ok { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+                if ok {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::last_os_error())
+                }
             });
         }
         let child = cmd.spawn()?;
@@ -101,6 +135,39 @@ impl Launch for ChildLauncher {
         drop(theirs);
         Ok((ours, Some(child)))
     }
+}
+
+/// Where the desktop writes the display only the helper may use (R8).
+const TRUSTED_ENV: &str = "pikko/trusted.env";
+
+/// The trusted display named in `<runtime_dir>/pikko/trusted.env`. The file is
+/// read each time a helper starts, never cached.
+fn trusted_display(runtime_dir: &Path) -> std::io::Result<String> {
+    let text = std::fs::read_to_string(runtime_dir.join(TRUSTED_ENV))?;
+    let value = text
+        .lines()
+        .find_map(|l| l.strip_prefix("WAYLAND_DISPLAY="))
+        .map(str::trim)
+        .filter(|v| !v.is_empty() && !v.chars().any(char::is_control))
+        .ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "no WAYLAND_DISPLAY in trusted.env",
+            )
+        })?;
+    Ok(value.to_string())
+}
+
+/// `base` with the trusted display from the file as its `WAYLAND_DISPLAY`, for
+/// the child only. Nothing else is removed or added.
+pub fn trusted_launcher(base: ChildLauncher, runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
+    let display = trusted_display(runtime_dir)?;
+    Ok(base.with_env(vec![("WAYLAND_DISPLAY".into(), display)], Vec::new()))
+}
+
+/// The helper next to agentd, given the trusted display (R8).
+pub fn helper_launcher(runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
+    trusted_launcher(ChildLauncher::beside_this_program()?, runtime_dir)
 }
 
 struct Conn {
@@ -125,7 +192,11 @@ impl Conn {
     fn over(stream: StdStream) -> std::io::Result<Self> {
         stream.set_nonblocking(true)?;
         let (read, writer) = tokio::net::UnixStream::from_std(stream)?.into_split();
-        Ok(Self { reader: BufReader::new(read.take(MAX_RESPONSE_BYTES)), writer, child: None })
+        Ok(Self {
+            reader: BufReader::new(read.take(MAX_RESPONSE_BYTES)),
+            writer,
+            child: None,
+        })
     }
 
     /// One request, one answer line carrying the same number. Any failure
@@ -133,10 +204,17 @@ impl Conn {
     async fn exchange(&mut self, id: u64, req: &Request) -> Result<Response, HelperError> {
         let mut line = serde_json::to_vec(&Envelope { id, body: req }).map_err(|_| unexpected())?;
         line.push(b'\n');
-        self.writer.write_all(&line).await.map_err(|_| HelperError::Unreachable)?;
+        self.writer
+            .write_all(&line)
+            .await
+            .map_err(|_| HelperError::Unreachable)?;
         self.reader.get_mut().set_limit(MAX_RESPONSE_BYTES);
         let mut answer = Vec::new();
-        let n = self.reader.read_until(b'\n', &mut answer).await.map_err(|_| HelperError::Unreachable)?;
+        let n = self
+            .reader
+            .read_until(b'\n', &mut answer)
+            .await
+            .map_err(|_| HelperError::Unreachable)?;
         if n == 0 {
             // Hung up without answering: it stopped or crashed.
             return Err(HelperError::Unreachable);
@@ -144,7 +222,8 @@ impl Conn {
         if !answer.ends_with(b"\n") {
             return Err(unexpected());
         }
-        let answer: Envelope<Response> = serde_json::from_slice(&answer).map_err(|_| unexpected())?;
+        let answer: Envelope<Response> =
+            serde_json::from_slice(&answer).map_err(|_| unexpected())?;
         if answer.id != id {
             return Err(unexpected());
         }
@@ -201,13 +280,19 @@ impl RemoteHelper {
     /// late answer can never reach the next call. Any other failure (silent,
     /// gone, garbled, wrong number or kind) also kills it, and the next call
     /// starts a fresh one.
-    async fn ask<T>(&self, req: &Request, pick: impl FnOnce(Response) -> Option<T>) -> Result<T, HelperError> {
+    async fn ask<T>(
+        &self,
+        req: &Request,
+        pick: impl FnOnce(Response) -> Option<T>,
+    ) -> Result<T, HelperError> {
         let mut slot = self.conn.lock().await;
         let mut conn = match slot.take() {
             Some(c) => c,
             None => Conn::start(&*self.launcher)?,
         };
-        let id = self.next_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let id = self
+            .next_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let answer = tokio::time::timeout(self.timeout, conn.exchange(id, req))
             .await
             .unwrap_or_else(|_| Err(HelperError::Failed(SLOW.into())))?;
@@ -241,9 +326,11 @@ impl InputHelper for RemoteHelper {
         .await
     }
     async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
-        let req = Request::Capture { window: window.map(str::to_string) };
+        let req = Request::Capture {
+            window: window.map(str::to_string),
+        };
         self.ask(&req, |r| match r {
-            Response::Capture(c) => c.into_capture(),
+            Response::Capture(c) => Some(c.into_capture()),
             _ => None,
         })
         .await
@@ -270,7 +357,8 @@ impl InputHelper for RemoteHelper {
         .await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        self.ask(&Request::Perform { action: a.clone() }, done).await
+        self.ask(&Request::Perform { action: a.clone() }, done)
+            .await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let window_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -292,6 +380,16 @@ impl InputHelper for RemoteHelper {
     }
     async fn open_settings(&self, which: Permission) -> Result<(), HelperError> {
         self.ask(&Request::OpenSettings { which }, done).await
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        self.ask(&Request::AllowShared { allow }, done).await
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        self.ask(&Request::Shared, |r| match r {
+            Response::Shared(s) => Some(s),
+            _ => None,
+        })
+        .await
     }
 }
 

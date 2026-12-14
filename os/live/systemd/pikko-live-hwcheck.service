@@ -1,0 +1,20 @@
+# The hardware check opens once, on the first live login (plan Task 19 Part B; the screen
+# is Task 21's). A user unit, live boot only. The marker lives in the live user's state
+# directory (the live system's memory), so logging out and in again does not reopen it.
+[Unit]
+Description=Pikko live session: hardware check on the first login
+ConditionKernelCommandLine=boot=casper
+ConditionPathExists=!%S/pikko-live/hwcheck-shown
+PartOf=graphical-session.target
+After=graphical-session.target pikko-shell.service
+
+[Service]
+Type=simple
+StateDirectory=pikko-live
+ExecStart=/usr/bin/pikko-app hwcheck
+ExecStartPost=/usr/bin/touch %S/pikko-live/hwcheck-shown
+Restart=no
+Slice=session.slice
+
+[Install]
+WantedBy=pikko-session.target

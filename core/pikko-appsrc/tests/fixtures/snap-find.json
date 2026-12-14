@@ -1,0 +1,9 @@
+{
+  "type": "sync",
+  "status-code": 200,
+  "result": [
+    {"name": "firefox", "title": "Firefox", "summary": "Fast, private and safe web browser", "version": "131.0", "confinement": "strict", "publisher": {"display-name": "Mozilla", "validation": "verified"}, "media": [{"type": "icon", "url": "https://dashboard.snapcraft.io/firefox.png"}], "download-size": 250000000},
+    {"name": "hostile-snap", "title": "<script>alert(1)</script>", "summary": "x", "version": "1", "confinement": "classic", "publisher": {"display-name": "Someone", "validation": "unproven"}, "media": [], "download-size": 1000},
+    {"name": "gimp", "title": "GIMP", "summary": "Create images and edit photographs", "version": "2.10.38", "confinement": "strict", "publisher": {"display-name": "Snapcrafters", "validation": "unproven"}, "media": [], "download-size": 400000000}
+  ]
+}

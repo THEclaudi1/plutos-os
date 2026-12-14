@@ -1,0 +1,33 @@
+name: sign-addons
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Sign the add-ons (unsigned if the secrets are absent)
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          set -o pipefail
+          bash desktop/browser/sign.sh out/xpi | tee out-sign.log
+          {
+            echo "## Add-on signing"
+            if grep -q '^UNSIGNED' out-sign.log; then
+              echo "UNSIGNED: at least one add-on is not signed"
+            else
+              echo "Both add-ons signed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: addon-xpis
+          path: out/xpi/*.xpi

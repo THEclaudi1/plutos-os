@@ -1,0 +1,338 @@
+/* The control centre (board: Control). The surface covers its screen's free
+   area (900 - 32 - 96 = 772 px tall on the dock's screen at 1440x900; the
+   panel fits in it without scrolling); the panel sits at the top right,
+   360 px wide, over windows, so it is
+   a solid ink tint (no blur). Everything else is a transparent click
+   catcher. Type: Inter for the interface, Unbounded for nothing here (no
+   headings above 14 px), IBM Plex Mono for numbers. */
+
+:root {
+  --panel-tint: rgba(46, 43, 51, var(--tint-opacity));
+  --line: rgba(255, 255, 255, 0.13);
+  --soft: #d9cdc0;
+  --box: rgba(255, 255, 255, 0.06);
+  --asks: #dbb89d;
+}
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 360px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 24px;
+  border: 1px solid var(--line);
+  background: var(--panel-tint);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+/* Grows from its top right corner, under the menu bar's control icon. */
+.panel {
+  transform-origin: 100% 0;
+}
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
+
+/* ------------------------------------------------------------- tiles */
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.tile {
+  position: relative;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--mist);
+  min-height: 72px;
+  display: flex;
+}
+.tile[data-on="true"] {
+  background: var(--mist);
+  color: var(--ink);
+}
+
+.tile-toggle {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 16px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+  text-align: left;
+  background: transparent;
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: pointer;
+}
+.tile-toggle[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+.tile-name {
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.tile-detail {
+  opacity: 0.8;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tile-more {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.12);
+  color: inherit;
+  cursor: pointer;
+}
+
+/* -------------------------------------------------------------- boxes */
+
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--box);
+}
+.box-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.muted,
+.note {
+  margin: 0;
+  font-size: var(--fs-caption);
+  letter-spacing: var(--ls-caption);
+  line-height: 1.5;
+  color: var(--soft);
+}
+
+/* ----------------------------------------------------------- networks */
+
+.network-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.network {
+  width: 100%;
+  border: 0;
+  border-radius: 10px;
+  padding: 8px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  text-align: left;
+  cursor: pointer;
+}
+.network:hover,
+.network[aria-current="true"] {
+  background: rgba(255, 255, 255, 0.08);
+}
+.network-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.network-detail {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--soft);
+}
+
+/* ------------------------------------------------------------ sliders */
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.slider-label {
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.slider {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  border-radius: 12px;
+  cursor: pointer;
+  touch-action: none;
+}
+.slider-track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+}
+.slider-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: var(--mist);
+}
+.slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  margin: -9px 0 0 -9px;
+  border-radius: 50%;
+  background: var(--mist);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* ---------------------------------------------------------- segmented */
+
+.segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.25);
+}
+.segmented.vertical {
+  flex-direction: column;
+}
+.seg {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  padding: 10px 8px;
+  background: transparent;
+  color: var(--soft);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.segmented.vertical .seg {
+  text-align: left;
+  padding: 8px 10px;
+  min-height: 36px;
+}
+.seg[aria-checked="true"] {
+  background: var(--mist);
+  color: var(--ink);
+}
+.seg[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* -------------------------------------------------------------- tiers */
+
+.tier-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.tier-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.4;
+}
+.tier-label {
+  flex: none;
+}
+.tier-label.just_does_it {
+  color: var(--sky);
+}
+.tier-label.asks_first {
+  color: var(--asks);
+}
+
+.notice {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--peach);
+}
+.notice:empty {
+  display: none;
+}

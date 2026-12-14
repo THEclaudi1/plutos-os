@@ -1,0 +1,183 @@
+#!/bin/bash
+# spike-guest: the update operations of spike C, run INSIDE the throwaway guest from its serial
+# shell. Prints "SPK: key=value" lines the host test reads. Every root is a btrfs snapshot under
+# /.pikko-roots (the @roots subvolume); its kernel files live in /boot/roots/<name>/ on the shared
+# ext4 /boot. Nothing here touches a real disk: this only ever runs in the QEMU guest.
+GE=/boot/grub/grubenv
+TOP=/.pikko-roots
+BLK=/run/pikko-spike-blocked.log
+
+say() { echo "SPK: $*"; }
+ge_get() { grub-editenv "$GE" list 2>/dev/null | sed -n "s/^$1=//p"; }
+cur_root() { sed -n 's/.*pikko\.root=\([^ ]*\).*/\1/p' /proc/cmdline; }
+sha_of() { sha256sum "$@" 2>/dev/null | sha256sum | cut -c1-16; }
+
+# Run a command in a snapshot root. Private mount namespace, so every bind mount disappears when
+# it ends (even after a crash). /boot is a STAGING copy, never the shared /boot, and update-grub
+# and grub-install are replaced by a logging no-op: a snapshot update must not touch the boot menu.
+chroot_run() { # ROOT STAGE CMD...
+  local r="$1" st="$2"
+  shift 2
+  unshare -m --propagation private bash -c '
+    set -e
+    r="$1"; st="$2"; shift 2
+    mount --rbind /dev "$r/dev"
+    mount -t proc proc "$r/proc"
+    mount -t sysfs sysfs "$r/sys"
+    mount --rbind /run "$r/run"
+    mount --bind "$st" "$r/boot"
+    for f in update-grub update-grub2 grub-install; do
+      if [ -e "$r/usr/sbin/$f" ]; then mount --bind /usr/local/lib/pikko-spike/blocked "$r/usr/sbin/$f"; fi
+    done
+    exec chroot "$r" "$@"
+  ' _ "$r" "$st" "$@"
+}
+
+relink() { # DIR : vmlinuz and initrd.img point at the newest versioned files
+  local d="$1" ver
+  ver="$(cd "$d" && ls vmlinuz-* | sort -V | tail -n 1 | sed 's/^vmlinuz-//')"
+  ln -sfn "vmlinuz-$ver" "$d/vmlinuz"
+  ln -sfn "initrd.img-$ver" "$d/initrd.img"
+}
+
+cmd_report() {
+  local d
+  say "root=$(cur_root)"
+  say "marker=$(cat /etc/pikko-marker)"
+  say "fsroot=$(findmnt -no FSROOT /)"
+  say "mountopts=$(findmnt -no OPTIONS /)"
+  say "snapshots_mount=$(findmnt -no FSROOT /.snapshots)"
+  say "env_good_root=$(ge_get good_root)"
+  say "env_next_root=$(ge_get next_root)"
+  say "env_tries=$(ge_get tries)"
+  say "env_fell_back=$(ge_get fell_back)"
+  say "snapup_confirmed=$(cat /var/lib/pikko/snapup/confirmed 2>/dev/null || echo none)"
+  say "snapup_prepared=$(cat /var/lib/pikko/snapup/prepared 2>/dev/null || echo none)"
+  say "dpkg_sha=$(sha256sum /var/lib/dpkg/status | cut -d' ' -f1)"
+  say "grubcfg_sha=$(sha256sum /boot/grub/grub.cfg | cut -d' ' -f1)"
+  say "roots_dirs=$(ls /boot/roots | tr '\n' ' ')"
+  for d in /boot/roots/*; do
+    say "kdir_$(basename "$d")=$(sha_of "$d"/vmlinuz-* "$d"/initrd.img-*)"
+  done
+  say "incomplete_C=$([ -e "$TOP/C.incomplete" ] && echo yes || echo no)"
+  say "btrfs_errors=$(dmesg | grep -ci 'btrfs.*\(error\|corrupt\|csum\)' || true)"
+  say "blocked_calls=$(wc -l <"$BLK" 2>/dev/null || echo 0)"
+}
+
+cmd_prepare() { # NAME : snapshot the running root, update the snapshot in a chroot, queue it for one try
+  local name="$1" cur f n stage tmp
+  [ -n "$name" ] || { say "prepare=usage"; return 2; }
+  cur="$(cur_root)"
+  : >"$BLK"
+  # Leftovers of an update that was cut short are never bootable: delete them first.
+  for f in "$TOP"/*.incomplete; do
+    [ -e "$f" ] || continue
+    n="$(basename "$f" .incomplete)"
+    btrfs -q subvolume delete "$TOP/$n" 2>/dev/null || true
+    rm -rf "/boot/roots/$n" "/boot/roots/.tmp-$n" "$TOP/.stage-$n"
+    rm -f "$f" "$TOP/$n.meta"
+    say "cleaned_incomplete=$n"
+  done
+  grubcfg_before="$(sha256sum /boot/grub/grub.cfg | cut -d' ' -f1)"
+  touch "$TOP/$name.incomplete"
+  sync
+  btrfs -q subvolume snapshot / "$TOP/$name" || { say "prepare=snapshot-failed"; return 1; }
+  echo "dpkg_status_sha256=$(sha256sum /var/lib/dpkg/status | cut -d' ' -f1)" >"$TOP/$name.meta"
+  stage="$TOP/.stage-$name"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cp -a "/boot/roots/$cur/." "$stage/"
+  chroot_run "$TOP/$name" "$stage" dpkg -i /var/lib/pikko-spike/pikko-marker_2_all.deb || { say "prepare=dpkg-failed"; return 1; }
+  chroot_run "$TOP/$name" "$stage" update-initramfs -u -k all || { say "prepare=initramfs-failed"; return 1; }
+  tmp="/boot/roots/.tmp-$name"
+  rm -rf "$tmp"
+  cp -a "$stage/." "$tmp/"
+  relink "$tmp"
+  mv "$tmp" "/boot/roots/$name"
+  rm -rf "$stage"
+  sync
+  rm -f "$TOP/$name.incomplete"
+  mkdir -p /var/lib/pikko/snapup
+  echo "$name" >/var/lib/pikko/snapup/prepared
+  # The try-once variable is the LAST thing written: until now every boot still picks the old root.
+  grub-editenv "$GE" set "next_root=$name"
+  grub-editenv "$GE" unset tries fell_back
+  sync
+  say "blocked_update_grub=$(grep -c 'SPK-BLOCKED update-grub' "$BLK" 2>/dev/null || true)"
+  say "grubcfg_unchanged=$([ "$grubcfg_before" = "$(sha256sum /boot/grub/grub.cfg | cut -d' ' -f1)" ] && echo yes || echo no)"
+  say "prepared=$name"
+}
+
+cmd_break() { # NAME : a root that cannot boot: snapshot with an empty (valid, no /init) initramfs
+  local name="$1" cur d ver
+  cur="$(cur_root)"
+  btrfs -q subvolume snapshot / "$TOP/$name" || { say "break=snapshot-failed"; return 1; }
+  d="/boot/roots/$name"
+  mkdir -p "$d"
+  ver="$(cd "/boot/roots/$cur" && ls vmlinuz-* | sort -V | tail -n 1 | sed 's/^vmlinuz-//')"
+  cp -a "/boot/roots/$cur/vmlinuz-$ver" "$d/"
+  printf '' | cpio -o -H newc >"$d/initrd.img-$ver" 2>/dev/null
+  relink "$d"
+  grub-editenv "$GE" set "next_root=$name"
+  grub-editenv "$GE" unset tries fell_back
+  sync
+  say "broken=$name"
+}
+
+cmd_confirm() { # the running root says it booted: it becomes the good root, the try-once state goes away
+  local cur
+  cur="$(cur_root)"
+  grub-editenv "$GE" set "good_root=$cur" "prev_good_root=$(ge_get good_root)"
+  grub-editenv "$GE" unset next_root tries fell_back
+  mkdir -p /var/lib/pikko/snapup
+  echo "$cur" >/var/lib/pikko/snapup/confirmed
+  sync
+  say "confirmed=$cur"
+}
+
+cmd_inspect_at() { # read @ from the top level (it is not mounted anywhere while another root runs)
+  mkdir -p /mnt/top
+  mount -o subvolid=5,ro "UUID=$(findmnt -no UUID /)" /mnt/top || { say "inspect_at=mount-failed"; return 1; }
+  say "at_marker=$(cat /mnt/top/@/etc/pikko-marker)"
+  say "at_dpkg_sha=$(sha256sum /mnt/top/@/var/lib/dpkg/status | cut -d' ' -f1)"
+  umount /mnt/top
+}
+
+cmd_stale_check() { # NAME : a prepared snapshot is stale when the running root's package state moved on
+  local name="$1" want now
+  want="$(sed -n 's/^dpkg_status_sha256=//p' "$TOP/$name.meta")"
+  now="$(sha256sum /var/lib/dpkg/status | cut -d' ' -f1)"
+  if [ -n "$want" ] && [ "$want" = "$now" ]; then say "stale_$name=no"; else say "stale_$name=yes"; fi
+}
+
+cmd_touch_dpkg() { dpkg -i /var/lib/pikko-spike/pikko-staletest_1_all.deb >/dev/null; say "touched=yes"; }
+
+cmd_snapper_check() { # snapper create / undochange after booting into an @roots snapshot
+  local s="snapper" pre post ok=1
+  if ! $s list >/dev/null 2>&1; then
+    say "snapper_dbus=failed ($($s list 2>&1 | head -n 2 | tr '\n' ' '))"
+    s="snapper --no-dbus"
+    $s list >/dev/null 2>&1 || { say "snapper_after_switch=broken (list: $($s list 2>&1 | head -n 2 | tr '\n' ' '))"; return 0; }
+  fi
+  pre="$($s create --print-number --description spike-pre 2>&1)" || { say "snapper_after_switch=broken (create: $pre)"; return 0; }
+  echo changed >/root/snapper-test-file
+  post="$($s create --print-number --description spike-post 2>&1)" || { say "snapper_after_switch=broken (create: $post)"; return 0; }
+  [ -e /root/snapper-test-file ] || ok=0
+  $s undochange "$pre..$post" >/tmp/undo.out 2>&1 || ok=0
+  [ ! -e /root/snapper-test-file ] || ok=0
+  say "snapper_snapshots=$(ls /.snapshots | tr '\n' ' ')"
+  say "snapper_cmd=$s"
+  if [ "$ok" = 1 ]; then say "snapper_after_switch=ok"; else say "snapper_after_switch=broken (undochange: $(head -n 3 /tmp/undo.out | tr '\n' ' '))"; fi
+}
+
+case "${1:-}" in
+  report) cmd_report ;;
+  prepare) cmd_prepare "${2:-}" ;;
+  break) cmd_break "${2:-}" ;;
+  confirm) cmd_confirm ;;
+  inspect-at) cmd_inspect_at ;;
+  stale-check) cmd_stale_check "${2:-}" ;;
+  touch-dpkg) cmd_touch_dpkg ;;
+  snapper-check) cmd_snapper_check ;;
+  *) echo "usage: spike-guest report|prepare NAME|break NAME|confirm|inspect-at|stale-check NAME|touch-dpkg|snapper-check" >&2; exit 2 ;;
+esac

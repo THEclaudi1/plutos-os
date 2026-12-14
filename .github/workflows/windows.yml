@@ -1,0 +1,41 @@
+name: Windows assistant
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - "os/usbtool/**"
+      - "os/migrate/**"
+      - ".github/workflows/windows.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - "os/usbtool/**"
+      - "os/migrate/**"
+      - ".github/workflows/windows.yml"
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p pikko-win-app
+      # Code signing is a founder chore: the key is never created here. When the
+      # founder has a certificate, replace `false` and add the secret named below.
+      - name: Sign the exe (FOUNDER-TODO-WINDOWS-SIGNING, off until a certificate exists)
+        if: ${{ false }}
+        run: 'echo "signing placeholder: add the signing step and its secret here"'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pikko-assistant-unsigned
+          path: windows/target/release/pikko-assistant.exe
+          if-no-files-found: error

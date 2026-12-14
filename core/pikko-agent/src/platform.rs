@@ -25,7 +25,11 @@ fn argv(parts: &[&str]) -> Vec<String> {
 
 impl Platform {
     pub fn current() -> Platform {
-        if cfg!(target_os = "macos") { Platform::Mac } else { Platform::Linux }
+        if cfg!(target_os = "macos") {
+            Platform::Mac
+        } else {
+            Platform::Linux
+        }
     }
 
     // ------------------------------------------------------- brightness
@@ -58,8 +62,40 @@ impl Platform {
     pub fn brightness_set(&self, percent: u32) -> Vec<String> {
         match self {
             Platform::Linux => vec!["brightnessctl".into(), "set".into(), format!("{percent}%")],
-            Platform::Mac => vec!["brightness".into(), format!("{:.2}", f64::from(percent) / 100.0)],
+            Platform::Mac => vec![
+                "brightness".into(),
+                format!("{:.2}", f64::from(percent) / 100.0),
+            ],
         }
+    }
+
+    // -------------------------------------------------------- text size
+
+    pub fn text_scale_get(&self) -> Vec<String> {
+        argv(&[
+            "gsettings",
+            "get",
+            "org.gnome.desktop.interface",
+            "text-scaling-factor",
+        ])
+    }
+
+    /// The current text scale from `gsettings get` output such as `1.25`
+    /// (some versions print `uint32 1` style prefixes for other types; this
+    /// key is a double).
+    pub fn parse_text_scale(&self, out: &str) -> Option<f64> {
+        let v: f64 = out.split_whitespace().last()?.parse().ok()?;
+        (v.is_finite() && v > 0.0).then_some(v)
+    }
+
+    pub fn text_scale_set(&self, factor: f64) -> Vec<String> {
+        vec![
+            "gsettings".into(),
+            "set".into(),
+            "org.gnome.desktop.interface".into(),
+            "text-scaling-factor".into(),
+            format!("{factor:.1}"),
+        ]
     }
 
     // ----------------------------------------------------------- volume
@@ -82,7 +118,9 @@ impl Platform {
             // `get volume settings`: output volume:40, input volume:75, ..., output muted:false
             Platform::Mac => {
                 let field = |name: &str| -> Option<&str> {
-                    out.split(',').find_map(|part| part.trim().strip_prefix(name)).map(str::trim)
+                    out.split(',')
+                        .find_map(|part| part.trim().strip_prefix(name))
+                        .map(str::trim)
                 };
                 let percent: u32 = field("output volume:")?.parse().ok()?;
                 let muted = field("output muted:") == Some("true");
@@ -148,6 +186,7 @@ impl Platform {
             (Platform::Mac, "brightness") => Some(
                 "I can't change brightness on this Mac yet. Install the helper with: brew install brightness",
             ),
+            (_, "gsettings") => Some("I can't change the text size on this computer."),
             _ => None,
         }
     }

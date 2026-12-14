@@ -1,0 +1,13 @@
+[Unit]
+Description=Tell the person if the computer lost power or last night's update did not finish
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
+PartOf=pikko-session.target
+After=pikko-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/pikko-snapup boot-note
+
+[Install]
+WantedBy=pikko-session.target

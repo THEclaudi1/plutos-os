@@ -1,0 +1,790 @@
+Subject: keyboard monitor for Orca (org.freedesktop.a11y.KeyboardMonitor)
+
+A session-bus service, name org.freedesktop.a11y.Manager, interface
+org.freedesktop.a11y.KeyboardMonitor (as GNOME Shell serves it): GrabKeyboard,
+UngrabKeyboard, SetKeyGrabs(au modifiers, a(uu) keystrokes) and the KeyEvent
+signal (released, state, keysym, unichar, keycode). After a grab every key
+press and release reaches the client; keys in its grab set are consumed so the
+focused app does not also get them, other keys pass through. The grab ends
+when the client's bus name vanishes. Only a peer in the scope
+pikko-orca.scope may use it, and only while org.gnome.desktop.a11y.applications
+screen-reader-enabled is true; anyone else gets
+org.freedesktop.DBus.Error.AccessDenied. Test builds (PIKKO_TEST_HOOKS) also
+accept a peer whose comm is "fake-orca". Links gio-2.0 (part of the glib that
+labwc already builds against). "+keymonitor" in `labwc --version` advertises
+the feature.
+---
+diff --git a/include/pikko-keymonitor.h b/include/pikko-keymonitor.h
+new file mode 100644
+--- /dev/null
++++ b/include/pikko-keymonitor.h
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_KEYMONITOR_H
++#define LABWC_PIKKO_KEYMONITOR_H
++
++#include <stdbool.h>
++
++struct server;
++struct wlr_keyboard;
++struct wlr_keyboard_key_event;
++
++/*
++ * Pikko patch P5: the session-bus service Orca uses to watch the keyboard,
++ * org.freedesktop.a11y.Manager / org.freedesktop.a11y.KeyboardMonitor (the
++ * same interface GNOME Shell serves). Only the Orca that Pikko's driver
++ * started may use it, and only while screen-reader-enabled is true.
++ */
++void pikko_keymonitor_create(struct server *server);
++void pikko_keymonitor_destroy(void);
++
++/*
++ * Called for every key press and release before compositor keybindings.
++ * Sends the event to the grabbing client, if any. Returns true when the key
++ * is in the client's grab set (or is the release of such a key): the caller
++ * must then not handle or forward it.
++ */
++bool pikko_keymonitor_key(struct wlr_keyboard *keyboard,
++	struct wlr_keyboard_key_event *event);
++
++#endif /* LABWC_PIKKO_KEYMONITOR_H */
+diff --git a/meson.build b/meson.build
+--- a/meson.build
++++ b/meson.build
+@@ -73,6 +73,7 @@ drm_full = dependency('libdrm')
+ drm = drm_full.partial_dependency(compile_args: true, includes: true)
+ xml2 = dependency('libxml-2.0')
+ glib = dependency('glib-2.0')
++gio = dependency('gio-2.0')
+ cairo = dependency('cairo')
+ pangocairo = dependency('pangocairo')
+ input = dependency('libinput', version: '>=1.14')
+@@ -171,6 +172,7 @@ labwc_deps = [
+   xcb_icccm,
+   xml2,
+   glib,
++  gio,
+   cairo,
+   drm,
+   pangocairo,
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -18,6 +18,7 @@
+ #include "labwc.h"
+ #include "protocols/pikko-input-activity.h"
+ #include "menu/menu.h"
++#include "pikko-keymonitor.h"
+ #include "session-lock.h"
+ #include "view.h"
+ #include "workspaces.h"
+@@ -738,6 +739,14 @@ handle_key(struct wl_listener *listener, void *data)
+ 		sticky_extra = sticky_key_event(keyboard->wlr_keyboard, event);
+ 	}
+ 
++	/*
++	 * Pikko P5: the screen reader's keyboard monitor sees every key and
++	 * consumes the ones it grabbed (and their releases).
++	 */
++	if (pikko_keymonitor_key(keyboard->wlr_keyboard, event)) {
++		return;
++	}
++
+ 	enum lab_key_handled handled =
+ 		handle_compositor_keybindings(keyboard, event);
+ 
+diff --git a/src/main.c b/src/main.c
+--- a/src/main.c
++++ b/src/main.c
+@@ -56,7 +56,7 @@ static void
+ print_version(void)
+ {
+ 	#define FEATURE_ENABLED(feature) (HAVE_##feature ? "+" : "-")
+-	printf("labwc %s (%sxwayland %snls %srsvg %slibsfdo +stickykeys)\n",
++	printf("labwc %s (%sxwayland %snls %srsvg %slibsfdo +stickykeys +keymonitor)\n",
+ 		LABWC_VERSION,
+ 		FEATURE_ENABLED(XWAYLAND),
+ 		FEATURE_ENABLED(NLS),
+diff --git a/src/meson.build b/src/meson.build
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -35,6 +35,7 @@ labwc_sources = files(
+ )
+ 
+ labwc_sources += files('pikko-placement.c')
++labwc_sources += files('pikko-keymonitor.c')
+ 
+ if get_option('pikko_test_hooks')
+   labwc_sources += files('pikko-test-hooks.c')
+diff --git a/src/pikko-keymonitor.c b/src/pikko-keymonitor.c
+new file mode 100644
+--- /dev/null
++++ b/src/pikko-keymonitor.c
+@@ -0,0 +1,640 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Pikko patch P5: keyboard monitor for Orca.
++ *
++ * Serves org.freedesktop.a11y.KeyboardMonitor on the session bus under the
++ * name org.freedesktop.a11y.Manager. After GrabKeyboard the owner receives a
++ * KeyEvent signal for every key press and release. Keys in the owner's grab
++ * set (SetKeyGrabs) are consumed: the focused client never sees them. Other
++ * keys pass through. The grab ends when the owner's bus name vanishes, so a
++ * crashed screen reader can never leave the keyboard dead.
++ *
++ * Who may use it: only the process Pikko's driver started in the scope
++ * pikko-orca.scope (read from /proc/<pid>/cgroup of the pid the bus daemon
++ * reports), and only while org.gnome.desktop.a11y.applications
++ * screen-reader-enabled is true. Anyone else gets
++ * org.freedesktop.DBus.Error.AccessDenied. A process of the same user could
++ * still start its own process in that scope name; this stops ordinary apps
++ * (they run in app-pikko-* scopes) and accidents, not a determined attacker
++ * of the same user (spec 5.3 trust model). Test builds also accept a peer
++ * whose comm is "fake-orca".
++ *
++ * GLib's main context is driven from labwc's wl_event_loop (see km_pump).
++ */
++#define _POSIX_C_SOURCE 200809L
++#include "pikko-keymonitor.h"
++#include <gio/gio.h>
++#include <glib.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/types.h>
++#include <wayland-server-core.h>
++#include <wlr/backend/session.h>
++#include <wlr/interfaces/wlr_keyboard.h>
++#include <wlr/types/wlr_keyboard.h>
++#include <wlr/util/log.h>
++#include <xkbcommon/xkbcommon.h>
++#include "labwc.h"
++
++#define KM_BUS_NAME "org.freedesktop.a11y.Manager"
++#define KM_OBJECT_PATH "/org/freedesktop/a11y/Manager"
++#define KM_INTERFACE "org.freedesktop.a11y.KeyboardMonitor"
++#define KM_SCOPE "pikko-orca.scope"
++#define KM_SCHEMA "org.gnome.desktop.a11y.applications"
++#define KM_KEY "screen-reader-enabled"
++#define KM_MAX_GRABS 4096
++#define KM_MAX_KEYCODES 768
++/* Orca's own modifier: set in a key's state while a grabbed modifier is held */
++#define KM_ORCA_MODIFIER (1u << 8)
++/* Caps Lock (LOCK) and Num Lock (MOD2) do not take part in matching */
++#define KM_LOCK_MASK (WLR_MODIFIER_CAPS | WLR_MODIFIER_MOD2)
++
++static const char km_xml[] =
++	"<node>"
++	"  <interface name='" KM_INTERFACE "'>"
++	"    <method name='GrabKeyboard'/>"
++	"    <method name='UngrabKeyboard'/>"
++	"    <method name='SetKeyGrabs'>"
++	"      <arg type='au' direction='in' name='modifiers'/>"
++	"      <arg type='a(uu)' direction='in' name='keystrokes'/>"
++	"    </method>"
++	"    <signal name='KeyEvent'>"
++	"      <arg type='b' name='released'/>"
++	"      <arg type='u' name='state'/>"
++	"      <arg type='u' name='keysym'/>"
++	"      <arg type='u' name='unichar'/>"
++	"      <arg type='q' name='keycode'/>"
++	"    </signal>"
++	"  </interface>"
++	"</node>";
++
++struct km_keystroke {
++	uint32_t keysym;
++	uint32_t modifiers;
++};
++
++struct km_fd {
++	int fd;
++	uint32_t mask;
++	struct wl_event_source *source;
++};
++
++static struct {
++	struct wl_event_loop *loop;
++	GMainContext *ctx;
++	GDBusConnection *conn;
++	GDBusNodeInfo *node;
++	guint owner_id;
++	guint reg_id;
++	GSettings *settings;
++
++	/* GLib main context pumped from the wl_event_loop */
++	GPollFD *pollfds;
++	int pollfds_cap;
++	int npollfds;
++	gint prio;
++	bool prepared;
++	struct km_fd *fdsrc;
++	int nfdsrc;
++	struct wl_event_source *timer;
++
++	/* the grab: at most one owner at a time */
++	char *owner;
++	guint watch_id;
++	uint32_t *grab_mods;
++	int nr_grab_mods;
++	struct km_keystroke *grab_keys;
++	int nr_grab_keys;
++	/* evdev keycodes whose press was consumed (their release is too) */
++	bool consumed[KM_MAX_KEYCODES];
++	/* evdev keycodes of grabbed modifiers currently held */
++	bool held_mod[KM_MAX_KEYCODES];
++	int nr_held_mods;
++} km;
++
++/* ---- GLib main context inside the wl_event_loop ---- */
++
++static void km_pump(void);
++static void km_pump_locked(void);
++
++static int
++km_on_fd(int fd, uint32_t mask, void *data)
++{
++	km_pump();
++	return 0;
++}
++
++static int
++km_on_timer(void *data)
++{
++	km_pump();
++	return 0;
++}
++
++static void
++km_disarm(void)
++{
++	for (int i = 0; i < km.nfdsrc; i++) {
++		wl_event_source_remove(km.fdsrc[i].source);
++	}
++	km.nfdsrc = 0;
++	if (km.timer) {
++		wl_event_source_timer_update(km.timer, 0);
++	}
++}
++
++static void
++km_arm(gint timeout)
++{
++	free(km.fdsrc);
++	km.fdsrc = calloc(km.npollfds > 0 ? km.npollfds : 1, sizeof(*km.fdsrc));
++	if (!km.fdsrc) {
++		return;
++	}
++	for (int i = 0; i < km.npollfds; i++) {
++		int fd = km.pollfds[i].fd;
++		uint32_t mask = 0;
++		if (km.pollfds[i].events & (G_IO_IN | G_IO_PRI)) {
++			mask |= WL_EVENT_READABLE;
++		}
++		if (km.pollfds[i].events & G_IO_OUT) {
++			mask |= WL_EVENT_WRITABLE;
++		}
++		/* several GLib sources may poll one fd; epoll wants it once */
++		bool seen = false;
++		for (int j = 0; j < km.nfdsrc; j++) {
++			if (km.fdsrc[j].fd == fd) {
++				km.fdsrc[j].mask |= mask;
++				wl_event_source_fd_update(km.fdsrc[j].source,
++					km.fdsrc[j].mask);
++				seen = true;
++				break;
++			}
++		}
++		if (seen || !mask) {
++			continue;
++		}
++		struct wl_event_source *src = wl_event_loop_add_fd(km.loop,
++			fd, mask, km_on_fd, NULL);
++		if (src) {
++			km.fdsrc[km.nfdsrc].fd = fd;
++			km.fdsrc[km.nfdsrc].mask = mask;
++			km.fdsrc[km.nfdsrc].source = src;
++			km.nfdsrc++;
++		}
++	}
++	if (timeout >= 0 && km.timer) {
++		/* a zero would disarm the timer; 1 ms is as good as now */
++		wl_event_source_timer_update(km.timer, timeout > 0 ? timeout : 1);
++	}
++}
++
++/*
++ * Runs every GLib source that is ready, then registers the fds and timeout
++ * GLib wants to be woken for with the wl_event_loop. Follows the
++ * prepare/query/check/dispatch cycle of GMainContext.
++ */
++static void
++km_pump(void)
++{
++	if (!km.ctx) {
++		return;
++	}
++	/* callbacks of sources created from inside a handler need this too */
++	g_main_context_push_thread_default(km.ctx);
++	km_pump_locked();
++	g_main_context_pop_thread_default(km.ctx);
++}
++
++static void
++km_pump_locked(void)
++{
++	GMainContext *ctx = km.ctx;
++	km_disarm();
++	if (km.prepared) {
++		/* woken by an fd or the timeout: finish the pending cycle */
++		g_poll(km.pollfds, km.npollfds, 0);
++		if (g_main_context_check(ctx, km.prio, km.pollfds,
++				km.npollfds)) {
++			g_main_context_dispatch(ctx);
++		}
++		km.prepared = false;
++	}
++	for (int round = 0; round < 64; round++) {
++		gint timeout = -1;
++		bool ready = g_main_context_prepare(ctx, &km.prio);
++		int n = g_main_context_query(ctx, km.prio, &timeout,
++			km.pollfds, km.pollfds_cap);
++		if (n > km.pollfds_cap) {
++			GPollFD *grown = realloc(km.pollfds, n * sizeof(*grown));
++			if (!grown) {
++				g_main_context_check(ctx, km.prio, km.pollfds, 0);
++				return;
++			}
++			km.pollfds = grown;
++			km.pollfds_cap = n;
++			n = g_main_context_query(ctx, km.prio, &timeout,
++				km.pollfds, km.pollfds_cap);
++		}
++		km.npollfds = n;
++		if (ready || timeout == 0) {
++			g_poll(km.pollfds, n, 0);
++			if (g_main_context_check(ctx, km.prio, km.pollfds, n)) {
++				g_main_context_dispatch(ctx);
++			}
++			continue;
++		}
++		km.prepared = true;
++		km_arm(timeout);
++		return;
++	}
++	/* a source keeps re-arming itself: come back next loop iteration */
++	km.npollfds = 0;
++	if (km.timer) {
++		wl_event_source_timer_update(km.timer, 1);
++	}
++}
++
++/* ---- who may use the service ---- */
++
++static bool
++km_screen_reader_enabled(void)
++{
++	return km.settings && g_settings_get_boolean(km.settings, KM_KEY);
++}
++
++static bool
++km_cgroup_is_orca_scope(pid_t pid)
++{
++	char path[64];
++	snprintf(path, sizeof(path), "/proc/%d/cgroup", (int)pid);
++	FILE *f = fopen(path, "re");
++	if (!f) {
++		return false;
++	}
++	bool ok = false;
++	char *line = NULL;
++	size_t cap = 0;
++	ssize_t len;
++	while (!ok && (len = getline(&line, &cap, f)) > 0) {
++		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
++			line[--len] = '\0';
++		}
++		const char *slash = strrchr(line, '/');
++		ok = slash && !strcmp(slash + 1, KM_SCOPE);
++	}
++	free(line);
++	fclose(f);
++	return ok;
++}
++
++#ifdef PIKKO_TEST_HOOKS
++/* The rig has no systemd scopes: its stand-in for Orca is named fake-orca. */
++static bool
++km_comm_is_fake_orca(pid_t pid)
++{
++	char path[64];
++	snprintf(path, sizeof(path), "/proc/%d/comm", (int)pid);
++	FILE *f = fopen(path, "re");
++	if (!f) {
++		return false;
++	}
++	char comm[32] = {0};
++	bool ok = fgets(comm, sizeof(comm), f) != NULL;
++	fclose(f);
++	comm[strcspn(comm, "\n")] = '\0';
++	return ok && !strcmp(comm, "fake-orca");
++}
++#endif
++
++static bool
++km_peer_allowed(const char *sender)
++{
++	if (!sender || !km_screen_reader_enabled()) {
++		return false;
++	}
++	GError *err = NULL;
++	GVariant *reply = g_dbus_connection_call_sync(km.conn,
++		"org.freedesktop.DBus", "/org/freedesktop/DBus",
++		"org.freedesktop.DBus", "GetConnectionUnixProcessID",
++		g_variant_new("(s)", sender), G_VARIANT_TYPE("(u)"),
++		G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &err);
++	if (!reply) {
++		g_clear_error(&err);
++		return false;
++	}
++	guint32 pid = 0;
++	g_variant_get(reply, "(u)", &pid);
++	g_variant_unref(reply);
++	if (pid == 0) {
++		return false;
++	}
++	if (km_cgroup_is_orca_scope((pid_t)pid)) {
++		return true;
++	}
++#ifdef PIKKO_TEST_HOOKS
++	if (km_comm_is_fake_orca((pid_t)pid)) {
++		return true;
++	}
++#endif
++	return false;
++}
++
++/* ---- the grab ---- */
++
++static void
++km_clear_sets(void)
++{
++	free(km.grab_mods);
++	km.grab_mods = NULL;
++	km.nr_grab_mods = 0;
++	free(km.grab_keys);
++	km.grab_keys = NULL;
++	km.nr_grab_keys = 0;
++}
++
++static void
++km_release(void)
++{
++	if (km.watch_id) {
++		g_bus_unwatch_name(km.watch_id);
++		km.watch_id = 0;
++	}
++	free(km.owner);
++	km.owner = NULL;
++	km_clear_sets();
++	memset(km.consumed, 0, sizeof(km.consumed));
++	memset(km.held_mod, 0, sizeof(km.held_mod));
++	km.nr_held_mods = 0;
++}
++
++static void
++km_on_owner_vanished(GDBusConnection *conn, const gchar *name, gpointer data)
++{
++	km_release();
++}
++
++static void
++km_on_setting_changed(GSettings *settings, const gchar *key, gpointer data)
++{
++	if (km.owner && !km_screen_reader_enabled()) {
++		km_release();
++	}
++}
++
++static void
++km_set_key_grabs(GVariant *params)
++{
++	GVariant *mods = NULL;
++	GVariant *keys = NULL;
++	g_variant_get(params, "(@au@a(uu))", &mods, &keys);
++	gsize nm_all = 0;
++	const uint32_t *m = g_variant_get_fixed_array(mods, &nm_all,
++		sizeof(uint32_t));
++	gsize nm = nm_all;
++	gsize nk = g_variant_n_children(keys);
++	if (nm > KM_MAX_GRABS) {
++		nm = KM_MAX_GRABS;
++	}
++	if (nk > KM_MAX_GRABS) {
++		nk = KM_MAX_GRABS;
++	}
++	km_clear_sets();
++	km.grab_mods = calloc(nm ? nm : 1, sizeof(*km.grab_mods));
++	km.grab_keys = calloc(nk ? nk : 1, sizeof(*km.grab_keys));
++	if (km.grab_mods && km.grab_keys) {
++		for (gsize i = 0; m && i < nm; i++) {
++			km.grab_mods[km.nr_grab_mods++] = m[i];
++		}
++		for (gsize i = 0; i < nk; i++) {
++			guint32 sym, state;
++			g_variant_get_child(keys, i, "(uu)", &sym, &state);
++			km.grab_keys[km.nr_grab_keys].keysym = sym;
++			km.grab_keys[km.nr_grab_keys].modifiers =
++				state & ~(uint32_t)KM_LOCK_MASK;
++			km.nr_grab_keys++;
++		}
++	} else {
++		km_clear_sets();
++	}
++	g_variant_unref(mods);
++	g_variant_unref(keys);
++}
++
++static void
++km_method_call(GDBusConnection *conn, const gchar *sender,
++		const gchar *path, const gchar *iface, const gchar *method,
++		GVariant *params, GDBusMethodInvocation *inv, gpointer data)
++{
++	if (!km_peer_allowed(sender)) {
++		g_dbus_method_invocation_return_dbus_error(inv,
++			"org.freedesktop.DBus.Error.AccessDenied",
++			"the keyboard monitor is for the screen reader Pikko started");
++		return;
++	}
++	if (!strcmp(method, "GrabKeyboard")) {
++		if (km.owner && strcmp(km.owner, sender)) {
++			g_dbus_method_invocation_return_dbus_error(inv,
++				"org.freedesktop.DBus.Error.LimitsExceeded",
++				"the keyboard is already grabbed");
++			return;
++		}
++		if (!km.owner) {
++			km.owner = strdup(sender);
++			if (!km.owner) {
++				g_dbus_method_invocation_return_dbus_error(inv,
++					"org.freedesktop.DBus.Error.NoMemory", "out of memory");
++				return;
++			}
++			km.watch_id = g_bus_watch_name_on_connection(km.conn,
++				sender, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL,
++				km_on_owner_vanished, NULL, NULL);
++		}
++		g_dbus_method_invocation_return_value(inv, NULL);
++	} else if (!strcmp(method, "UngrabKeyboard")) {
++		if (km.owner && !strcmp(km.owner, sender)) {
++			km_release();
++		}
++		g_dbus_method_invocation_return_value(inv, NULL);
++	} else if (!strcmp(method, "SetKeyGrabs")) {
++		if (!km.owner || strcmp(km.owner, sender)) {
++			g_dbus_method_invocation_return_dbus_error(inv,
++				"org.freedesktop.DBus.Error.AccessDenied",
++				"grab the keyboard first");
++			return;
++		}
++		km_set_key_grabs(params);
++		g_dbus_method_invocation_return_value(inv, NULL);
++	} else {
++		g_dbus_method_invocation_return_dbus_error(inv,
++			"org.freedesktop.DBus.Error.UnknownMethod", "unknown method");
++	}
++}
++
++static const GDBusInterfaceVTable km_vtable = {
++	.method_call = km_method_call,
++};
++
++static void
++km_on_bus_acquired(GDBusConnection *conn, const gchar *name, gpointer data)
++{
++	km.conn = conn;
++	GError *err = NULL;
++	km.reg_id = g_dbus_connection_register_object(conn, KM_OBJECT_PATH,
++		km.node->interfaces[0], &km_vtable, NULL, NULL, &err);
++	if (!km.reg_id) {
++		wlr_log(WLR_ERROR, "keyboard monitor: register failed: %s",
++			err ? err->message : "unknown");
++		g_clear_error(&err);
++	}
++}
++
++static void
++km_on_name_lost(GDBusConnection *conn, const gchar *name, gpointer data)
++{
++	wlr_log(WLR_INFO, "keyboard monitor: bus name %s not available", name);
++	km_release();
++}
++
++/* ---- key events from the compositor ---- */
++
++static bool
++km_is_grabbed_modifier(xkb_keysym_t sym)
++{
++	for (int i = 0; i < km.nr_grab_mods; i++) {
++		if (km.grab_mods[i] == sym) {
++			return true;
++		}
++	}
++	return false;
++}
++
++bool
++pikko_keymonitor_key(struct wlr_keyboard *keyboard,
++		struct wlr_keyboard_key_event *event)
++{
++	if (!km.owner || !km.conn || event->keycode >= KM_MAX_KEYCODES) {
++		return false;
++	}
++	uint32_t code = event->keycode;
++	bool released = event->state != WL_KEYBOARD_KEY_STATE_PRESSED;
++	xkb_keycode_t xkb_code = code + 8;
++	xkb_keysym_t sym = xkb_state_key_get_one_sym(keyboard->xkb_state, xkb_code);
++	uint32_t mods = wlr_keyboard_get_modifiers(keyboard);
++
++	bool consumed;
++	if (released) {
++		consumed = km.consumed[code];
++		km.consumed[code] = false;
++		if (km.held_mod[code]) {
++			km.held_mod[code] = false;
++			km.nr_held_mods--;
++		}
++	} else {
++		xkb_keysym_t lower = xkb_keysym_to_lower(sym);
++		consumed = km_is_grabbed_modifier(sym) || km_is_grabbed_modifier(lower);
++		if (consumed && !km.held_mod[code]) {
++			km.held_mod[code] = true;
++			km.nr_held_mods++;
++		}
++		if (!consumed) {
++			uint32_t state = mods & ~(uint32_t)KM_LOCK_MASK;
++			if (km.nr_held_mods > 0) {
++				state |= KM_ORCA_MODIFIER;
++			}
++			for (int i = 0; i < km.nr_grab_keys; i++) {
++				if ((km.grab_keys[i].keysym == sym
++						|| km.grab_keys[i].keysym == lower)
++						&& km.grab_keys[i].modifiers == state) {
++					consumed = true;
++					break;
++				}
++			}
++		}
++		km.consumed[code] = consumed;
++	}
++
++	g_dbus_connection_emit_signal(km.conn, km.owner, KM_OBJECT_PATH,
++		KM_INTERFACE, "KeyEvent",
++		g_variant_new("(buuuq)", released, (guint32)mods, (guint32)sym,
++			(guint32)xkb_keysym_to_utf32(sym), (guint16)xkb_code),
++		NULL);
++	return consumed;
++}
++
++/* ---- lifecycle ---- */
++
++void
++pikko_keymonitor_create(struct server *server)
++{
++	km.loop = server->wl_event_loop;
++	km.ctx = g_main_context_new();
++	km.timer = wl_event_loop_add_timer(km.loop, km_on_timer, NULL);
++	km.node = g_dbus_node_info_new_for_xml(km_xml, NULL);
++	if (!km.ctx || !km.timer || !km.node) {
++		wlr_log(WLR_ERROR, "keyboard monitor: setup failed, not started");
++		pikko_keymonitor_destroy();
++		return;
++	}
++	g_main_context_acquire(km.ctx);
++	/* GDBus and GSettings deliver callbacks in the context current at creation */
++	g_main_context_push_thread_default(km.ctx);
++	GSettingsSchemaSource *src = g_settings_schema_source_get_default();
++	GSettingsSchema *schema = src
++		? g_settings_schema_source_lookup(src, KM_SCHEMA, TRUE) : NULL;
++	if (schema) {
++		if (g_settings_schema_has_key(schema, KM_KEY)) {
++			km.settings = g_settings_new(KM_SCHEMA);
++			g_signal_connect(km.settings, "changed::" KM_KEY,
++				G_CALLBACK(km_on_setting_changed), NULL);
++		}
++		g_settings_schema_unref(schema);
++	} else {
++		wlr_log(WLR_INFO, "keyboard monitor: schema %s missing; "
++			"every caller will be refused", KM_SCHEMA);
++	}
++	km.owner_id = g_bus_own_name(G_BUS_TYPE_SESSION, KM_BUS_NAME,
++		G_BUS_NAME_OWNER_FLAGS_NONE, km_on_bus_acquired, NULL,
++		km_on_name_lost, NULL, NULL);
++	g_main_context_pop_thread_default(km.ctx);
++	km_pump();
++}
++
++void
++pikko_keymonitor_destroy(void)
++{
++	km_release();
++	km_disarm();
++	free(km.fdsrc);
++	km.fdsrc = NULL;
++	if (km.timer) {
++		wl_event_source_remove(km.timer);
++		km.timer = NULL;
++	}
++	if (km.owner_id) {
++		g_bus_unown_name(km.owner_id);
++		km.owner_id = 0;
++	}
++	if (km.settings) {
++		g_object_unref(km.settings);
++		km.settings = NULL;
++	}
++	if (km.node) {
++		g_dbus_node_info_unref(km.node);
++		km.node = NULL;
++	}
++	if (km.ctx) {
++		if (km.prepared) {
++			g_main_context_check(km.ctx, km.prio, km.pollfds, 0);
++			km.prepared = false;
++		}
++		g_main_context_release(km.ctx);
++		g_main_context_unref(km.ctx);
++		km.ctx = NULL;
++	}
++	free(km.pollfds);
++	km.pollfds = NULL;
++	km.pollfds_cap = km.npollfds = 0;
++	km.conn = NULL;
++}
+diff --git a/src/server.c b/src/server.c
+--- a/src/server.c
++++ b/src/server.c
+@@ -58,6 +58,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "labwc.h"
++#include "pikko-keymonitor.h"
+ #include "pikko-test-hooks.h"
+ #include "protocols/pikko-input-activity.h"
+ #include "protocols/pikko-shell-control.h"
+@@ -683,6 +684,7 @@ server_init(struct server *server)
+ 	pikko_toplevel_info_create(server);
+ 	pikko_input_activity_create(server);
+ 	pikko_shell_control_create(server);
++	pikko_keymonitor_create(server);
+ #ifdef PIKKO_TEST_HOOKS
+ 	/* Test builds only: PIKKO_LABWC_TEST_SOCK opens the rig's command socket. */
+ 	pikko_test_hooks_create(server);
+@@ -866,6 +868,7 @@ server_start(struct server *server)
+ void
+ server_finish(struct server *server)
+ {
++	pikko_keymonitor_destroy();
+ #if HAVE_XWAYLAND
+ 	xwayland_server_finish(server);
+ #endif

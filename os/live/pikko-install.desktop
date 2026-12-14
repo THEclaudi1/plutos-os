@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install Plutos OS
+Comment=Put Plutos OS on this computer
+Exec=pkexec /usr/libexec/pikko/pikko-installer
+Icon=system-software-install
+Terminal=false
+Categories=System;
+Keywords=install;installer;setup;pikko;
+StartupWMClass=calamares
+StartupNotify=true

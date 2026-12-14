@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <enum id="org.pikkoos.shell.Wallpaper">
+    <value nick="sunrise" value="0"/>
+    <value nick="dawn" value="1"/>
+    <value nick="night" value="2"/>
+    <value nick="monsoon" value="3"/>
+  </enum>
+  <schema id="org.pikkoos.shell" path="/org/pikkoos/shell/">
+    <key name="wallpaper" enum="org.pikkoos.shell.Wallpaper">
+      <default>'sunrise'</default>
+      <summary>Wallpaper</summary>
+      <description>The bundled wallpaper on every screen that has no choice of its own.</description>
+    </key>
+    <key name="pinned-apps" type="as">
+      <default>['org.pikkoos.Files.desktop', 'org.pikkoos.Terminal.desktop', 'firefox_firefox.desktop', 'firefox.desktop', 'org.pikkoos.Notes.desktop', 'org.pikkoos.Office.desktop', 'org.pikkoos.Calculator.desktop']</default>
+      <summary>Pinned apps</summary>
+      <description>Desktop ids of the apps pinned to the dock, in order. Ids that aren't installed are skipped.</description>
+    </key>
+    <key name="pinned-files" type="as">
+      <default>[]</default>
+      <summary>Pinned files</summary>
+      <description>Absolute paths of the files and folders shown on the desktop after Home and Downloads, in order. Ones that don't exist are skipped; at most eight show.</description>
+    </key>
+    <key name="wallpaper-per-output" type="a{ss}">
+      <default>{}</default>
+      <summary>Wallpaper per screen</summary>
+      <description>Screen name (HDMI-A-1, ...) to wallpaper name, for screens that differ from the default.</description>
+    </key>
+    <key name="focus" type="b">
+      <default>false</default>
+      <summary>Focus</summary>
+      <description>Notifications are held while Focus is on.</description>
+    </key>
+    <key name="night-light" type="b">
+      <default>false</default>
+      <summary>Night light</summary>
+      <description>Every screen is made warmer, at the night light temperature.</description>
+    </key>
+    <key name="night-light-temperature" type="u">
+      <range min="1700" max="6500"/>
+      <default>4500</default>
+      <summary>Night light temperature</summary>
+      <description>How warm Night light makes the screens, in kelvin (lower is warmer).</description>
+    </key>
+    <key name="idle-screen-off-battery" type="u">
+      <default>300</default>
+      <summary>Screen off after, on battery</summary>
+      <description>Seconds without input, on battery, before the screens turn off. 0 means never.</description>
+    </key>
+    <key name="idle-screen-off-power" type="u">
+      <default>600</default>
+      <summary>Screen off after, on power</summary>
+      <description>Seconds without input, on mains power, before the screens turn off. 0 means never.</description>
+    </key>
+    <key name="idle-lock-after-off" type="u">
+      <default>60</default>
+      <summary>Lock after the screens turn off</summary>
+      <description>Seconds after the screens turn off before the computer locks. 0 means never.</description>
+    </key>
+    <key name="lock-before-sleep" type="b">
+      <default>true</default>
+      <summary>Lock before sleep</summary>
+      <description>Whether the computer locks before it goes to sleep. The live session turns it off (it has no password).</description>
+    </key>
+    <key name="location-for-weather" type="s">
+      <choices>
+        <choice value="unset"/>
+        <choice value="yes"/>
+        <choice value="no"/>
+      </choices>
+      <default>'unset'</default>
+      <summary>Use the location for weather</summary>
+      <description>The first-run choice: yes lets weather use the computer's location, no keeps it off, unset means the choice was never made. Only this key is written; nothing is sent anywhere.</description>
+    </key>
+  </schema>
+</schemalist>

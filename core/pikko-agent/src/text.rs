@@ -63,3 +63,29 @@ pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()>
     }
     std::fs::rename(&tmp, path)
 }
+
+/// Control characters and the bidi controls that can reorder text. U+200C and
+/// U+200D are kept: Tamil and Hindi need them. The same rule as `clean_label`
+/// in the desktop's syscore.
+fn is_stripped(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+                | '\u{061C}' | '\u{2028}' | '\u{2029}'
+        )
+}
+
+/// True when `raw` holds a control or bidi-control character.
+pub fn has_stripped(raw: &str) -> bool {
+    raw.chars().any(is_stripped)
+}
+
+/// Drops control and bidi-control characters, then keeps at most `max_chars`
+/// characters (no ellipsis).
+pub fn clean_plain(raw: &str, max_chars: usize) -> String {
+    raw.chars()
+        .filter(|c| !is_stripped(*c))
+        .take(max_chars)
+        .collect()
+}

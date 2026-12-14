@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc configuration for the Plutos (preview) session (labwc-config(5)).
+  pikko-session starts labwc with -C /usr/share/pikko/labwc. The keyboard
+  layout comes from GNOME's setting through XKB_DEFAULT_* (pikko-session),
+  so it is not set here. With more than one layout, XKB_DEFAULT_OPTIONS adds
+  grp:alt_shift_toggle: Alt+Shift switches layout, in the compositor, as in
+  Windows (Super+Space is the command bar's). Shell shortcuts are added by the shell's own tasks.
+
+  Keybinds are listed one by one, never labwc's <default /> set: those run
+  programs (a terminal, a free-form launcher, amixer, brightnessctl) that
+  would inherit labwc's real socket. The only program a binding runs is
+  /usr/bin/pikko-shellctl with one fixed verb (it calls the shell's
+  org.pikkoos.Shell1 over D-Bus and nothing else). The path is absolute:
+  a bare name would be looked up in PATH (~/.local/bin first on Ubuntu)
+  by a process holding the real socket.
+-->
+<labwc_config>
+  <core>
+    <decoration>server</decoration>
+    <gap>0</gap>
+    <reuseOutputMode>yes</reuseOutputMode>
+  </core>
+  <windowSwitcher><osd show="yes" /></windowSwitcher>
+  <placement>
+    <policy>cascade</policy>
+  </placement>
+  <focus>
+    <followMouse>no</followMouse>
+    <raiseOnFocus>no</raiseOnFocus>
+  </focus>
+  <theme>
+    <name>Pikko</name>
+    <cornerRadius>12</cornerRadius>
+    <dropShadows>yes</dropShadows>
+    <!-- pikko-labwc: windows fade and scale in and out. Reduce motion in Settings
+         writes "no" here when the session folder is composed. -->
+    <animations>yes</animations>
+    <font place="ActiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="InactiveWindow"><name>Inter</name><size>10</size><weight>Bold</weight></font>
+    <font place="MenuItem"><name>Inter</name><size>10</size></font>
+    <font place="OnScreenDisplay"><name>Inter</name><size>10</size></font>
+  </theme>
+  <!-- Plutos's built-in apps (org.pikkoos.*) are undecorated GTK windows that
+       never ask for a title bar through xdg-decoration, so labwc is told to
+       draw its (40 px, ink) server-side bar for them. -->
+  <windowRules>
+    <windowRule identifier="org.pikkoos.*" serverDecoration="yes" />
+  </windowRules>
+  <keyboard>
+    <!-- A Super tap (pressed and let go alone) focuses the ask bar. -->
+    <keybind key="Super_L" onRelease="yes"><action name="Execute" command="/usr/bin/pikko-shellctl focus-ask-bar" /></keybind>
+    <!-- Super+C opens the control centre (and closes it when open). -->
+    <keybind key="W-c"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-control-centre" /></keybind>
+    <!-- Super+N opens the notification history (and closes it when open). -->
+    <keybind key="W-n"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-notifications" /></keybind>
+    <!-- Super+Space opens the command bar (and closes it when open). -->
+    <keybind key="W-space"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-command-bar" /></keybind>
+    <!-- Super+Tab opens the overview (spaces and go back in time), and
+         closes it when open. -->
+    <keybind key="W-Tab"><action name="Execute" command="/usr/bin/pikko-shellctl toggle-overview" /></keybind>
+    <!-- Super+M and Super+D put the keyboard in the menu bar and the dock
+         (Esc, or the same keys again, give it back); labwc's own
+         show-desktop is not bound. -->
+    <keybind key="W-m"><action name="Execute" command="/usr/bin/pikko-shellctl focus-menu-bar" /></keybind>
+    <keybind key="W-d"><action name="Execute" command="/usr/bin/pikko-shellctl focus-dock" /></keybind>
+    <!-- Super+Shift+D puts the keyboard in the desktop icons (the desktop
+         shows over the windows until Esc, the same keys again or a click
+         gives it back). -->
+    <keybind key="W-S-d"><action name="Execute" command="/usr/bin/pikko-shellctl focus-desktop" /></keybind>
+    <!-- Super+P puts the keyboard in the card a newly plugged screen asks
+         with (Esc closes it); with no card up and two screens or more, it
+         opens that card for the monitor: Extend, Mirror or Use only the
+         monitor, at any time. -->
+    <keybind key="W-p"><action name="Execute" command="/usr/bin/pikko-shellctl focus-card" /></keybind>
+    <!-- Super+E opens the home folder; Ctrl+Alt+T a terminal (pikko-shellctl
+         starts it itself, so it works with the shell down). -->
+    <keybind key="W-e"><action name="Execute" command="/usr/bin/pikko-shellctl open-home" /></keybind>
+    <keybind key="C-A-t"><action name="Execute" command="/usr/bin/pikko-shellctl open-terminal" /></keybind>
+    <!-- Print saves the screen to Pictures/Screenshots; Super+L locks. -->
+    <keybind key="Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot" /></keybind>
+    <!-- Shift+Print opens the screenshot bar (area, screen, recording). -->
+    <keybind key="S-Print"><action name="Execute" command="/usr/bin/pikko-shellctl screenshot-bar" /></keybind>
+    <keybind key="W-l"><action name="Execute" command="/usr/bin/pikko-shellctl lock" /></keybind>
+    <!-- Ctrl+, opens Settings; Ctrl+Alt+Esc opens the menu bar's Force quit
+         dialog (it ends app units only, and never the shell). Both show in
+         the Plutos menu. -->
+    <keybind key="C-comma"><action name="Execute" command="/usr/bin/pikko-shellctl open-settings" /></keybind>
+    <keybind key="C-A-Escape"><action name="Execute" command="/usr/bin/pikko-shellctl force-quit" /></keybind>
+    <!-- The volume and brightness keys change the level through the shell,
+         which shows the OSD. -->
+    <keybind key="XF86AudioRaiseVolume"><action name="Execute" command="/usr/bin/pikko-shellctl volume-up" /></keybind>
+    <keybind key="XF86AudioLowerVolume"><action name="Execute" command="/usr/bin/pikko-shellctl volume-down" /></keybind>
+    <keybind key="XF86AudioMute"><action name="Execute" command="/usr/bin/pikko-shellctl mute-toggle" /></keybind>
+    <keybind key="XF86MonBrightnessUp"><action name="Execute" command="/usr/bin/pikko-shellctl brightness-up" /></keybind>
+    <keybind key="XF86MonBrightnessDown"><action name="Execute" command="/usr/bin/pikko-shellctl brightness-down" /></keybind>
+    <keybind key="A-Tab"><action name="NextWindow" /></keybind>
+    <keybind key="A-S-Tab"><action name="PreviousWindow" /></keybind>
+    <keybind key="A-F4"><action name="Close" /></keybind>
+    <keybind key="W-Left"><action name="SnapToEdge" direction="left" /></keybind>
+    <keybind key="W-Right"><action name="SnapToEdge" direction="right" /></keybind>
+    <keybind key="W-Up"><action name="ToggleMaximize" /></keybind>
+    <keybind key="W-S-Left"><action name="MoveToOutput" direction="left" /></keybind>
+    <keybind key="W-S-Right"><action name="MoveToOutput" direction="right" /></keybind>
+    <keybind key="W-h"><action name="Iconify" /></keybind>
+    <keybind key="W-plus"><action name="ZoomIn" /></keybind>
+    <keybind key="W-minus"><action name="ZoomOut" /></keybind>
+  </keyboard>
+  <mouse>
+    <default />
+  </mouse>
+  <libinput>
+    <device category="touchpad">
+      <tap>yes</tap>
+      <naturalScroll>yes</naturalScroll>
+    </device>
+  </libinput>
+</labwc_config>

@@ -1,0 +1,21 @@
+[package]
+name = "pikko-appmenu"
+description = "App menus over org.pikkoos.AppMenu1: the shell's server, the apps' client, and the caller check."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pikko-apps-core = { path = "../apps-core" }
+serde_json = "1"
+zbus.workspace = true
+futures-channel = "0.3"
+futures-util = { version = "0.3", default-features = false }
+
+[features]
+default = []
+# Rig only, never packaged: `ExeCheck::for_rig()`, the same check with the two
+# test binaries under $PIKKO_TEST_APPS_DIR added to the list.
+test-hooks = []

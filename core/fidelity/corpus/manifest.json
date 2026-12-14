@@ -1,0 +1,851 @@
+[
+  {
+    "id": "doc-01",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "f8017a2f4b0cc2ddf61edd6d048e12b58cf79ec699d297a554179fa4b73fb70f",
+      "text_probes": [
+        "48 Lakeview Road, Coimbatore 641002",
+        "15 January 2026",
+        "The Manager, Greenfield Stationers, 12",
+        "Subject: Enquiry about bulk prices for",
+        "Dear Sir or Madam,",
+        "I run a small tuition centre with about",
+        "Please send me your current price list",
+        "I would be glad to visit your shop next",
+        "Yours faithfully,",
+        "Meena Subramanian"
+      ]
+    }
+  },
+  {
+    "id": "doc-02",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "97a8e84bf983120d4aa91787d8741929b38a24b9af5f4d21998f5fae4d07f5dd",
+      "text_probes": [
+        "The Principal, Sri Vidya Higher",
+        "Date: 12 January 2026",
+        "Subject: Application for three days of",
+        "Respected Madam,",
+        "I am the mother of Kavin of class 8-B.",
+        "I kindly request you to grant him leave",
+        "Thank you for your kind consideration.",
+        "Yours obediently,",
+        "Lakshmi Rajan"
+      ]
+    }
+  },
+  {
+    "id": "doc-03",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 1,
+      "list_items": 0,
+      "tables": 2,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "d31fd6f67112b0edbee6d0b0a269c6e40feaaf6ec09af014da58f0fa6c5faf42",
+      "text_probes": [
+        "₹2.40",
+        "₹1,200.00",
+        "₹6.00",
+        "₹1,500.00",
+        "₹18.00",
+        "₹5,400.00",
+        "₹300.00",
+        "₹8,400.00",
+        "Invoice 2026-0042",
+        "Sree Murugan Printers, 7 Temple Road,",
+        "Item",
+        "Quantity",
+        "Amount",
+        "Visiting cards, matt",
+        "Letterheads, A4",
+        "Brochures, folded",
+        "Subtotal",
+        "Total due"
+      ]
+    }
+  },
+  {
+    "id": "doc-04",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 7,
+      "list_items": 8,
+      "tables": 1,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "e55a7b39bff42846e57bcf154de3ffa5aaba6f45cdec2e4b392998b27e9fa444",
+      "text_probes": [
+        "Priya Natarajan",
+        "Chennai | priya.example@example.org |",
+        "Profile",
+        "Accountant with six years of experience",
+        "Senior Accountant, Anand Traders (2022",
+        "Prepared monthly GST returns without a",
+        "Moved the ledgers from paper to a",
+        "Accounts Assistant, Lakshmi Stores (2019",
+        "Recorded daily sales and purchases.",
+        "Followed up on overdue customer",
+        "Spreadsheets and basic formulas",
+        "GST filing",
+        "Tamil and English, spoken and written",
+        "Education",
+        "Course",
+        "Institution",
+        "2019",
+        "Ethiraj College for Women",
+        "2017",
+        "Higher secondary"
+      ]
+    }
+  },
+  {
+    "id": "doc-05",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 4,
+      "pages_max": 12,
+      "headings": 7,
+      "list_items": 15,
+      "tables": 4,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "d39662ce5ced4c0194d6fcbc176a1c48954b8d1d3af25e9f828911b9e8fd5b26",
+      "text_probes": [
+        "₹42,000",
+        "₹39,500",
+        "₹45,000",
+        "₹47,200",
+        "₹44,100",
+        "₹48,000",
+        "₹49,800",
+        "₹1,86,000",
+        "Annual report of the residents committee",
+        "1. Water use",
+        "Review the quarterly figures.",
+        "Report back at the next meeting.",
+        "Actual",
+        "Second",
+        "2. Electricity",
+        "Dry waste is now collected on Tuesdays",
+        "Two gate cameras were added. The visitor",
+        "Summary of spending",
+        "Spent",
+        "Waste"
+      ]
+    }
+  },
+  {
+    "id": "doc-06",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 4,
+      "list_items": 8,
+      "tables": 1,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "60a2e26358dbbd8dcf773766e6c7fc2e23eef0d2080fbbf8516b254bd205cd49",
+      "text_probes": [
+        "Weekly planning meeting, 12 January 2026",
+        "Present: Anand, Divya, Karthik, Shanthi.",
+        "Agenda",
+        "Last week's follow-ups",
+        "Festival season plan",
+        "Any other business",
+        "Discussion",
+        "Stock of notebooks is low; a new order",
+        "Pongal offers will start on the 10th and",
+        "The shop sign needs repair before the",
+        "Action",
+        "Owner",
+        "Place the notebook order",
+        "16 January",
+        "Get a quote for the sign",
+        "Karthik",
+        "Write the offer notice",
+        "Shanthi",
+        "9 January"
+      ]
+    }
+  },
+  {
+    "id": "doc-07",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 2,
+      "list_items": 4,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "f424e75877159473b2dc574f025b862bd28840655ddef8953e270c4cf725b1ce",
+      "text_probes": [
+        "Sri Vidya Higher Secondary School, Erode",
+        "Circular on the annual day",
+        "Circular number 14/2026. Date: 20",
+        "Dear parents, the annual day of our",
+        "Please note",
+        "Students taking part must reach school",
+        "Costumes should be simple and ready by",
+        "Rehearsals will be held after school",
+        "Seating is limited to two guests for",
+        "Kindly sign and return the slip below by",
+        "Principal"
+      ]
+    }
+  },
+  {
+    "id": "doc-08",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "f5d06048fbe925f0c2e98b5c776191dae12aded7c64d10f51e89a53d4eaba48c",
+      "text_probes": [
+        "கோயம்புத்தூர், 5 ஜனவரி 2026",
+        "அன்புள்ள நண்பர் முருகனுக்கு,",
+        "வணக்கம். நீங்களும் உங்கள்",
+        "இந்த ஆண்டு பொங்கல் திருநாளை உங்களுடன்",
+        "உங்கள் வீட்டில் தங்குவதற்கு இடம்",
+        "உங்கள் அம்மா, அப்பா மற்றும் தங்கைக்கு",
+        "இப்படிக்கு,",
+        "உங்கள் அன்பு நண்பன்,"
+      ]
+    }
+  },
+  {
+    "id": "doc-09",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 2,
+      "headings": 1,
+      "list_items": 3,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "1061f240cc1233575f5a2451afa2a4cb3f7542e82605cd5267155d659734bd9c",
+      "text_probes": [
+        "सूचना",
+        "आवासीय कल्याण समिति, ग्रीन पार्क",
+        "दिनांक: 10 जनवरी 2026",
+        "सभी निवासियों को सूचित किया जाता है कि",
+        "कृपया आवश्यकता के अनुसार पानी पहले से",
+        "पीने का पानी अलग बर्तन में रखें।",
+        "बच्चों और बुजुर्गों का विशेष ध्यान रखें।",
+        "किसी भी समस्या के लिए कार्यालय में"
+      ]
+    }
+  },
+  {
+    "id": "doc-10",
+    "kind": "doc",
+    "expect": {
+      "pages_min": 2,
+      "pages_max": 7,
+      "headings": 3,
+      "list_items": 0,
+      "tables": 1,
+      "images": 6,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "bc4a1102ba04902925eaaf375680a9bbd97095d159698fff2c00a1c04112a694",
+      "text_probes": [
+        "₹3,800",
+        "₹5,600",
+        "₹7,900",
+        "Nilgiri Hill Stay",
+        "Six quiet cottages above the tea",
+        "The main cottage at sunrise",
+        "Tea pickers on the lower slope",
+        "The reading room by the fire",
+        "Rooms and rates",
+        "Sleeps",
+        "Per night",
+        "Rose",
+        "Cedar",
+        "Breakfast on the veranda",
+        "The walking trail to the lake",
+        "Evening mist from the garden",
+        "Getting here",
+        "Take the morning train to Mettupalayam,"
+      ]
+    }
+  },
+  {
+    "id": "sheet-01",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "a706c7e57112f936e689645486cc0eeadaa881b7bc73a294b898422de037b05e",
+      "text_probes": [
+        "Item",
+        "Amount",
+        "Rent",
+        "Groceries",
+        "Electricity",
+        "Water",
+        "School fees",
+        "Transport",
+        "Phone and internet",
+        "Savings",
+        "Total"
+      ]
+    }
+  },
+  {
+    "id": "sheet-02",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "c1751593ddfe8b23aeed123cef84d0a46a83a82a024af5455d7ba6f5d151be2c",
+      "text_probes": [
+        "Region",
+        "Sales",
+        "Target",
+        "North",
+        "South",
+        "East",
+        "West",
+        "Total",
+        "Average",
+        "Share of target"
+      ]
+    }
+  },
+  {
+    "id": "sheet-03",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "903d29c0c5d4630bffcf2f8a599110425768ef69b280fddc6425db40391dd4ad",
+      "text_probes": [
+        "Period",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Period 1",
+        "Tamil",
+        "Maths",
+        "Social",
+        "Games",
+        "Period 2",
+        "Science",
+        "Hindi",
+        "English",
+        "Period 3",
+        "Period 4",
+        "Period 5",
+        "Period 6"
+      ]
+    }
+  },
+  {
+    "id": "sheet-04",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 7,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "57eeac9e0e871b20842f37704d74d8fa129552174e6c21ad833d82d80c42b1b3",
+      "text_probes": [
+        "Student",
+        "Tamil",
+        "English",
+        "Maths",
+        "Science",
+        "Social",
+        "Total",
+        "Average",
+        "Result",
+        "Arun",
+        "Meena",
+        "Kavin",
+        "Divya",
+        "Rajesh",
+        "Subha",
+        "Class average",
+        "Passed"
+      ]
+    }
+  },
+  {
+    "id": "sheet-05",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 7,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 1,
+      "slides": 0,
+      "text_sha256": "1bd3c9e75642a6ad2f2d8ad3781663f181c271c4f686218b56daeed82a75b48d",
+      "text_probes": [
+        "Quarter",
+        "Sales"
+      ]
+    }
+  },
+  {
+    "id": "sheet-06",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 7,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 1,
+      "slides": 0,
+      "text_sha256": "62039e31dc5a916fd2d723036ae1a530029b201197e8a0ffd429dab9879290ad",
+      "text_probes": [
+        "Month",
+        "Millimetres"
+      ]
+    }
+  },
+  {
+    "id": "sheet-07",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 7,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 1,
+      "slides": 0,
+      "text_sha256": "291d3a29ae8321ca25c949c1ed60ad8b198a1f2bbfa07e6eb06f1d4a7cd402eb",
+      "text_probes": [
+        "Area",
+        "Share",
+        "Food",
+        "Rent",
+        "Travel",
+        "School",
+        "Other"
+      ]
+    }
+  },
+  {
+    "id": "sheet-08",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "4509633408c06e9f88da4ba6694557f004e3cd2070c4f91b9c3f56c4615ca236",
+      "text_probes": [
+        "வ.எண்",
+        "மாணவர் பெயர்",
+        "தமிழ்",
+        "ஆங்கிலம்",
+        "கணிதம்",
+        "மொத்தம்",
+        "அருண்",
+        "மீனா"
+      ]
+    }
+  },
+  {
+    "id": "sheet-09",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 54,
+      "pages_max": 328,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "40645432bbcd38c49abee8614cc4baeb1493e3f0208b77ed084791b9b5403931",
+      "text_probes": [
+        "Time",
+        "2026-01-15 00:27:04",
+        "2026-01-15 00:56:21",
+        "2026-01-15 01:25:38",
+        "2026-01-15 01:54:55",
+        "2026-01-15 02:24:12",
+        "2026-01-15 02:53:29",
+        "2026-01-15 03:22:46",
+        "2026-01-15 03:52:03",
+        "2026-01-15 04:21:20",
+        "2026-01-15 04:50:37",
+        "2026-01-15 05:19:47",
+        "2026-01-15 05:49:04",
+        "2026-01-15 06:18:21",
+        "2026-01-15 06:47:38",
+        "2026-01-15 07:16:55",
+        "2026-01-15 07:46:12",
+        "2026-01-15 08:15:29",
+        "2026-01-15 08:44:46",
+        "2026-01-15 09:14:03"
+      ]
+    }
+  },
+  {
+    "id": "sheet-10",
+    "kind": "sheet",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 0,
+      "text_sha256": "d9915ab34315b3ba153a06806b1e5e3aed1b8bcaf8dadcb94d6b912f87729af5",
+      "text_probes": [
+        "Kind",
+        "Value",
+        "General",
+        "Two decimals",
+        "Percent",
+        "Rupee",
+        "Rupee, lakh grouping",
+        "Date",
+        "Today",
+        "Name and place",
+        "Length of the name",
+        "First three letters",
+        "Last three letters",
+        "Absolute value"
+      ]
+    }
+  },
+  {
+    "id": "deck-01",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 2,
+      "pages_max": 2,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 2,
+      "text_sha256": "d6c1b8f07087b9c8f46a444e4d68113b5bb413cd027a5e2a93beab90775925f4",
+      "text_probes": [
+        "Class 8 parents",
+        "Welcome to the new",
+        "Homework and",
+        "How parents can",
+        "Syllabus and exams",
+        "What we will cover"
+      ]
+    }
+  },
+  {
+    "id": "deck-02",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 3,
+      "pages_max": 3,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 3,
+      "text_sha256": "b9e9da3710a1427d73923449e2024be01e3a03935f80cd3b96a56a2438b3937a",
+      "text_probes": [
+        "Day school or",
+        "Fixed study hours",
+        "Home every evening",
+        "Lives at school",
+        "Longer days",
+        "Lower fees",
+        "Shorter days",
+        "Before and after",
+        "Closed on Sundays",
+        "New library",
+        "Old library",
+        "Open every day",
+        "Costs and savings",
+        "Email",
+        "Postage",
+        "Printing",
+        "Shared folders"
+      ]
+    }
+  },
+  {
+    "id": "deck-03",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 4,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 4,
+      "text_sha256": "e8b15945d2ec180e633a4e63c39f508ff2fcb791157829b66a36f9c9ddf99dfd",
+      "text_probes": [
+        "Plan for 2026",
+        "Village water",
+        "Part one: the",
+        "Pipes leak at four",
+        "Two wells run dry",
+        "What we found",
+        "Part two: the plan"
+      ]
+    }
+  },
+  {
+    "id": "deck-04",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 3,
+      "pages_max": 3,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 3,
+      "charts": 0,
+      "slides": 3,
+      "text_sha256": "4900627903658f416eb3bd61d71006a4cf52bfa8aec1eebf57816ef62b8c9d31",
+      "text_probes": [
+        "The old well",
+        "The new tank",
+        "The tap stand"
+      ]
+    }
+  },
+  {
+    "id": "deck-05",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 4,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 4,
+      "text_sha256": "334d26cc996af2199ebf1f9550654a4a358e070ba692061732a1f1ff065dbe10",
+      "text_probes": [
+        "A short talk for",
+        "Keeping accounts",
+        "Cash in hand",
+        "Purchases",
+        "Sales",
+        "Write it down",
+        "Check it weekly",
+        "Count the cash",
+        "Match the bank",
+        "Ask now or later",
+        "Questions"
+      ]
+    }
+  },
+  {
+    "id": "deck-06",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 4,
+      "pages_max": 4,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 4,
+      "text_sha256": "43995b5aec4cbfa952effaf5ee0a96f3925ada85b41c207c250065214b98b4bf",
+      "text_probes": [
+        "நம் பள்ளி ஆண்டு",
+        "பிப்ரவரி ஏழாம்",
+        "கலை நிகழ்ச்சிகள்",
+        "நிகழ்ச்சி நிரல்",
+        "பரிசு வழங்குதல்",
+        "வரவேற்புரை",
+        "படிப்பில்",
+        "பரிசுகள்"
+      ]
+    }
+  },
+  {
+    "id": "deck-07",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 40,
+      "pages_max": 40,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 40,
+      "text_sha256": "4002e6dea164ecc88ee32b51ea949e4916ad33645b6533ecded53c1e13f37323",
+      "text_probes": [
+        "Forty slide review",
+        "First point on",
+        "Second point on",
+        "Point number 18",
+        "Point number 28",
+        "Point number 36",
+        "Point number 38",
+        "Part 4"
+      ]
+    }
+  },
+  {
+    "id": "deck-08",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 5,
+      "pages_max": 5,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 5,
+      "text_sha256": "7b1c2847451ff97a2863f7acc8124b5c64d294dbd4f08c252c1c9e66411bc913",
+      "text_probes": [
+        "Monthly meeting",
+        "Night sky club",
+        "Jupiter at dusk",
+        "Meteor shower on",
+        "This month",
+        "Binoculars",
+        "Gear",
+        "Red torch",
+        "Star chart",
+        "Warm clothes",
+        "Observing session",
+        "Bring a friend",
+        "Next time"
+      ]
+    }
+  },
+  {
+    "id": "deck-09",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 5,
+      "pages_max": 5,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 5,
+      "text_sha256": "a7c5ba866bd2957882570f3c1c2a0c2b114b3a9b3ccc989ea863a4543a4044ca",
+      "text_probes": [
+        "Office move",
+        "What changes on",
+        "Boxes packed by",
+        "Move on Saturday",
+        "Open on Monday",
+        "Timeline",
+        "New: ground floor",
+        "Old and new",
+        "Old: second floor",
+        "Questions",
+        "Contacts",
+        "Facilities team",
+        "Front desk"
+      ]
+    }
+  },
+  {
+    "id": "deck-10",
+    "kind": "deck",
+    "expect": {
+      "pages_min": 1,
+      "pages_max": 1,
+      "headings": 0,
+      "list_items": 0,
+      "tables": 0,
+      "images": 0,
+      "charts": 0,
+      "slides": 1,
+      "text_sha256": "0ec66f7df98e56586c71817b7e9a9155855e977401383ec46217605a109ee1f5",
+      "text_probes": [
+        "Questions are",
+        "Thank you"
+      ]
+    }
+  }
+]

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["pikko-agent", "agentd", "pikko-cli", "pikko-input-helper"]
+members = ["pikko-ipc", "pikko-agent", "agentd", "pikko-cli", "pikko-input-helper", "pikko-doc", "pikko-calc", "pikko-appsrc", "pikko-appsrc-helper", "pikko-genapp", "fidelity/gen", "pikko-export", "pikko-browser-host", "pikko-link", "pikko-ooxml"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 license = "Apache-2.0"
 rust-version = "1.93"

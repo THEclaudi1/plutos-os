@@ -1,0 +1,25 @@
+[package]
+name = "pikko-store"
+description = "The App store's Rust half: one search over Ubuntu, the Snap Store and Flathub plus made apps and pinned websites, with installs approved on the shell's dock (GTK-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: PIKKO_APPSRC_HELPER names a fake helper.
+test-hooks = []
+
+[dependencies]
+pikko-app-bridge = { path = "../../app-bridge" }
+pikko-apps-common = { path = "../common" }
+pikko-appsrc = { path = "../../../core/pikko-appsrc" }
+pikko-genapp = { path = "../../../core/pikko-genapp" }
+pikko-ipc = { path = "../../../core/pikko-ipc" }
+pikko-shell-core = { path = "../../shell-core" }
+pikko-webapps = { path = "../webapps" }
+serde_json = "1"
+tokio = { workspace = true, features = ["process", "io-util", "time", "sync", "rt"] }
+uuid = { version = "~1.29", features = ["v4"] }

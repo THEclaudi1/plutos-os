@@ -1,0 +1,7 @@
+Place names in Plutos Photos come from GeoNames (https://www.geonames.org),
+file cities15000.zip with admin1CodesASCII.txt, licensed under Creative Commons
+Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Data was downloaded on 2026-12-04 and converted by tools/build_places.py.
+Names are looked up on the device; no network is used when the app runs.
+
+places.bin sha256: 99d236053709aa96297e59c88e195ce3c21ab76d5cd39bace50f0a05c904c536

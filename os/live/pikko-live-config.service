@@ -1,0 +1,39 @@
+# Live-only configuration (plan Task 19 Part B): runs before greetd and only on a live boot
+# (boot=casper), so the same image installed to disk is unchanged. Fixed argv only, nothing
+# read from the environment or a caller.
+#  1. greetd's live configuration is bind-mounted over /etc/greetd/config.toml, so greetd's
+#     initial_session signs the live user straight into the Plutos session. The sign-in
+#     package starts greetd with its own file (/usr/share/pikko/greeter/greetd.toml, set by a
+#     greetd.service drop-in), so the same file is bind-mounted over that one too (the "-" lets
+#     this step fail when that package or file is not there).
+#  2. passwordless sudo for the live user "pikko" (/etc/sudoers.d/99-pikko-live, mode 0440): the
+#     live user has no password. Live boot only, like everything in this unit.
+#     The same goes for the installer's polkit action (the dock's Install entry): a live-only
+#     rule lets the live user start org.pikkoos.installer without a password.
+#  3. the live-only dconf default (the installer in the dock) is put in place and compiled; it
+#     lives in the live system's writable layer only.
+[Unit]
+Description=Pikko live session: sign in the live user and set the live defaults
+ConditionKernelCommandLine=boot=casper
+# The command line alone can be typed at any boot menu. casper mounts the live medium at
+# /cdrom and the squashfs it boots from is there (the installer copies from the same path);
+# an installed disk has no /cdrom/casper, so the live sudoers never apply to it.
+ConditionPathExists=/cdrom/casper/filesystem.squashfs
+DefaultDependencies=no
+After=local-fs.target
+Before=greetd.service
+RequiresMountsFor=/etc /usr
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /etc/greetd/config.toml
+ExecStart=-/usr/bin/mount --bind /usr/share/pikko-live/greetd-live.toml /usr/share/pikko/greeter/greetd.toml
+ExecStart=/usr/bin/install -D -o root -g root -m 440 /usr/share/pikko-live/sudoers-live /etc/sudoers.d/99-pikko-live
+ExecStart=/usr/bin/install -D -o root -g root -m 644 /usr/share/pikko-live/49-pikko-live-installer.rules /etc/polkit-1/rules.d/49-pikko-live-installer.rules
+ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/profile-user /etc/dconf/profile/user
+ExecStart=/usr/bin/install -D -m 644 /usr/share/pikko-live/dconf/pikko.d/00-live /etc/dconf/db/pikko.d/00-live
+ExecStart=/usr/bin/dconf update
+
+[Install]
+WantedBy=multi-user.target

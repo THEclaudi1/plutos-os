@@ -1,0 +1,64 @@
+/* What every surface starts from: it must never look like a web page. No
+   scroll bars, no text selection on controls, a transparent page (no white
+   flash), and Plutos's focus ring. */
+@import "./tokens.css";
+@import "./hc.css";
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* The text scale (a11y.ts): every font size is in rem. */
+html {
+  font-size: calc(16px * var(--text-scale, 1));
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  cursor: default;
+}
+
+/* No scroll bars anywhere (content that scrolls still scrolls). */
+* {
+  scrollbar-width: none;
+}
+::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Controls and chrome are not text to select; fields stay selectable. */
+body,
+button,
+[role="button"],
+a,
+label,
+select,
+summary,
+img {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+:focus {
+  outline: none;
+}
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}

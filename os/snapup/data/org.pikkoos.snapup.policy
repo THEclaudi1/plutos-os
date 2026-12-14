@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>Plutos OS</vendor>
+  <vendor_url>https://pikkoos.org</vendor_url>
+
+  <action id="org.pikkoos.snapup">
+    <description>Change which version of Plutos OS this computer starts</description>
+    <message>Your password is needed to change Plutos updates</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/pikko-snapup</annotate>
+  </action>
+
+  <!-- Only records "restart tonight" (a small file). It cannot restart, prepare or roll back,
+       so the person at the screen does not need a password for it. -->
+  <action id="org.pikkoos.snapup.tonight">
+    <description>Choose to restart tonight for a Plutos update</description>
+    <message>Restart tonight for the Plutos update</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>yes</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/pikko-snapup-tonight</annotate>
+  </action>
+</policyconfig>

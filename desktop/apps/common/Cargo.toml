@@ -1,0 +1,30 @@
+[package]
+name = "pikko-apps-common"
+description = "What every sub-project 7 app module shares: the locked-down agentd invoker, shell-side approvals, file dialogs that hand back tokens, and chunked uploads."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# The native GTK file chooser (Linux session only). Everything else builds
+# and runs on any host.
+gtk = ["dep:gtk4"]
+
+[dependencies]
+pikko-app-bridge = { path = "../../app-bridge" }
+pikko-appsrc = { path = "../../../core/pikko-appsrc" }
+pikko-ipc = { path = "../../../core/pikko-ipc" }
+pikko-shell-core = { path = "../../shell-core" }
+async-trait.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gtk4 = { workspace = true, optional = true }
+serde_json = "1"
+tokio = { workspace = true, features = ["time"] }
+uuid = { version = "~1.29", features = ["serde"] }
+zbus.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

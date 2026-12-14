@@ -12,15 +12,38 @@ use serde_json::{Value, json};
 
 use crate::computer::{Budget, NoBudget, OpenAiVisionModel, SpendBudget, VisionModel};
 use crate::guard::mask_secrets;
+use crate::ipc::{Job, SecretString};
 use crate::router::Route;
 use crate::secrets::SecretStore;
 use crate::tool::ToolCall;
 
 pub const DEFAULT_CLOUD_URL: &str = "https://openrouter.ai/api/v1";
+/// The one named model cloud requests use unless the person picks another.
+/// Never an OpenRouter router alias (`openrouter/auto`): a router chooses the
+/// model, and so the company, per request, which the person was not told of.
+pub const DEFAULT_CLOUD_MODEL: &str = "anthropic/claude-haiku-4.5";
+
+/// Router aliases pick a model (and provider) per request, so they are never used.
+pub fn is_router_alias(name: &str) -> bool {
+    name.trim().to_ascii_lowercase().starts_with("openrouter/")
+}
 pub const DEFAULT_LOCAL_URL: &str = "http://127.0.0.1:11434/v1";
 /// Assumed price when a reply doesn't say what it cost: deliberately on the high side.
 pub const DEFAULT_FALLBACK_USD_PER_TOKEN: f64 = 0.00001;
 pub const OPENROUTER_KEY: &str = "openrouter-api-key";
+
+/// How long saving the cloud key may take by default. Generous: unlocking
+/// the keyring may ask the person first.
+const CLOUD_KEY_SAVE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How saving the cloud key went. Never carries the key or the store's error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySave {
+    Saved,
+    Failed,
+    /// No answer in time; the keyring may still finish saving it.
+    Unconfirmed,
+}
 
 /// One chat message. Plain text, or text with a screenshot attached.
 #[derive(Debug, Clone, Deserialize)]
@@ -69,11 +92,18 @@ pub fn estimate_step_cost(image_bytes: usize, fallback_price: f64) -> f64 {
 
 impl Msg {
     pub fn new(role: &str, content: &str) -> Msg {
-        Msg { role: role.into(), content: content.into(), image: None }
+        Msg {
+            role: role.into(),
+            content: content.into(),
+            image: None,
+        }
     }
     /// A user message with a screenshot (PNG) attached.
     pub fn user_with_image(text: &str, png: &[u8]) -> Msg {
-        Msg { image: Some(png.to_vec()), ..Msg::new("user", text) }
+        Msg {
+            image: Some(png.to_vec()),
+            ..Msg::new("user", text)
+        }
     }
     pub fn system(content: &str) -> Msg {
         Msg::new("system", content)
@@ -118,7 +148,7 @@ pub trait ChatClient: Send + Sync {
 
 /// Tracks cloud spend for the current calendar month (UTC).
 pub struct SpendTracker {
-    pub cap_usd_per_month: f64,
+    cap_usd_per_month: Mutex<f64>,
     state: Mutex<(i64, f64)>, // (month number, spent)
     file: Option<PathBuf>,
     corrupt: bool,
@@ -128,7 +158,11 @@ pub struct SpendTracker {
 
 /// Months since year 0 for a point in time, using the civil calendar.
 fn month_number(t: SystemTime) -> i64 {
-    let days = t.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs() as i64 / 86_400;
+    let days = t
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs() as i64
+        / 86_400;
     // Howard Hinnant's civil-from-days.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -143,7 +177,13 @@ fn month_number(t: SystemTime) -> i64 {
 
 impl SpendTracker {
     pub fn new(cap_usd_per_month: f64) -> Self {
-        SpendTracker { cap_usd_per_month, state: Mutex::new((0, 0.0)), file: None, corrupt: false, reserved: Mutex::new(0.0) }
+        SpendTracker {
+            cap_usd_per_month: Mutex::new(cap_usd_per_month),
+            state: Mutex::new((0, 0.0)),
+            file: None,
+            corrupt: false,
+            reserved: Mutex::new(0.0),
+        }
     }
 
     pub fn unlimited() -> Self {
@@ -160,7 +200,33 @@ impl SpendTracker {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => ((0, 0.0), false),
             Err(_) => ((0, 0.0), true),
         };
-        SpendTracker { cap_usd_per_month, state: Mutex::new(saved), file: Some(file), corrupt, reserved: Mutex::new(0.0) }
+        SpendTracker {
+            cap_usd_per_month: Mutex::new(cap_usd_per_month),
+            state: Mutex::new(saved),
+            file: Some(file),
+            corrupt,
+            reserved: Mutex::new(0.0),
+        }
+    }
+
+    /// The monthly cap in US dollars right now.
+    pub fn cap(&self) -> f64 {
+        *self
+            .cap_usd_per_month
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Changes the monthly cap. The next `reserve` uses it; requests already
+    /// in flight keep their reservation. A value that isn't a finite,
+    /// non-negative number is ignored.
+    pub fn set_cap(&self, usd: f64) {
+        if usd.is_finite() && usd >= 0.0 {
+            *self
+                .cap_usd_per_month
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = usd;
+        }
     }
 
     /// True when the saved spending record couldn't be read. The cloud stays
@@ -177,7 +243,11 @@ impl SpendTracker {
             return None;
         }
         *reserved += estimate_usd;
-        Some(Reservation { tracker: self.clone(), estimate: estimate_usd, settled: false })
+        Some(Reservation {
+            tracker: self.clone(),
+            estimate: estimate_usd,
+            settled: false,
+        })
     }
 
     pub fn record(&self, usd: f64) {
@@ -209,7 +279,19 @@ impl SpendTracker {
         }
         let st = self.state.lock().unwrap();
         let spent = if st.0 == month_number(now) { st.1 } else { 0.0 };
-        (self.cap_usd_per_month - spent).max(0.0)
+        (self.cap() - spent).max(0.0)
+    }
+
+    /// This month's spend and the cap: `(spent, cap)`.
+    pub fn snapshot(&self) -> (f64, f64) {
+        let cap = self.cap();
+        let st = self.state.lock().unwrap();
+        let spent = if st.0 == month_number(SystemTime::now()) {
+            st.1
+        } else {
+            0.0
+        };
+        (spent, cap)
     }
 }
 
@@ -264,7 +346,13 @@ pub struct OpenAiCompatClient {
 }
 
 impl OpenAiCompatClient {
-    fn build(base_url: String, model: &str, key: Option<String>, spend: Arc<SpendTracker>, mask: bool) -> Self {
+    fn build(
+        base_url: String,
+        model: &str,
+        key: Option<String>,
+        spend: Arc<SpendTracker>,
+        mask: bool,
+    ) -> Self {
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
@@ -283,7 +371,13 @@ impl OpenAiCompatClient {
 
     /// A model running on this device. No key, no masking, no cost.
     pub fn local(base_url: String, model: &str) -> Self {
-        Self::build(base_url, model, None, Arc::new(SpendTracker::unlimited()), false)
+        Self::build(
+            base_url,
+            model,
+            None,
+            Arc::new(SpendTracker::unlimited()),
+            false,
+        )
     }
 
     /// Price per token to assume when a reply doesn't include its cost.
@@ -321,11 +415,29 @@ impl OpenAiCompatClient {
 #[async_trait]
 impl ChatClient for OpenAiCompatClient {
     async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
+        self.chat_observed(messages, tools, &|| {}).await
+    }
+}
+
+impl OpenAiCompatClient {
+    /// Like `chat`, and calls `before_send` once the request is ready and
+    /// paid for, right before it goes out. It isn't called when the request
+    /// is stopped first (for example by the spending cap).
+    pub async fn chat_observed(
+        &self,
+        messages: &[Msg],
+        tools: &[Value],
+        before_send: &(dyn Fn() + Send + Sync),
+    ) -> Result<Reply, ModelError> {
         let messages: Vec<Msg> = messages
             .iter()
             .map(|m| Msg {
                 role: m.role.clone(),
-                content: if self.mask { mask_secrets(&m.content) } else { m.content.clone() },
+                content: if self.mask {
+                    mask_secrets(&m.content)
+                } else {
+                    m.content.clone()
+                },
                 image: m.image.clone(),
             })
             .collect();
@@ -336,10 +448,22 @@ impl ChatClient for OpenAiCompatClient {
         if self.mask {
             // OpenRouter: include the cost of the request in the reply.
             body["usage"] = json!({ "include": true });
+            // Only providers that do not keep or train on prompts may serve
+            // the request; if none is left, the request fails rather than
+            // going to one that does.
+            body["provider"] = json!({ "data_collection": "deny" });
         }
         // Screenshots count as bytes/750 tokens, not as their base64 text.
-        let image_bytes: usize = messages.iter().filter_map(|m| m.image.as_ref()).map(Vec::len).sum();
-        let base64_chars: usize = messages.iter().filter_map(|m| m.image.as_ref()).map(|i| i.len().div_ceil(3) * 4).sum();
+        let image_bytes: usize = messages
+            .iter()
+            .filter_map(|m| m.image.as_ref())
+            .map(Vec::len)
+            .sum();
+        let base64_chars: usize = messages
+            .iter()
+            .filter_map(|m| m.image.as_ref())
+            .map(|i| i.len().div_ceil(3) * 4)
+            .sum();
         let request_chars = (body.to_string().len() - base64_chars) + image_bytes / 750 * 4;
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
         let mut req = self.http.post(url).json(&body);
@@ -352,12 +476,14 @@ impl ChatClient for OpenAiCompatClient {
             let mut estimate = (request_chars / 4).max(1) as f64 * self.fallback_usd_per_token;
             if image_bytes > 0 {
                 // A screen step holds back at least the full step estimate.
-                estimate = estimate.max(estimate_step_cost(image_bytes, self.fallback_usd_per_token));
+                estimate =
+                    estimate.max(estimate_step_cost(image_bytes, self.fallback_usd_per_token));
             }
             Some(self.spend.reserve(estimate).ok_or(ModelError::CapReached)?)
         } else {
             None
         };
+        before_send();
         let resp = match req.send().await {
             Ok(r) => r,
             Err(e) => {
@@ -401,7 +527,10 @@ fn parse_reply(v: &Value) -> Result<Reply, ModelError> {
                 Value::Null => json!({}),
                 other => other.clone(),
             };
-            out.push(ToolCall { tool: crate::tool::from_wire_name(name), args });
+            out.push(ToolCall {
+                tool: crate::tool::from_wire_name(name),
+                args,
+            });
         }
         return Ok(Reply::ToolCalls(out));
     }
@@ -416,14 +545,133 @@ fn parse_reply(v: &Value) -> Result<Reply, ModelError> {
 pub struct ModelChooser {
     local: Arc<dyn ChatClient>,
     cloud_base_url: String,
-    cloud_model: String,
+    cloud_model: Mutex<String>,
     secrets: Arc<dyn SecretStore>,
     spend: Arc<SpendTracker>,
-    device_only: AtomicBool,
+    device_only: Arc<AtomicBool>,
     fallback_usd_per_token: f64,
     secret_timeout: Duration,
+    key_save_timeout: Duration,
+    /// Answers cloud requests in place of the real cloud (pretend systems only).
+    cloud_client: Option<Arc<dyn ChatClient>>,
     local_url: String,
     models_file: Option<PathBuf>,
+    /// agentd's config file; its `[models]` table names a model per job.
+    config_file: Option<PathBuf>,
+    config_lock: Mutex<()>,
+}
+
+/// Why a job's model couldn't be set. Always plain words.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum JobModelError {
+    #[error(
+        "That isn't a model name I can use. Use letters, numbers and . _ : / - only, up to 80 characters."
+    )]
+    BadName,
+    #[error("Chat always uses the default model, so there's nothing to choose for it.")]
+    ChatJob,
+    #[error("I don't have a place to save that on this computer.")]
+    NoConfig,
+    #[error("I couldn't save that. Your settings file may be damaged, so I left it alone.")]
+    Save,
+}
+
+/// The `[models]` key for a job; chat has none (it uses the default model).
+fn job_key(job: Job) -> Option<&'static str> {
+    match job {
+        Job::Chat => None,
+        Job::Document => Some("document"),
+        Job::Sheet => Some("sheet"),
+        Job::Slides => Some("slides"),
+        Job::App => Some("app"),
+        Job::Rewrite => Some("rewrite"),
+    }
+}
+
+/// `^[A-Za-z0-9._:/-]{1,80}$`
+pub fn valid_model_name(name: &str) -> bool {
+    !is_router_alias(name)
+        && (1..=80).contains(&name.len())
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b':' | b'/' | b'-'))
+}
+
+/// A model chosen for one kind of work. It talks to the cloud with that job's
+/// model (the default cloud model when none is set), or to this device while
+/// "This device only" is on.
+pub struct JobClient {
+    job: Job,
+    model: String,
+    device_only: bool,
+    local: Arc<dyn ChatClient>,
+    cloud_base_url: String,
+    secrets: Arc<dyn SecretStore>,
+    spend: Arc<SpendTracker>,
+    fallback_usd_per_token: f64,
+    secret_timeout: Duration,
+    cloud_client: Option<Arc<dyn ChatClient>>,
+}
+
+impl JobClient {
+    pub fn job(&self) -> Job {
+        self.job
+    }
+
+    /// The cloud model this job uses.
+    pub fn model(&self) -> &str {
+        &self.model
+    }
+}
+
+#[async_trait]
+impl ChatClient for JobClient {
+    async fn chat(&self, messages: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
+        if self.device_only {
+            return self
+                .local
+                .chat(messages, tools)
+                .await
+                .map_err(|_| ModelError::LocalUnavailable);
+        }
+        if let Some(client) = &self.cloud_client {
+            return client.chat(messages, tools).await;
+        }
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
+            Err(_) => None,
+        };
+        let Some(key) = key else {
+            return Err(ModelError::Unreachable);
+        };
+        if self.spend.is_corrupt() || self.spend.remaining() <= 0.0 {
+            return Err(ModelError::CapReached);
+        }
+        OpenAiCompatClient::cloud(
+            self.cloud_base_url.clone(),
+            &self.model,
+            key,
+            self.spend.clone(),
+        )
+        .with_fallback_price(self.fallback_usd_per_token)
+        .chat(messages, tools)
+        .await
+    }
+}
+
+/// What to tell the person when the cloud couldn't answer and this device did.
+fn cloud_fallback_notice(e: &ModelError) -> &'static str {
+    match e {
+        ModelError::Status(401 | 403) => {
+            "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings."
+        }
+        ModelError::CapReached => {
+            "You've reached your monthly limit for cloud AI, so I used this device instead."
+        }
+        _ => "I couldn't reach the cloud, so I used this device instead.",
+    }
 }
 
 /// Why a screen-reading model couldn't be set up. Always plain words.
@@ -438,59 +686,40 @@ pub struct VisionRoute {
     pub used: Used,
 }
 
-impl ModelChooser {
-    pub fn new(
-        local: Arc<dyn ChatClient>,
-        cloud_base_url: String,
-        cloud_model: String,
-        secrets: Arc<dyn SecretStore>,
-        spend: Arc<SpendTracker>,
-    ) -> Self {
-        ModelChooser {
-            local,
-            cloud_base_url,
-            cloud_model,
-            secrets,
-            spend,
-            device_only: AtomicBool::new(false),
-            fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
-            secret_timeout: Duration::from_secs(5),
-            local_url: DEFAULT_LOCAL_URL.into(),
-            models_file: None,
-        }
-    }
+/// See [`ModelChooser::vision_handle`].
+#[derive(Clone)]
+pub struct VisionHandle {
+    secrets: Arc<dyn SecretStore>,
+    spend: Arc<SpendTracker>,
+    device_only: Arc<AtomicBool>,
+    cloud_base_url: String,
+    local_url: String,
+    models_file: Option<PathBuf>,
+    fallback_usd_per_token: f64,
+    secret_timeout: Duration,
+}
 
-    /// Where the on-device assistant listens (for screen-reading).
-    pub fn with_local_url(mut self, url: String) -> Self {
-        self.local_url = url;
-        self
-    }
-
-    /// The file that names the screen-reading models (default `~/.config/pikko/models.toml`).
-    pub fn with_models_file(mut self, file: PathBuf) -> Self {
-        self.models_file = Some(file);
-        self
-    }
-
-    fn models_path(&self) -> Option<PathBuf> {
-        self.models_file.clone().or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|h| !h.is_empty())
-                .map(|h| PathBuf::from(h).join(".config/pikko/models.toml"))
-        })
+impl VisionHandle {
+    pub fn is_device_only(&self) -> bool {
+        self.device_only.load(Ordering::SeqCst)
     }
 
     fn configured_model(&self, key: &str) -> Option<String> {
-        let text = std::fs::read_to_string(self.models_path()?).ok()?;
-        let table: toml::Table = text.parse().ok()?;
-        table.get(key)?.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string)
+        let m = crate::models_cmd::read_models(self.models_file.as_ref()?).ok()?;
+        if key == "local_vision_model" {
+            m.local_vision_model
+        } else {
+            m.cloud_vision_model
+        }
     }
 
-    /// Picks the screen-reading model: the one on this device in "This device
-    /// only" mode, else the cloud one. Model names come from `models.toml`.
-    pub async fn vision_routed(&self, device_only: bool) -> Result<VisionRoute, VisionSetupError> {
-        let local = device_only || self.is_device_only();
-        let key_name = if local { "local_vision_model" } else { "cloud_vision_model" };
+    /// The cloud model with its spending check (`local` false), whatever the switch says.
+    pub async fn route(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
+        let key_name = if local {
+            "local_vision_model"
+        } else {
+            "cloud_vision_model"
+        };
         let Some(model) = self.configured_model(key_name) else {
             return Err(VisionSetupError(format!(
                 "I don't know which {} model to use for reading the screen yet. Choose one with: pikko models set {key_name} <id>",
@@ -517,13 +746,178 @@ impl ModelChooser {
                     .into(),
             ));
         };
-        let client = OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
-            .with_fallback_price(self.fallback_usd_per_token);
+        let client =
+            OpenAiCompatClient::cloud(self.cloud_base_url.clone(), &model, key, self.spend.clone())
+                .with_fallback_price(self.fallback_usd_per_token);
         Ok(VisionRoute {
             model: Arc::new(OpenAiVisionModel::new(Arc::new(client))),
-            budget: Arc::new(SpendBudget::new(self.spend.clone(), self.fallback_usd_per_token)),
+            budget: Arc::new(SpendBudget::new(
+                self.spend.clone(),
+                self.fallback_usd_per_token,
+            )),
             used: Used::Cloud,
         })
+    }
+}
+
+impl ModelChooser {
+    pub fn new(
+        local: Arc<dyn ChatClient>,
+        cloud_base_url: String,
+        cloud_model: String,
+        secrets: Arc<dyn SecretStore>,
+        spend: Arc<SpendTracker>,
+    ) -> Self {
+        ModelChooser {
+            local,
+            cloud_base_url,
+            cloud_model: Mutex::new(cloud_model),
+            secrets,
+            spend,
+            device_only: Arc::new(AtomicBool::new(false)),
+            fallback_usd_per_token: DEFAULT_FALLBACK_USD_PER_TOKEN,
+            secret_timeout: Duration::from_secs(5),
+            key_save_timeout: CLOUD_KEY_SAVE_TIMEOUT,
+            cloud_client: None,
+            local_url: DEFAULT_LOCAL_URL.into(),
+            models_file: None,
+            config_file: None,
+            config_lock: Mutex::new(()),
+        }
+    }
+
+    /// agentd's config file (its `[models]` table names a model per job).
+    pub fn with_config_file(mut self, file: PathBuf) -> Self {
+        self.config_file = Some(file);
+        self
+    }
+
+    /// The model named for `job` in `[models]`, if one is set and valid.
+    fn job_model(&self, job: Job) -> Option<String> {
+        let key = job_key(job)?;
+        let text = std::fs::read_to_string(self.config_file.as_ref()?).ok()?;
+        let table: toml::Table = text.parse().ok()?;
+        let name = table.get("models")?.as_table()?.get(key)?.as_str()?.trim();
+        valid_model_name(name).then(|| name.to_string())
+    }
+
+    /// The client for one kind of work: the model named in `[models]`, else
+    /// the default cloud model.
+    pub fn for_job(&self, job: Job) -> JobClient {
+        JobClient {
+            job,
+            model: self.job_model(job).unwrap_or_else(|| self.cloud_model()),
+            device_only: self.is_device_only(),
+            local: self.local.clone(),
+            cloud_base_url: self.cloud_base_url.clone(),
+            secrets: self.secrets.clone(),
+            spend: self.spend.clone(),
+            fallback_usd_per_token: self.fallback_usd_per_token,
+            secret_timeout: self.secret_timeout,
+            cloud_client: self.cloud_client.clone(),
+        }
+    }
+
+    /// Names the model for one kind of work, saving `[models]` atomically.
+    /// Other settings in the file are kept.
+    pub fn set_job_model(&self, job: Job, model: &str) -> Result<(), JobModelError> {
+        let key = job_key(job).ok_or(JobModelError::ChatJob)?;
+        if !valid_model_name(model) {
+            return Err(JobModelError::BadName);
+        }
+        let path = self.config_file.as_ref().ok_or(JobModelError::NoConfig)?;
+        let _guard = self.config_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut table: toml::Table = match std::fs::read_to_string(path) {
+            Ok(text) => text.parse().map_err(|_| JobModelError::Save)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+            Err(_) => return Err(JobModelError::Save),
+        };
+        let models = table
+            .entry("models")
+            .or_insert_with(|| toml::Value::Table(toml::Table::new()))
+            .as_table_mut()
+            .ok_or(JobModelError::Save)?;
+        models.insert(key.into(), toml::Value::String(model.into()));
+        let text = toml::to_string(&table).map_err(|_| JobModelError::Save)?;
+        crate::text::write_atomic(path, text.as_bytes()).map_err(|_| JobModelError::Save)
+    }
+
+    /// True when work for the cloud would really go there now: a key is
+    /// stored, "This device only" is off, and the spend cap isn't reached.
+    /// (Async because looking for the key may wait on the keyring.)
+    pub async fn will_use_cloud(&self) -> bool {
+        if self.is_device_only() {
+            return false;
+        }
+        if self.cloud_client.is_some() {
+            return true;
+        }
+        matches!(self.lookup_key().await, Ok(Some(_)))
+            && !self.spend.is_corrupt()
+            && self.spend.remaining() > 0.0
+    }
+
+    /// The spending tracker, so the monthly cap can be changed.
+    pub fn spend(&self) -> &Arc<SpendTracker> {
+        &self.spend
+    }
+
+    /// Sends cloud requests to this client instead of the real cloud: no key,
+    /// no spending, no network. For pretend systems and tests only. The
+    /// "This device only" switch still applies.
+    pub fn with_cloud_client(mut self, client: Arc<dyn ChatClient>) -> Self {
+        self.cloud_client = Some(client);
+        self
+    }
+
+    /// Where the on-device assistant listens (for screen-reading).
+    pub fn with_local_url(mut self, url: String) -> Self {
+        self.local_url = url;
+        self
+    }
+
+    /// The file that names the screen-reading models (default `~/.config/pikko/models.toml`).
+    pub fn with_models_file(mut self, file: PathBuf) -> Self {
+        self.models_file = Some(file);
+        self
+    }
+
+    fn models_path(&self) -> Option<PathBuf> {
+        self.models_file
+            .clone()
+            .or_else(crate::models_cmd::default_models_file)
+    }
+
+    /// Picks the screen-reading model: the one on this device in "This device
+    /// only" mode, else the cloud one. Model names come from `models.toml`.
+    pub async fn vision_routed(&self, device_only: bool) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_for(device_only || self.is_device_only()).await
+    }
+
+    /// The cloud screen-reading model, whatever the switch says. The caller
+    /// has already refused when "This device only" is on.
+    pub async fn cloud_vision_routed(&self) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_for(false).await
+    }
+
+    async fn vision_for(&self, local: bool) -> Result<VisionRoute, VisionSetupError> {
+        self.vision_handle().route(local).await
+    }
+
+    /// Everything needed to pick the screen-reading model, shareable with the
+    /// part of agentd that looks at the screen. It follows the "This device
+    /// only" switch; the other settings are those at the time it is made.
+    pub fn vision_handle(&self) -> VisionHandle {
+        VisionHandle {
+            secrets: self.secrets.clone(),
+            spend: self.spend.clone(),
+            device_only: self.device_only.clone(),
+            cloud_base_url: self.cloud_base_url.clone(),
+            local_url: self.local_url.clone(),
+            models_file: self.models_path(),
+            fallback_usd_per_token: self.fallback_usd_per_token,
+            secret_timeout: self.secret_timeout,
+        }
     }
 
     /// How long to wait for the keyring before giving up.
@@ -537,6 +931,35 @@ impl ModelChooser {
         self
     }
 
+    /// The cloud model new requests use.
+    pub fn cloud_model(&self) -> String {
+        let m = self
+            .cloud_model
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if is_router_alias(&m) {
+            DEFAULT_CLOUD_MODEL.to_string()
+        } else {
+            m
+        }
+    }
+
+    /// Changes the cloud model for the next request.
+    pub fn set_cloud_model(&self, model: &str) {
+        *self.cloud_model.lock().unwrap_or_else(|e| e.into_inner()) = model.to_string();
+    }
+
+    /// Changes the monthly cloud limit for the next request.
+    pub fn set_spend_cap(&self, usd: f64) {
+        self.spend.set_cap(usd);
+    }
+
+    /// This month's cloud spend and the limit: `(spent, cap)`.
+    pub fn spend_snapshot(&self) -> (f64, f64) {
+        self.spend.snapshot()
+    }
+
     /// The "This device only" switch.
     pub fn set_device_only(&self, on: bool) {
         self.device_only.store(on, Ordering::SeqCst);
@@ -546,8 +969,51 @@ impl ModelChooser {
         self.device_only.load(Ordering::SeqCst)
     }
 
+    /// The cloud key, looked up off the async thread and given at most the
+    /// secret timeout. `Err` means the keyring didn't answer in time; a blank
+    /// key counts as no key.
+    async fn lookup_key(&self) -> Result<Option<String>, ()> {
+        let secrets = self.secrets.clone();
+        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
+        match tokio::time::timeout(self.secret_timeout, lookup).await {
+            Ok(joined) => Ok(joined.ok().flatten().filter(|k| !k.trim().is_empty())),
+            Err(_) => Err(()),
+        }
+    }
+
+    /// Stores the cloud key (trimmed) in the secret store, off the async
+    /// thread. Returns only whether it was saved: the store's error is
+    /// dropped unread, as it could quote what it was given. The key is
+    /// dropped (and wiped) as soon as the store has it.
+    pub async fn store_cloud_key(&self, key: SecretString) -> KeySave {
+        let secrets = self.secrets.clone();
+        let store = tokio::task::spawn_blocking(move || {
+            secrets.set(OPENROUTER_KEY, key.expose().trim()).is_ok()
+        });
+        match tokio::time::timeout(self.key_save_timeout, store).await {
+            Ok(Ok(true)) => KeySave::Saved,
+            Ok(_) => KeySave::Failed,
+            Err(_) => KeySave::Unconfirmed,
+        }
+    }
+
+    /// How long saving the cloud key may take before the reply says it
+    /// couldn't be confirmed.
+    pub fn with_key_save_timeout(mut self, timeout: Duration) -> Self {
+        self.key_save_timeout = timeout;
+        self
+    }
+
+    /// True when a cloud key is stored. The key itself never leaves here.
+    pub async fn cloud_configured(&self) -> bool {
+        matches!(self.lookup_key().await, Ok(Some(_)))
+    }
+
     async fn ask_local(&self, msgs: &[Msg], tools: &[Value]) -> Result<Reply, ModelError> {
-        self.local.chat(msgs, tools).await.map_err(|_| ModelError::LocalUnavailable)
+        self.local
+            .chat(msgs, tools)
+            .await
+            .map_err(|_| ModelError::LocalUnavailable)
     }
 
     /// Runs the request where the route says, falling back to this device with
@@ -558,18 +1024,42 @@ impl ModelChooser {
         msgs: &[Msg],
         tools: &[Value],
     ) -> Result<(Reply, Used, Option<String>), ModelError> {
+        self.chat_routed_observed(route, msgs, tools, &|_| {}).await
+    }
+
+    /// Like [`chat_routed`](Self::chat_routed), and calls `on_route` right
+    /// before each real model request with where it goes: `Cloud` before the
+    /// cloud request, `Local` before the request on this device (again after a
+    /// cloud attempt that fell back). Nothing is reported for a request that
+    /// is never made, so the report is never a guess.
+    pub async fn chat_routed_observed(
+        &self,
+        route: Route,
+        msgs: &[Msg],
+        tools: &[Value],
+        on_route: &(dyn Fn(Used) + Send + Sync),
+    ) -> Result<(Reply, Used, Option<String>), ModelError> {
         let local = |notice: Option<String>| async move {
-            self.ask_local(msgs, tools).await.map(|r| (r, Used::Local, notice))
+            on_route(Used::Local);
+            self.ask_local(msgs, tools)
+                .await
+                .map(|r| (r, Used::Local, notice))
         };
         if route != Route::Cloud || self.device_only.load(Ordering::SeqCst) {
             return local(None).await;
         }
 
-        let secrets = self.secrets.clone();
-        let lookup = tokio::task::spawn_blocking(move || secrets.get(OPENROUTER_KEY));
-        let key = match tokio::time::timeout(self.secret_timeout, lookup).await {
-            Ok(joined) => joined.ok().flatten().filter(|k| !k.trim().is_empty()),
-            Err(_) => {
+        if let Some(client) = &self.cloud_client {
+            on_route(Used::Cloud);
+            return match client.chat(msgs, tools).await {
+                Ok(r) => Ok((r, Used::Cloud, None)),
+                Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
+            };
+        }
+
+        let key = match self.lookup_key().await {
+            Ok(key) => key,
+            Err(()) => {
                 return local(Some(
                     "I couldn't get your OpenRouter key because the keyring is locked or not answering. Unlock it, or add your OpenRouter key in Settings again. I used this device instead.".into(),
                 ))
@@ -591,37 +1081,25 @@ impl ModelChooser {
         }
         if self.spend.remaining() <= 0.0 {
             return local(Some(
-                "You've reached your monthly limit for cloud AI, so I used this device instead.".into(),
+                "You've reached your monthly limit for cloud AI, so I used this device instead."
+                    .into(),
             ))
             .await;
         }
         let client = OpenAiCompatClient::cloud(
             self.cloud_base_url.clone(),
-            &self.cloud_model,
+            &self.cloud_model(),
             key,
             self.spend.clone(),
         )
         .with_fallback_price(self.fallback_usd_per_token);
-        match client.chat(msgs, tools).await {
+        // Reported only once the request is really about to go out.
+        match client
+            .chat_observed(msgs, tools, &|| on_route(Used::Cloud))
+            .await
+        {
             Ok(r) => Ok((r, Used::Cloud, None)),
-            Err(ModelError::Status(401 | 403)) => {
-                local(Some(
-                    "The cloud didn't accept your OpenRouter key, so I used this device instead. You can check the key in Settings.".into(),
-                ))
-                .await
-            }
-            Err(ModelError::CapReached) => {
-                local(Some(
-                    "You've reached your monthly limit for cloud AI, so I used this device instead.".into(),
-                ))
-                .await
-            }
-            Err(_) => {
-                local(Some(
-                    "I couldn't reach the cloud, so I used this device instead.".into(),
-                ))
-                .await
-            }
+            Err(e) => local(Some(cloud_fallback_notice(&e).into())).await,
         }
     }
 }

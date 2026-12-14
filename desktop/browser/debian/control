@@ -1,0 +1,18 @@
+Source: pikko-browser
+Section: web
+Priority: optional
+Maintainer: Arunachalam Kalimuthu <arunabimanyu7@gmail.com>
+Standards-Version: 4.7.0
+
+Package: pikko-browser
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: firefox
+Description: Plutos's Firefox theme, page-summary add-on and browser policies
+ The Plutos theme and the Plutos browser add-on (page summary and tracker
+ shield), the Firefox policy that installs them, and the native-messaging
+ host that lets the add-on talk to Plutos's agent. Nothing leaves the device
+ unless you ask for a summary.
+ .
+ Firefox itself is not a dependency: on Plutos OS it comes from Mozilla's
+ repository. Without Firefox installed these files do nothing.

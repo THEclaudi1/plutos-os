@@ -1,0 +1,190 @@
+{
+ "page": "mail",
+ "apps": [
+  {
+   "name": "practice_app.py",
+   "pid": 46,
+   "root": {
+    "role": "application",
+    "name": "practice_app.py",
+    "states": [],
+    "extents": null,
+    "default": false,
+    "children": [
+     {
+      "role": "frame",
+      "name": "Practice Mail",
+      "states": [
+       "active",
+       "sensitive",
+       "showing",
+       "visible"
+      ],
+      "extents": {
+       "x": 0,
+       "y": 0,
+       "width": 480,
+       "height": 360
+      },
+      "default": false,
+      "children": [
+       {
+        "role": "panel",
+        "name": "",
+        "states": [
+         "sensitive",
+         "showing",
+         "vertical",
+         "visible"
+        ],
+        "extents": {
+         "x": 16,
+         "y": 16,
+         "width": 448,
+         "height": 328
+        },
+        "default": false,
+        "children": [
+         {
+          "role": "text",
+          "name": "To",
+          "states": [
+           "editable",
+           "focusable",
+           "focused",
+           "has popup",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 16,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": []
+         },
+         {
+          "role": "text",
+          "name": "Subject",
+          "states": [
+           "editable",
+           "focusable",
+           "has popup",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 58,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": []
+         },
+         {
+          "role": "text",
+          "name": "Body",
+          "states": [
+           "editable",
+           "focusable",
+           "has popup",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 100,
+           "width": 448,
+           "height": 34
+          },
+          "default": false,
+          "children": []
+         },
+         {
+          "role": "button",
+          "name": "Send",
+          "states": [
+           "default",
+           "focusable",
+           "sensitive",
+           "showing",
+           "visible"
+          ],
+          "extents": {
+           "x": 16,
+           "y": 142,
+           "width": 448,
+           "height": 34
+          },
+          "default": true,
+          "children": [
+           {
+            "role": "label",
+            "name": "Send",
+            "states": [
+             "sensitive",
+             "showing",
+             "visible"
+            ],
+            "extents": {
+             "x": 16,
+             "y": 142,
+             "width": 414,
+             "height": 24
+            },
+            "default": false,
+            "children": []
+           }
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ],
+ "extents": {
+  "Practice Mail": {
+   "x": 0,
+   "y": 0,
+   "width": 480,
+   "height": 360
+  },
+  "To": {
+   "x": 16,
+   "y": 16,
+   "width": 448,
+   "height": 34
+  },
+  "Subject": {
+   "x": 16,
+   "y": 58,
+   "width": 448,
+   "height": 34
+  },
+  "Body": {
+   "x": 16,
+   "y": 100,
+   "width": 448,
+   "height": 34
+  },
+  "Send": {
+   "x": 16,
+   "y": 142,
+   "width": 448,
+   "height": 34
+  }
+ },
+ "window_size": [
+  480,
+  360
+ ]
+}

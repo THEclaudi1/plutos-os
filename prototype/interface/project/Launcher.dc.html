@@ -1,0 +1,682 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Command bar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+button{font-family:Inter,sans-serif;color:#EAF0F5;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+.mb{background:none;border:0;font-size:12px;height:28px;padding:0 8px;border-radius:8px}
+.mb:hover{background:rgba(255,255,255,.1)}
+.pill{height:40px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.06);font-size:13px;font-weight:500}
+.pill:hover{background:rgba(255,255,255,.12)}
+.pill[data-on="true"]{background:#EAF0F5;color:#14202B;border-color:#EAF0F5}
+.row{display:flex;align-items:center;gap:6px;border-radius:12px;padding-right:6px}
+.row:hover{background:rgba(255,255,255,.06)}
+.row[data-on="true"]{background:rgba(255,255,255,.12)}
+.rowmain{flex:1;min-width:0;display:flex;align-items:center;gap:12px;background:none;border:0;font:inherit;text-align:left;height:52px;padding:0 0 0 8px;border-radius:12px}
+.tile{position:relative;flex:none;width:36px;height:36px;border-radius:10px;display:flex;align-items:center;justify-content:center}
+.chip{font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C9D6E0;border:1px solid rgba(255,255,255,.16);border-radius:6px;padding:2px 6px;white-space:nowrap}
+.ibtn{width:40px;height:40px;border-radius:10px;border:0;background:transparent;display:flex;align-items:center;justify-content:center}
+.ibtn:hover{background:rgba(255,255,255,.12)}
+.primary{height:40px;padding:0 18px;border-radius:10px;border:0;background:#FF8A66;color:#1A0E09;font-weight:600;font-size:13px}
+.primary:hover{background:#FF9C7C}
+.ghost{height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);font-size:13px;font-weight:500}
+.ghost:hover{background:rgba(255,255,255,.12)}
+.ghost[data-on="true"]{background:rgba(255,255,255,.16)}
+.menuitem{display:block;width:100%;text-align:left;height:40px;border:0;background:none;border-radius:8px;padding:0 12px;font-size:13px}
+.menuitem:hover{background:rgba(255,255,255,.12)}
+.cmd{display:block;width:100%;text-align:left;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:12px;padding:10px 12px}
+.cmd:hover{background:rgba(255,255,255,.1)}
+.sw{width:44px;height:26px;border-radius:999px;border:0;background:rgba(255,255,255,.22);position:relative;padding:0;flex:none}
+.sw[data-on="true"]{background:#FF8A66}
+.sw .knob{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:left .15s}
+.sw[data-on="true"] .knob{left:21px}
+.inst[data-on="true"]{background:rgba(159,211,255,.16);color:#9FD3FF;border-color:rgba(159,211,255,.4)}
+input::placeholder{color:#B4C3CF}
+.scroll{overflow-y:auto;min-height:0}
+.scroll::-webkit-scrollbar{width:8px}.scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:8px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, sans-serif; color: #EAF0F5">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+<div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+<svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+
+<!-- Menu bar -->
+<div class="glass" style="position:absolute;left:0;top:0;width:1440px;height:36px;box-sizing:border-box;border-width:0 0 1px 0;display:flex;align-items:center;justify-content:space-between;padding:0 14px">
+  <div style="display:flex;align-items:center;gap:10px">
+    <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+    <span style="font-family:Sora,sans-serif;font-weight:600;font-size:13px">Desktop</span>
+    <button class="mb" type="button">Go</button>
+    <button class="mb" type="button">View</button>
+    <button class="mb" type="button">Help</button>
+  </div>
+  <div style="position:absolute;left:0;right:0;text-align:center;font-family:'IBM Plex Mono',monospace;font-size:12px;pointer-events:none">Fri 27 Nov  11:20</div>
+  <div style="display:flex;align-items:center;gap:16px;font-size:12px;color:#C9D6E0">
+    <span style="display:flex;align-items:center;gap:6px"><span aria-hidden="true" style="width:7px;height:7px;border-radius:50%;background:#9FD3FF"></span>AI on device</span>
+    <span>Wi-Fi</span>
+    <span>81%</span>
+  </div>
+</div>
+
+<!-- Dock -->
+<div class="glass" style="position:absolute;bottom:16px;left:50%;transform:translateX(-50%);height:72px;box-sizing:border-box;border-radius:24px;display:flex;align-items:center;gap:12px;padding:0 14px">
+  <a href="Main.dc.html" style="display:flex;align-items:center;gap:10px;height:48px;padding:0 16px 0 6px;border-radius:16px;background:rgba(255,255,255,.08);color:#EAF0F5;text-decoration:none;font-size:13px">
+    <span aria-hidden="true" style="width:36px;height:36px;border-radius:11px;background:#FF8A66;display:flex;align-items:center;justify-content:center"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#1A0E09" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"></path></svg></span>
+    Ask your computer anything
+  </a>
+  <button type="button" aria-label="Files" style="width:48px;height:48px;border-radius:14px;border:0;background:#3559A8;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg></button>
+  <button type="button" aria-label="Browser" style="width:48px;height:48px;border-radius:14px;border:0;background:#2F6F86;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg></button>
+  <button type="button" aria-label="Docs" style="width:48px;height:48px;border-radius:14px;border:0;background:#4A6FC9;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h14"></path></svg></button>
+  <button type="button" aria-label="Notes" style="width:48px;height:48px;border-radius:14px;border:0;background:#C79A55;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v12l-4 4H5zM15 20v-4h4"></path></svg></button>
+  <button type="button" aria-label="Music" style="width:48px;height:48px;border-radius:14px;border:0;background:#7A5C9E;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l10-2v13M9 18a3 3 0 1 1-3-3M19 16a3 3 0 1 1-3-3"></path></svg></button>
+  <button type="button" aria-label="Settings" style="width:48px;height:48px;border-radius:14px;border:0;background:#56616D;display:flex;align-items:center;justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"></path></svg></button>
+</div>
+
+<!-- Dim overlay -->
+<div aria-hidden="true" style="position:absolute;inset:0;background:rgba(5,12,18,.35)"></div>
+
+<!-- Command bar -->
+<div class="glass" role="dialog" aria-label="Command bar" style="position:absolute;left:290px;top:120px;width:860px;height:600px;box-sizing:border-box;border-radius:20px;box-shadow:0 40px 100px rgba(0,0,0,.55),0 8px 24px rgba(0,0,0,.35);display:flex;flex-direction:column;overflow:hidden">
+
+  <!-- Input -->
+  <div style="flex:none;height:64px;display:flex;align-items:center;gap:14px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.08)">
+    <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z"></path></svg>
+    <label for="cmdq" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Search apps, files, settings, or ask anything</label>
+    <input id="cmdq" type="text" autocomplete="off" placeholder="Search apps, files, settings, or ask anything" value="{{ q }}" onChange="{{ onQ }}" style="flex:1;min-width:0;height:48px;background:transparent;border:0;outline-offset:2px;color:#EAF0F5;font-family:Sora,sans-serif;font-size:20px;font-weight:500">
+    <span class="chip" aria-hidden="true">Esc</span>
+  </div>
+
+  <!-- Modes -->
+  <div role="group" aria-label="Modes" style="flex:none;height:56px;display:flex;align-items:center;gap:8px;padding:0 20px;border-bottom:1px solid rgba(255,255,255,.08)">
+    <sc-for list="{{ modes }}" as="m" hint-placeholder-count="6">
+      <button class="pill" type="button" data-on="{{ m.on }}" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}">{{ m.label }}</button>
+    </sc-for>
+  </div>
+
+  <!-- Body -->
+  <div style="flex:1;min-height:0;display:flex">
+
+    <!-- Left column -->
+    <div style="width:60%;box-sizing:border-box;display:flex;flex-direction:column;min-height:0;border-right:1px solid rgba(255,255,255,.08)">
+
+      <sc-if value="{{ isClip }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px 4px 20px;font-size:13px;color:#C9D6E0">
+          <span id="pwlabel">Don’t save from password managers</span>
+          <div style="display:flex;align-items:center;gap:8px"><span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#EAF0F5">{{ pwText }}</span>
+          <button class="sw" type="button" role="switch" aria-labelledby="pwlabel" aria-checked="{{ pwOn }}" data-on="{{ pwOn }}" onClick="{{ togglePw }}"><span class="knob"></span></button></div>
+        </div>
+      </sc-if>
+      <sc-if value="{{ isSnip }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px 4px 20px;font-size:13px;color:#C9D6E0">
+          <span>Type the short code anywhere to expand it</span>
+          <button class="ghost" type="button" onClick="{{ newSnippet }}">New snippet</button>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isAi }}" hint-placeholder-val="{{ false }}">
+        <div style="flex:1;min-height:0;display:flex;flex-direction:column;padding:12px 16px 12px 20px;gap:10px">
+          <div class="scroll" role="log" aria-label="Conversation" aria-live="polite" style="flex:1;display:flex;flex-direction:column-reverse;gap:10px;overflow-y:auto">
+            <sc-for list="{{ msgsRev }}" as="g" hint-placeholder-count="3">
+              <div style="display:flex;flex-direction:column;gap:4px;align-items:{{ g.align }}">
+                <div style="max-width:86%;padding:10px 14px;border-radius:14px;font-size:13px;line-height:1.5;background:{{ g.bg }};color:{{ g.fg }}">{{ g.text }}</div>
+                <sc-if value="{{ g.isAi }}" hint-placeholder-val="{{ true }}">
+                  <span style="font-family:'IBM Plex Mono',monospace;font-size:11px;padding:2px 8px;border-radius:999px;background:{{ g.tagBg }};color:{{ g.tagFg }}">{{ g.tag }}</span>
+                </sc-if>
+              </div>
+            </sc-for>
+          </div>
+          <form onSubmit="{{ send }}" style="flex:none;display:flex;gap:8px">
+            <label for="aireply" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Reply to the assistant</label>
+            <input id="aireply" type="text" autocomplete="off" placeholder="Reply, or ask something new" value="{{ draft }}" onChange="{{ onDraft }}" style="flex:1;min-width:0;height:44px;border-radius:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#EAF0F5;padding:0 14px;font-family:Inter,sans-serif;font-size:14px">
+            <button class="primary" type="submit" style="height:44px">Send</button>
+          </form>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ isList }}" hint-placeholder-val="{{ true }}">
+        <div class="scroll" style="flex:1;padding:4px 10px 8px 12px">
+          <sc-for list="{{ entries }}" as="e" hint-placeholder-count="8">
+            <sc-if value="{{ e.isHead }}" hint-placeholder-val="{{ false }}">
+              <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#C9D6E0;padding:12px 8px 4px">{{ e.label }}</div>
+            </sc-if>
+            <sc-if value="{{ e.isCalc }}" hint-placeholder-val="{{ false }}">
+              <button type="button" data-on="{{ e.on }}" onClick="{{ e.pick }}" aria-label="Calculator result {{ e.title }}" class="row" style="width:100%;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.08);padding:12px 16px;height:auto;display:block;text-align:left;margin:2px 0">
+                <div style="display:flex;justify-content:space-between;align-items:center"><span style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C9D6E0">{{ e.sub }}</span><span class="chip">Enter to copy</span></div>
+                <div style="font-family:Sora,sans-serif;font-size:28px;font-weight:600;margin-top:4px">{{ e.title }}</div>
+                <div style="font-size:12px;color:#C9D6E0;margin-top:2px">{{ e.note }}</div>
+              </button>
+            </sc-if>
+            <sc-if value="{{ e.isRow }}" hint-placeholder-val="{{ true }}">
+              <div class="row" data-on="{{ e.on }}">
+                <button class="rowmain" type="button" onClick="{{ e.pick }}" aria-pressed="{{ e.on }}">
+                  <span class="tile" style="background:{{ e.col }}" aria-hidden="true">
+                    <sc-if value="{{ e.hasLayout }}" hint-placeholder-val="{{ false }}">
+                      <span style="position:absolute;inset:6px"><sc-for list="{{ e.layout }}" as="r" hint-placeholder-count="2"><span style="position:absolute;box-sizing:border-box;border:1.5px solid rgba(10,20,30,.9);border-radius:2px;left:{{ r.x }}%;top:{{ r.y }}%;width:{{ r.w }}%;height:{{ r.h }}%;background:{{ r.c }}"></span></sc-for></span>
+                    </sc-if>
+                    <sc-if value="{{ e.hasIcon }}" hint-placeholder-val="{{ true }}">
+                      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ e.ic }}"></path></svg>
+                    </sc-if>
+                  </span>
+                  <span style="min-width:0;display:flex;flex-direction:column;gap:2px">
+                    <span style="display:flex;align-items:center;gap:8px;min-width:0"><span style="font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ e.title }}</span>
+                    <sc-if value="{{ e.hasTag }}" hint-placeholder-val="{{ false }}"><span style="flex:none;font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(255,200,120,.16);color:#FFD9A0">{{ e.tagText }}</span></sc-if></span>
+                    <span style="font-size:12px;color:#C9D6E0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ e.sub }}</span>
+                  </span>
+                </button>
+                <sc-if value="{{ e.hasHint }}" hint-placeholder-val="{{ true }}"><span style="flex:none;font-size:12px;color:#C9D6E0">{{ e.hint }}</span></sc-if>
+                <sc-if value="{{ e.hasChip }}" hint-placeholder-val="{{ true }}"><span class="chip" style="flex:none">{{ e.chip }}</span></sc-if>
+                <sc-if value="{{ e.hasPin }}" hint-placeholder-val="{{ false }}">
+                  <button class="ibtn" type="button" aria-label="{{ e.pinLabel }}" aria-pressed="{{ e.pinned }}" onClick="{{ e.togglePin }}"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="{{ e.pinFill }}" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"></path></svg></button>
+                  <button class="ibtn" type="button" aria-label="Delete {{ e.title }}" onClick="{{ e.del }}"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></svg></button>
+                </sc-if>
+                <sc-if value="{{ e.hasInstall }}" hint-placeholder-val="{{ false }}">
+                  <button class="ghost inst" type="button" data-on="{{ e.installed }}" aria-pressed="{{ e.installed }}" onClick="{{ e.toggleInstall }}" style="flex:none;min-width:92px">{{ e.instLabel }}</button>
+                </sc-if>
+              </div>
+            </sc-if>
+          </sc-for>
+          <sc-if value="{{ empty }}" hint-placeholder-val="{{ false }}">
+            <div style="padding:40px 16px;text-align:center;color:#C9D6E0;font-size:14px">Nothing matches that here. Try another mode, or ask the AI.</div>
+          </sc-if>
+          <sc-if value="{{ isExt }}" hint-placeholder-val="{{ false }}">
+            <div style="margin:10px 8px 4px;padding:10px 12px;border-radius:12px;background:rgba(159,211,255,.1);color:#CDE8FF;font-size:12px;line-height:1.5">Extensions run sandboxed and ask before using the network.</div>
+          </sc-if>
+        </div>
+        <sc-if value="{{ hasWinMsg }}" hint-placeholder-val="{{ false }}">
+          <div role="status" style="flex:none;margin:0 12px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 6px 6px 14px;border-radius:999px;background:rgba(159,211,255,.16);color:#CDE8FF;font-size:13px">
+            <span>{{ winMsg }}</span>
+            <button class="ghost" type="button" onClick="{{ undoWin }}" style="height:40px;border-radius:999px;color:#EAF0F5">Undo</button>
+          </div>
+        </sc-if>
+      </sc-if>
+    </div>
+
+    <!-- Right pane -->
+    <div style="width:40%;box-sizing:border-box;min-height:0;display:flex;flex-direction:column">
+      <sc-if value="{{ isAi }}" hint-placeholder-val="{{ false }}">
+        <div class="scroll" style="flex:1;padding:14px 18px;display:flex;flex-direction:column;gap:8px">
+          <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#C9D6E0">AI commands</div>
+          <sc-for list="{{ presets }}" as="p" hint-placeholder-count="4">
+            <button class="cmd" type="button" onClick="{{ p.run }}">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span style="font-size:14px;font-weight:500">{{ p.label }}</span><span style="font-family:'IBM Plex Mono',monospace;font-size:11px;padding:2px 8px;border-radius:999px;background:{{ p.tagBg }};color:{{ p.tagFg }}">{{ p.tag }}</span></div>
+              <div style="font-size:12px;color:#C9D6E0;margin-top:2px">{{ p.sub }}</div>
+            </button>
+          </sc-for>
+          <div style="font-size:12px;color:#C9D6E0;line-height:1.5;margin-top:4px">Replies stay on this device when they can. Cloud is used only for bigger jobs, and every reply says which.</div>
+        </div>
+      </sc-if>
+      <sc-if value="{{ isList }}" hint-placeholder-val="{{ true }}">
+        <sc-if value="{{ hasSel }}" hint-placeholder-val="{{ true }}">
+          <div class="scroll" style="flex:1;padding:16px 18px;display:flex;flex-direction:column;gap:12px">
+            <div style="display:flex;align-items:center;gap:12px">
+              <span class="tile" aria-hidden="true" style="width:44px;height:44px;border-radius:12px;background:{{ pv.col }}"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ pv.ic }}"></path></svg></span>
+              <div style="min-width:0"><div style="font-family:Sora,sans-serif;font-size:16px;font-weight:600;overflow-wrap:anywhere">{{ pv.title }}</div>
+              <div style="font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C9D6E0;margin-top:2px">{{ pv.kind }}</div></div>
+            </div>
+            <div style="border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);padding:14px;min-height:96px;box-sizing:border-box">
+              <sc-if value="{{ pv.hasLayout }}" hint-placeholder-val="{{ false }}">
+                <div aria-label="Layout diagram" style="position:relative;height:120px;border-radius:8px;background:rgba(0,0,0,.28)"><sc-for list="{{ pv.layout }}" as="r" hint-placeholder-count="2"><span style="position:absolute;box-sizing:border-box;border:3px solid rgba(10,20,30,.9);border-radius:6px;left:{{ r.x }}%;top:{{ r.y }}%;width:{{ r.w }}%;height:{{ r.h }}%;background:{{ r.c }}"></span></sc-for></div>
+              </sc-if>
+              <sc-if value="{{ pv.hasSwatch }}" hint-placeholder-val="{{ false }}">
+                <div aria-label="Colour swatch" style="height:80px;border-radius:8px;background:{{ pv.swatch }};margin-bottom:10px"></div>
+              </sc-if>
+              <sc-if value="{{ pv.hasImage }}" hint-placeholder-val="{{ false }}">
+                <div aria-label="Image placeholder" style="height:110px;border-radius:8px;background:#3F5F6C;position:relative;overflow:hidden;margin-bottom:10px"><div style="position:absolute;left:0;right:0;bottom:0;height:46px;background:#244451"></div><div style="position:absolute;right:26px;top:16px;width:34px;height:34px;border-radius:50%;background:#FFE2BE"></div></div>
+              </sc-if>
+              <sc-if value="{{ pv.hasText }}" hint-placeholder-val="{{ true }}">
+                <div style="font-family:{{ pv.font }};font-size:{{ pv.fs }}px;font-weight:{{ pv.fw }};line-height:1.5;overflow-wrap:anywhere">{{ pv.detail }}</div>
+              </sc-if>
+            </div>
+            <dl style="margin:0;display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:12px">
+              <sc-for list="{{ pv.meta }}" as="k" hint-placeholder-count="3">
+                <dt style="color:#C9D6E0">{{ k.k }}</dt><dd style="margin:0;text-align:right;overflow-wrap:anywhere">{{ k.v }}</dd>
+              </sc-for>
+            </dl>
+          </div>
+        </sc-if>
+      </sc-if>
+    </div>
+  </div>
+
+  <!-- Footer -->
+  <div style="flex:none;height:60px;box-sizing:border-box;display:flex;align-items:center;gap:10px;padding:0 16px 0 20px;border-top:1px solid rgba(255,255,255,.08);background:rgba(0,0,0,.14);position:relative">
+    <button class="primary" type="button" onClick="{{ doPrimary }}">{{ primaryLabel }}</button>
+    <button class="ghost" type="button" aria-haspopup="menu" aria-expanded="{{ menuOpen }}" data-on="{{ menuOpen }}" onClick="{{ toggleMenu }}">Actions</button>
+    <div role="status" aria-live="polite" style="flex:1;min-width:0;font-size:12px;color:#CDE8FF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px">{{ note }}</div>
+    <span style="flex:none;font-size:12px;color:#C9D6E0"><span class="chip">Super Space</span> to open from anywhere</span>
+    <sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+      <div role="menu" aria-label="Actions" style="position:absolute;left:112px;bottom:56px;width:220px;box-sizing:border-box;padding:6px;border-radius:14px;background:rgba(18,30,42,.96);border:1px solid rgba(255,255,255,.16);box-shadow:0 18px 40px rgba(0,0,0,.5);z-index:5">
+        <sc-for list="{{ actions }}" as="a" hint-placeholder-count="6">
+          <button class="menuitem" type="button" role="menuitem" onClick="{{ a.run }}">{{ a.label }}</button>
+        </sc-for>
+      </div>
+    </sc-if>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const ICONS = {
+  app: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  file: "M6 3h8l4 4v14H6zM14 3v4h4",
+  folder: "M3 6h7l2 2h9v11H3z",
+  gear: "M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1",
+  moon: "M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z",
+  monitor: "M3 5h18v11H3zM8 20h8M12 16v4",
+  lock: "M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3",
+  power: "M12 3v9M6.3 6.8a8 8 0 1 0 11.4 0",
+  trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4",
+  calc: "M6 3h12v18H6zM9 7h6M9 12h1M14 12h1M9 16h1M14 16h1",
+  clip: "M9 4h6v3H9zM7 5H5v16h14V5h-2",
+  lines: "M4 6h16M4 12h10M4 18h14",
+  window: "M3 5h18v14H3zM3 9h18",
+  sparkle: "M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM18 16l.8 2.2L21 19l-2.2.8L18 22l-.8-2.2L15 19l2.2-.8z",
+  note: "M5 4h14v12l-4 4H5zM15 20v-4h4",
+  timer: "M12 7v5l3 2M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM9 2h6",
+  dropper: "M14 4l6 6-3 1-8 8H5v-4l8-8zM13 7l4 4",
+  camera: "M4 8h4l2-3h4l2 3h4v11H4zM12 11a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v3M12 19v3M2 12h3M19 12h3",
+  train: "M7 3h10v12H7zM9 19l-2 2M15 19l2 2M7 11h10",
+  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h3v3h-3zM19 19h1",
+  code: "M8 8l-4 4 4 4M16 8l4 4-4 4M13 6l-2 12",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
+  music: "M9 18V5l10-2v13M9 18a3 3 0 1 1-3-3M19 16a3 3 0 1 1-3-3",
+  image: "M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4",
+  bolt: "M13 3L5 14h6l-1 7 8-11h-6z",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+  wifi: "M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0M12 19.5v.5",
+  keyboard: "M3 7h18v10H3zM7 11h1M11 11h1M15 11h1M8 14h8",
+  moonz: "M5 6h5L5 12h5M13 12h4l-4 5h4"
+};
+const COL = { app: "#3559A8", doc: "#4A6FC9", sheet: "#3F8A68", slide: "#E9714F", photo: "#C9705A", calc: "#4A5B6C", note: "#C79A55", cam: "#3A4652", msg: "#5E9C7E", set: "#56616D", music: "#7A5C9E", browser: "#2F6F86", warn: "#A8503A", ai: "#B9573C" };
+
+function R(id, sec, title, sub, ic, col, hint, detail, meta, x) {
+  return Object.assign({ id: id, sec: sec, title: title, sub: sub, ic: ic, col: col, hint: hint, primary: hint, detail: detail, meta: meta || [] }, x || {});
+}
+
+const ALL_ROWS = [
+  R("a-files", "Suggestions", "Files", "Recent app, opened 10 minutes ago", "folder", COL.app, "Open", "Browse folders, Downloads and drives. Describe a file in words and it finds it.", [["Kind", "App"], ["Last opened", "Today, 11:08"]]),
+  R("a-browser", "Suggestions", "Browser", "Recent app, opened this morning", "globe", COL.browser, "Open", "Browse the web with the assistant beside the page.", [["Kind", "App"], ["Last opened", "Today, 09:41"]]),
+  R("a-notes", "Suggestions", "Notes", "Recent app, Pongal stock list", "note", COL.note, "Open", "Quick notes that stay on this computer.", [["Kind", "App"], ["Last opened", "Yesterday"]]),
+  R("p-docs", "Apps", "Docs", "Write letters, bills and notices", "lines", COL.doc, "Open", "Write and format documents. Ask it to tidy a letter in Tamil or English.", [["Kind", "App"]]),
+  R("p-sheets", "Apps", "Sheets", "Tables, totals and charts", "app", COL.sheet, "Open", "Spreadsheets for shop accounts and stock. Ask for a total column in plain words.", [["Kind", "App"]]),
+  R("p-slides", "Apps", "Slides", "Presentations", "window", COL.slide, "Open", "Make a short deck for a school function or a customer pitch.", [["Kind", "App"]]),
+  R("p-photos", "Apps", "Photos", "Your pictures, sorted by place", "image", COL.photo, "Open", "Photos from Ooty and Coimbatore, grouped on this device.", [["Kind", "App"]]),
+  R("p-calc", "Apps", "Calculator", "Plain and scientific", "calc", COL.calc, "Open", "Also available right here: type a sum into the bar.", [["Kind", "App"]]),
+  R("p-settings", "Apps", "Settings", "Display, sound, network, accounts", "gear", COL.set, "Open", "Everything about how this computer behaves.", [["Kind", "App"]]),
+  R("f-bill", "Files", "Kavin Stores bill - Nov.pdf", "Documents / Bills, 212 KB", "file", COL.doc, "Open", "Kavin Stores, Gandhipuram. Bill total shown as an example: Rs 18,450.", [["Folder", "Documents / Bills"], ["Modified", "26 Nov"], ["Size", "212 KB"]]),
+  R("f-ooty", "Files", "Ooty trip plan.docx", "Documents, edited yesterday", "file", COL.doc, "Open", "Day 1 Coonoor tea estate, Day 2 Botanical Garden, Day 3 Doddabetta peak.", [["Folder", "Documents"], ["Modified", "26 Nov"], ["Size", "48 KB"]]),
+  R("f-stock", "Files", "Pongal stock list.xlsx", "Documents / Shop, 96 KB", "file", COL.sheet, "Open", "Rice, jaggery, ghee and cane. Example figures only.", [["Folder", "Documents / Shop"], ["Modified", "24 Nov"], ["Size", "96 KB"]]),
+  R("f-cbe", "Files", "Coimbatore photos", "Pictures, 214 items", "folder", COL.app, "Open", "Weekend pictures from Race Course and Marudhamalai.", [["Folder", "Pictures"], ["Items", "214"]]),
+  R("s-dark", "Settings", "Dark mode", "Appearance, currently off", "moon", COL.set, "Toggle", "Switch the whole desktop between light and dark.", [["Now", "Off"], ["Section", "Appearance"]]),
+  R("s-disp", "Settings", "Display: 27-inch monitor", "Resolution 2560 by 1440, 100% scale", "monitor", COL.set, "Open", "Change size of text, resolution and brightness.", [["Screen", "27-inch monitor"], ["Scale", "100%"]]),
+  R("s-wifi", "Settings", "Wi-Fi: Home-Fibre", "Connected, strong signal", "wifi", COL.set, "Open", "Choose a network or share the connection.", [["Network", "Home-Fibre"], ["Signal", "Strong"]]),
+  R("s-kb", "Settings", "Tamil keyboard layout", "Input, Tamil 99 added", "keyboard", COL.set, "Open", "Type in Tamil using the Tamil 99 layout. Switch with Super Space bar twice.", [["Layout", "Tamil 99"], ["Section", "Input"]]),
+  R("y-lock", "System commands", "Lock screen", "Locks now, apps keep running", "lock", COL.cam, "Run", "Locks the screen right away. Your work is not closed.", [["Effect", "Locks screen"]]),
+  R("y-sleep", "System commands", "Sleep", "Saves everything and sleeps", "moonz", COL.cam, "Run", "Puts the computer to sleep. Press any key to wake.", [["Effect", "Sleep"]]),
+  R("y-restart", "System commands", "Restart", "Closes apps and restarts", "power", COL.warn, "Run", "Restarts the computer. It will ask you to confirm and to save open work first.", [["Effect", "Restart"], ["Safety", "Asks first"]], { danger: true, tagText: "asks first" }),
+  R("y-bin", "System commands", "Empty Bin", "12 items, 340 MB", "trash", COL.warn, "Run", "Permanently removes 12 items from the Bin. It will ask before deleting.", [["Items", "12"], ["Size", "340 MB"], ["Safety", "Asks first"]], { danger: true, tagText: "asks first" }),
+  R("t-menu", "Quick actions", "Search menu items of the current app", "Find any command in the app menus", "menu", COL.set, "Search", "Type a word and jump to the menu command, for example Print or Word count.", [["Works in", "Current app"]]),
+  R("t-note", "Quick actions", "Floating note", "A small sticky note above all windows", "note", COL.note, "Open", "Jot something down without leaving your work.", [["Kind", "Action"]]),
+  R("t-focus", "Quick actions", "Focus session 25 min", "Mutes alerts and starts a timer", "timer", COL.music, "Run", "Starts 25 minutes of focus with notifications paused, then a 5 minute break.", [["Length", "25 min"], ["Alerts", "Paused"]]),
+  R("t-pick", "Quick actions", "Colour picker", "Pick any colour on screen", "dropper", COL.photo, "Run", "Click anywhere on the screen to copy its colour code.", [["Copies", "Hex code"]]),
+  R("t-shot", "Quick actions", "Screenshot search", "Find text inside past screenshots", "camera", COL.cam, "Search", "Searches words inside screenshots you took. Reads them on this device.", [["Runs", "On this device"]])
+];
+
+const CLIPS0 = [
+  { id: "c1", title: "Order 24 dosa batter packets for Ravi, deliver before 7 am", kind: "Text", full: "Order 24 dosa batter packets for Ravi, deliver before 7 am tomorrow. Collect the money by UPI.", pinned: true },
+  { id: "c2", title: "ta.wikipedia.org/wiki/கோயம்புத்தூர்", kind: "Link", full: "https://ta.wikipedia.org/wiki/கோயம்புத்தூர்", pinned: false },
+  { id: "c3", title: "#C98A72", kind: "Colour", full: "#C98A72", swatch: "#C98A72", pinned: false },
+  { id: "c4", title: "Screenshot, 11:04", kind: "Image", full: "Screenshot 1280 by 720, taken at 11:04 (example placeholder).", image: true, pinned: false },
+  { id: "c5", title: "Pickup at Gandhipuram bus stand, 4:30 pm", kind: "Text", full: "Pickup at Gandhipuram bus stand, Coimbatore at 4:30 pm. Priya will carry the red bag.", pinned: false },
+  { id: "c6", title: "Meena - [example phone number]", kind: "Text", full: "Meena Lakshmi - [example phone number]. Tailoring order, blouse pieces ready on Monday.", pinned: false }
+];
+const SNIPS0 = [
+  { id: "n1", code: ";addr", text: "Kavin Stores, 14 Cross Cut Road, Gandhipuram, Coimbatore 641012" },
+  { id: "n2", code: ";upi", text: "[YOUR UPI ID]" },
+  { id: "n3", code: ";thanks", text: "Thank you so much for shopping with us. We hope to see you again soon. - Kavin Stores" },
+  { id: "n4", code: ";eta", text: "Your order will reach you within 2 working days. We will message when it leaves." }
+];
+const WINS = [
+  { id: "w-left", sec: "Halves", title: "Left half", sub: "Fill the left side of the screen", rects: [[0, 0, 50, 100, 1], [50, 0, 50, 100, 0]] },
+  { id: "w-right", sec: "Halves", title: "Right half", sub: "Fill the right side of the screen", rects: [[0, 0, 50, 100, 0], [50, 0, 50, 100, 1]] },
+  { id: "w-top", sec: "Halves", title: "Top half", sub: "Fill the top of the screen", rects: [[0, 0, 100, 50, 1], [0, 50, 100, 50, 0]] },
+  { id: "w-max", sec: "Sizes", title: "Maximise", sub: "Use the whole screen", rects: [[0, 0, 100, 100, 1]] },
+  { id: "w-centre", sec: "Sizes", title: "Centre", sub: "Middle of the screen, comfortable size", rects: [[20, 15, 60, 70, 1]] },
+  { id: "w-thirds", sec: "Sizes", title: "Thirds", sub: "Three equal columns", rects: [[0, 0, 33, 100, 1], [33, 0, 34, 100, 0], [67, 0, 33, 100, 0]] },
+  { id: "w-next", sec: "Screens", title: "Next screen", sub: "Send to the next monitor", rects: [[0, 15, 44, 70, 0], [52, 15, 44, 70, 1]] },
+  { id: "w-prev", sec: "Screens", title: "Previous screen", sub: "Send to the previous monitor", rects: [[0, 15, 44, 70, 1], [52, 15, 44, 70, 0]] },
+  { id: "w-restore", sec: "Screens", title: "Restore", sub: "Go back to the earlier size", rects: [[12, 12, 55, 65, 1]] }
+];
+const EXTS = [
+  { id: "x-weather", title: "Weather", sub: "Forecast for Coimbatore and Ooty", ic: "sun", col: "#2F6F86", detail: "Shows today and the next 5 days. Reads your city once, then works offline for the day.", net: "Asks before using the network", on: false },
+  { id: "x-pnr", title: "Train PNR status", sub: "Check a ticket in one line", ic: "train", col: "#3559A8", detail: "Type a 10 digit PNR to see berth and running status. Example data in this preview.", net: "Asks before using the network", on: false },
+  { id: "x-upi", title: "UPI QR generator", sub: "Make a QR for your shop", ic: "qr", col: "#3F8A68", detail: "Turns your UPI ID into a printable QR code. Works fully on this device.", net: "No network needed", on: false },
+  { id: "x-git", title: "GitHub", sub: "Open repositories and issues", ic: "code", col: "#3A4652", detail: "Search your repositories and open issues from the bar.", net: "Asks before using the network", on: false },
+  { id: "x-cal", title: "Calendar", sub: "Today and what comes next", ic: "calendar", col: "#E9714F", detail: "See and add events by typing, for example Lunch with Priya Friday 1 pm.", net: "No network needed", on: true },
+  { id: "x-music", title: "Music controls", sub: "Play, pause and skip", ic: "music", col: "#7A5C9E", detail: "Control any music app without switching windows.", net: "No network needed", on: false },
+  { id: "x-colour", title: "Colour picker", sub: "Pick and save colours", ic: "dropper", col: "#C9705A", detail: "Keeps a palette of colours you picked, with hex codes ready to paste.", net: "No network needed", on: false },
+  { id: "x-timers", title: "Timers", sub: "Kitchen and focus timers", ic: "timer", col: "#7A5C9E", detail: "Start several named timers, for example Idli 12 min.", net: "No network needed", on: true }
+];
+const PRESETS = [
+  { id: "p1", label: "Fix spelling", sub: "Corrects the text you selected", tag: "on this device", reply: "Fixed 2 spellings in your notice: “Pongal offrs” is now “Pongal offers”, and “Gandipuram” is now “Gandhipuram”.", ask: "Fix spelling" },
+  { id: "p2", label: "Summarise selection", sub: "Short summary in 3 lines", tag: "made in the cloud", reply: "Summary: Order of 24 batter packets for Ravi, delivery before 7 am, payment by UPI.", ask: "Summarise selection" },
+  { id: "p3", label: "Translate to Tamil", sub: "English to Tamil, keeps names", tag: "on this device", reply: "Translated: “உங்கள் ஆர்டர் இரண்டு வேலை நாட்களில் வந்து சேரும்.” Names like Kavin Stores were kept as they are.", ask: "Translate to Tamil" },
+  { id: "p4", label: "Explain this error", sub: "Plain words and a fix", tag: "made in the cloud", reply: "The printer is offline, not broken. Switch it on, wait 10 seconds, then press Print again. I can open Printer settings for you.", ask: "Explain this error" }
+];
+const CANNED = [
+  { text: "Sure. I can do that on this device. Shall I go ahead?", tag: "on this device" },
+  { text: "I looked this up for you and found three good options. Want the short list?", tag: "made in the cloud" },
+  { text: "Done. I have saved it in Documents and kept the original.", tag: "on this device" }
+];
+const RATE = 83.2;
+const UNITS = { km: "km", mi: "mi", miles: "mi", kg: "kg", lb: "lb", lbs: "lb", usd: "usd", inr: "inr" };
+const FACT = { "km>mi": 0.621371, "mi>km": 1.609344, "kg>lb": 2.204623, "lb>kg": 0.453592, "usd>inr": RATE, "inr>usd": 1 / RATE };
+const UNAME = { km: "km", mi: "miles", kg: "kg", lb: "lb", usd: "USD", inr: "INR" };
+
+function fmt(n) {
+  return Number(n).toLocaleString("en-IN", { maximumFractionDigits: 4 });
+}
+function calcExpr(src) {
+  const toks = src.match(/\d+\.?\d*|\.\d+|[-+*\/()]/g);
+  if (!toks || toks.join("") !== src.replace(/\s+/g, "")) return null;
+  let i = 0;
+  let bad = false;
+  function expr() {
+    let v = term();
+    while (i < toks.length && (toks[i] === "+" || toks[i] === "-")) {
+      const op = toks[i++];
+      const r = term();
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  }
+  function term() {
+    let v = factor();
+    while (i < toks.length && (toks[i] === "*" || toks[i] === "/")) {
+      const op = toks[i++];
+      const r = factor();
+      if (op === "/" && r === 0) { bad = true; return 0; }
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  }
+  function factor() {
+    const t = toks[i];
+    if (t === "-") { i++; return -factor(); }
+    if (t === "+") { i++; return factor(); }
+    if (t === "(") {
+      i++;
+      const v = expr();
+      if (toks[i] === ")") i++; else bad = true;
+      return v;
+    }
+    if (t === undefined || !/^[\d.]/.test(t)) { bad = true; i++; return 0; }
+    i++;
+    return parseFloat(t);
+  }
+  const out = expr();
+  if (bad || i !== toks.length || !isFinite(out)) return null;
+  return out;
+}
+function parseCalc(raw) {
+  const t = raw.trim().toLowerCase().replace(/,/g, "").replace(/×/g, "*");
+  if (!/\d/.test(t)) return null;
+  let m = t.match(/^([\d.]+)\s*%\s*of\s*([\d.]+)$/);
+  if (m) {
+    const v = parseFloat(m[1]) * parseFloat(m[2]) / 100;
+    if (!isFinite(v)) return null;
+    return { val: fmt(v), note: m[1] + "% of " + fmt(parseFloat(m[2])), rate: "" };
+  }
+  m = t.match(/^([\d.]+)\s*(km|kg|usd|inr|miles|mi|lbs|lb)\s*(?:in|to)\s*(km|kg|usd|inr|miles|mi|lbs|lb)$/);
+  if (m) {
+    const a = UNITS[m[2]];
+    const b = UNITS[m[3]];
+    const f = FACT[a + ">" + b];
+    const n = parseFloat(m[1]);
+    if (!f || !isFinite(n)) return null;
+    const cur = a === "usd" || a === "inr";
+    const pre = b === "inr" ? "Rs " : "";
+    return { val: pre + fmt(n * f) + (pre ? "" : " " + UNAME[b]), note: fmt(n) + " " + UNAME[a] + " in " + UNAME[b], rate: cur ? "example rate: 1 USD = Rs 83.20" : "" };
+  }
+  if (!/[-+*\/x]/.test(t)) return null;
+  if (/[^\d+\-*\/x().\s]/.test(t)) return null;
+  const v = calcExpr(t.replace(/x/g, "*"));
+  if (v === null) return null;
+  return { val: fmt(v), note: "Calculated on this device", rate: "" };
+}
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      mode: "all", q: "", sel: "", menu: false, note: "", winMsg: "",
+      clips: CLIPS0, snips: SNIPS0, pwOn: true, installed: { "x-cal": true, "x-timers": true },
+      msgs: [
+        { who: "me", text: "Check my shop notice for spelling mistakes." },
+        { who: "ai", text: "I found 2 small mistakes in “Pongal offrs” and “Gandipuram”. Want me to fix them?", tag: "on this device" }
+      ],
+      draft: "", snipCount: 0
+    };
+  }
+
+  renderVals() {
+    const s = this.state;
+    const mode = s.mode;
+    const q = s.q.trim();
+    const ql = q.toLowerCase();
+    const hit = (r) => !ql || (r.title + " " + r.sub + " " + (r.sec || "")).toLowerCase().indexOf(ql) >= 0;
+    const groups = [];
+    const add = (sec, row) => {
+      let g = groups.find((x) => x.sec === sec);
+      if (!g) { g = { sec: sec, rows: [] }; groups.push(g); }
+      g.rows.push(row);
+    };
+
+    if (mode === "all") {
+      if (q) {
+        const c = parseCalc(q);
+        if (c) {
+          add("Calculator", R("calc", "Calculator", c.val, c.note, "calc", COL.calc, "Copy", c.val, [["Expression", q], ["Computed", "On this device"], ["Rate", c.rate || "Not needed"]], { isCalc: true, primary: "Copy result", big: true, note: c.rate }));
+        }
+      }
+      ALL_ROWS.filter(hit).forEach((r) => add(r.sec, r));
+      const sh = q || "…";
+      const links = [
+        R("q-wiki", "Quick links", "Search Tamil Wikipedia for " + (q ? "“" + sh + "”" : sh), "ta.wikipedia.org", "globe", COL.browser, "Open", q ? "Opens Tamil Wikipedia with your words filled in." : "Type something, and this link fills it in for you.", [["Opens in", "Browser"]]),
+        R("q-maps", "Quick links", "Search maps for " + (q ? "“" + sh + "”" : sh), "Maps, near Coimbatore", "link", COL.app, "Open", "Finds places near you. Your location is not sent unless you allow it.", [["Opens in", "Browser"]])
+      ];
+      links.forEach((r) => add("Quick links", r));
+      if (q) add("Ask", R("ask", "Ask", "Ask the AI: " + q, "Open AI chat with this question", "sparkle", COL.ai, "Ask", "Continue this question in AI chat. It will say whether the answer is on this device or from the cloud.", [["Goes to", "AI chat"]]));
+    } else if (mode === "clip") {
+      const cl = s.clips.filter((c) => !ql || (c.title + c.full).toLowerCase().indexOf(ql) >= 0);
+      cl.filter((c) => c.pinned).forEach((c) => add("Pinned", this.clipRow(c)));
+      cl.filter((c) => !c.pinned).forEach((c) => add("Recent", this.clipRow(c)));
+    } else if (mode === "snip") {
+      s.snips.filter((n) => !ql || (n.code + n.text).toLowerCase().indexOf(ql) >= 0).forEach((n) => {
+        add("Your snippets", R(n.id, "Snippet", n.code, n.text, "lines", COL.note, "Expand", n.text, [["Type", n.code], ["Expands to", n.text.length + " characters"], ["Works in", "Every app"]], { primary: "Copy expansion" }));
+      });
+    } else if (mode === "win") {
+      WINS.filter(hit).forEach((w) => {
+        add(w.sec, R(w.id, "Window layout", w.title, w.sub, "window", "#3A4652", "Apply", "Moves the front window: " + w.sub + ".", [["Window", "Sheets"], ["Layout", w.title]], { layout: w.rects.map((r) => ({ x: r[0], y: r[1], w: r[2], h: r[3], c: r[4] ? "#FF8A66" : "rgba(255,255,255,.38)" })), primary: "Apply layout" }));
+      });
+    } else if (mode === "ext") {
+      EXTS.filter(hit).forEach((x) => {
+        const on = !!s.installed[x.id];
+        add(on ? "Installed" : "Discover", R(x.id, "Extension", x.title, x.sub, x.ic, x.col, "", x.detail, [["Network", x.net], ["Sandbox", "Yes"], ["Status", on ? "Installed" : "Not installed"]], { isExt: true, installed: on, primary: on ? "Installed" : "Install" }));
+      });
+    }
+
+    const flat = [];
+    groups.forEach((g) => g.rows.forEach((r) => flat.push(r)));
+    const selRow = flat.find((r) => r.id === s.sel) || flat[0] || null;
+    const selId = selRow ? selRow.id : "";
+
+    let n = 0;
+    const entries = [];
+    groups.forEach((g) => {
+      if (!(g.rows.length === 1 && g.rows[0].isCalc)) entries.push({ isHead: true, isCalc: false, isRow: false, label: g.sec });
+      g.rows.forEach((r) => {
+        n++;
+        const on = r.id === selId ? "true" : "false";
+        const showChip = (mode === "all" || mode === "snip" || mode === "win") && n <= 9;
+        const pick = () => {
+          const patch = { sel: r.id, menu: false };
+          if (mode === "win") patch.winMsg = this.winText(r);
+          this.setState(patch);
+        };
+        const base = {
+          isHead: false, isCalc: !!r.isCalc, isRow: !r.isCalc, id: r.id, title: r.title, sub: r.sub, note: r.note || "", ic: r.ic, col: r.col,
+          on: on, pick: pick, layout: r.layout || [], hasLayout: !!r.layout, hasIcon: !r.layout,
+          hasTag: !!r.tagText, tagText: r.tagText || "",
+          hint: r.hint, hasHint: !!r.hint, chip: "Ctrl " + n, hasChip: showChip && !!r.hint
+        };
+        if (mode === "clip") {
+          const c = s.clips.find((x) => x.id === r.id);
+          base.hasPin = true; base.hasHint = false; base.hasChip = false;
+          base.pinned = c.pinned ? "true" : "false";
+          base.pinFill = c.pinned ? "#EAF0F5" : "none";
+          base.pinLabel = (c.pinned ? "Unpin " : "Pin ") + c.title;
+          base.togglePin = () => this.setState({ clips: s.clips.map((x) => x.id === c.id ? Object.assign({}, x, { pinned: !x.pinned }) : x) });
+          base.del = () => this.setState({ clips: s.clips.filter((x) => x.id !== c.id), note: "Deleted from clipboard history" });
+        }
+        if (mode === "ext") {
+          base.hasInstall = true; base.hasHint = false; base.hasChip = false;
+          base.installed = r.installed ? "true" : "false";
+          base.instLabel = r.installed ? "Installed" : "Install";
+          base.toggleInstall = () => this.toggleExt(r.id);
+        }
+        entries.push(base);
+      });
+    });
+
+    // preview
+    let pv = { title: "", kind: "", ic: ICONS.app, col: "#56616D", hasLayout: false, layout: [], hasSwatch: false, swatch: "", hasImage: false, hasText: true, detail: "", font: "Inter,sans-serif", fs: 14, fw: 400, meta: [] };
+    if (selRow) {
+      let clip = null;
+      if (mode === "clip") clip = s.clips.find((x) => x.id === selRow.id);
+      pv = {
+        title: selRow.title, kind: selRow.sec, ic: ICONS[selRow.ic] || ICONS.app, col: selRow.col,
+        hasLayout: !!selRow.layout, layout: selRow.layout || [],
+        hasSwatch: !!(clip && clip.swatch), swatch: clip && clip.swatch ? clip.swatch : "transparent",
+        hasImage: !!(clip && clip.image), hasText: !selRow.layout,
+        detail: clip ? clip.full : selRow.detail,
+        font: selRow.big ? "Sora,sans-serif" : (mode === "snip" ? "'IBM Plex Mono',monospace" : "Inter,sans-serif"),
+        fs: selRow.big ? 34 : (mode === "snip" ? 13 : 14), fw: selRow.big ? 600 : 400,
+        meta: (clip ? [["Kind", clip.kind], ["Copied", clip.pinned ? "Pinned" : "Today, 11:" + (10 + s.clips.indexOf(clip) * 3)], ["Length", clip.full.length + " characters"]] : selRow.meta).map((m) => ({ k: m[0], v: m[1] }))
+      };
+    }
+    entries.forEach((e) => { if (e.ic) e.ic = ICONS[e.ic] || ICONS.app; });
+
+    const prim = mode === "ai" ? "Send reply" : (selRow ? selRow.primary : "Open");
+
+    const doPrimary = () => {
+      if (mode === "ai") { this.send(null); return; }
+      if (!selRow) return;
+      if (mode === "win") { this.setState({ winMsg: this.winText(selRow) }); return; }
+      if (mode === "ext") { this.toggleExt(selRow.id); return; }
+      if (selRow.id === "ask") { this.setState({ mode: "ai", note: "", draft: q }); return; }
+      if (mode === "clip") { this.setState({ note: "Copied to clipboard: " + selRow.title }); return; }
+      if (mode === "snip") { this.setState({ note: "Copied expansion for " + selRow.title }); return; }
+      if (selRow.isCalc) { this.setState({ note: "Copied " + selRow.title }); return; }
+      if (selRow.danger) { this.setState({ note: "Asked first: a confirmation would appear before " + selRow.title }); return; }
+      this.setState({ note: selRow.primary + ": " + selRow.title });
+    };
+
+    const actNames = ["Open", "Open with", "Copy path", "Pin to dock", "Assign hotkey", "Add alias"];
+    const actions = actNames.map((a) => ({
+      label: a,
+      run: () => this.setState({ menu: false, note: a + (selRow ? ": " + selRow.title : "") + " (example)" })
+    }));
+
+    const modeDefs = [["all", "All"], ["clip", "Clipboard"], ["snip", "Snippets"], ["win", "Windows"], ["ai", "AI chat"], ["ext", "Extensions"]];
+    const modes = modeDefs.map((d) => ({
+      label: d[1], on: mode === d[0] ? "true" : "false",
+      pick: () => this.setState({ mode: d[0], sel: "", menu: false, note: "", winMsg: "" })
+    }));
+
+    const msgsRev = s.msgs.map((m) => {
+      const me = m.who === "me";
+      const dev = m.tag === "on this device";
+      return {
+        isAi: !me, text: m.text, tag: m.tag || "",
+        align: me ? "flex-end" : "flex-start",
+        bg: me ? "#FF8A66" : "rgba(255,255,255,.09)", fg: me ? "#1A0E09" : "#EAF0F5",
+        tagBg: dev ? "rgba(159,211,255,.14)" : "rgba(255,138,102,.14)", tagFg: dev ? "#9FD3FF" : "#FFB59D"
+      };
+    }).reverse();
+    const presets = PRESETS.map((p) => {
+      const dev = p.tag === "on this device";
+      return {
+        label: p.label, sub: p.sub, tag: p.tag,
+        tagBg: dev ? "rgba(159,211,255,.14)" : "rgba(255,138,102,.14)", tagFg: dev ? "#9FD3FF" : "#FFB59D",
+        run: () => this.setState({ msgs: s.msgs.concat([{ who: "me", text: p.ask }, { who: "ai", text: p.reply, tag: p.tag }]) })
+      };
+    });
+
+    return {
+      q: s.q, onQ: (e) => this.setState({ q: e.target.value, sel: "" }),
+      modes: modes, entries: entries, empty: flat.length === 0 && mode !== "ai",
+      isClip: mode === "clip", isSnip: mode === "snip", isAi: mode === "ai", isList: mode !== "ai", isExt: mode === "ext",
+      pwOn: s.pwOn ? "true" : "false", pwText: s.pwOn ? "ON" : "OFF",
+      togglePw: () => this.setState({ pwOn: !s.pwOn }),
+      newSnippet: () => {
+        const k = s.snipCount + 1;
+        const id = "n-new" + k;
+        this.setState({ snips: s.snips.concat([{ id: id, code: ";new" + k, text: "Write what this should expand to." }]), sel: id, snipCount: k, note: "New snippet added" });
+      },
+      hasWinMsg: mode === "win" && !!s.winMsg, winMsg: s.winMsg,
+      undoWin: () => this.setState({ winMsg: "", note: "Undone" }),
+      hasSel: !!selRow, pv: pv,
+      msgsRev: msgsRev, presets: presets, draft: s.draft,
+      onDraft: (e) => this.setState({ draft: e.target.value }),
+      send: (e) => this.send(e),
+      primaryLabel: prim, doPrimary: doPrimary,
+      menuOpen: s.menu ? "true" : "false",
+      toggleMenu: () => this.setState({ menu: !s.menu }),
+      actions: actions, note: s.note
+    };
+  }
+
+  clipRow(c) {
+    const ic = c.kind === "Link" ? "link" : c.kind === "Colour" ? "dropper" : c.kind === "Image" ? "image" : "clip";
+    const col = c.kind === "Colour" ? c.swatch : c.kind === "Link" ? "#2F6F86" : c.kind === "Image" ? "#C9705A" : "#4A5B6C";
+    return R(c.id, c.pinned ? "Pinned clip" : "Clip", c.title, c.kind + (c.pinned ? ", pinned" : ""), ic, col, "Copy", c.full, [], { primary: "Copy" });
+  }
+
+  winText(r) {
+    return r.id === "w-restore" ? "Sheets restored to its earlier size" : "Sheets moved to " + r.title;
+  }
+
+  toggleExt(id) {
+    const cur = this.state.installed;
+    const next = Object.assign({}, cur);
+    next[id] = !cur[id];
+    this.setState({ installed: next, note: next[id] ? "Installed in a sandbox" : "Removed" });
+  }
+
+  send(e) {
+    if (e && e.preventDefault) e.preventDefault();
+    const t = this.state.draft.trim();
+    if (!t) return;
+    const c = CANNED[this.state.msgs.length % CANNED.length];
+    this.setState({ msgs: this.state.msgs.concat([{ who: "me", text: t }, { who: "ai", text: c.text, tag: c.tag }]), draft: "" });
+  }
+}
+</script>
+</body>
+</html>

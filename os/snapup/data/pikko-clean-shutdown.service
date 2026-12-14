@@ -1,0 +1,27 @@
+[Unit]
+Description=Remember that the computer was shut down properly
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
+Documentation=file:///usr/share/doc/pikko-os/README
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+RequiresMountsFor=/var/lib/pikko
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Boot: read and remove last shutdown's marker into /run/pikko/boot-report.json.
+RuntimeDirectory=pikko
+RuntimeDirectoryPreserve=yes
+StateDirectory=pikko
+ExecStart=/usr/bin/pikko-snapup boot-report
+# Shutdown (and only an orderly one reaches here): write the marker.
+ExecStop=/usr/bin/pikko-snapup mark-clean-shutdown
+# A prepared update the root has outgrown (packages or /etc changed since the snapshot) is dropped
+# now, so the next start cannot boot it and lose those changes. A failure here never blocks a shutdown.
+ExecStop=-/usr/bin/pikko-snapup drop-stale
+
+[Install]
+WantedBy=sysinit.target

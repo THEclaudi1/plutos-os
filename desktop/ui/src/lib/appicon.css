@@ -1,0 +1,21 @@
+/* A drawn app icon (AppIcon) fills its surface's tile: the art brings its own
+   shape, colour and light, so the tile's letter background goes. */
+.art {
+  background: none;
+  overflow: visible;
+}
+.art > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Pointing at an app lifts its icon a little (transform only, so the GPU does
+   it); not with reduced motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .art > svg {
+    transition: transform var(--dur-fast) var(--ease-standard);
+  }
+  :is(button, a):hover > .art > svg {
+    transform: translateY(-2px) scale(1.06);
+  }
+}

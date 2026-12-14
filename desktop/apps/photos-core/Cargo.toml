@@ -1,0 +1,26 @@
+[package]
+name = "pikko-photos-core"
+description = "Plutos Photos: folder scanning, EXIF, SQLite index and thumbnails (GTK-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# HEIC/HEIF through libheif. Off where libheif-dev is missing; its absence only disables HEIC.
+heic = ["dep:libheif-rs"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+kamadak-exif = "0.6"
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+walkdir = "2"
+libheif-rs = { version = "2", optional = true, default-features = false, features = ["v1_17"] }
+
+[dev-dependencies]
+tempfile = "3"

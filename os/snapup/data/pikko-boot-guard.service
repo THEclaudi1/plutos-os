@@ -1,0 +1,11 @@
+[Unit]
+Description=Restart a prepared update that never reached the sign-in screen
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
+Documentation=file:///usr/share/doc/pikko-os/README
+
+[Service]
+Type=oneshot
+# Does nothing unless this start is an unconfirmed pending one; then the boot loader's
+# try counter decides between one more try and the last good version.
+ExecStart=/usr/bin/pikko-snapup guard

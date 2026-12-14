@@ -29,7 +29,11 @@ fn wrapped_text_has_matching_nonce_fences() {
 
 #[test]
 fn masks_common_secrets() {
-    let pem = concat!("-----BEGIN RSA PRIV", "ATE KEY-----\nMIIEabc\n-----END RSA PRIV", "ATE KEY-----");
+    let pem = concat!(
+        "-----BEGIN RSA PRIV",
+        "ATE KEY-----\nMIIEabc\n-----END RSA PRIV",
+        "ATE KEY-----"
+    );
     for secret in [
         concat!("sk-or-", "v1-abc1234567890def"),
         concat!("ghp_", "abcdefghijklmnopqrstuvwxyz0123456789"),
@@ -42,7 +46,10 @@ fn masks_common_secrets() {
         assert!(!out.contains("hunter2") && !out.contains("MIIEabc") && !out.contains("EXAMPLE"));
         assert!(!out.contains("abcdefghij"));
     }
-    assert_eq!(mask_secrets("Please set brightness to 40%"), "Please set brightness to 40%");
+    assert_eq!(
+        mask_secrets("Please set brightness to 40%"),
+        "Please set brightness to 40%"
+    );
 }
 
 #[test]
@@ -50,8 +57,14 @@ fn masks_more_kinds_of_secrets() {
     let cases = [
         (concat!("xox", "b-123456789012-abcdefghijklmnop"), "xoxb-"),
         (concat!("xox", "p-123456789012-abcdefghijklmnop"), "xoxp-"),
-        (concat!("AIza", "SyA1234567890abcdefghijklmnopqrstuv"), "AIza"),
-        ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_def-123", "eyJ"),
+        (
+            concat!("AIza", "SyA1234567890abcdefghijklmnopqrstuv"),
+            "AIza",
+        ),
+        (
+            "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abc_def-123",
+            "eyJ",
+        ),
         ("my password is hunter2", "hunter2"),
         ("Password: correcthorse", "correcthorse"),
         ("my pin is 4821", "4821"),

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Notes app</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+button{font-family:Inter,sans-serif;cursor:pointer;color:#EAF0F5}
+button:focus-visible,input:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+.mb{background:none;border:0;color:#C9D6E0;font:500 13px Inter,sans-serif;height:36px;padding:0 10px;border-radius:8px}
+.mb:hover{background:rgba(255,255,255,.1)}
+.dk{position:relative;width:44px;height:44px;border-radius:12px;border:0;display:grid;place-items:center;padding:0}
+.dk:hover{filter:brightness(1.12)}
+.fold{display:flex;align-items:center;gap:10px;width:100%;height:42px;padding:0 12px;border:0;border-radius:10px;background:none;font:500 14px Inter,sans-serif;text-align:left}
+.fold:hover{background:rgba(255,255,255,.06)}
+.fold[data-on="true"]{background:rgba(255,255,255,.12)}
+.nrow{display:block;width:100%;text-align:left;border:0;border-radius:12px;background:none;padding:10px 12px;min-height:40px}
+.nrow:hover{background:rgba(255,255,255,.06)}
+.nrow[data-on="true"]{background:rgba(255,255,255,.12)}
+.act{display:flex;align-items:center;gap:8px;height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.13);background:rgba(255,255,255,.06);font:500 13px Inter,sans-serif}
+.act:hover{background:rgba(255,255,255,.12)}
+.ck{display:flex;align-items:center;gap:12px;width:100%;min-height:40px;border:0;background:none;text-align:left;font:400 15px Inter,sans-serif;color:#14202B;padding:4px 0}
+.ck .bx{width:20px;height:20px;border-radius:6px;border:2px solid #5A6B78;display:grid;place-items:center;flex:none}
+.ck .tick{display:none}
+.ck[data-on="true"] .bx{background:#2F7A59;border-color:#2F7A59}
+.ck[data-on="true"] .tick{display:block}
+.ck[data-on="true"] .lbl{text-decoration:line-through;color:#5A6B78}
+input::placeholder{color:#B4C3CF}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, sans-serif; color: #EAF0F5">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+<div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+<svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+
+<div class="glass" style="position:absolute;left:0;top:0;right:0;height:36px;border-radius:0;border-width:0 0 1px 0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 14px;z-index:5">
+  <div style="display:flex;align-items:center;gap:8px">
+    <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+    <span style="font:600 14px Sora,sans-serif;margin-right:6px">Notes</span>
+    <button class="mb">File</button><button class="mb">Edit</button><button class="mb">View</button>
+  </div>
+  <div style="font:400 12px 'IBM Plex Mono',monospace;color:#EAF0F5;white-space:pre">Fri 27 Nov  11:20</div>
+  <div style="display:flex;align-items:center;justify-content:flex-end;gap:14px;font:500 12px Inter,sans-serif;color:#C9D6E0">
+    <span style="display:flex;align-items:center;gap:6px"><span aria-hidden="true" style="width:7px;height:7px;border-radius:50%;background:#9FD3FF;display:block"></span>AI on device</span>
+    <span>Wi-Fi</span><span>81%</span>
+  </div>
+</div>
+
+<div class="glass" style="position:absolute;left:64px;top:56px;width:1312px;height:740px;border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.45);display:flex;flex-direction:column;overflow:hidden;z-index:2">
+  <div style="height:48px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 10px 0 16px;border-bottom:1px solid rgba(255,255,255,.08)">
+    <div style="display:flex;align-items:center;gap:10px">
+      <span style="width:28px;height:28px;border-radius:8px;background:#C79A55;display:grid;place-items:center"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8 9h8M8 13h8M8 17h5"></path></svg></span>
+      <span style="font:600 15px Sora,sans-serif">Notes</span>
+      <span style="font:400 12px 'IBM Plex Mono',monospace;color:#C9D6E0">7 notes, all kept on this computer</span>
+    </div>
+    <button aria-label="Close Notes" style="width:40px;height:40px;border-radius:10px;border:0;background:none;display:grid;place-items:center"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid rgba(255,255,255,.08)">
+    <form onSubmit="{{ onAsk }}" style="display:flex;align-items:center;gap:8px;flex:1;max-width:620px;height:40px;padding:0 6px 0 12px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.13)">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg>
+      <label for="notes-ask" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Ask Notes</label>
+      <input id="notes-ask" type="text" value="{{ ask }}" onChange="{{ onAskText }}" placeholder="Ask Notes: what did I plan for Diwali?" style="flex:1;height:36px;background:none;border:0;color:#EAF0F5;font:400 14px Inter,sans-serif;outline-offset:6px">
+      <button type="submit" style="height:32px;padding:0 14px;border-radius:999px;border:0;background:#FF8A66;color:#1A0E09;font:600 13px Inter,sans-serif">Ask</button>
+    </form>
+    <span style="flex:1"></span>
+    <button onClick="{{ newNote }}" style="display:flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:10px;border:0;background:#FF8A66;color:#1A0E09;font:600 14px Inter,sans-serif"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#1A0E09" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>New note</button>
+  </div>
+
+  <div style="flex:1;min-height:0;display:flex">
+    <nav aria-label="Folders" style="width:210px;flex:none;padding:14px 10px;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;gap:4px">
+      <div style="font:500 11px 'IBM Plex Mono',monospace;color:#C9D6E0;letter-spacing:.06em;padding:0 12px 8px">FOLDERS</div>
+      <sc-for list="{{ folders }}" as="f" hint-placeholder-count="5">
+        <button class="fold" data-on="{{ f.on }}" onClick="{{ f.pick }}" aria-pressed="{{ f.on }}">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ f.d }}"></path></svg>
+          <span style="flex:1">{{ f.label }}</span>
+          <span style="font:400 12px 'IBM Plex Mono',monospace;color:#C9D6E0">{{ f.count }}</span>
+        </button>
+      </sc-for>
+    </nav>
+
+    <section aria-label="Note list" style="width:330px;flex:none;border-right:1px solid rgba(255,255,255,.08);padding:12px 10px;overflow:auto;display:flex;flex-direction:column;gap:2px">
+      <sc-for list="{{ list }}" as="n" hint-placeholder-count="5">
+        <button class="nrow" data-on="{{ n.on }}" onClick="{{ n.pick }}">
+          <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">
+            <span style="font:600 14px Inter,sans-serif;color:#EAF0F5;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ n.title }}</span>
+            <span style="font:400 11px 'IBM Plex Mono',monospace;color:#C9D6E0;flex:none">{{ n.date }}</span>
+          </div>
+          <div style="font:400 13px Inter,sans-serif;color:#C9D6E0;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ n.first }}</div>
+        </button>
+      </sc-for>
+      <sc-if value="{{ emptyList }}" hint-placeholder-val="{{ false }}">
+        <div style="padding:24px 12px;color:#C9D6E0;font:400 14px Inter,sans-serif">No notes here yet. Press New note to start one.</div>
+      </sc-if>
+    </section>
+
+    <section aria-label="Editor" style="flex:1;min-width:0;display:flex;flex-direction:column;padding:12px 16px 14px;gap:10px">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <button class="act" onClick="{{ doChecklist }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7l2 2 3-4M4 17l2 2 3-4M13 7h7M13 17h7"></path></svg>Turn into checklist</button>
+        <button class="act" onClick="{{ doSummary }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h6"></path></svg>Summarise</button>
+        <button class="act" onClick="{{ doRemind }}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15z M10 21h4"></path></svg>Remind me</button>
+        <span style="flex:1"></span>
+        <button class="act" onClick="{{ togglePin }}" aria-pressed="{{ cur.pinned }}">{{ cur.pinLabel }}</button>
+      </div>
+
+      <sc-if value="{{ hasNotice }}" hint-placeholder-val="{{ false }}">
+        <div role="status" style="display:flex;align-items:center;gap:10px;padding:10px 14px;border-radius:12px;background:rgba(255,255,255,.07);font:400 13px Inter,sans-serif">
+          <span style="padding:2px 10px;border-radius:999px;background:rgba(159,211,255,.14);color:#9FD3FF;font:500 11px 'IBM Plex Mono',monospace">on this device</span>{{ notice }}
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ hasSummary }}" hint-placeholder-val="{{ false }}">
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1)">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+            <span style="font:600 13px Sora,sans-serif">Summary</span>
+            <span style="padding:2px 10px;border-radius:999px;background:rgba(159,211,255,.14);color:#9FD3FF;font:500 11px 'IBM Plex Mono',monospace">on this device</span>
+          </div>
+          <div style="font:400 14px/1.5 Inter,sans-serif;color:#EAF0F5">{{ summaryText }}</div>
+        </div>
+      </sc-if>
+
+      <sc-if value="{{ hasAnswer }}" hint-placeholder-val="{{ true }}">
+        <div style="padding:12px 14px;border-radius:12px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1)">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg>
+            <span style="font:600 13px Sora,sans-serif">{{ answerHead }}</span>
+            <span style="padding:2px 10px;border-radius:999px;background:rgba(159,211,255,.14);color:#9FD3FF;font:500 11px 'IBM Plex Mono',monospace">on this device</span>
+            <span style="flex:1"></span>
+            <sc-if value="{{ answerFound }}" hint-placeholder-val="{{ true }}">
+              <button onClick="{{ openAnswer }}" style="height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:none;font:500 13px Inter,sans-serif;color:#9FD3FF">Open note</button>
+            </sc-if>
+          </div>
+          <sc-for list="{{ answerLines }}" as="l" hint-placeholder-count="3">
+            <div style="font:400 14px/1.5 Inter,sans-serif;color:#EAF0F5">{{ l.t }}</div>
+          </sc-for>
+        </div>
+      </sc-if>
+
+      <div style="flex:1;min-height:0;border-radius:14px;background:#F7F9FA;color:#14202B;display:flex;flex-direction:column;padding:18px 24px 10px;box-shadow:0 8px 30px rgba(0,0,0,.25)">
+        <label for="note-title" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Note title</label>
+        <input id="note-title" type="text" value="{{ cur.title }}" onChange="{{ onTitle }}" style="border:0;background:none;font:600 24px Sora,sans-serif;color:#14202B;padding:0;height:40px;outline-offset:4px">
+        <div style="font:400 12px 'IBM Plex Mono',monospace;color:#4B5B68;margin:2px 0 8px">{{ cur.meta }}</div>
+        <label for="note-body" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Note text</label>
+        <textarea id="note-body" value="{{ cur.body }}" onChange="{{ onBody }}" placeholder="Start typing, or press Ask above." style="flex:1;min-height:60px;resize:none;border:0;background:none;font:400 15px/1.65 Inter,sans-serif;color:#14202B;padding:0;outline-offset:4px"></textarea>
+        <sc-if value="{{ hasItems }}" hint-placeholder-val="{{ true }}">
+          <div role="group" aria-label="Checklist" style="max-height:210px;overflow:auto;border-top:1px solid #D5DEE4;padding-top:8px;margin-top:6px">
+            <sc-for list="{{ items }}" as="it" hint-placeholder-count="5">
+              <button class="ck" role="checkbox" aria-checked="{{ it.on }}" data-on="{{ it.on }}" onClick="{{ it.toggle }}">
+                <span class="bx"><svg class="tick" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></span>
+                <span class="lbl">{{ it.t }}</span>
+              </button>
+            </sc-for>
+          </div>
+        </sc-if>
+        <div style="display:flex;justify-content:space-between;padding-top:8px;font:400 12px 'IBM Plex Mono',monospace;color:#4B5B68" role="status">
+          <span>{{ saved }}</span><span>{{ cur.words }}</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="glass" style="position:absolute;bottom:16px;left:50%;transform:translateX(-50%);border-radius:22px;padding:8px 12px;display:flex;align-items:center;gap:10px;z-index:4">
+  <a href="Main.dc.html" style="display:flex;align-items:center;gap:10px;height:44px;padding:0 18px 0 8px;border-radius:999px;background:rgba(255,255,255,.08);color:#EAF0F5;text-decoration:none;font:500 14px Inter,sans-serif"><span style="width:28px;height:28px;border-radius:9px;background:#FF8A66;display:grid;place-items:center"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#1A0E09" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg></span>Ask your computer anything</a>
+  <span aria-hidden="true" style="width:1px;height:28px;background:rgba(255,255,255,.12)"></span>
+  <button class="dk" aria-label="Files" style="background:#3559A8"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></button>
+  <button class="dk" aria-label="Browser" style="background:#2F6F86"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg></button>
+  <button class="dk" aria-label="Docs" style="background:#4A6FC9"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z M14 3v4h4 M9 12h6M9 16h6"></path></svg></button>
+  <button class="dk" aria-label="Notes (open)" style="background:#C79A55"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z M8 9h8M8 13h8M8 17h5"></path></svg><span aria-hidden="true" style="position:absolute;bottom:-6px;left:50%;margin-left:-2px;width:4px;height:4px;border-radius:50%;background:#FFFFFF"></span></button>
+  <button class="dk" aria-label="Music" style="background:#7A5C9E"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V6l10-2v12 M9 18a3 3 0 1 1-3-3 M19 16a3 3 0 1 1-3-3"></path></svg></button>
+  <button class="dk" aria-label="Settings" style="background:#56616D"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"></path><circle cx="15" cy="7" r="2"></circle><circle cx="9" cy="17" r="2"></circle></svg></button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const NOTES = [
+  { id: 'bakery1', folder: 'bakery', pinned: true, shared: false, title: 'Saturday bakery orders', date: 'Today',
+    body: 'Orders for Saturday 28 Nov. Tick each one when it is packed.',
+    items: [
+      { t: '2 kg eggless cake for Priya (pickup 5 pm)', done: true },
+      { t: '6 plum cakes for the Ooty order', done: false },
+      { t: 'Buy 5 kg butter from the Gandhipuram wholesaler', done: false },
+      { t: 'Print 40 labels for the sweet boxes', done: false },
+      { t: 'Ask Ravi to deliver the Race Course order', done: false }
+    ] },
+  { id: 'diwali', folder: 'family', pinned: true, shared: false, title: 'Diwali plan', date: '12 Oct',
+    body: 'Diwali on 8 Nov: Amma wants murukku and adhirasam for 40 people.\nBuy new lamps and flowers at Gandhipuram market on Friday.\nCall Kavin about train tickets to Madurai.\nSweet boxes for neighbours: order by Sunday.' },
+  { id: 'pricing', folder: 'bakery', pinned: false, shared: false, title: 'Cake price list', date: 'Yesterday',
+    body: '1 kg vanilla: ₹650\n1 kg chocolate truffle: ₹850\n2 kg custom cake: ₹1,800\nPlum cake box of 6: ₹1,200\nDelivery within Coimbatore: ₹60' },
+  { id: 'ooty', folder: 'family', pinned: false, shared: true, title: 'Ooty trip packing', date: '21 Nov',
+    body: 'Shared with Meena and Ravi.\nWoollens and rain jackets for everyone.\nBook the toy train for Saturday morning.\nCarry homemade snacks and a flask.',
+    },
+  { id: 'rasam', folder: 'family', pinned: false, shared: true, title: 'Amma’s rasam powder', date: '14 Nov',
+    body: 'Dry roast coriander seed, toor dal and red chillies.\nAdd pepper and cumin at the end.\nGrind coarsely. Keeps for two months.' },
+  { id: 'fees', folder: 'family', pinned: false, shared: false, title: 'School fees', date: '9 Nov',
+    body: 'Kavin’s term fee ₹18,500 is due on 5 Dec.\nPay at the school office or by bank transfer.' },
+  { id: 'supplier', folder: 'bakery', pinned: false, shared: false, title: 'Supplier numbers', date: '2 Nov',
+    body: 'Flour and sugar: Murugan Traders, Town Hall.\nPacking boxes: Selvam Packaging, Peelamedu.\nCall before 10 am for same-day delivery.' }
+];
+
+function linesOf(body) { return body.split('\n').map((l) => l.trim()).filter((l) => l.length > 0); }
+
+function findAnswer(notes, q) {
+  const stop = ['what', 'did', 'for', 'about', 'have', 'from', 'with', 'when', 'where', 'which', 'that', 'this', 'and', 'the', 'you', 'are', 'was', 'any', 'show', 'tell'];
+  const toks = q.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(' ').filter((w) => w.length > 2 && stop.indexOf(w) < 0);
+  let best = null, bs = 0;
+  notes.forEach((n) => {
+    const hay = (n.title + ' ' + n.body + ' ' + (n.items || []).map((i) => i.t).join(' ')).toLowerCase();
+    let s = 0;
+    toks.forEach((t) => { if (hay.indexOf(t) >= 0) s += 1; if (n.title.toLowerCase().indexOf(t) >= 0) s += 2; });
+    if (s > bs) { bs = s; best = n; }
+  });
+  return best ? best.id : null;
+}
+
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      notes: NOTES, sel: 'bakery1', folder: 'all', ask: 'what did I plan for Diwali?',
+      answer: { id: findAnswer(NOTES, 'what did I plan for Diwali?'), q: 'what did I plan for Diwali?' },
+      summary: null, notice: '', saved: 'Saved on this device · 11:20'
+    };
+  }
+  patch(id, p) {
+    this.setState({ notes: this.state.notes.map((n) => (n.id === id ? Object.assign({}, n, p) : n)), saved: 'Saved on this device · just now' });
+  }
+  renderVals() {
+    const s = this.state;
+    const cur = s.notes.find((n) => n.id === s.sel) || s.notes[0];
+    const inF = (n) => s.folder === 'all' || (s.folder === 'pinned' && n.pinned) || (s.folder === 'shared' && n.shared) || n.folder === s.folder;
+    const first = (n) => linesOf(n.body)[0] || (n.items && n.items[0] ? n.items[0].t : 'Empty note');
+    const list = s.notes.filter(inF).map((n) => ({
+      id: n.id, title: n.title, first: first(n), date: n.date, on: String(n.id === cur.id),
+      pick: () => this.setState({ sel: n.id, summary: null, notice: '' })
+    }));
+    const defs = [
+      { id: 'all', label: 'All notes', d: 'M5 4h14v16H5z M8 9h8M8 13h8', count: s.notes.length },
+      { id: 'pinned', label: 'Pinned', d: 'M12 3l3 6 5 1-4 4 1 6-5-3-5 3 1-6-4-4 5-1z', count: s.notes.filter((n) => n.pinned).length },
+      { id: 'bakery', label: 'Bakery', d: 'M4 14h16v5H4z M6 14c0-4 3-6 6-6s6 2 6 6', count: s.notes.filter((n) => n.folder === 'bakery').length },
+      { id: 'family', label: 'Family', d: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z M3 20c0-3 3-5 6-5s6 2 6 5 M17 9a2.5 2.5 0 1 0 0-5 M17 14c2.5 0 4 2 4 5', count: s.notes.filter((n) => n.folder === 'family').length },
+      { id: 'shared', label: 'Shared', d: 'M12 4v11 M8 8l4-4 4 4 M5 14v6h14v-6', count: s.notes.filter((n) => n.shared).length }
+    ];
+    const folders = defs.map((f) => Object.assign({}, f, { on: String(f.id === s.folder), pick: () => this.setState({ folder: f.id }) }));
+    const items = (cur.items || []).map((it, i) => ({
+      t: it.t, on: String(it.done),
+      toggle: () => this.patch(cur.id, { items: cur.items.map((x, j) => (j === i ? { t: x.t, done: !x.done } : x)) })
+    }));
+    const wordCount = linesOf(cur.body).join(' ').split(' ').filter((w) => w).length;
+    const ans = s.answer && s.answer.id ? s.notes.find((n) => n.id === s.answer.id) : null;
+    const ansLines = ans ? (linesOf(ans.body).length ? linesOf(ans.body) : (ans.items || []).map((i) => i.t)).slice(0, 3).map((t) => ({ t })) : [{ t: 'I could not find that in your notes. Try another word.' }];
+    return {
+      folders, list, items, emptyList: list.length === 0,
+      cur: { title: cur.title, body: cur.body, pinned: String(cur.pinned), pinLabel: cur.pinned ? 'Unpin' : 'Pin note',
+        meta: (cur.folder === 'none' ? 'No folder' : cur.folder.charAt(0).toUpperCase() + cur.folder.slice(1)) + (cur.shared ? ' · Shared' : '') + ' · ' + cur.date,
+        words: wordCount + ' words' },
+      hasItems: items.length > 0,
+      saved: s.saved,
+      ask: s.ask,
+      onAskText: (e) => this.setState({ ask: e.target.value }),
+      onAsk: (e) => { e.preventDefault(); if (!s.ask.trim()) return; this.setState({ answer: { id: findAnswer(s.notes, s.ask), q: s.ask } }); },
+      hasAnswer: !!s.answer,
+      answerFound: !!ans,
+      answerHead: ans ? 'From “' + ans.title + '”' : 'Nothing found',
+      answerLines: ansLines,
+      openAnswer: () => { if (ans) this.setState({ sel: ans.id, folder: 'all', summary: null, notice: '' }); },
+      hasNotice: s.notice !== '', notice: s.notice,
+      hasSummary: !!s.summary && s.summary.id === cur.id, summaryText: s.summary ? s.summary.text : '',
+      onTitle: (e) => this.patch(cur.id, { title: e.target.value }),
+      onBody: (e) => this.patch(cur.id, { body: e.target.value }),
+      togglePin: () => this.patch(cur.id, { pinned: !cur.pinned }),
+      newNote: () => {
+        const id = 'n' + Date.now();
+        this.setState({ notes: [{ id, folder: 'none', pinned: false, shared: false, title: 'Untitled note', date: 'Today', body: '' }].concat(s.notes), sel: id, folder: 'all', summary: null, notice: '', saved: 'Not saved yet' });
+      },
+      doChecklist: () => {
+        if (cur.items && cur.items.length) { this.setState({ notice: 'This note is already a checklist. Tick items below.' }); return; }
+        const ls = linesOf(cur.body);
+        let head = ls[0] || '', rest = ls.slice(1);
+        if (ls.length === 1) { rest = ls[0].split(/,| and /).map((x) => x.trim()).filter((x) => x); head = ''; }
+        if (!rest.length) { this.setState({ notice: 'Write a few lines first, then I can make a checklist.' }); return; }
+        this.patch(cur.id, { body: head, items: rest.map((t) => ({ t, done: false })) });
+        this.setState({ notice: 'Made a checklist with ' + rest.length + ' items.' });
+      },
+      doSummary: () => {
+        let text;
+        if (cur.items && cur.items.length) {
+          const done = cur.items.filter((i) => i.done).length;
+          const next = cur.items.find((i) => !i.done);
+          text = cur.items.length + ' items, ' + done + ' done.' + (next ? ' Next: ' + next.t + '.' : ' All finished.');
+        } else {
+          const ls = linesOf(cur.body);
+          text = ls.length ? ls[0] + (ls.length > 1 ? ' Also: ' + ls.slice(1, 3).join(' ') : '') : 'This note is empty.';
+        }
+        this.setState({ summary: { id: cur.id, text }, notice: '' });
+      },
+      doRemind: () => this.setState({ notice: 'Reminder set for tomorrow, 9:00 am, about “' + cur.title + '”.' })
+    };
+  }
+}
+</script>
+</body>
+</html>

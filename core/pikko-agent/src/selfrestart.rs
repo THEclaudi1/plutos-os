@@ -35,7 +35,12 @@ pub struct ExeStamp {
 /// version counts as a new file.
 pub fn stamp(path: &Path) -> Option<ExeStamp> {
     let m = std::fs::metadata(path).ok()?;
-    Some(ExeStamp { dev: m.dev(), ino: m.ino(), mtime: m.mtime(), mtime_nsec: m.mtime_nsec() })
+    Some(ExeStamp {
+        dev: m.dev(),
+        ino: m.ino(),
+        mtime: m.mtime(),
+        mtime_nsec: m.mtime_nsec(),
+    })
 }
 
 pub struct ExeWatch {
@@ -47,7 +52,11 @@ pub struct ExeWatch {
 impl ExeWatch {
     pub fn new(path: PathBuf) -> Self {
         let original = stamp(&path);
-        ExeWatch { path, original, first_seen: None }
+        ExeWatch {
+            path,
+            original,
+            first_seen: None,
+        }
     }
 
     /// The program file this daemon started from, as captured at start.
@@ -75,7 +84,12 @@ impl ExeWatch {
 
 /// Restart only when no request is running and no update is running. Pending
 /// approvals hold the restart back for at most [`APPROVAL_GRACE`].
-pub fn should_restart(replaced_for: Duration, in_flight: usize, pending: usize, updating: bool) -> bool {
+pub fn should_restart(
+    replaced_for: Duration,
+    in_flight: usize,
+    pending: usize,
+    updating: bool,
+) -> bool {
     in_flight == 0 && !updating && (pending == 0 || replaced_for >= APPROVAL_GRACE)
 }
 
