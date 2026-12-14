@@ -57,9 +57,15 @@ call() { shell_call_as "$1" "$2"; }
 
 # ---- the saved thread
 THREAD='{"v":1,"items":[{"id":"a1","kind":"assistant","at":1,"text":"Good morning."},{"id":"f1","kind":"file","at":2,"token":"f999","name":"x.xlsx"}]}'
-reply="$(call home "$(python3 -c 'import json,sys; print(json.dumps({"id":1,"body":{"call":"home_thread_save","args":{"json":sys.argv[1]}}}))' "$THREAD")")"
-rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the thread is saved"
-reply="$(call home '{"id":2,"body":{"call":"home_thread_load"}}')"
+# The live home page saves its own thread a moment after it changes, which can
+# replace the test's thread between the save and the load; try a few times.
+for _ in 1 2 3 4 5; do
+  reply="$(call home "$(python3 -c 'import json,sys; print(json.dumps({"id":1,"body":{"call":"home_thread_save","args":{"json":sys.argv[1]}}}))' "$THREAD")")"
+  rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the thread is saved"
+  reply="$(call home '{"id":2,"body":{"call":"home_thread_load"}}')"
+  [ "$(json_get "$reply" 'len(json.loads(j["ok"]["json"])["items"])')" = 1 ] && break
+  sleep 2
+done
 rig_assert_eq "$(json_get "$reply" 'len(json.loads(j["ok"]["json"])["items"])')" 1 \
   "a file token the host never issued is dropped; the message is kept"
 FILE="$XDG_DATA_HOME/pikko/home/thread.json"
