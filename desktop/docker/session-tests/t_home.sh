@@ -73,8 +73,14 @@ reply="$(call menu_bar '{"id":5,"body":{"call":"home_job_act","args":{"id":"1111
 rig_assert_eq "$(json_get "$reply" 'j["err"] is not None')" True "only the home acts on jobs"
 reply="$(call home '{"id":6,"body":{"call":"home_open_file","args":{"token":"f1234","with":"default"}}}')"
 rig_assert_eq "$(json_get "$reply" 'j["err"] is not None')" True "a file token the host never issued opens nothing"
-echo '{ broken' >"$FILE"
-reply="$(call home '{"id":7,"body":{"call":"home_thread_load"}}')"
+# The live home page saves its own thread a moment after it changes, which can
+# rewrite the file between the write and the load; try a few times.
+for _ in 1 2 3 4 5; do
+  echo '{ broken' >"$FILE"
+  reply="$(call home '{"id":7,"body":{"call":"home_thread_load"}}')"
+  [ "$(json_get "$reply" 'j["ok"]["damaged"]')" = True ] && break
+  sleep 2
+done
 rig_assert_eq "$(json_get "$reply" 'j["ok"]["damaged"]')" True "a damaged thread is said to be"
 [ -f "$FILE.bad" ] || rig_assert_eq "missing" "thread.json.bad" "and moved aside"
 reply="$(call home '{"id":8,"body":{"call":"home_thread_clear"}}')"

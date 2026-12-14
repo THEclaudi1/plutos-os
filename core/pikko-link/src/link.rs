@@ -103,6 +103,8 @@ struct Inner {
     events: broadcast::Sender<Value>,
     rooms: Mutex<HashMap<String, Room>>,
     pairing: Mutex<Option<Pairing>>,
+    /// Ids of the phones with a live, encrypted connection now.
+    connected: Mutex<std::collections::HashSet<String>>,
     next_pairing: std::sync::atomic::AtomicU64,
     shutdown: watch::Sender<bool>,
 }
@@ -143,6 +145,7 @@ impl Link {
                 events,
                 rooms: Mutex::new(HashMap::new()),
                 pairing: Mutex::new(None),
+                connected: Mutex::new(std::collections::HashSet::new()),
                 next_pairing: std::sync::atomic::AtomicU64::new(1),
                 shutdown,
             }),
@@ -267,6 +270,20 @@ impl Link {
         }
     }
 
+    /// Whether this phone has a live connection now.
+    pub fn is_connected(&self, id: &str) -> bool {
+        lock(&self.inner.connected).contains(id)
+    }
+
+    /// The names of the phones connected now, in the order they were paired.
+    pub fn connected_names(&self) -> Vec<String> {
+        self.phones()
+            .into_iter()
+            .filter(|p| self.is_connected(&p.id))
+            .map(|p| p.name)
+            .collect()
+    }
+
     pub fn phones(&self) -> Vec<Phone> {
         self.inner.store.phones()
     }
@@ -363,6 +380,20 @@ impl Link {
         ws: Ws,
         cancel: &mut watch::Receiver<bool>,
     ) -> bool {
+        let done = self
+            .phone_connection_inner(phone_id, room, ws, cancel)
+            .await;
+        lock(&self.inner.connected).remove(phone_id);
+        done
+    }
+
+    async fn phone_connection_inner(
+        &self,
+        phone_id: &str,
+        room: &str,
+        ws: Ws,
+        cancel: &mut watch::Receiver<bool>,
+    ) -> bool {
         let Some(room_bytes) = unhex16(room) else {
             return true;
         };
@@ -434,6 +465,7 @@ impl Link {
                             // A hint from the relay, never trusted: a phone left, so its session is over.
                             if t.as_str() == "peer-left" {
                                 sess.reset();
+                                lock(&self.inner.connected).remove(phone_id);
                             }
                         }
                         Message::Close(_) => return false,
@@ -483,6 +515,7 @@ impl Link {
         let reply = noise::write(&mut hs, &[]).ok()?;
         let t = hs.into_transport_mode().ok()?;
         sess.start(Channel::new(t), &phone.id);
+        lock(&self.inner.connected).insert(phone.id.clone());
         Some(frame::handshake_frame(frame::KIND_IK, 2, &reply))
     }
 
