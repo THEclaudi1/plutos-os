@@ -16,6 +16,11 @@ on:
         description: Bash command to run from the repo root
         required: true
         type: string
+      runner:
+        description: Runner label (ubuntu-24.04, or ubuntu-24.04-arm for arm64)
+        required: false
+        default: ubuntu-24.04
+        type: string
       label:
         description: Free text shown in the run name
         required: false
@@ -28,7 +33,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 300
     steps:
       - uses: actions/checkout@v4
