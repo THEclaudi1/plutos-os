@@ -5,8 +5,8 @@ The call log is $RIG_OUT/mock-polkit_authority.calls.
 
 Object /org/freedesktop/PolicyKit1/Authority, interface
 org.freedesktop.PolicyKit1.Authority:
-  RegisterAuthenticationAgent((sa{sv}) subject, s locale, o object_path)
-  UnregisterAuthenticationAgent((sa{sv}) subject, o object_path)
+  RegisterAuthenticationAgent((sa{sv}) subject, s locale, s object_path)
+  UnregisterAuthenticationAgent((sa{sv}) subject, s object_path)
   AuthenticationAgentResponse2(u uid, s cookie, (sa{sv}) identity)
 
 Every call is written to the -l file as one line (dbusmock's own per-call
@@ -21,6 +21,7 @@ import dbus
 
 BUS_NAME = "org.freedesktop.PolicyKit1"
 MAIN_OBJ = "/org/freedesktop/PolicyKit1/Authority"
+# Real polkit (Authority.xml) declares the agent object path as 's', not 'o'.
 MAIN_IFACE = "org.freedesktop.PolicyKit1.Authority"
 SYSTEM_BUS = True
 
@@ -43,12 +44,12 @@ def _subject(subject):
     return " ".join(parts)
 
 
-@dbus.service.method(MAIN_IFACE, in_signature="(sa{sv})so", out_signature="")
+@dbus.service.method(MAIN_IFACE, in_signature="(sa{sv})ss", out_signature="")
 def RegisterAuthenticationAgent(self, subject, locale, object_path):
     self.log(f"CALL RegisterAuthenticationAgent {_subject(subject)} locale={locale} path={object_path}")
 
 
-@dbus.service.method(MAIN_IFACE, in_signature="(sa{sv})o", out_signature="")
+@dbus.service.method(MAIN_IFACE, in_signature="(sa{sv})s", out_signature="")
 def UnregisterAuthenticationAgent(self, subject, object_path):
     self.log(f"CALL UnregisterAuthenticationAgent {_subject(subject)} path={object_path}")
 
