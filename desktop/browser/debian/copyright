@@ -1,6 +1,6 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: pikko
-Source: https://github.com/pikkoos/pikko-os
+Source: https://github.com/plutos-operating-system/plutos-os
 
 Files: *
 Copyright: 2026 Pikko OS contributors

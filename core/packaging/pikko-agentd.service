@@ -1,6 +1,6 @@
 [Unit]
 Description=Pikko assistant
-Documentation=https://github.com/pikkoos/pikko-os
+Documentation=https://github.com/plutos-operating-system/plutos-os
 
 [Service]
 ExecStart=/usr/bin/agentd

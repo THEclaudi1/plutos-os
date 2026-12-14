@@ -10,7 +10,7 @@ Before posting:
 - Follow the wording rules in `README.md`: no "world's first", never promise "no malware", and label targets as targets.
 - Post on one site per day, and stay around for the first two hours to answer comments.
 
-Link to share: https://pikkoos.github.io (it has the interactive mock-up, the real demo video and the install steps).
+Link to share: https://plutos-operating-system.github.io (it has the interactive mock-up, the real demo video and the install steps).
 
 ---
 
@@ -39,8 +39,8 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 >
 > I'd love feedback on the permission-tier model, on the undo design, and from anyone who knows Wayland or Ubuntu packaging.
 >
-> Site: https://pikkoos.github.io
-> Code: https://github.com/pikkoos/pikko-os
+> Site: https://plutos-operating-system.github.io
+> Code: https://github.com/plutos-operating-system/plutos-os
 
 ---
 
@@ -62,8 +62,8 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 >
 > [What you'd like to learn from this community, for example which small models people find reliable at tool calling.]
 >
-> Demo and install: https://pikkoos.github.io
-> Code: https://github.com/pikkoos/pikko-os
+> Demo and install: https://plutos-operating-system.github.io
+> Code: https://github.com/plutos-operating-system/plutos-os
 
 ---
 
@@ -81,7 +81,7 @@ Link to share: https://pikkoos.github.io (it has the interactive mock-up, the re
 >
 > It's Apache-2.0, and I'm looking for help with Wayland (the shell comes next), packaging and accessibility. There are some good first issues on GitHub.
 >
-> https://pikkoos.github.io, https://github.com/pikkoos/pikko-os
+> https://plutos-operating-system.github.io, https://github.com/plutos-operating-system/plutos-os
 
 ---
 
