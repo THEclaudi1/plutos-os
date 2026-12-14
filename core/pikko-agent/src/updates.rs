@@ -686,6 +686,8 @@ pub enum AptState {
 pub enum AptError {
     #[error("Changing this needs administrator rights. Run: sudo pikko updates {0}")]
     NeedsRoot(&'static str),
+    #[error("Changing this needs administrator rights. Run: sudo pikko updates {0}")]
+    NeedsRootFor(String),
     #[error("I couldn't change the update setting: {0}")]
     Io(std::io::Error),
 }
@@ -725,7 +727,141 @@ pub fn apt_set(dir: &Path, on: bool) -> Result<(), AptError> {
     } else if main.exists() {
         std::fs::rename(&main, &disabled).map_err(map)?;
     }
+    testing_dropin_follow(dir, on);
     Ok(())
+}
+
+// ------------------------------------------------------------ update channel (Ubuntu)
+
+pub const APT_SOURCES_DIR: &str = "/etc/apt/sources.list.d";
+/// Written by the package (os/packaging/pikko-os-image/pikko.sources): suite `stable`.
+pub const APT_SOURCES_STABLE: &str = "pikko.sources";
+/// Written by `pikko updates channel testing` and removed by `... stable`. The package
+/// never ships it, so a package upgrade never fights the person's choice.
+pub const APT_SOURCES_TESTING: &str = "pikko-testing.sources";
+/// The unattended-upgrades pattern for the testing suite, next to the stable one
+/// (`52pikko-auto-updates`). `53pikko-updates-via-snapup` is the installer's.
+pub const APT_TESTING_DROPIN: &str = "54pikko-testing-channel";
+pub const APT_TESTING_DROPIN_DISABLED: &str = "54pikko-testing-channel.disabled";
+pub const APT_TESTING_DROPIN_CONTENT: &str = "// Written by: pikko updates channel testing. Lets unattended-upgrades install the\n// Pikko test builds. Remove with: sudo pikko updates channel stable\nUnattended-Upgrade::Origins-Pattern {\n\t\"origin=Pikko,codename=testing\";\n};\n";
+const DEFAULT_URI: &str = "https://plutos-operating-system.github.io/plutos-os";
+const DEFAULT_KEYRING: &str = "/etc/apt/keyrings/pikko.gpg";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Testing,
+}
+
+impl Channel {
+    pub fn word(self) -> &'static str {
+        match self {
+            Channel::Stable => "stable",
+            Channel::Testing => "testing",
+        }
+    }
+}
+
+/// The channel this computer follows: testing when `pikko-testing.sources` exists.
+pub fn channel_state(sources_dir: &Path) -> Channel {
+    if sources_dir.join(APT_SOURCES_TESTING).exists() {
+        Channel::Testing
+    } else {
+        Channel::Stable
+    }
+}
+
+/// One `Field: value` of the first stanza of a deb822 file.
+fn deb822_field(text: &str, field: &str) -> Option<String> {
+    let prefix = format!("{field}:");
+    text.lines()
+        .take_while(|l| !l.trim().is_empty())
+        .find_map(|l| l.strip_prefix(prefix.as_str()))
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty() && !v.contains(['\n', '\r']))
+}
+
+/// The testing source: the same address and key as the stable one (read from the
+/// package's `pikko.sources` so the two never disagree), suite `testing`.
+pub fn testing_sources_content(stable: Option<&str>) -> String {
+    let uri = stable
+        .and_then(|t| deb822_field(t, "URIs"))
+        .unwrap_or_else(|| DEFAULT_URI.to_string());
+    let key = stable
+        .and_then(|t| deb822_field(t, "Signed-By"))
+        .unwrap_or_else(|| DEFAULT_KEYRING.to_string());
+    format!(
+        "# Written by: pikko updates channel testing. Remove with: sudo pikko updates channel stable\nTypes: deb\nURIs: {uri}\nSuites: testing\nComponents: main\nSigned-By: {key}\n"
+    )
+}
+
+/// Switches the channel. Testing adds the testing suite beside stable (a build of the
+/// next release sorts below that release, so the release wins when it comes) and the
+/// matching unattended-upgrades pattern (kept aside, like the stable one, while
+/// automatic updates are off). Stable removes both. Packages already installed from
+/// testing stay until a newer one is released.
+pub fn channel_set(conf_dir: &Path, sources_dir: &Path, to: Channel) -> Result<(), AptError> {
+    let word = to.word();
+    let map = |e: std::io::Error| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            AptError::NeedsRootFor(format!("channel {word}"))
+        } else {
+            AptError::Io(e)
+        }
+    };
+    let (src, on, off) = (
+        sources_dir.join(APT_SOURCES_TESTING),
+        conf_dir.join(APT_TESTING_DROPIN),
+        conf_dir.join(APT_TESTING_DROPIN_DISABLED),
+    );
+    match to {
+        Channel::Stable => {
+            for f in [&src, &on, &off] {
+                match std::fs::remove_file(f) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(map(e)),
+                }
+            }
+        }
+        Channel::Testing => {
+            let stable = std::fs::read_to_string(sources_dir.join(APT_SOURCES_STABLE)).ok();
+            write_atomic(&src, &testing_sources_content(stable.as_deref())).map_err(map)?;
+            // With automatic updates off, the pattern waits under the .disabled name.
+            let (here, other) = if apt_state(conf_dir) == AptState::Off {
+                (&off, &on)
+            } else {
+                (&on, &off)
+            };
+            let _ = std::fs::remove_file(other);
+            write_atomic(here, APT_TESTING_DROPIN_CONTENT).map_err(map)?;
+        }
+    }
+    Ok(())
+}
+
+/// Written under a name apt ignores, then renamed into place, so apt never reads half a file.
+fn write_atomic(path: &Path, content: &str) -> std::io::Result<()> {
+    let tmp = path.with_extension("pikko-tmp");
+    let _ = std::fs::remove_file(&tmp);
+    std::fs::write(&tmp, content)?;
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::rename(&tmp, path)
+}
+
+/// Keeps the testing pattern in step with `pikko updates on|off`.
+fn testing_dropin_follow(dir: &Path, on: bool) {
+    let (main, disabled) = (
+        dir.join(APT_TESTING_DROPIN),
+        dir.join(APT_TESTING_DROPIN_DISABLED),
+    );
+    if on {
+        if disabled.exists() {
+            let _ = std::fs::rename(&disabled, &main);
+        }
+    } else if main.exists() {
+        let _ = std::fs::rename(&main, &disabled);
+    }
 }
 
 // ------------------------------------------------------------ snapshot updates

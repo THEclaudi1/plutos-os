@@ -83,6 +83,7 @@ pub struct SettingsBackend {
     storage: backend::storage::Storage,
     security: backend::security::Security,
     updates: backend::updates::Updates,
+    update_channels: backend::update_channel::UpdateChannels,
 }
 
 impl SettingsBackend {
@@ -109,6 +110,7 @@ impl SettingsBackend {
         let storage = backend::storage::Storage::production(ports.shell.clone());
         let security = backend::security::Security::production();
         let updates = backend::updates::Updates::production();
+        let update_channels = backend::update_channel::UpdateChannels::production();
         SettingsBackend {
             ports,
             prefs,
@@ -133,6 +135,7 @@ impl SettingsBackend {
             storage,
             security,
             updates,
+            update_channels,
         }
     }
 
@@ -367,6 +370,11 @@ impl SettingsBackend {
                 self.updates.set_window(from_hour, to_hour)
             }
             AppCall::UpdatesRollback { id } => self.updates.rollback(&id),
+            AppCall::UpdatesChannelInfo => self.update_channels.info().await,
+            AppCall::UpdatesSetChannel { channel } => {
+                self.update_channels.set_channel(channel).await
+            }
+            AppCall::UpdatesNow => self.update_channels.update_now().await,
             AppCall::AccountsList => self.accounts.list().await,
             AppCall::AccountsSetName { name } => self.accounts.set_name(&name).await,
             AppCall::PrintList => self.print.list().await,

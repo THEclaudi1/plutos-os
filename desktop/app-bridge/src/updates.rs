@@ -72,3 +72,30 @@ pub struct UpdatesReply {
     pub safe_steps: Vec<String>,
     pub major: Option<MajorUpgradeView>,
 }
+
+/// Which stream of updates this computer follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum UpdateChannel {
+    /// Only releases.
+    Stable,
+    /// Test builds of the next release, for people helping to test Plutos.
+    Testing,
+}
+
+/// The reply to every `UpdatesChannel*` call and to `UpdatesNow`. While
+/// `available` is false the page shows nothing about channels.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct UpdateChannelReply {
+    /// Whether this computer was installed from the Plutos update source, so
+    /// a channel can be chosen and "Update now" works.
+    pub available: bool,
+    pub channel: UpdateChannel,
+    /// The installed Plutos version, in words ("0.4.0"); empty when unknown.
+    pub version: String,
+    /// What the last change or "Update now" said, in plain words; empty for
+    /// a plain read.
+    pub words: String,
+}

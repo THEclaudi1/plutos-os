@@ -104,6 +104,7 @@ fn answers() -> Answers {
         picture: None,
         encrypt: false,
         drivers: false,
+        testing: false,
     }
 }
 
@@ -470,6 +471,7 @@ fn answers_round_trip_without_secrets() {
         picture: Some("face.png".into()),
         encrypt: true,
         drivers: false,
+        testing: false,
         ..answers()
     };
     let s = serde_json::to_string(&a).unwrap();

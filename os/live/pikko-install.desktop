@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=Install Pikko OS
-Comment=Put Pikko OS on this computer
+Name=Install Plutos OS
+Comment=Put Plutos OS on this computer
 Exec=pkexec /usr/libexec/pikko/pikko-installer
 Icon=system-software-install
 Terminal=false

@@ -251,7 +251,7 @@ rig_wait '[ "$(phones)" = "[]" ]' 10 ||
 mkdir -p "$XDG_RUNTIME_DIR/pikko"
 cat >"$RIG_OUT/fake-link.py" <<'PY'
 import json, os, socket, sys
-path, who = sys.argv[1], sys.argv[2]
+path, who, conns = sys.argv[1], sys.argv[2], sys.argv[3]
 if os.path.exists(path):
     os.unlink(path)
 s = socket.socket(socket.AF_UNIX)
@@ -259,21 +259,34 @@ s.bind(path)
 s.listen(4)
 while True:
     c, _ = s.accept()
-    f = c.makefile("rw")
-    line = f.readline()
-    names = [n for n in who.split(",") if n]
-    f.write(json.dumps({"ok": True, "connected": names, "paired": len(names)}) + "\n")
-    f.flush()
-    c.close()
+    with open(conns, "a") as log:
+        log.write("connected\n")
+    # One bad client (one that hangs up early) must never end the service.
+    try:
+        f = c.makefile("rw")
+        line = f.readline()
+        if line:
+            names = [n for n in who.split(",") if n]
+            f.write(json.dumps({"ok": True, "connected": names, "paired": len(names)}) + "\n")
+            f.flush()
+    except OSError as e:
+        print("client went away:", e, flush=True)
+    finally:
+        c.close()
 PY
 mkdir -p "$XDG_CONFIG_HOME/pikko"
-rig_spawn python3 "$RIG_OUT/fake-link.py" "$XDG_RUNTIME_DIR/pikko/link.sock" "Pixel 8" >"$RIG_OUT/fake-link.log" 2>&1
-sleep 4
-# Switched off: the service is there and answers, but nobody asks.
+FAKE_CONNS="$RIG_OUT/fake-link.conns"
+: >"$FAKE_CONNS"
+rig_spawn python3 "$RIG_OUT/fake-link.py" "$XDG_RUNTIME_DIR/pikko/link.sock" "Pixel 8" "$FAKE_CONNS" >"$RIG_OUT/fake-link.log" 2>&1
+sleep 7
+# Switched off: the service is there and would answer, but nobody asks: the
+# shell does not even connect (two of its 3 s rounds have passed).
 rig_assert_eq "$(phones)" "[]" "no phone dot while phone control is off"
+rig_assert_eq "$(wc -l <"$FAKE_CONNS" | tr -d ' ')" "0" "the shell does not connect to the link while phone control is off"
 : >"$XDG_CONFIG_HOME/pikko/phone-control-on"
 WANT_PHONES="['Pixel 8']"
 rig_wait '[ "$(phones)" = "$WANT_PHONES" ]' 15 ||
+  { cat "$RIG_OUT/fake-link.log" "$FAKE_CONNS" >&2; false; } ||
   rig_assert_eq "$(phones)" "$WANT_PHONES" "the phone dot names the connected phone"
 rm -f "$XDG_CONFIG_HOME/pikko/phone-control-on"
 rig_wait '[ "$(phones)" = "[]" ]' 15 ||

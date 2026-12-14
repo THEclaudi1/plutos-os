@@ -1,7 +1,9 @@
 ---
 componentName:  pikko
 welcomeStyleCalamares: true
-windowExpanding: normal
+# Full screen: the boot menu's "Install Plutos OS" opens the installer at once, and it
+# fills the screen from the dock too. windowSize applies if the window is ever un-fullscreened.
+windowExpanding: fullscreen
 windowSize: 1000px,820px
 windowPlacement: center
 sidebar: none

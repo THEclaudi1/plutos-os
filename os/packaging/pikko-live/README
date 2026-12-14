@@ -1,7 +1,7 @@
 pikko-live
 ==========
 
-The Pikko OS live session ("Try Pikko OS"): the hardware check
+The Pikko OS live session ("Try Plutos OS", and "Install Plutos OS", which opens the installer at once): the hardware check
 (/usr/bin/pikko-hwcheck, add --json for programs), the installer's command
 line (/usr/bin/pikko-install), its Calamares settings and branding, and the
 live-session files. Image only.
