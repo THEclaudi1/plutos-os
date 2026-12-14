@@ -1,6 +1,6 @@
 [Unit]
 Description=Pikko phone link
-Documentation=https://github.com/pikkoos/pikko-os
+Documentation=https://github.com/plutos-operating-system/plutos-os
 # Off unless phone control is switched on: Settings makes this file, and
 # removing it stops the service. `systemctl --user enable` alone does nothing.
 ConditionPathExists=%E/pikko/phone-control-on
