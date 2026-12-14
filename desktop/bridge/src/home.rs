@@ -100,6 +100,9 @@ pub enum HomeJobEventKind {
     Question,
     Failed,
     Brief,
+    /// Agent mode: a run's changes grew or changed (counts only; the lines
+    /// come from `review_open`).
+    Review,
 }
 
 /// What a job card's button does to a job.
@@ -150,4 +153,103 @@ pub enum HomeAssistantMode {
     Device,
     /// agentd isn't running.
     Off,
+}
+
+// -------------------------------------------------------------- the review
+//
+// Agent mode's Review card (docs/design/2026-12-13-agent-mode.md, 3 and 4).
+// These mirror `pikko_ipc`'s review types with the same serde shapes; sizes
+// and times are narrowed here (`size_kb`, `u32` seconds), so the host
+// converts field by field and a test checks the enums read each other's JSON.
+
+/// Where a review card stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum HomeReviewState {
+    Open,
+    Accepted,
+    PartlyUndone,
+    AllUndone,
+    /// Left unanswered for 60 days: the changes stay.
+    ClosedKept,
+}
+
+/// What kind of change a review line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum HomeChange {
+    Created,
+    Edited,
+    Moved,
+    Ran,
+    Screen,
+    Drafted,
+    Scheduled,
+    Trashed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum HomeLineState {
+    Kept,
+    Undone,
+    FailedToUndo,
+    Conflict,
+}
+
+/// What the person chose for a change they edited after the run did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum HomeConflict {
+    KeepMine,
+    PutOriginalBack,
+}
+
+/// One change in a review. Folders are home-relative names, never a path
+/// the page could open.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct HomeReviewLine {
+    pub id: Uuid,
+    pub what: HomeChange,
+    pub label: String,
+    pub app: String,
+    pub state: HomeLineState,
+    pub summary_line: String,
+    pub from_dir: Option<String>,
+    pub to_dir: Option<String>,
+    pub size_kb: Option<u32>,
+    /// The first lines of a small text file.
+    pub preview: Option<String>,
+}
+
+/// An undo waiting for a yes: it also puts back `also` later changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct HomeReviewAsk {
+    pub line: Uuid,
+    pub also: u32,
+}
+
+/// A run's review: the reply to `review_open`, `review_undo` and
+/// `review_accept`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct HomeReview {
+    pub run: Uuid,
+    pub job: Option<Uuid>,
+    pub label: String,
+    pub state: HomeReviewState,
+    pub lines: Vec<HomeReviewLine>,
+    /// Some of what the run did could not be read back from disk.
+    pub damaged: bool,
+    /// When the undo area lets go of the originals (30 days after accepting).
+    pub keep_until_unix: Option<u32>,
+    pub ask: Option<HomeReviewAsk>,
+    /// A plain sentence about what the last request did.
+    pub notice: String,
 }

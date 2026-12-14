@@ -2998,12 +2998,14 @@ dependencies = [
  "pikko-doc",
  "pikko-genapp",
  "pikko-ipc",
+ "proptest",
  "regex",
  "reqwest",
  "secret-service",
  "security-framework",
  "serde",
  "serde_json",
+ "sha2",
  "tempfile",
  "thiserror",
  "tokio",
@@ -3078,6 +3080,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "zip",
 ]
 
@@ -3087,6 +3090,7 @@ version = "0.4.0"
 dependencies = [
  "pikko-calc",
  "pikko-doc",
+ "pikko-ooxml",
  "typst",
  "typst-layout",
  "typst-pdf",
@@ -3174,6 +3178,16 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "uuid",
+]
+
+[[package]]
+name = "pikko-ooxml"
+version = "0.4.0"
+dependencies = [
+ "pikko-calc",
+ "pikko-doc",
+ "quick-xml 0.38.4",
+ "zip",
 ]
 
 [[package]]

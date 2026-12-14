@@ -191,6 +191,12 @@ pub fn is_phone_request(r: &Request) -> bool {
         | Request::JobPause { .. }
         | Request::JobResume { .. }
         | Request::JobDelete { .. }
-        | Request::JobRunNow { .. } => false,
+        | Request::JobRunNow { .. }
+        // Reviews are read and settled at the computer, not from a phone (yet).
+        | Request::ReviewOpen { .. }
+        | Request::ReviewUndo { .. }
+        | Request::ReviewAccept { .. }
+        // Stop all jobs from a phone comes with the phone's own review work.
+        | Request::StopAll => false,
     }
 }

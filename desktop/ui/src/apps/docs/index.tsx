@@ -51,7 +51,16 @@ interface OpenReply {
   saved?: boolean;
   handoff?: string;
   message?: string;
+  /** Said once on opening: a Word file's read-only reason, or what stays in it untouched. */
+  notice?: string;
+  /** `docs_look`'s answer: `off` (agent mode is off), `same`, `reloaded` (this is then an open's reply), `ask` or `gone`. */
+  state?: "off" | "same" | "reloaded" | "ask" | "gone" | "kept";
 }
+
+/** How often a visible window compares its file with the disk. */
+export const LOOK_MS = 2000;
+/** What a save says (its start) when the file changed from outside and was not answered. */
+export const CHANGED_OUTSIDE = "changed_outside";
 
 declare global {
   interface Window {
@@ -105,9 +114,11 @@ function Docs({ app }: { app: AppApi }) {
   const [draftAt, setDraftAt] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [started, setStarted] = useState(false);
+  /** The file changed from outside while this window holds unsaved edits (`ask`), or is gone. */
+  const [outside, setOutside] = useState<"ask" | "gone" | null>(null);
 
   // What handlers must see now, not as of the render that made them.
-  const cur = useRef({ dirty: false, changed: false, hasFile: false, saving: false, drafting: false, name: "Untitled" });
+  const cur = useRef({ dirty: false, changed: false, hasFile: false, saving: false, drafting: false, name: "Untitled", goneSaid: false });
 
   // ---- the editor -------------------------------------------------------------
 
@@ -172,7 +183,8 @@ function Docs({ app }: { app: AppApi }) {
       setName(cur.current.name);
       setAutosaveOff(false);
       setDraftAt(null);
-      setNotice(null);
+      setNotice(r.notice ? { text: r.notice, bad: false } : null);
+      setOutside(null);
       setAsk({ kind: "idle" });
       viewRef.current?.focus();
       return true;
@@ -231,7 +243,8 @@ function Docs({ app }: { app: AppApi }) {
       return true;
     } catch (e) {
       report("save", e);
-      setNotice({ text: words(e), bad: true });
+      if (words(e).startsWith(CHANGED_OUTSIDE)) setOutside("ask");
+      else setNotice({ text: words(e), bad: true });
       return false;
     } finally {
       cur.current.saving = false;
@@ -333,6 +346,67 @@ function Docs({ app }: { app: AppApi }) {
     }, AUTOSAVE_MS);
     return () => window.clearInterval(timer);
   }, []);
+
+  // ---- the file changing underneath this window ------------------------------------
+  // On every focus and every 2 seconds while visible the host compares the file with what this
+  // window last read or saved. Nothing unsaved: it reloads, with a quiet note. Unsaved edits:
+  // the person chooses. With agent mode off the host says `off` and this stops asking.
+
+  useEffect(() => {
+    let off = false;
+    let looking = false;
+    const look = async () => {
+      if (off || looking || document.hidden || cur.current.saving) return;
+      looking = true;
+      try {
+        const r = (await appCall({ call: "docs_look", args: { unsaved: cur.current.dirty } })) as OpenReply;
+        if (r.state === "off") off = true;
+        else if (r.state === "reloaded") await show(r);
+        else if (r.state === "ask") setOutside("ask");
+        else if (r.state === "gone") {
+          if (!cur.current.goneSaid) setOutside("gone");
+        } else if (r.state === "same") {
+          cur.current.goneSaid = false;
+          setOutside((o) => (o === "gone" ? null : o));
+        }
+      } catch (e) {
+        report("docs_look", e);
+      } finally {
+        looking = false;
+      }
+    };
+    const timer = window.setInterval(() => void look(), LOOK_MS);
+    const onShow = () => void look();
+    window.addEventListener("focus", onShow);
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onShow);
+      document.removeEventListener("visibilitychange", onShow);
+    };
+    // The editor is made once; `show` and `cur` are read when they run.
+  }, []);
+
+  const keepMine = async () => {
+    try {
+      await appCall({ call: "docs_keep_mine" });
+      setOutside(null);
+      setNotice({ text: "Kept your version. Saving will replace the other one.", bad: false });
+    } catch (e) {
+      report("docs_keep_mine", e);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const takeTheirs = async () => {
+    try {
+      await show((await appCall({ call: "docs_take_theirs" })) as OpenReply);
+      setNotice({ text: "Opened the other version. Your unsaved changes were not kept.", bad: false });
+    } catch (e) {
+      report("docs_take_theirs", e);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
 
   // ---- the assistant -------------------------------------------------------------
 
@@ -611,6 +685,32 @@ function Docs({ app }: { app: AppApi }) {
           </button>
           <button type="button" class="quiet" onClick={() => void dropRecovered()}>
             Throw it away
+          </button>
+        </div>
+      )}
+      {outside === "ask" && (
+        <div class="banner bad" role="alert" data-testid="outside-ask">
+          <p>This file was changed by something else while you were editing. Which do you want to keep?</p>
+          <button type="button" class="primary" onClick={() => void keepMine()}>
+            Keep mine
+          </button>
+          <button type="button" class="quiet" onClick={() => void takeTheirs()}>
+            Use the other version
+          </button>
+        </div>
+      )}
+      {outside === "gone" && (
+        <div class="banner" role="status" data-testid="outside-gone">
+          <p>This file isn't there any more. What you see stays here until you save it again.</p>
+          <button
+            type="button"
+            class="quiet"
+            onClick={() => {
+              cur.current.goneSaid = true;
+              setOutside(null);
+            }}
+          >
+            OK
           </button>
         </div>
       )}

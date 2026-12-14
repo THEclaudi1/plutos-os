@@ -38,6 +38,10 @@ export interface BookInfo {
   sheets?: SheetInfo[];
   handoff?: string;
   message?: string;
+  /** Said once on opening: an Excel file's read-only reason, or what stays in it untouched. */
+  notice?: string;
+  /** `sheets_look`'s answer: `off`, `same`, `reloaded` (then an open's reply), `ask` or `gone`. */
+  state?: "off" | "same" | "reloaded" | "ask" | "gone" | "kept";
 }
 
 /** One edit as the assistant suggested it: `before` is what the cell holds now. */

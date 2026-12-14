@@ -1,12 +1,15 @@
 pub mod appsrc_runner;
 pub mod asker;
 pub mod computer;
+pub mod editors;
 pub mod events;
 pub mod executor;
 pub mod generate;
 pub use pikko_genapp as genapp;
+pub mod grant;
 pub mod guard;
 pub mod ipc;
+pub mod journal;
 pub mod lock;
 pub mod model;
 pub mod models_cmd;

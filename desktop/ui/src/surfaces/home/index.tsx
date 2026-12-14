@@ -24,6 +24,7 @@ import type { HomeAssistantMode } from "../../gen/HomeAssistantMode";
 import type { HomeJob } from "../../gen/HomeJob";
 import type { HomeJobSpec } from "../../gen/HomeJobSpec";
 import type { Where } from "../../gen/Where";
+import { ReviewCard } from "./review";
 import { Button } from "../../lib/components/Button";
 import { LogoMark } from "../../lib/components/Logo";
 import { WHERE_TAG } from "../../lib/components/Card";
@@ -229,6 +230,17 @@ function Home() {
           patch(`ap-${d.approval}`, (i) => (i.kind === "approval" ? { ...i, job: name } : i));
         }
         break;
+      case "review": {
+        // The run reports its changes (counts only); the card reads the
+        // lines from agentd. The same card grows as the run goes on.
+        const rid = `review-${d.run}`;
+        setItems((cur) =>
+          cur.some((i) => i.id === rid)
+            ? cur.map((i) => (i.id === rid && i.kind === "review" ? { ...i, rev: i.rev + 1 } : i))
+            : [...cur, { id: rid, at, kind: "review", run: d.run, job: d.id, name, rev: 0 }],
+        );
+        break;
+      }
       case "failed":
         finish();
         add({ id: newId("n"), at, kind: "notice", text: `${name} didn't finish. ${d.text}` });
@@ -736,6 +748,8 @@ function ThreadItem(p: ItemProps) {
           {!i.open && <p class="quiet">Finished.</p>}
         </section>
       );
+    case "review":
+      return <ReviewCard run={i.run} name={i.name} rev={i.rev} />;
     case "job_draft":
       return (
         <section class={`card jobcard ${i.state}`} aria-label={`New job: ${i.spec.name}`}>

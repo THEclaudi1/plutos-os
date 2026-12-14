@@ -26,7 +26,9 @@ use pikko_bridge::{
 };
 use pikko_ipc::{Request, Response};
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
-use pikko_shell_core::home::{ThreadStore, clean_text, home_file, home_job, jobs_running};
+use pikko_shell_core::home::{
+    ThreadStore, clean_text, home_file, home_job, home_review, jobs_running,
+};
 use serde_json::{Value, json};
 
 use super::Host;
@@ -35,6 +37,7 @@ use crate::surfaces::home;
 
 const NO_ASSISTANT: &str = "Plutos's assistant isn't running.";
 const NO_JOBS: &str = "This version of the assistant doesn't keep jobs yet.";
+const NO_REVIEW: &str = "This version of the assistant doesn't keep a list of changes.";
 const NOT_A_FILE: &str = "That file isn't in the conversation any more.";
 const COULDNT_OPEN: &str = "Plutos couldn't open that.";
 const NOT_FROM_HOME: &str = "That is the conversation's.";
@@ -103,7 +106,7 @@ impl Host {
             jobs: self.home_jobs.borrow().clone(),
         };
         let (running, waiting) = jobs_running(&self.home_jobs.borrow());
-        let count = Event::JobsRunning { running, waiting };
+        let count = self.jobs_count(running, waiting);
         for ev in [&indicator, &layout, &install, &jobs, &count] {
             self.emit_to_window(window, ev);
         }
@@ -200,6 +203,14 @@ impl Host {
         let host = self.clone();
         glib::MainContext::default().spawn_local(async move {
             let status = host.agent_request(Request::Status).await;
+            if let Ok(Response::Status(s)) = &status {
+                // Whether agent mode is on decides the menu bar's jobs menu.
+                let changed = host.overview.borrow_mut().set_features(s.features.clone());
+                if changed {
+                    let (running, waiting) = jobs_running(&host.home_jobs.borrow());
+                    host.emit_to(Surface::MenuBar, &host.jobs_count(running, waiting));
+                }
+            }
             let (mode, cloud) = match status {
                 Ok(Response::Status(s)) => (
                     if s.device_only || !s.cloud_configured {
@@ -243,12 +254,44 @@ impl Host {
         });
     }
 
+    /// The jobs count for the menu bar and the home. With agent mode on (agentd
+    /// lists the `agent_mode` feature) the menu bar's item offers "Stop all
+    /// jobs"; with it off the event is the one it always was.
+    fn jobs_count(&self, running: u32, waiting: u32) -> Event {
+        let stoppable = self.overview.borrow().agent_mode().then_some(true);
+        Event::JobsRunning {
+            running,
+            waiting,
+            stoppable,
+        }
+    }
+
+    /// "Stop all jobs" (agent mode): agentd pauses every job, stops every run
+    /// and declines what jobs wait on. The reply counts them for the menu.
+    pub(super) async fn stop_all_jobs(self: &Rc<Self>) -> Result<serde_json::Value, String> {
+        match self.agent_request(Request::StopAll).await {
+            Ok(Response::AllStopped {
+                jobs,
+                runs,
+                approvals,
+            }) => {
+                self.home_refresh_jobs();
+                Ok(json!({ "jobs": jobs, "runs": runs, "approvals": approvals }))
+            }
+            Ok(Response::Refused { message, .. }) | Ok(Response::Error { message }) => {
+                Err(clean_text(&message))
+            }
+            Ok(_) => Err(NO_JOBS.to_owned()),
+            Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
+        }
+    }
+
     /// The jobs are these: to the home, and the count to the menu bar.
     fn home_set_jobs(&self, jobs: Vec<HomeJob>) {
         let (running, waiting) = jobs_running(&jobs);
         *self.home_jobs.borrow_mut() = jobs.clone();
         self.emit_home(&Event::HomeJobs { jobs });
-        let count = Event::JobsRunning { running, waiting };
+        let count = self.jobs_count(running, waiting);
         self.emit_home(&count);
         self.emit_to(Surface::MenuBar, &count);
     }
@@ -256,7 +299,7 @@ impl Host {
     /// The menu bar's page is ready: how many jobs run.
     pub(super) fn home_menubar_count(&self, window: &gtk4::Window) {
         let (running, waiting) = jobs_running(&self.home_jobs.borrow());
-        self.emit_to_window(window, &Event::JobsRunning { running, waiting });
+        self.emit_to_window(window, &self.jobs_count(running, waiting));
     }
 
     /// "Thinking…", then the answer: a card, or files. The same one-answer
@@ -387,6 +430,21 @@ impl Host {
         }
     }
 
+    /// One of agent mode's review requests: the reply is the run's review,
+    /// made plain for the page.
+    async fn review_request(&self, req: Request) -> Result<Value, String> {
+        match self.agent_request(req).await {
+            Ok(Response::ReviewState(v)) => home_review(&v)
+                .ok_or_else(|| NO_REVIEW.to_owned())
+                .and_then(|r| serde_json::to_value(r).map_err(|e| e.to_string())),
+            Ok(Response::Refused { message, .. }) | Ok(Response::Error { message }) => {
+                Err(clean_text(&message))
+            }
+            Ok(_) => Err(NO_REVIEW.to_owned()),
+            Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
+        }
+    }
+
     /// One of the home's own calls.
     pub(super) async fn home_call(self: Rc<Self>, call: Call) -> Result<Value, String> {
         match call {
@@ -452,6 +510,25 @@ impl Host {
                     Err(AgentDown) => Err(NO_ASSISTANT.to_owned()),
                 }
             }
+            Call::ReviewOpen { run } => self.review_request(Request::ReviewOpen { run }).await,
+            Call::ReviewUndo {
+                run,
+                line,
+                confirm,
+                choice,
+            } => {
+                let choice = choice
+                    .and_then(|c| serde_json::to_value(c).ok())
+                    .and_then(|v| serde_json::from_value(v).ok());
+                self.review_request(Request::ReviewUndo {
+                    run,
+                    line,
+                    confirm,
+                    choice,
+                })
+                .await
+            }
+            Call::ReviewAccept { run } => self.review_request(Request::ReviewAccept { run }).await,
             Call::HomeSidePanel { on } => {
                 self.set_home_panel(on);
                 Ok(json!(true))

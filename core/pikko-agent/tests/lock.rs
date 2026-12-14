@@ -393,7 +393,11 @@ fn allowed_while_locked(req: &Request) -> bool {
         | Request::JobPause { .. }
         | Request::JobResume { .. }
         | Request::JobDelete { .. }
-        | Request::JobRunNow { .. } => false,
+        | Request::JobRunNow { .. }
+        | Request::ReviewOpen { .. }
+        | Request::ReviewUndo { .. }
+        | Request::ReviewAccept { .. }
+        | Request::StopAll => false,
     }
 }
 
@@ -454,6 +458,19 @@ fn every_request() -> Vec<Request> {
         Request::JobResume { id: Uuid::new_v4() },
         Request::JobDelete { id: Uuid::new_v4() },
         Request::JobRunNow { id: Uuid::new_v4() },
+        Request::ReviewOpen {
+            run: Uuid::new_v4(),
+        },
+        Request::ReviewUndo {
+            run: Uuid::new_v4(),
+            line: None,
+            confirm: false,
+            choice: None,
+        },
+        Request::ReviewAccept {
+            run: Uuid::new_v4(),
+        },
+        Request::StopAll,
         Request::Snapshot,
         Request::QuestionDetails { id: Uuid::new_v4() },
         Request::OnBehalf {

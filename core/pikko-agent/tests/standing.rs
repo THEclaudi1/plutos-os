@@ -73,6 +73,7 @@ fn spec(name: &str, schedule: JobSchedule) -> JobSpec {
         does: "Finds old installers".into(),
         asks_first: vec!["Deleting anything".into()],
         never: vec!["Touching Documents".into()],
+        grant: None,
     }
 }
 

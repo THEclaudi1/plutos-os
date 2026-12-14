@@ -14,9 +14,10 @@ use uuid::Uuid;
 /// `question_closed` events, and `by` on history items (phone control).
 pub const PROTOCOL_VERSION: u32 = 4;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
+    #[default]
     JustDoesIt,
     AsksFirst,
     Off,
@@ -257,6 +258,148 @@ pub enum Request {
         from: String,
         request: Box<Request>,
     },
+    /// Agent mode (feature `agent_mode`): the review of one run, as
+    /// `Response::ReviewState`. An older agentd answers `Error`.
+    ReviewOpen {
+        run: Uuid,
+    },
+    /// Put back one change (`line`) or, with no line, every change the run
+    /// made. A line that also needs later changes to the same place put back
+    /// first is only done once `confirm` is true; until then the answer
+    /// carries `ask` and nothing is changed. `choice` settles a line the
+    /// person changed after the run did.
+    ReviewUndo {
+        run: Uuid,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<Uuid>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        confirm: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<ConflictChoice>,
+    },
+    /// Accept the run's changes: the card closes and the 30-day clock starts.
+    ReviewAccept {
+        run: Uuid,
+    },
+    /// Agent mode (feature `agent_mode`): stop every job at once. Pauses
+    /// every job's schedule, cancels every running run (each closes its
+    /// changes into a review), and declines every approval a job is waiting
+    /// on. Answered with `Response::AllStopped`. It undoes nothing. An older
+    /// agentd answers `Error`.
+    StopAll,
+}
+
+/// What the person chose for a change they edited after the run did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConflictChoice {
+    /// Leave the file as it is now and close the line.
+    KeepMine,
+    /// The file as it is now goes to the undo area, and the original returns.
+    PutOriginalBack,
+}
+
+/// Where a review card stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReviewStatus {
+    Open,
+    Accepted,
+    PartlyUndone,
+    AllUndone,
+    /// Left unanswered for 60 days: the changes stay.
+    ClosedKept,
+}
+
+/// What kind of change a review line is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeWhat {
+    Created,
+    Edited,
+    Moved,
+    Ran,
+    Screen,
+    Drafted,
+    Scheduled,
+    Trashed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LineState {
+    Kept,
+    Undone,
+    FailedToUndo,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Via {
+    #[default]
+    Direct,
+    Pointer,
+}
+
+/// One change in a review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewLine {
+    pub id: Uuid,
+    pub what: ChangeWhat,
+    /// The file or folder's name.
+    pub label: String,
+    pub app: String,
+    #[serde(default, skip_serializing_if = "is_direct")]
+    pub via: Via,
+    pub state: LineState,
+    /// One plain sentence about the line, or why it could not be put back.
+    pub summary_line: String,
+    /// Where it was and where it is, as home-relative folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// The first lines of a small text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_id: Option<Uuid>,
+}
+
+fn is_direct(v: &Via) -> bool {
+    *v == Via::Direct
+}
+
+/// An undo that is waiting for a yes: it also puts back `also` later changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UndoAsk {
+    pub line: Uuid,
+    pub also: u32,
+}
+
+/// The review of one run (the reply to the `Review*` requests).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReviewView {
+    pub run: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<Uuid>,
+    pub label: String,
+    pub state: ReviewStatus,
+    pub lines: Vec<ReviewLine>,
+    /// Some of what the run did could not be read back from disk.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub damaged: bool,
+    /// When the undo area lets go of the originals (30 days after accepting).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_until_unix: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<UndoAsk>,
+    /// A plain sentence about what the last request did, if it needs saying.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notice: String,
 }
 
 /// What a standing job's run may touch. Each is a fixed set of tools in
@@ -311,6 +454,27 @@ pub struct JobSpec {
     pub asks_first: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub never: Vec<String>,
+    /// Agent mode (feature `agent_mode`): what the job may change without
+    /// asking. With none, every change asks, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant: Option<Box<RunGrant>>,
+}
+
+/// The run grant of a job (agent mode, design 7.1): reversible changes inside
+/// it run without asking, and the review card is the approval. It is fixed
+/// when the run starts; widening it takes a new job card.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct RunGrant {
+    /// Folders the file tools may change (at most 8; each inside the home
+    /// folder, never the home folder itself).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// The kinds of work that may run without asking, such as `files`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
+    /// When the grant ends (unix seconds); none lasts as long as the job.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_unix: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -364,6 +528,9 @@ pub enum JobEventKind {
     Failed,
     /// The morning brief: `lines` are its bullets.
     Brief,
+    /// Agent mode: the run's changes grew or changed. `text` counts them and
+    /// never names a file; the details come from `Request::ReviewOpen`.
+    Review,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -671,6 +838,15 @@ pub enum Response {
     /// The standing jobs (the reply to `JobList`, `JobCreate` and the other
     /// job requests, and an event whenever any of them changes).
     Jobs(Vec<JobView>),
+    /// A run's review (the reply to the `Review*` requests).
+    ReviewState(ReviewView),
+    /// The reply to `StopAll`: how many jobs were paused, how many running
+    /// runs were stopped, and how many waiting approvals were declined.
+    AllStopped {
+        jobs: u32,
+        runs: u32,
+        approvals: u32,
+    },
     /// Event: a standing job's run reports (see [`JobEventKind`]).
     JobEvent {
         id: Uuid,

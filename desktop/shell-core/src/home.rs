@@ -11,8 +11,8 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use pikko_bridge::{HomeFile, HomeJob, HomeJobState};
-use pikko_ipc::{FileHit, JobView};
+use pikko_bridge::{HomeFile, HomeJob, HomeJobState, HomeReview};
+use pikko_ipc::{FileHit, JobView, ReviewView};
 use serde_json::{Map, Value};
 
 /// The newest this many items are kept.
@@ -314,6 +314,55 @@ pub fn home_job(job: &JobView) -> Option<HomeJob> {
     serde_json::from_value(v).ok()
 }
 
+/// A run's review as the page sees it (agent mode). The names are agentd's
+/// words and the person's own file names, made plain here; sizes become
+/// whole KB (no 64-bit number crosses the bridge); a preview keeps its line
+/// breaks. `None` if the two types stop reading each other's JSON.
+pub fn home_review(v: &ReviewView) -> Option<HomeReview> {
+    let mut v = serde_json::to_value(v).ok()?;
+    let o = v.as_object_mut()?;
+    for k in ["job", "keep_until_unix", "ask"] {
+        o.entry(k).or_insert(Value::Null);
+    }
+    o.entry("damaged").or_insert(Value::Bool(false));
+    o.entry("notice")
+        .or_insert_with(|| Value::String(String::new()));
+    for k in ["label", "notice"] {
+        if let Some(Value::String(s)) = o.get_mut(k) {
+            *s = pikko_syscore::text::clean_label(s, 200);
+        }
+    }
+    for line in o.get_mut("lines")?.as_array_mut()? {
+        let l = line.as_object_mut()?;
+        let size = l.remove("size").and_then(|s| s.as_u64());
+        l.insert(
+            "size_kb".into(),
+            size.map_or(Value::Null, |b| {
+                Value::from(b.div_ceil(1024).min(u32::MAX as u64))
+            }),
+        );
+        l.remove("via");
+        l.remove("change_id");
+        for k in ["from_dir", "to_dir", "preview"] {
+            l.entry(k).or_insert(Value::Null);
+        }
+        for k in ["label", "app", "summary_line", "from_dir", "to_dir"] {
+            if let Some(Value::String(s)) = l.get_mut(k) {
+                *s = pikko_syscore::text::clean_label(s, 200);
+            }
+        }
+        if let Some(Value::String(s)) = l.get_mut("preview") {
+            *s = s
+                .lines()
+                .take(8)
+                .map(|t| pikko_syscore::text::clean_label(t, 120))
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
+    serde_json::from_value(v).ok()
+}
+
 /// How many jobs are running and how many wait for the person.
 pub fn jobs_running(jobs: &[HomeJob]) -> (u32, u32) {
     let n = |s: HomeJobState| jobs.iter().filter(|j| j.state == s).count() as u32;
@@ -324,6 +373,52 @@ pub fn jobs_running(jobs: &[HomeJob]) -> (u32, u32) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_review_reaches_the_page_plain_and_without_paths() {
+        use pikko_ipc::{ChangeWhat, LineState, ReviewLine, ReviewStatus, Via};
+        let line = |what, label: &str| ReviewLine {
+            id: uuid::Uuid::new_v4(),
+            what,
+            label: label.into(),
+            app: "Files".into(),
+            via: Via::Direct,
+            state: LineState::Kept,
+            summary_line: "Moved".into(),
+            from_dir: Some("Downloads".into()),
+            to_dir: Some("Documents/Physics".into()),
+            size: Some(1500),
+            preview: Some("one\ntwo\u{7}\nthree".into()),
+            change_id: Some(uuid::Uuid::new_v4()),
+        };
+        let v = ReviewView {
+            run: uuid::Uuid::new_v4(),
+            job: None,
+            label: "Tidy\u{202e} my Downloads".into(),
+            state: ReviewStatus::Open,
+            lines: vec![
+                line(ChangeWhat::Moved, "lab.pdf"),
+                line(ChangeWhat::Created, "Physics"),
+            ],
+            damaged: false,
+            keep_until_unix: Some(1_800_000_000),
+            ask: None,
+            notice: String::new(),
+        };
+        let r = home_review(&v).expect("the types read each other");
+        assert_eq!(r.label, "Tidy my Downloads", "bidi tricks are gone");
+        assert_eq!(r.lines.len(), 2);
+        assert_eq!(r.lines[0].size_kb, Some(2), "1500 bytes is 2 KB");
+        assert_eq!(r.lines[0].preview.as_deref(), Some("one\ntwo\nthree"));
+        assert_eq!(r.keep_until_unix, Some(1_800_000_000));
+        assert!(!r.damaged && r.notice.is_empty() && r.job.is_none());
+        // Nothing but names and words crosses.
+        let wire = serde_json::to_string(&r).unwrap();
+        assert!(
+            !wire.contains("change_id") && !wire.contains("/home"),
+            "{wire}"
+        );
+    }
 
     fn tmp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pikko-home-{name}-{}", std::process::id()));
@@ -491,6 +586,7 @@ mod tests {
                 does: String::new(),
                 asks_first: vec![],
                 never: vec![],
+                grant: None,
             },
             builtin: None,
             state,

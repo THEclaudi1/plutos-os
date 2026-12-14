@@ -19,7 +19,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::event::MediaAction;
-use crate::home::{HomeJobAct, HomeJobSpec, HomeOpenWith};
+use crate::home::{HomeConflict, HomeJobAct, HomeJobSpec, HomeOpenWith};
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -153,6 +153,26 @@ pub enum Call {
         id: Uuid,
         act: HomeJobAct,
     },
+    /// Agent mode: a run's review, as `HomeReview`. Also what the card reads
+    /// again after a restart.
+    ReviewOpen {
+        run: Uuid,
+    },
+    /// Put back one change (`line`) or, with no line, every change the run
+    /// made. Replies with the review. A line whose undo reaches later
+    /// changes comes back with `ask` and nothing changed until `confirm`.
+    ReviewUndo {
+        run: Uuid,
+        line: Option<Uuid>,
+        #[serde(default)]
+        confirm: bool,
+        #[serde(default)]
+        choice: Option<HomeConflict>,
+    },
+    /// Accept all: the card closes and the 30-day clock starts.
+    ReviewAccept {
+        run: Uuid,
+    },
     /// Put the conversation back to full width (`on: false`) or at the side
     /// of the app that was opened (`on: true`).
     HomeSidePanel {
@@ -171,6 +191,10 @@ pub enum Call {
     ShellAppMenuActivate {
         item: String,
     },
+    /// Agent mode: "Stop all jobs" in the menu bar's jobs menu (menu bar
+    /// only). It names no job; agentd pauses every job, stops every run and
+    /// declines what jobs wait on, and the reply says how many.
+    ShellStopJobs,
 
     /// A button of the now-playing popover (menu bar only). The host acts
     /// on the player it chose for the bar; the call names no player.
@@ -773,8 +797,13 @@ impl Call {
             | Call::HomeJobs
             | Call::HomeJobCreate { .. }
             | Call::HomeJobAct { .. }
+            | Call::ReviewOpen { .. }
+            | Call::ReviewUndo { .. }
+            | Call::ReviewAccept { .. }
             | Call::HomeSidePanel { .. } => Namespace::Home,
-            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
+            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } | Call::ShellStopJobs => {
+                Namespace::Shell
+            }
             Call::BackgroundMedia { .. }
             | Call::BackgroundTrayActivate { .. }
             | Call::BackgroundTrayMenu { .. }

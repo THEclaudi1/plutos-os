@@ -149,7 +149,15 @@ impl AppBackend for SheetsApp {
                 let chooser = GtkChooser {
                     parent: ctx.window.parent(),
                 };
-                match save_token(&chooser, ctx, "Save workbook", "Untitled", EXTENSION).await? {
+                match save_token(
+                    &chooser,
+                    ctx,
+                    "Save as Plutos workbook",
+                    "Untitled",
+                    EXTENSION,
+                )
+                .await?
+                {
                     None => Ok(json!({ "cancelled": true })),
                     Some(token) => {
                         let path = resolve_save_path(ctx, &token, EXTENSION)?;
@@ -172,6 +180,9 @@ impl AppBackend for SheetsApp {
                     }
                 }
             }
+            AppCall::SheetsLook => self.blocking(move |m| m.look(win, &roots)).await,
+            AppCall::SheetsKeepMine => self.module.keep_mine(win),
+            AppCall::SheetsTakeTheirs => self.blocking(move |m| m.take_theirs(win, &roots)).await,
             AppCall::SheetsAutosave => self.blocking(move |m| m.autosave(win)).await,
             AppCall::SheetsRecoverFind => self.blocking(|m| Ok(m.recover_find())).await,
             AppCall::SheetsRecoverTake => self.blocking(move |m| m.recover_take(win)).await,

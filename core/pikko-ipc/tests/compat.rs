@@ -909,6 +909,7 @@ fn daily_spec() -> JobSpec {
         does: "Finds old installers".into(),
         asks_first: vec!["Deleting".into()],
         never: vec!["Documents".into()],
+        grant: None,
     }
 }
 
@@ -1015,6 +1016,160 @@ fn job_replies_and_events_round_trip_with_defaults_left_out() {
     assert!(serde_json::from_str::<v030::Response>(&json(&ask)).is_err());
 }
 
+// -------------------------------------------------------------- agent mode
+
+fn review_line(what: ChangeWhat) -> ReviewLine {
+    ReviewLine {
+        id: Uuid::new_v4(),
+        what,
+        label: "a.pdf".into(),
+        app: "Files".into(),
+        via: Via::Direct,
+        state: LineState::Kept,
+        summary_line: "Moved".into(),
+        from_dir: None,
+        to_dir: None,
+        size: None,
+        preview: None,
+        change_id: None,
+    }
+}
+
+#[test]
+fn review_requests_round_trip_and_are_additive() {
+    let (run, line) = (Uuid::new_v4(), Uuid::new_v4());
+    let reqs = [
+        Request::ReviewOpen { run },
+        Request::ReviewUndo {
+            run,
+            line: None,
+            confirm: false,
+            choice: None,
+        },
+        Request::ReviewUndo {
+            run,
+            line: Some(line),
+            confirm: true,
+            choice: Some(ConflictChoice::PutOriginalBack),
+        },
+        Request::ReviewAccept { run },
+    ];
+    for r in reqs {
+        assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
+        // An older agentd does not know them; it answers Error to the line.
+        assert!(serde_json::from_str::<v030::Request>(&json(&r)).is_err());
+    }
+    // Defaults are left out, so the common line is short.
+    assert_eq!(
+        json(&Request::ReviewUndo {
+            run,
+            line: None,
+            confirm: false,
+            choice: None
+        }),
+        format!(r#"{{"type":"review_undo","run":"{run}"}}"#)
+    );
+    assert_eq!(
+        json(&Request::ReviewAccept { run }),
+        format!(r#"{{"type":"review_accept","run":"{run}"}}"#)
+    );
+    // The undo for a line the person changed names the way out.
+    assert!(
+        json(&Request::ReviewUndo {
+            run,
+            line: Some(line),
+            confirm: false,
+            choice: Some(ConflictChoice::KeepMine)
+        })
+        .contains(r#""choice":"keep_mine""#)
+    );
+}
+
+#[test]
+fn a_review_reply_round_trips_with_defaults_left_out() {
+    let view = ReviewView {
+        run: Uuid::new_v4(),
+        job: None,
+        label: "Tidy my Downloads".into(),
+        state: ReviewStatus::Open,
+        lines: vec![review_line(ChangeWhat::Moved)],
+        damaged: false,
+        keep_until_unix: None,
+        ask: None,
+        notice: String::new(),
+    };
+    let r = Response::ReviewState(view.clone());
+    let text = json(&r);
+    for absent in [
+        "job",
+        "damaged",
+        "keep_until",
+        "ask",
+        "notice",
+        "via",
+        "from_dir",
+        "preview",
+        "change_id",
+    ] {
+        assert!(!text.contains(absent), "{absent} in {text}");
+    }
+    assert!(
+        text.contains(r#""state":"open""#) && text.contains(r#""what":"moved""#),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+    // Every state name is stable on the wire.
+    for (s, w) in [
+        (ReviewStatus::Open, "open"),
+        (ReviewStatus::Accepted, "accepted"),
+        (ReviewStatus::PartlyUndone, "partly_undone"),
+        (ReviewStatus::AllUndone, "all_undone"),
+        (ReviewStatus::ClosedKept, "closed_kept"),
+    ] {
+        assert_eq!(json(&s), format!("\"{w}\""));
+    }
+    for (s, w) in [
+        (LineState::Kept, "kept"),
+        (LineState::Undone, "undone"),
+        (LineState::FailedToUndo, "failed_to_undo"),
+        (LineState::Conflict, "conflict"),
+    ] {
+        assert_eq!(json(&s), format!("\"{w}\""));
+    }
+    // An older client reports the unknown reply as an error, as for jobs.
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
+}
+
+#[test]
+fn the_review_event_carries_counts_never_a_file_name() {
+    let ev = Response::JobEvent {
+        id: Uuid::new_v4(),
+        run: Uuid::new_v4(),
+        kind: JobEventKind::Review,
+        text: "3 changes".into(),
+        lines: vec![],
+        step: None,
+        of: None,
+        approval: None,
+    };
+    let text = json(&ev);
+    assert!(text.contains(r#""kind":"review""#), "{text}");
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), ev);
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
+}
+
+#[test]
+fn every_old_line_is_still_byte_identical_with_agent_mode_in_the_protocol() {
+    // The job types of the home design are untouched by the new variants.
+    assert_eq!(json(&Request::JobList), r#"{"type":"job_list"}"#);
+    assert_eq!(json(&JobEventKind::Brief), "\"brief\"");
+    assert_eq!(json(&JobEventKind::Result), "\"result\"");
+    assert_eq!(
+        PROTOCOL_VERSION, 4,
+        "agent mode is a feature, not a new protocol version of its own"
+    );
+}
+
 // ------------------------------------------------------------ protocol 4
 
 #[test]
@@ -1085,4 +1240,66 @@ fn history_by_is_left_out_when_nobody_else_asked() {
     assert!(json(&h).contains(r#""by":"Pixel 8""#));
     // A 0.3.0 reader ignores the extra field.
     assert!(serde_json::from_str::<v030::HistoryItem>(&json(&h)).is_ok());
+}
+
+// ------------------------------------------------------------ agent mode, run grant
+
+#[test]
+fn a_job_without_a_grant_is_byte_identical_to_today() {
+    // `grant: None` leaves no trace on the wire, so every old job line is unchanged.
+    let text = json(&daily_spec());
+    assert!(!text.contains("grant"), "{text}");
+    assert_eq!(
+        text,
+        r#"{"name":"Downloads tidy-up","what":"Tidy my Downloads.","schedule":{"kind":"daily","at":"20:00"},"looks_at":["files","storage"],"does":"Finds old installers","asks_first":["Deleting"],"never":["Documents"]}"#
+    );
+    // And an old line reads back with no grant.
+    let back: JobSpec = serde_json::from_str(&text).unwrap();
+    assert_eq!(back.grant, None);
+}
+
+#[test]
+fn a_job_grant_round_trips_and_an_old_client_ignores_it() {
+    let mut spec = daily_spec();
+    spec.grant = Some(Box::new(RunGrant {
+        folders: vec!["~/Documents/Physics".into()],
+        apps: vec!["files".into()],
+        expires_unix: Some(1_900_000_000),
+    }));
+    let text = json(&spec);
+    assert!(
+        text.ends_with(
+            r#","grant":{"folders":["~/Documents/Physics"],"apps":["files"],"expires_unix":1900000000}}"#
+        ),
+        "{text}"
+    );
+    assert_eq!(serde_json::from_str::<JobSpec>(&text).unwrap(), spec);
+    let empty = RunGrant {
+        folders: vec![],
+        apps: vec![],
+        expires_unix: None,
+    };
+    assert_eq!(json(&empty), "{}");
+}
+
+#[test]
+fn stop_all_round_trips_and_an_old_agentd_rejects_it() {
+    assert_eq!(json(&Request::StopAll), r#"{"type":"stop_all"}"#);
+    assert_eq!(
+        serde_json::from_str::<Request>(r#"{"type":"stop_all"}"#).unwrap(),
+        Request::StopAll
+    );
+    assert!(serde_json::from_str::<v030::Request>(r#"{"type":"stop_all"}"#).is_err());
+    let r = Response::AllStopped {
+        jobs: 3,
+        runs: 2,
+        approvals: 1,
+    };
+    let text = json(&r);
+    assert_eq!(
+        text,
+        r#"{"type":"all_stopped","data":{"jobs":3,"runs":2,"approvals":1}}"#
+    );
+    assert_eq!(serde_json::from_str::<Response>(&text).unwrap(), r);
+    assert!(serde_json::from_str::<v030::Response>(&text).is_err());
 }

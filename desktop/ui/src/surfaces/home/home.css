@@ -741,3 +741,298 @@ svg {
 .home.panel .who {
   display: none;
 }
+
+/* ------------------------------------------------------------ the review card
+   Agent mode (board AgentOnboard, "The review card" and "Checking one change").
+   A white card; a list of changes, each with a coloured tile (a glyph too, so
+   colour is never the only sign); rust for the one thing to do. */
+
+.chip.rev {
+  background: #e3f2fa;
+  color: #245a73;
+}
+
+.chip.plain {
+  background: var(--heart-ice);
+  color: var(--rust-deep);
+}
+
+.card.review .chg {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid #f0e6d8;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.card.review .ch {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 12px;
+  font-size: var(--fs-body);
+  border-top: 1px solid #f3ebdf;
+}
+
+.card.review .ch:first-child {
+  border-top: 0;
+}
+
+.card.review .ch.undone {
+  opacity: 0.6;
+}
+
+.card.review .ch.conflict,
+.card.review .ch.failed_to_undo {
+  background: #fff4ea;
+}
+
+.card.review .ch p {
+  overflow-wrap: anywhere;
+}
+
+.card.review .ch small {
+  display: block;
+  margin-top: 1px;
+  color: var(--muted);
+  font-size: var(--fs-footnote);
+  overflow-wrap: anywhere;
+}
+
+.card.review .k {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-bold);
+}
+
+.k.nw {
+  background: #e7f4ea;
+  color: #2f6b3e;
+}
+
+.k.ed {
+  background: #fff1e4;
+  color: #8e3b22;
+}
+
+.k.mv {
+  background: #eee9f5;
+  color: #5b4a7a;
+}
+
+.k.tr {
+  background: #fcedea;
+  color: #a0453a;
+}
+
+.k.rn {
+  background: var(--moon);
+  color: var(--heart-ice);
+}
+
+.k.sc {
+  background: #e3f2fa;
+  color: #245a73;
+}
+
+.card.review .ends {
+  display: inline-flex;
+  gap: 14px;
+  align-items: center;
+}
+
+.card.review .ul {
+  background: none;
+  border: 0;
+  padding: 4px 2px;
+  font: inherit;
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  color: var(--rust-deep);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.card.review .ul[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.card.review .done {
+  font-size: var(--fs-footnote);
+  color: var(--muted);
+}
+
+.card.review .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.btn.small {
+  height: 28px;
+  padding: 0 12px;
+  font-size: var(--fs-footnote);
+}
+
+.card.review .ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #eef7fc;
+  color: #245a73;
+  font-size: var(--fs-body);
+}
+
+.card.review .problem {
+  color: #a0453a;
+  font-size: var(--fs-body);
+}
+
+/* One change. The bar is the board's: moon, light text. */
+
+.card.review.panel {
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
+
+.card.review .rb {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--moon);
+  color: var(--heart-ice);
+  font-size: var(--fs-footnote);
+}
+
+.card.review .rb b {
+  font-size: var(--fs-body);
+  overflow-wrap: anywhere;
+}
+
+.card.review .rb .sp {
+  flex: 1;
+}
+
+.card.review .rb .of {
+  color: #c9c2cf;
+}
+
+.card.review .rb .back {
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.card.review .rb .btn.ghost-on-dark {
+  border-color: var(--heart-ice);
+  color: var(--heart-ice);
+}
+
+.card.review .rb .btn.ghost-on-dark:hover {
+  background: rgba(244, 230, 210, 0.14);
+}
+
+.card.review .rb .btn.light {
+  background: var(--heart-ice);
+  border-color: var(--heart-ice);
+  color: var(--moon);
+}
+
+.card.review .diff {
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card.review .diff dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 0;
+}
+
+.card.review .diff dt {
+  color: var(--muted);
+}
+
+.card.review .diff dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.card.review .pair,
+.card.review .lines li {
+  display: grid;
+  grid-template-columns: 18px auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  padding: 7px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.card.review .lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-footnote);
+}
+
+.card.review .lines li {
+  grid-template-columns: 18px minmax(0, 1fr);
+  padding: 3px 10px;
+}
+
+.card.review .pair .tag {
+  color: var(--muted);
+  font-size: var(--fs-footnote);
+}
+
+.card.review .in {
+  background: #eaf6ec;
+}
+
+.card.review .out {
+  background: #fcedea;
+}
+
+.card.review .lines.in,
+.card.review .lines.out {
+  background: none;
+}
+
+.card.review .lines.in li {
+  background: #eaf6ec;
+}
+
+.card.review .lines.out li {
+  background: #fcedea;
+}
+
+.card.review .gut {
+  font-weight: var(--fw-bold);
+  text-align: center;
+}
