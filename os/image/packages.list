@@ -19,6 +19,9 @@ plymouth
 greetd
 calamares
 qt6-wayland # Calamares' window on Wayland: the xdg-shell plugin is in this package (without it Qt says "No shell integration named xdg-shell found")
+qml6-module-qtquick-layouts # the installer's own pages (os/calamares/modules/*.qml) import QtQuick.Layouts,
+qml6-module-qtquick-controls # QtQuick.Controls.Basic (pulls in -templates)
+qml6-module-qtcore # and QtCore; without them every page says "Notes Loading failed." (seen in QEMU)
 snapper
 btrfs-progs
 squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)

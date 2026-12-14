@@ -603,6 +603,16 @@ class Prep(unittest.TestCase):
         self.assertRegex((os_dir / "image/packages.list").read_text(), r"(?m)^qt6-wayland\b")
         self.assertIn("qt6-wayland", (os_dir / "packaging/pikko-live/control.in").read_text())
 
+    def test_every_qml_module_the_pages_import_is_installed(self):
+        # Calamares only depends on QtQuick; the pages' other imports are separate Ubuntu packages.
+        os_dir = CAL.parent
+        have = (os_dir / "image/packages.list").read_text() + (os_dir / "packaging/pikko-live/control.in").read_text()
+        want = {"QtQuick.Layouts": "qml6-module-qtquick-layouts", "QtQuick.Controls": "qml6-module-qtquick-controls", "QtCore": "qml6-module-qtcore"}
+        used = "".join(q.read_text() for q in CAL.glob("modules/*/*.qml"))
+        for imp, pkg in want.items():
+            if re.search(r"(?m)^import %s\b" % re.escape(imp), used):
+                self.assertIn(pkg, have, imp)
+
     def test_launcher_opens_the_window_on_the_apps_socket(self):
         sh = (CAL / "pikko-installer").read_text()
         self.assertIn("pikko/apps.env", sh)
