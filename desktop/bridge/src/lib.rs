@@ -35,8 +35,9 @@ pub use event::{
     UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use home::{
-    HomeAssistantMode, HomeDay, HomeFile, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
-    HomeJobState, HomeOpenWith, HomeSchedule, HomeScope,
+    HomeAssistantMode, HomeChange, HomeConflict, HomeDay, HomeFile, HomeJob, HomeJobAct,
+    HomeJobEventKind, HomeJobSpec, HomeJobState, HomeLineState, HomeOpenWith, HomeReview,
+    HomeReviewAsk, HomeReviewLine, HomeReviewState, HomeSchedule, HomeScope,
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed};

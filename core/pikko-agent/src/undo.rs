@@ -74,6 +74,18 @@ pub enum SnapshotKind {
         app: pikko_appsrc::AppRef,
         step: SourceAppStep,
     },
+    /// Changes the change journal wrote down (agent mode): created, moved,
+    /// trashed or edited files. Undo goes through the journal, newest first.
+    /// Empty until the change has run.
+    Journal {
+        run: Uuid,
+        entries: Vec<Uuid>,
+    },
+}
+
+/// The actions whose changes the journal keeps (agent mode).
+pub fn is_journal_action(action: &str) -> bool {
+    matches!(action, "files.write" | "files.move" | "files.delete")
 }
 
 /// How an install or removal of a source app is taken back.
@@ -335,6 +347,7 @@ pub struct FallbackUndo {
     platform: Platform,
     made: Option<pikko_genapp::Store>,
     sources: Option<Arc<dyn AppSourceRunner>>,
+    journal: Option<Arc<crate::journal::Journal>>,
 }
 
 impl FallbackUndo {
@@ -346,7 +359,14 @@ impl FallbackUndo {
             platform: Platform::current(),
             made: None,
             sources: None,
+            journal: None,
         }
+    }
+
+    /// Lets the store put back the changes the journal wrote down.
+    pub fn with_journal(mut self, journal: Arc<crate::journal::Journal>) -> Self {
+        self.journal = Some(journal);
+        self
     }
 
     /// Lets the store take back installs and removals of apps from the three sources.
@@ -408,6 +428,7 @@ impl FallbackUndo {
 impl UndoStore for FallbackUndo {
     fn can_undo(&self, action: &str) -> bool {
         action == "storage.delete"
+            || (self.journal.is_some() && is_journal_action(action))
             || action.starts_with("docs.")
             || (self.made.is_some() && is_made_app_action(action))
             || (self.sources.is_some() && is_source_app_action(action))
@@ -476,6 +497,11 @@ impl UndoStore for FallbackUndo {
                     previous,
                 }
             }
+            // The journal wrote the changes down itself; `after` names them.
+            a if is_journal_action(a) && self.journal.is_some() => SnapshotKind::Journal {
+                run: Uuid::nil(),
+                entries: Vec::new(),
+            },
             // The files don't exist yet; `after` names them.
             a if a.starts_with("docs.") => SnapshotKind::Created {
                 created: Vec::new(),
@@ -508,6 +534,9 @@ impl UndoStore for FallbackUndo {
         }
         if is_source_app_action(&plan.action) {
             return source_app_snapshot(plan, outcome);
+        }
+        if is_journal_action(&plan.action) {
+            return journal_snapshot(plan, outcome);
         }
         if !matches!(plan.action.as_str(), "docs.create" | "docs.export") {
             return None;
@@ -607,10 +636,71 @@ impl UndoStore for FallbackUndo {
                 .await
                 .map_err(|_| UndoError::Failed("The work was interrupted".into()))?
             }
+            SnapshotKind::Journal { run, entries } => {
+                let journal = self.journal.clone().ok_or_else(|| {
+                    UndoError::Unavailable("I can't reach the undo journal right now".into())
+                })?;
+                let (run, entries) = (*run, entries.clone());
+                tokio::task::spawn_blocking(move || restore_journal(&journal, run, &entries))
+                    .await
+                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
+            }
             SnapshotKind::System => Err(UndoError::Unavailable(
                 "That restore point belongs to the system snapshots".into(),
             )),
         }
+    }
+}
+
+/// The restore point for a journaled change, built from the ids the tool
+/// reported. Nothing is kept unless something really changed.
+fn journal_snapshot(plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
+    let Outcome::Done {
+        result: Some(r), ..
+    } = outcome
+    else {
+        return None;
+    };
+    let j = r.get("journal")?;
+    let run = Uuid::parse_str(j.get("run")?.as_str()?).ok()?;
+    let entries: Vec<Uuid> = j
+        .get("entries")?
+        .as_array()?
+        .iter()
+        .filter_map(|e| e.as_str().and_then(|s| Uuid::parse_str(s).ok()))
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    Some(Snapshot {
+        id: Uuid::new_v4().simple().to_string(),
+        label: format!("Before: {}", plan.summary),
+        created: SystemTime::now(),
+        kind: SnapshotKind::Journal { run, entries },
+    })
+}
+
+/// Puts back journaled entries, newest first. A line already put back is fine.
+fn restore_journal(
+    journal: &crate::journal::Journal,
+    run: Uuid,
+    entries: &[Uuid],
+) -> Result<(), UndoError> {
+    use crate::journal::JournalError;
+    use pikko_ipc::LineState;
+    let mut failed = Vec::new();
+    for id in entries.iter().rev() {
+        match journal.undo_line(run, *id, true, None) {
+            Ok(r) if r.line == LineState::Undone => {}
+            Ok(r) => failed.push(r.reason),
+            Err(JournalError::AlreadyUndone) => {}
+            Err(e) => failed.push(e.to_string()),
+        }
+    }
+    if failed.is_empty() {
+        Ok(())
+    } else {
+        Err(UndoError::PartiallyChanged(failed.join(" ")))
     }
 }
 
@@ -1236,6 +1326,7 @@ pub fn detect_undo_store(
     file_roots: RootsFn,
     made_apps: Option<Arc<pikko_genapp::Store>>,
     app_sources: Option<Arc<dyn AppSourceRunner>>,
+    journal: Option<Arc<crate::journal::Journal>>,
 ) -> Box<dyn UndoStore> {
     let is_btrfs = SystemRunner
         .run(&["findmnt", "-no", "FSTYPE", "/"])
@@ -1249,6 +1340,9 @@ pub fn detect_undo_store(
     }
     if let Some(sources) = app_sources {
         fallback = fallback.with_app_sources(sources);
+    }
+    if let Some(journal) = journal {
+        fallback = fallback.with_journal(journal);
     }
     if is_btrfs && on_path("snapper") {
         Box::new(RoutedUndo::new(

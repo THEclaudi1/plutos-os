@@ -5,6 +5,8 @@ import type { AgentCard } from "../../gen/AgentCard";
 import type { HomeFile } from "../../gen/HomeFile";
 import type { HomeJob } from "../../gen/HomeJob";
 import type { HomeJobSpec } from "../../gen/HomeJobSpec";
+import type { HomeReviewLine } from "../../gen/HomeReviewLine";
+import type { HomeReviewState } from "../../gen/HomeReviewState";
 import type { HomeSchedule } from "../../gen/HomeSchedule";
 import type { Where } from "../../gen/Where";
 
@@ -33,6 +35,7 @@ export type Item = Base &
         answer?: "approved" | "declined" | "expired";
       }
     | { kind: "progress"; job: string; run: string; name: string; step: number; of: number; lines: string[]; open: boolean }
+    | { kind: "review"; run: string; job: string; name: string; rev: number }
     | { kind: "job_draft"; spec: HomeJobSpec; state: "draft" | "started" | "dropped"; open: boolean }
     | { kind: "notice"; text: string; action?: "start_assistant" | "retry" }
   );
@@ -211,4 +214,71 @@ export function fileKind(name: string): "Spreadsheet" | "Document" | "Slides" | 
   if (ext === "pdf") return "PDF";
   if (["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)) return "Picture";
   return "File";
+}
+
+// ------------------------------------------------------------ the review card
+
+/** A change that has a panel: created, moved (or renamed) and trashed. */
+export function diffable(l: HomeReviewLine): boolean {
+  return l.what === "created" || l.what === "moved" || l.what === "trashed";
+}
+
+/** How many changes the card counts: those still in place. */
+export function changeCount(lines: HomeReviewLine[]): number {
+  return lines.length;
+}
+
+/** A home-relative folder as words: "Documents › Physics"; the home itself is "Home". */
+export function dirWords(d: string | null): string {
+  if (!d) return "Home";
+  return d.split("/").filter(Boolean).join(" › ") || "Home";
+}
+
+/** "5 changes to check", and what the card is once it is answered. */
+export function reviewTitle(state: HomeReviewState, n: number): string {
+  const c = `${n} ${n === 1 ? "change" : "changes"}`;
+  switch (state) {
+    case "open":
+      return `${c} to check`;
+    case "accepted":
+      return `${c} accepted`;
+    case "partly_undone":
+      return `${c}, some put back`;
+    case "all_undone":
+      return `${c} put back`;
+    case "closed_kept":
+      return `${c} kept`;
+  }
+}
+
+/** A day, like "14 January" (this year) or "14 January 2027". */
+export function whenWords(unix: number): string {
+  const d = new Date(unix * 1000);
+  const same = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleDateString([], { day: "numeric", month: "long", ...(same ? {} : { year: "numeric" }) });
+}
+
+/** A line's sentence: `verb`, the bold name, `rest`; and a small note under it. */
+export function lineWords(l: HomeReviewLine): { verb: string; rest: string; note: string } {
+  const sameDir = l.from_dir === l.to_dir;
+  switch (l.what) {
+    case "created":
+      return { verb: "Created", rest: l.to_dir ? ` in ${dirWords(l.to_dir)}` : "", note: l.summary_line };
+    case "moved":
+      return sameDir
+        ? { verb: "Renamed", rest: "", note: l.summary_line }
+        : { verb: "Moved", rest: ` to ${dirWords(l.to_dir)}`, note: `From ${dirWords(l.from_dir)}` };
+    case "trashed":
+      return { verb: "Moved", rest: " to the undo area", note: `From ${dirWords(l.from_dir)}` };
+    case "edited":
+      return { verb: "Changed", rest: "", note: l.summary_line };
+    case "ran":
+      return { verb: "Ran", rest: "", note: l.summary_line };
+    case "screen":
+      return { verb: "Used the screen in", rest: "", note: l.summary_line };
+    case "drafted":
+      return { verb: "Drafted", rest: "", note: l.summary_line };
+    case "scheduled":
+      return { verb: "Scheduled", rest: "", note: l.summary_line };
+  }
 }

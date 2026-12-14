@@ -19,7 +19,7 @@ use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::event::MediaAction;
-use crate::home::{HomeJobAct, HomeJobSpec, HomeOpenWith};
+use crate::home::{HomeConflict, HomeJobAct, HomeJobSpec, HomeOpenWith};
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -152,6 +152,26 @@ pub enum Call {
     HomeJobAct {
         id: Uuid,
         act: HomeJobAct,
+    },
+    /// Agent mode: a run's review, as `HomeReview`. Also what the card reads
+    /// again after a restart.
+    ReviewOpen {
+        run: Uuid,
+    },
+    /// Put back one change (`line`) or, with no line, every change the run
+    /// made. Replies with the review. A line whose undo reaches later
+    /// changes comes back with `ask` and nothing changed until `confirm`.
+    ReviewUndo {
+        run: Uuid,
+        line: Option<Uuid>,
+        #[serde(default)]
+        confirm: bool,
+        #[serde(default)]
+        choice: Option<HomeConflict>,
+    },
+    /// Accept all: the card closes and the 30-day clock starts.
+    ReviewAccept {
+        run: Uuid,
     },
     /// Put the conversation back to full width (`on: false`) or at the side
     /// of the app that was opened (`on: true`).
@@ -773,6 +793,9 @@ impl Call {
             | Call::HomeJobs
             | Call::HomeJobCreate { .. }
             | Call::HomeJobAct { .. }
+            | Call::ReviewOpen { .. }
+            | Call::ReviewUndo { .. }
+            | Call::ReviewAccept { .. }
             | Call::HomeSidePanel { .. } => Namespace::Home,
             Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } => Namespace::Shell,
             Call::BackgroundMedia { .. }

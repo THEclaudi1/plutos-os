@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use pikko_bridge::{
     AccessSetting, AccessView, AgentCard, AppGroup, BackgroundView, BatteryView, BinItem,
     BridgeError, Call, ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Envelope, Event,
-    FirstPlugView, GreeterPowerAction, GreeterState, IndicatorKind, IndicatorView, LockAuthState,
-    LockCard, MAX_MESSAGE_BYTES, MediaAction, MediaState, MediaView, MovedItem, Namespace,
-    NativeSlot, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind,
+    FirstPlugView, GreeterPowerAction, GreeterState, HomeReview, IndicatorKind, IndicatorView,
+    LockAuthState, LockCard, MAX_MESSAGE_BYTES, MediaAction, MediaState, MediaView, MovedItem,
+    Namespace, NativeSlot, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind,
     PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction, ResultGroup, ResultItem,
     ResultKind, SearchMode, ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput,
     Surface, TextScale, TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen,
@@ -2245,7 +2245,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 106, "{call_inline}");
+    assert_eq!(variants, 109, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2731,6 +2731,8 @@ fn bindings_are_current() {
     MovedItem::export_all(&cfg).unwrap();
     // The tray menu's rows (a reply to `background_tray_menu`).
     TrayMenuRow::export_all(&cfg).unwrap();
+    // A run's review (the reply to the three `review_*` calls).
+    HomeReview::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -3155,6 +3157,10 @@ mod home {
             serde_json::json!({"call":"home_jobs"}),
             serde_json::json!({"call":"home_job_act","args":{"id":Uuid::nil(),"act":"run_now"}}),
             serde_json::json!({"call":"home_side_panel","args":{"on":true}}),
+            serde_json::json!({"call":"review_open","args":{"run":Uuid::nil()}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":Uuid::nil(),"confirm":true,"choice":"keep_mine"}}),
+            serde_json::json!({"call":"review_accept","args":{"run":Uuid::nil()}}),
         ];
         for c in calls {
             let raw = msg(c);
@@ -3198,6 +3204,81 @@ mod home {
             "asks_first":[],"never":[],"command":"rm -rf ~"}}}));
         assert_eq!(decode(Surface::Home, &bad), Err(BridgeError::Malformed));
         let _ = (HomeJobAct::Pause, HomeOpenWith::Files);
+    }
+
+    #[test]
+    fn the_review_calls_name_a_run_and_nothing_else() {
+        let ok = msg(
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false}}),
+        );
+        match decode(Surface::Home, &ok).unwrap().body {
+            Call::ReviewUndo {
+                line,
+                confirm,
+                choice,
+                ..
+            } => assert!(line.is_none() && !confirm && choice.is_none()),
+            other => panic!("{other:?}"),
+        }
+        // A path is not a thing the page can name; neither is a made-up choice.
+        for bad in [
+            serde_json::json!({"call":"review_open","args":{"run":"/etc/passwd"}}),
+            serde_json::json!({"call":"review_undo","args":{"run":Uuid::nil(),"line":null,"confirm":false,"choice":"delete_it"}}),
+            serde_json::json!({"call":"review_accept","args":{}}),
+        ] {
+            assert_eq!(
+                decode(Surface::Home, &msg(bad)),
+                Err(BridgeError::Malformed)
+            );
+        }
+    }
+
+    /// The review's enums are agentd's, by name, both ways.
+    #[test]
+    fn the_review_enums_match_agentds() {
+        use pikko_bridge::{HomeChange, HomeConflict, HomeLineState, HomeReviewState};
+        use pikko_ipc as ipc;
+        fn same<A: serde::Serialize, B: serde::de::DeserializeOwned + serde::Serialize>(a: A) {
+            let j = serde_json::to_value(a).unwrap();
+            let b: B = serde_json::from_value(j.clone()).unwrap();
+            assert_eq!(serde_json::to_value(b).unwrap(), j);
+        }
+        for s in [
+            ipc::ReviewStatus::Open,
+            ipc::ReviewStatus::Accepted,
+            ipc::ReviewStatus::PartlyUndone,
+            ipc::ReviewStatus::AllUndone,
+            ipc::ReviewStatus::ClosedKept,
+        ] {
+            same::<_, HomeReviewState>(s);
+        }
+        for w in [
+            ipc::ChangeWhat::Created,
+            ipc::ChangeWhat::Edited,
+            ipc::ChangeWhat::Moved,
+            ipc::ChangeWhat::Ran,
+            ipc::ChangeWhat::Screen,
+            ipc::ChangeWhat::Drafted,
+            ipc::ChangeWhat::Scheduled,
+            ipc::ChangeWhat::Trashed,
+        ] {
+            same::<_, HomeChange>(w);
+        }
+        for s in [
+            ipc::LineState::Kept,
+            ipc::LineState::Undone,
+            ipc::LineState::FailedToUndo,
+            ipc::LineState::Conflict,
+        ] {
+            same::<_, HomeLineState>(s);
+        }
+        for c in [
+            ipc::ConflictChoice::KeepMine,
+            ipc::ConflictChoice::PutOriginalBack,
+        ] {
+            same::<_, HomeConflict>(c);
+        }
+        same::<_, HomeJobEventKind>(ipc::JobEventKind::Review);
     }
 
     /// The page's job types and agentd's are the same JSON, both ways, so
