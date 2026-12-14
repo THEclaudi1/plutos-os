@@ -6,8 +6,8 @@ Section: admin
 Priority: optional
 Depends: base-files
 Recommends: systemd-zram-generator, systemd-oomd, unattended-upgrades
-Description: Pikko OS identity and settings for the Pikko OS image
- Only for the Pikko OS image (never installed on a converted Ubuntu desktop):
- /etc/os-release says Pikko OS (ID=pikko, ID_LIKE=ubuntu), Firefox comes from
- Mozilla's apt repository instead of the snap, Pikko updates come from the signed
- Pikko apt site, and memory is managed with zram and systemd-oomd.
+Description: Plutos OS identity and settings for the Plutos OS image
+ Only for the Plutos OS image (never installed on a converted Ubuntu desktop):
+ /etc/os-release says Plutos OS (ID=pikko, ID_LIKE=ubuntu), Firefox comes from
+ Mozilla's apt repository instead of the snap, Plutos updates come from the signed
+ Plutos apt site, and memory is managed with zram and systemd-oomd.

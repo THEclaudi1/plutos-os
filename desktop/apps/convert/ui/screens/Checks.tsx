@@ -26,11 +26,11 @@ export function Checks({
       <div role="status" aria-live="polite" class="cv-status">
         {state.kind === "running" && <p>Looking at this computer…</p>}
         {state.kind === "failed" && <p class="cv-problem">{state.words}</p>}
-        {clear && <p class="cv-good">Everything looks fine. Pikko can switch this computer.</p>}
+        {clear && <p class="cv-good">Everything looks fine. Plutos can switch this computer.</p>}
       </div>
       {refusals.length > 0 && (
         <div class="cv-refusals">
-          <p>Pikko cannot switch this computer yet:</p>
+          <p>Plutos cannot switch this computer yet:</p>
           <ul>
             {refusals.map((w) => (
               <li key={w} class="cv-problem">

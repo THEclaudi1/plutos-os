@@ -3,15 +3,15 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Pikko OS</vendor>
+  <vendor>Plutos OS</vendor>
   <vendor_url>https://pikkoos.org</vendor_url>
 
   <!-- Settings' Updates & recovery page runs `pkexec /usr/bin/pikko updates channel ...` and
        `pkexec /usr/bin/pikko updates now`, the same commands as `sudo pikko updates ...`.
        The password is asked for through the session's polkit agent, never by the page. -->
   <action id="org.pikkoos.updates">
-    <description>Change or install Pikko updates</description>
-    <message>Your password is needed to change or install Pikko updates</message>
+    <description>Change or install Plutos updates</description>
+    <message>Your password is needed to change or install Plutos updates</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>

@@ -1,6 +1,6 @@
 [package]
 name = "pikko-music"
-description = "Pikko Music: the module behind the Music app (library, mixes, queue, album art, MPRIS and Music1). GTK-free."
+description = "Plutos Music: the module behind the Music app (library, mixes, queue, album art, MPRIS and Music1). GTK-free."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -2,17 +2,17 @@ PIKKO OFFICE FIDELITY: FOUNDER CHECK (Task 38)
 
 Automated gate: the build must print "FIDELITY OK 60/60" (core-office job). A tag is
 not published unless the core-office run on its commit is green. This list is what you
-check by eye on top of that, on a real Pikko desktop, with the exporters from this build.
-Open each exported file in the program named, not in Pikko.
+check by eye on top of that, on a real Plutos desktop, with the exporters from this build.
+Open each exported file in the program named, not in Plutos.
 
 Before you start
-  [ ] Pikko build id (about screen): ______________
+  [ ] Plutos build id (about screen): ______________
   [ ] LibreOffice version used for the Office checks: ______________
   [ ] The 30 corpus files are the ones in core/fidelity/corpus (doc-*, sheet-*, deck-*).
 
 Documents (export .docx and .pdf)
   [ ] Open 5 doc samples in Word or LibreOffice Writer: headings, lists, tables, images,
-      footnotes and page breaks look like the Pikko view.
+      footnotes and page breaks look like the Plutos view.
   [ ] Fonts match what the file asks for, or fall back to a named metric-compatible font.
   [ ] The PDF opens in two viewers, text can be selected and searched, no missing glyphs.
 

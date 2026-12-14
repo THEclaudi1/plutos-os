@@ -17,6 +17,6 @@ label: string,
  */
 key_display: string, 
 /**
- * Whether the keys are the ones Pikko ships.
+ * Whether the keys are the ones Plutos ships.
  */
 is_default: boolean, };

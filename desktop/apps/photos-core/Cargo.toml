@@ -1,6 +1,6 @@
 [package]
 name = "pikko-photos-core"
-description = "Pikko Photos: folder scanning, EXIF, SQLite index and thumbnails (GTK-free)."
+description = "Plutos Photos: folder scanning, EXIF, SQLite index and thumbnails (GTK-free)."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

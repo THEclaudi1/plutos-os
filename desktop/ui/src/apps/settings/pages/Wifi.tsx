@@ -100,7 +100,7 @@ export function Wifi() {
   const [notice, setNotice] = useState<string | null>(null);
   const [hiddenName, setHiddenName] = useState("");
   const [hiddenSecurity, setHiddenSecurity] = useState<HiddenSecurity>("wpa");
-  const [hotspotName, setHotspotName] = useState("Pikko hotspot");
+  const [hotspotName, setHotspotName] = useState("Plutos hotspot");
   const timer = useRef<number | undefined>(undefined);
 
   const fail = useCallback((e: unknown) => setError(words(e)), []);

@@ -283,15 +283,15 @@ phase_run() {
   [ -z "$missing" ] && ok every_previous_entry_still_present || bad windows_boot_manager_never_removed "gone or changed: $missing"
   n_after="$(grep -cE '^Boot[0-9A-F]{4}' "$QEMU_OUT/after.txt")"
   [ "$n_after" = $((n_before + 1)) ] && ok exactly_one_entry_added || bad windows_boot_manager_never_removed "entries $n_before -> $n_after"
-  grep -E '^Boot[0-9A-F]{4}' "$QEMU_OUT/after.txt" | grep -v -xFf <(grep -E '^Boot[0-9A-F]{4}' "$QEMU_OUT/before.txt") | grep -q "Pikko OS" \
-    && ok the_added_entry_is_pikko_os || bad windows_boot_manager_never_removed "the added entry is not Pikko OS"
+  grep -E '^Boot[0-9A-F]{4}' "$QEMU_OUT/after.txt" | grep -v -xFf <(grep -E '^Boot[0-9A-F]{4}' "$QEMU_OUT/before.txt") | grep -q "Plutos OS" \
+    && ok the_added_entry_is_pikko_os || bad windows_boot_manager_never_removed "the added entry is not Plutos OS"
   order() { sed -n 's/^BootOrder: //p' "$1" | tr -d ' ' | tr ',' '\n'; }
   local old_order new_first kept
   old_order="$(order "$QEMU_OUT/before.txt")"
   new_first="$(order "$QEMU_OUT/after.txt" | head -n 1)"
   kept="$(order "$QEMU_OUT/after.txt" | grep -xFf <(printf '%s\n' "$old_order"))"
   [ "$kept" = "$old_order" ] && ok old_boot_order_kept || bad windows_boot_manager_never_removed "BootOrder changed: '$old_order' -> '$(order "$QEMU_OUT/after.txt" | tr '\n' ',')'"
-  grep -E "^Boot${new_first}\*? Pikko OS" "$QEMU_OUT/after.txt" >/dev/null && ok pikko_first_in_boot_order || bad pikko_first_in_boot_order "first is $new_first"
+  grep -E "^Boot${new_first}\*? Plutos OS" "$QEMU_OUT/after.txt" >/dev/null && ok pikko_first_in_boot_order || bad pikko_first_in_boot_order "first is $new_first"
   cmp -s "$QEMU_OUT/after.txt" "$QEMU_OUT/again.txt" && ok second_run_adds_nothing || bad second_run_adds_nothing "the entries changed on the second run"
   if grep -E "^efibootmgr .*(-B|--delete-bootnum|--bootnum|-b |--active|--inactive|--bootnext)" "$QEMU_OUT/argv.txt" >/dev/null; then
     bad windows_boot_manager_never_removed "a deleting or editing efibootmgr form was started"
@@ -301,7 +301,7 @@ phase_run() {
   grep -q "^firmware OK" "$QEMU_OUT/boot1.log" && ok firmware_step_ok || bad firmware_step_ok "the firmware step did not print OK"
 
   # ---- boot 2: from the disk, through our firmware entry, shim, GRUB and our menu
-  log "boot 2: firmware -> shim -> GRUB -> Pikko OS entry"
+  log "boot 2: firmware -> shim -> GRUB -> Plutos OS entry"
   qemu_start --name $N --uefi --disk "$WORK/disk.img" --mem 1024 --smbios "type=1,product=PIKKOBOOT2" || exit 1
   if ! qemu_serial_wait 'PIKKO T BOOT2 DONE' 900; then tail -30 "$S"; qemu_hard_kill; echo "BOOT TESTS RED: boot 2 did not reach the test system through GRUB"; exit 1; fi
   ok firmware_shim_grub_menu_boots_the_pikko_entry
@@ -312,7 +312,7 @@ phase_run() {
   s0="$(section "$QEMU_OUT/boot2.log" STATUS0)"
   s1="$(section "$QEMU_OUT/boot2.log" STATUS1)"
   cur="$(tr -d '\r' <"$QEMU_OUT/boot2.log" | sed -n 's/^PIKKO T CURRENT //p')"
-  [ "$cur" = "$new_first" ] && ok booted_through_our_entry "BootCurrent is the Pikko OS entry" || bad booted_through_our_entry "BootCurrent $cur, ours $new_first"
+  [ "$cur" = "$new_first" ] && ok booted_through_our_entry "BootCurrent is the Plutos OS entry" || bad booted_through_our_entry "BootCurrent $cur, ours $new_first"
   grep -q '"next":"none"' <<<"$s0" && ok status_next_none_before || bad restart_into_windows_sets_bootnext_once "status before: $s0"
   grep -q '"can_restart_into_windows":true' <<<"$s0" && ok status_can_restart || bad restart_into_windows_sets_bootnext_once "status before: $s0"
   grep -q '"next":"windows"' <<<"$s1" && ok status_next_windows_after_restart_into_windows || bad restart_into_windows_sets_bootnext_once "status after: $s1"

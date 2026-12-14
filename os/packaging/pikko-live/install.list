@@ -11,7 +11,7 @@ packaging/pikko-live/README usr/share/doc/pikko-live/README 644
 live/udev/90-pikko-live-no-automount.rules usr/lib/udev/rules.d/90-pikko-live-no-automount.rules 644
 live/pikko-live-no-swap.conf usr/share/pikko-live/pikko-live-no-swap.conf 644
 live/initramfs/pikko-live-no-swap usr/share/initramfs-tools/hooks/pikko-live-no-swap 755
-# Task 19 Part B: the live session (sign-in straight into Pikko, the Try-mode note, the installer in the dock).
+# Task 19 Part B: the live session (sign-in straight into Plutos, the Try-mode note, the installer in the dock).
 live/pikko-live-note/target/release/pikko-live-note usr/libexec/pikko/pikko-live-note 755
 live/greetd-live.toml usr/share/pikko-live/greetd-live.toml 644
 live/pikko-live-config.service usr/lib/systemd/system/pikko-live-config.service 644

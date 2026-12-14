@@ -157,7 +157,7 @@ declare -A OVERRIDE=()
 if [ -z "${PIKKO_APT_KEYRING:-}" ]; then
   echo "build-debs: PIKKO_APT_KEYRING is not set: pikko.sources ships with 'Enabled: no' (development build)" >&2
   { cat "$OS/packaging/pikko-os-image/pikko.sources"
-    echo "# Built without the Pikko site key, so this source is off; a release build carries the key."
+    echo "# Built without the Plutos site key, so this source is off; a release build carries the key."
     echo "Enabled: no"; } >"$T/pikko.sources"
   OVERRIDE[etc/apt/sources.list.d/pikko.sources]="$T/pikko.sources"
 fi

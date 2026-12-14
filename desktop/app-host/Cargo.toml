@@ -1,6 +1,6 @@
 [package]
 name = "pikko-app-host"
-description = "pikko-app: the host that runs Pikko's built-in web apps (Calculator, Notes, Files, Viewer, Settings, Make Pikko your desktop, Hardware check), one process and one web process each."
+description = "pikko-app: the host that runs Plutos's built-in web apps (Calculator, Notes, Files, Viewer, Settings, Make Plutos your desktop, Hardware check), one process and one web process each."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -75,7 +75,7 @@ copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog-apps"
 extended-description = """\
-Pikko's built-in apps: Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, \
+Plutos's built-in apps: Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, \
 Docs, Sheets, Slides, Photos, Music, Camera and made apps. They \
 run as one small process each and release their web view when hidden."""
 section = "x11"

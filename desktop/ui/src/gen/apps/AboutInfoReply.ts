@@ -5,7 +5,7 @@
  */
 export type AboutInfoReply = { 
 /**
- * "Pikko OS 1.0 on Ubuntu 26.04 LTS".
+ * "Plutos OS 1.0 on Ubuntu 26.04 LTS".
  */
 title: string, cpu: string, 
 /**

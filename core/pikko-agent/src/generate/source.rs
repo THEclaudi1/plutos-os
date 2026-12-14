@@ -13,7 +13,7 @@ pub const MAX_SOURCE_FILE: u64 = 2 * 1024 * 1024;
 pub const MAX_SOURCE_TEXT: usize = 200 * 1024;
 pub const MAX_SHEET_CELLS: usize = 5000;
 pub const MAX_SOURCE_FILES: usize = 5;
-pub const UNREADABLE: &str = "I can read Pikko documents and plain text for now.";
+pub const UNREADABLE: &str = "I can read Plutos documents and plain text for now.";
 const OUTSIDE: &str = "I can only read files in your home folder.";
 
 /// A file that exists, is a regular file, and lies inside `home` once every

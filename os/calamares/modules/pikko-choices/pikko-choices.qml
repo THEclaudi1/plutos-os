@@ -1,5 +1,5 @@
 // pikko-choices: Try / Install beside / Replace / Advanced, in plain words. The slider is limited
-// to the free space already on the disk (Pikko never shrinks Windows, so there is nothing to
+// to the free space already on the disk (Plutos never shrinks Windows, so there is nothing to
 // grow). Not enough room shows the not_enough_space screen with the steps and offers Replace.
 // Replace stays disabled until the drive's name is typed exactly. The choice is handed to
 // Advanced (ruling P32) is a separate Calamares run with its own partition and mount modules: its

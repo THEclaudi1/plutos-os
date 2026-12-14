@@ -1,4 +1,4 @@
-# Pikko's Firefox files against a real Firefox (CI desktop-firefox; tools/full-test.sh firefox):
+# Plutos's Firefox files against a real Firefox (CI desktop-firefox; tools/full-test.sh firefox):
 # the pikko-browser .deb is built and installed, then desktop/docker/firefox-test.py
 # starts Firefox headless and checks the policy, both add-ons and the native-messaging host.
 #   docker build -f desktop/docker/firefox.Dockerfile -t pikko-firefox . && docker run --rm pikko-firefox

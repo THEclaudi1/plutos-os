@@ -1,6 +1,6 @@
 [package]
 name = "pikko-camera"
-description = "Pikko Camera: the window behind the Camera app (live preview, photo, video, document scan, check before a call). Linux only."
+description = "Plutos Camera: the window behind the Camera app (live preview, photo, video, document scan, check before a call). Linux only."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

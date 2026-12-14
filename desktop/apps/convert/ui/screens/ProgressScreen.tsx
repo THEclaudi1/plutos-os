@@ -18,14 +18,14 @@ export function ProgressScreen({
   const done = progress?.done ?? 0;
   return (
     <section class="cv-screen">
-      <Heading>Switching to Pikko</Heading>
+      <Heading>Switching to Plutos</Heading>
       {progress === null ? (
         <p class="cv-lead" role="status">
           Waiting for Ubuntu's password window…
         </p>
       ) : (
         <>
-          <progress class="cv-bar" max={total} value={done} aria-label="Switching to Pikko">
+          <progress class="cv-bar" max={total} value={done} aria-label="Switching to Plutos">
             {done} of {total}
           </progress>
           <p class="cv-lead" role="status" aria-live="polite">

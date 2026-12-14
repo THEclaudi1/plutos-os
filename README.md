@@ -1,12 +1,12 @@
 <p><img src="brand/png/plutos-lockup-on-light.png" alt="Plutos" width="320"></p>
 
-# Pikko OS
+# Plutos OS
 
 **A free, open-source, Linux-based desktop where you ask and the computer does it.**
 
 **Website: [plutos-operating-system.github.io](https://plutos-operating-system.github.io)**. Try the interactive desktop mock-up, watch the real `pikko` command, and see how it compares with Windows.
 
-Windows makes everyday people fight settings, installers, updates and file formats. Pikko OS puts an AI in the dock. You say what you need:
+Windows makes everyday people fight settings, installers, updates and file formats. Plutos OS puts an AI in the dock. You say what you need:
 
 - "My Wi-Fi keeps dropping." It finds the cause and fixes it after you say OK.
 - "Free up space." It shows exactly what it will delete, takes a snapshot first, and can undo.
@@ -25,7 +25,7 @@ It still feels like a real operating system: wallpaper, windows, a dock, a contr
 
 ## Status
 
-**Early preview, being tested on real laptops.** Pikko OS now boots from a USB stick as a whole desktop: the dock with the ask bar, menu bar, control centre, lock screen, Settings, built-in apps (Files, Notes, Terminal, Calculator, Camera, Photos, Music, Docs, Sheets, Slides, a text and PDF viewer, the Store), and an installer that puts Pikko beside Windows or on the whole disk.
+**Early preview, being tested on real laptops.** Plutos OS now boots from a USB stick as a whole desktop: the dock with the ask bar, menu bar, control centre, lock screen, Settings, built-in apps (Files, Notes, Terminal, Calculator, Camera, Photos, Music, Docs, Sheets, Slides, a text and PDF viewer, the Store), and an installer that puts Plutos beside Windows or on the whole disk.
 
 - **Try it without installing.** "Try Plutos OS" runs from the USB stick and never touches the computer's own disks; a hardware check says what works on that computer.
 - **Install.** Beside Windows (Windows is shrunk only after a dry run says it is safe) or on the whole disk; a power cut during install can be resumed.
@@ -55,29 +55,29 @@ pikko ask "free up space"     # shows exactly what it would move and waits for: 
 pikko undo                    # after approving: puts it all back
 ```
 
-Removing Pikko (`sudo apt purge pikko`) never touches your files or settings.
+Removing Plutos (`sudo apt purge pikko`) never touches your files or settings.
 
 ## Install on Mac (assistant only)
 
-On a Mac, Pikko runs as an assistant beside macOS: volume, brightness, "free up space" with approval and undo, your own OpenRouter key kept in the Keychain. It does not replace macOS.
+On a Mac, Plutos runs as an assistant beside macOS: volume, brightness, "free up space" with approval and undo, your own OpenRouter key kept in the Keychain. It does not replace macOS.
 
 ```sh
 brew install plutos-operating-system/plutos/pikko
 brew services start pikko        # starts now and at every login
-brew install brightness          # optional: lets Pikko change screen brightness
+brew install brightness          # optional: lets Plutos change screen brightness
 pikko ask "free up space"
 ```
 
 ## Automatic updates
 
-Pikko keeps itself up to date, so fixes reach you within hours to a day. It is on by default.
+Plutos keeps itself up to date, so fixes reach you within hours to a day. It is on by default.
 
-- **Ubuntu:** Ubuntu's own `unattended-upgrades` installs Pikko updates along with its security fixes. Turn it off with `sudo pikko updates off` (and back on with `sudo pikko updates on`); you can still update by hand with `sudo apt upgrade`.
+- **Ubuntu:** Ubuntu's own `unattended-upgrades` installs Plutos updates along with its security fixes. Turn it off with `sudo pikko updates off` (and back on with `sudo pikko updates on`); you can still update by hand with `sudo apt upgrade`.
 - **Mac:** the assistant checks for a new release about every six hours and runs `brew upgrade plutos-operating-system/plutos/pikko`. The check sends nothing about you or your computer. Turn it off with `pikko updates off`; update by hand with `brew upgrade pikko`.
 
 `pikko updates` shows whether it is on, the version you have and the last check. After an update the assistant restarts itself once it is idle, never in the middle of a request.
 
-If you installed Pikko 0.2.x, update once by hand (`sudo apt update && sudo apt upgrade`, or `brew update && brew upgrade pikko`); from then on it updates itself.
+If you installed Plutos 0.2.x, update once by hand (`sudo apt update && sudo apt upgrade`, or `brew update && brew upgrade pikko`); from then on it updates itself.
 
 For maintainers: the release workflow's tap bump runs in the `homebrew-tap` GitHub environment, which is meant to hold the `HOMEBREW_TAP_DEPLOY_KEY` secret limited to `v*` tags.
 
@@ -96,6 +96,6 @@ We'd love help, especially from people who know Wayland, Ubuntu packaging, local
 
 ## License
 
-Pikko OS is [Apache-2.0](LICENSE). It includes other open-source projects under their own licences: see [NOTICE](NOTICE), and the full list with every licence text in [`core/packaging/THIRD-PARTY-NOTICES.txt`](core/packaging/THIRD-PARTY-NOTICES.txt), which every package also installs in `/usr/share/doc/<package>/`.
+Plutos OS is [Apache-2.0](LICENSE). It includes other open-source projects under their own licences: see [NOTICE](NOTICE), and the full list with every licence text in [`core/packaging/THIRD-PARTY-NOTICES.txt`](core/packaging/THIRD-PARTY-NOTICES.txt), which every package also installs in `/usr/share/doc/<package>/`.
 
-"Windows" is a trademark of Microsoft and "Ubuntu" of Canonical; Pikko OS is not affiliated with or endorsed by either.
+"Windows" is a trademark of Microsoft and "Ubuntu" of Canonical; Plutos OS is not affiliated with or endorsed by either.

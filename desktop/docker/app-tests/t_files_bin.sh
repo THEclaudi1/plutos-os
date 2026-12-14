@@ -92,11 +92,11 @@ rig_assert_eq "$([ -e "$FAKE_HOME/Downloads/setup.deb" ] && echo there || echo m
 
 list="$(call '{"call":"files_bin_list"}')"
 rig_assert_eq "$(json_get "$list" '[m["change_id"] for m in j["ok"]["moved"]]')" "['$change']" \
-  "the change is under Moved by Pikko"
+  "the change is under Moved by Plutos"
 rig_assert_eq "$(json_get "$list" 'sorted(i["name"] for i in j["ok"]["items"])')" \
   "['before-pikko.txt', 'notes.txt', 'plan.txt', 'unreadable.txt']" "the list"
 rig_assert_eq "$(json_get "$list" '[i["goes_in_days"] for i in j["ok"]["items"] if i["name"] == "before-pikko.txt"]')" \
-  "[None]" "an item from before Pikko never goes"
+  "[None]" "an item from before Plutos never goes"
 
 r="$(call "{\"call\":\"agent_undo\",\"args\":{\"change_id\":\"$change\"}}")"
 rig_assert_eq "$(err "$r")" None "Put back"

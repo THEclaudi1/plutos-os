@@ -21,7 +21,7 @@ let nextId = 1;
 export async function convertCall(call: ConvertCall): Promise<unknown> {
   const handler = (window as { webkit?: { messageHandlers?: { pikko?: PikkoHandler } } }).webkit?.messageHandlers?.pikko;
   if (!handler) {
-    throw new Error("Pikko's app window is not available.");
+    throw new Error("Plutos's app window is not available.");
   }
   const envelope = { id: nextId, body: { call: "convert", args: { call } } };
   nextId = nextId >= 0xffffffff ? 1 : nextId + 1;

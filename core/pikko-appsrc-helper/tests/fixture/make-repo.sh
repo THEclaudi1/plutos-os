@@ -35,7 +35,7 @@ python3 -c "import os; open('$B/files/share/payload.bin','wb').write(os.urandom(
 cat > "$B/files/share/applications/$ID.desktop" <<DESK
 [Desktop Entry]
 Type=Application
-Name=Pikko Fixture
+Name=Plutos Fixture
 Comment=A tiny app for tests
 Exec=fixture
 Icon=$ID
@@ -48,7 +48,7 @@ cat > "$B/files/share/metainfo/$ID.metainfo.xml" <<XML
   <id>$ID</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Pikko Fixture</name>
+  <name>Plutos Fixture</name>
   <summary>A tiny app for tests</summary>
   <description><p>Only used to test the Flathub source.</p></description>
   <launchable type="desktop-id">$ID.desktop</launchable>
@@ -85,7 +85,7 @@ flatpak build-update-repo "$OUT/repo"
 
 cat > "$OUT/fixture.flatpakrepo" <<REPO
 [Flatpak Repo]
-Title=Pikko test fixture
+Title=Plutos test fixture
 Url=file://$OUT/repo
 GPGVerify=false
 REPO

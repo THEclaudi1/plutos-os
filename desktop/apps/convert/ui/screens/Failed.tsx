@@ -7,11 +7,11 @@ import { Heading } from "./Heading";
 /** The words about what was put back, from the journal's state. */
 export function undoneWords(status: ConvertStatus | null): string {
   if (status === null) {
-    return "Pikko could not read what it had changed. Your files were not touched.";
+    return "Plutos could not read what it had changed. Your files were not touched.";
   }
   switch (status.state) {
     case "Undone":
-      return "Everything Pikko changed was undone. This computer is as it was before, and your files were not touched.";
+      return "Everything Plutos changed was undone. This computer is as it was before, and your files were not touched.";
     case "Undoing":
     case "Applying":
       return "Putting things back did not finish. Your files were not touched. Press Undo to finish putting things back.";

@@ -57,34 +57,34 @@ impl Refusal {
     pub fn words(&self) -> String {
         match self {
             Refusal::NotUbuntu2604 => "This computer does not run Ubuntu 26.04, which is the only \
-                version Pikko can switch on. Update Ubuntu to 26.04 and try again, or install \
-                Pikko OS from a USB stick."
+                version Plutos can switch on. Update Ubuntu to 26.04 and try again, or install \
+                Plutos OS from a USB stick."
                 .into(),
             Refusal::OtherDisplayManager(n) => format!(
-                "This computer shows its sign-in screen with {n}, and Pikko only switches \
+                "This computer shows its sign-in screen with {n}, and Plutos only switches \
                  computers that use the standard Ubuntu sign-in screen. Nothing was changed. \
-                 Install Pikko OS from a USB stick instead."
+                 Install Plutos OS from a USB stick instead."
             ),
             Refusal::OtherDesktopInstalled(n) => format!(
-                "Another desktop ({n}) is installed here, and Pikko only switches computers that \
+                "Another desktop ({n}) is installed here, and Plutos only switches computers that \
                  have just the standard Ubuntu desktop. Nothing was changed. Remove the other \
-                 desktop, or install Pikko OS from a USB stick."
+                 desktop, or install Plutos OS from a USB stick."
             ),
             Refusal::NotEnoughSpace { need_mb, have_mb } => format!(
-                "There is not enough free space. Pikko needs about {need_mb} MB and this \
+                "There is not enough free space. Plutos needs about {need_mb} MB and this \
                  computer has {have_mb} MB. Free some space (for example, empty the bin) and try \
                  again."
             ),
-            Refusal::NeedPower => "Plug in the charger and try again. Switching to Pikko needs \
+            Refusal::NeedPower => "Plug in the charger and try again. Switching to Plutos needs \
                 the computer to stay on, so it waits for power or more than half a battery."
                 .into(),
             Refusal::PackageManagerBusy => "Ubuntu is installing or updating something right \
                 now. Wait until it finishes (a few minutes), then try again."
                 .into(),
-            Refusal::AlreadyConverted => "This computer already uses Pikko. To go back to the \
+            Refusal::AlreadyConverted => "This computer already uses Plutos. To go back to the \
                 Ubuntu desktop, open Settings and choose Updates and recovery."
                 .into(),
-            Refusal::UndoInProgress => "A switch to Pikko was interrupted. Run the switch again \
+            Refusal::UndoInProgress => "A switch to Plutos was interrupted. Run the switch again \
                 to finish it, or choose to go back to the Ubuntu desktop from Settings."
                 .into(),
         }

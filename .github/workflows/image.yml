@@ -1,5 +1,5 @@
 name: Image
-# Builds the Pikko OS live ISO with stub packages (--stub-pikko) and boots it under UEFI with
+# Builds the Plutos OS live ISO with stub packages (--stub-pikko) and boots it under UEFI with
 # Secure Boot to PIKKO LIVE READY (os/docker/image-tests/t_boot.sh), and reports whole-system memory (t_memory.sh). Uploads nothing and signs
 # nothing: a pull request only has to prove that the image still builds and boots.
 on:

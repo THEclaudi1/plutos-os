@@ -1,4 +1,4 @@
-"""org.freedesktop.PackageKit mock for the Pikko rig (python3-dbusmock
+"""org.freedesktop.PackageKit mock for the Plutos rig (python3-dbusmock
 template): just the offline updates the shut-down dialog uses.
 
 Start it with:  rig_mock_start_file "$RIG_DIR/packagekit_mock.py" org.freedesktop.PackageKit

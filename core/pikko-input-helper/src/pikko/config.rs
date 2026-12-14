@@ -8,7 +8,7 @@ use pikko_agent::computer::NeverShow;
 
 /// Said whenever the helper is not inside the Pikko desktop session with its
 /// trusted socket.
-pub const NEED_SESSION: &str = "I need the Pikko desktop session.";
+pub const NEED_SESSION: &str = "I need the Plutos desktop session.";
 
 #[derive(Debug, Clone)]
 pub struct PikkoConfig {

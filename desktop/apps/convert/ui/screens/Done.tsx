@@ -14,7 +14,7 @@ export function Done({
 }) {
   return (
     <section class="cv-screen">
-      <Heading>Pikko is now your desktop</Heading>
+      <Heading>Plutos is now your desktop</Heading>
       <p class="cv-lead">Restart to start it.</p>
       <p>{snapshotWords(snapshot, snapshot !== null)}</p>
       <p>To go back to the Ubuntu desktop, open Settings and choose Updates and recovery.</p>
@@ -23,7 +23,7 @@ export function Done({
       </div>
       <div class="cv-actions">
         <Button primary onClick={onRestart}>
-          Restart into Pikko
+          Restart into Plutos
         </Button>
       </div>
     </section>

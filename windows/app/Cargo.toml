@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Pikko OS migration assistant for Windows: one window, five steps"
+description = "Plutos OS migration assistant for Windows: one window, five steps"
 build = "build.rs"
 
 [[bin]]

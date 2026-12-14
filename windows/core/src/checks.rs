@@ -96,23 +96,23 @@ pub fn pc_report(p: &dyn WinProbe) -> Vec<WinCheck> {
     let mut out = Vec::new();
 
     out.push(if p.cpu_is_64bit() {
-        mk(CheckId::Cpu, Pass, "Processor", "Your processor is 64-bit, which Pikko OS needs.")
+        mk(CheckId::Cpu, Pass, "Processor", "Your processor is 64-bit, which Plutos OS needs.")
     } else {
-        mk(CheckId::Cpu, Block, "Processor", "Pikko OS needs a 64-bit processor, and this one is older. You can't install it on this computer.")
+        mk(CheckId::Cpu, Block, "Processor", "Plutos OS needs a 64-bit processor, and this one is older. You can't install it on this computer.")
     });
 
     out.push(if p.ram_mb() >= MIN_RAM_MB {
         mk(CheckId::Ram, Pass, "Memory", "This computer has enough memory (8 GB or more).")
     } else {
-        mk(CheckId::Ram, Block, "Memory", "Pikko OS needs at least 8 GB of memory, and this computer has less.")
+        mk(CheckId::Ram, Block, "Memory", "Plutos OS needs at least 8 GB of memory, and this computer has less.")
     });
 
     let room = room_mb(p);
     out.push(if room >= MIN_LINUX_MB {
-        mk(CheckId::Space, Pass, "Space", "There is room for Pikko OS (40 GB can be made free).")
+        mk(CheckId::Space, Pass, "Space", "There is room for Plutos OS (40 GB can be made free).")
     } else {
         steps(
-            mk(CheckId::Space, Block, "Space", "Pikko OS needs 40 GB of free room and this computer can't make that much yet."),
+            mk(CheckId::Space, Block, "Space", "Plutos OS needs 40 GB of free room and this computer can't make that much yet."),
             &[
                 "Free space on C: by deleting or moving big files, for example to an external drive.",
                 "Run Disk Cleanup (search for it in the Start menu).",
@@ -124,22 +124,22 @@ pub fn pc_report(p: &dyn WinProbe) -> Vec<WinCheck> {
     });
 
     out.push(if p.uefi() {
-        mk(CheckId::Uefi, Pass, "Start-up mode", "This computer starts in the modern way, which Pikko OS installs beside Windows with.")
+        mk(CheckId::Uefi, Pass, "Start-up mode", "This computer starts in the modern way, which Plutos OS installs beside Windows with.")
     } else {
-        mk(CheckId::Uefi, Block, "Start-up mode", "This computer starts in an older way. Pikko OS can't be installed beside Windows on it yet. You can still try it.")
+        mk(CheckId::Uefi, Block, "Start-up mode", "This computer starts in an older way. Plutos OS can't be installed beside Windows on it yet. You can still try it.")
     });
 
     out.push(match p.secure_boot() {
-        Some(true) => mk(CheckId::SecureBoot, Pass, "Secure Boot", "Secure Boot is on. Pikko OS works with it on."),
-        Some(false) => mk(CheckId::SecureBoot, Pass, "Secure Boot", "Secure Boot is off. Pikko OS works either way."),
-        None => mk(CheckId::SecureBoot, Warn, "Secure Boot", "We couldn't tell if Secure Boot is on. Pikko OS works either way."),
+        Some(true) => mk(CheckId::SecureBoot, Pass, "Secure Boot", "Secure Boot is on. Plutos OS works with it on."),
+        Some(false) => mk(CheckId::SecureBoot, Pass, "Secure Boot", "Secure Boot is off. Plutos OS works either way."),
+        None => mk(CheckId::SecureBoot, Warn, "Secure Boot", "We couldn't tell if Secure Boot is on. Plutos OS works either way."),
     });
 
     out.push(match p.bitlocker() {
         BitLocker::Off => mk(CheckId::BitLocker, Pass, "BitLocker", "Your drive is not locked with BitLocker."),
         BitLocker::Suspended => mk(CheckId::BitLocker, Pass, "BitLocker", "BitLocker is paused, so the drive can be changed safely. It turns itself back on after two restarts, so install soon."),
         BitLocker::On => steps(
-            mk(CheckId::BitLocker, Block, "BitLocker", "Your drive is locked with BitLocker. Pause it first, because Pikko OS must not change a locked drive."),
+            mk(CheckId::BitLocker, Block, "BitLocker", "Your drive is locked with BitLocker. Pause it first, because Plutos OS must not change a locked drive."),
             &[
                 "Make sure you have your BitLocker recovery key somewhere safe (it is in your Microsoft account).",
                 "Choose Pause (suspend) BitLocker here and confirm. It stays paused for the next two restarts.",
@@ -150,10 +150,10 @@ pub fn pc_report(p: &dyn WinProbe) -> Vec<WinCheck> {
     });
 
     out.push(match p.disk_mode() {
-        DiskMode::Ahci => mk(CheckId::DiskMode, Pass, "Disk mode", "Your disk is in the standard mode, so Pikko OS can see it."),
-        DiskMode::Unknown => mk(CheckId::DiskMode, Warn, "Disk mode", "We couldn't tell the disk mode. If Pikko OS can't see your disk later, switch it to AHCI in the computer's settings."),
+        DiskMode::Ahci => mk(CheckId::DiskMode, Pass, "Disk mode", "Your disk is in the standard mode, so Plutos OS can see it."),
+        DiskMode::Unknown => mk(CheckId::DiskMode, Warn, "Disk mode", "We couldn't tell the disk mode. If Plutos OS can't see your disk later, switch it to AHCI in the computer's settings."),
         DiskMode::IntelRst => steps(
-            mk(CheckId::DiskMode, Block, "Disk mode", "Your disk is in Intel RST mode, and Pikko OS can't see it like that. It needs the standard AHCI mode, and Windows must be told first or it won't start."),
+            mk(CheckId::DiskMode, Block, "Disk mode", "Your disk is in Intel RST mode, and Plutos OS can't see it like that. It needs the standard AHCI mode, and Windows must be told first or it won't start."),
             &[
                 "Choose Start Windows in safe mode next time here and confirm. This lets Windows start after the switch.",
                 "Restart the computer and open its start-up settings (often the F2, F10 or Delete key as it turns on).",

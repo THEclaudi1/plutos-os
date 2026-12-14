@@ -1,4 +1,4 @@
-# Pikko Terminal: keep the two private values out of the environment first,
+# Plutos Terminal: keep the two private values out of the environment first,
 # then read the person's own .zshenv from where ZDOTDIR was.
 if [[ -n ${PIKKO_TERMINAL_FIFO-} ]]; then
   typeset -g __pikko_fifo=$PIKKO_TERMINAL_FIFO __pikko_nonce=${PIKKO_TERMINAL_NONCE-}

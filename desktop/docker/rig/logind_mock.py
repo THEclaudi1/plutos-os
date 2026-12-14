@@ -1,4 +1,4 @@
-"""org.freedesktop.login1 mock for the Pikko rig (python3-dbusmock template).
+"""org.freedesktop.login1 mock for the Plutos rig (python3-dbusmock template).
 
 Start it with:  rig_mock_start_file "$RIG_DIR/logind_mock.py" org.freedesktop.login1
 

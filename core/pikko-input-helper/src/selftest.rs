@@ -7,7 +7,7 @@ use crate::mac::{ax, permissions, screen};
 
 pub fn run() -> std::process::ExitCode {
     println!(
-        "Pikko input helper self-test. This only reads: nothing is captured, moved, opened or saved.\n"
+        "Plutos input helper self-test. This only reads: nothing is captured, moved, opened or saved.\n"
     );
     let status = permissions();
     print!("{}", permission_report(&status));

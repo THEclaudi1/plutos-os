@@ -98,8 +98,8 @@ pub fn about_title(os_release: &str, pikko_label: &str) -> String {
         os_value(os_release, "ID"),
         os_value(os_release, "VERSION_ID"),
     ) {
-        (Some("ubuntu"), Some(v)) => format!("Pikko OS {pikko_label} on Ubuntu {v} LTS"),
-        _ => format!("Pikko OS {pikko_label}"),
+        (Some("ubuntu"), Some(v)) => format!("Plutos OS {pikko_label} on Ubuntu {v} LTS"),
+        _ => format!("Plutos OS {pikko_label}"),
     }
 }
 

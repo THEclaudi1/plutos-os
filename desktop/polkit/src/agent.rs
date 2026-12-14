@@ -8,7 +8,7 @@ use futures_channel::oneshot;
 use futures_util::future::{Either, select};
 use zbus::message::Header;
 use zbus::{Connection, DBusError};
-use zbus::{ObjectPath, OwnedVariant as OwnedValue, Variant as Value};
+use zbus::{OwnedVariant as OwnedValue, Variant as Value};
 
 use crate::{HelperResult, HelperRunner, PromptAnswer, PromptRequest, PromptUi};
 
@@ -306,7 +306,21 @@ impl AuthAgent {
     }
 }
 
-fn subject(session_id: &str) -> (&'static str, HashMap<&'static str, Value<'_>>) {
+type Subject<'a> = (&'static str, HashMap<&'static str, Value<'a>>);
+
+/// Arguments of `RegisterAuthenticationAgent`. polkit's Authority.xml declares
+/// the agent's object path as a plain string (`(sa{sv})ss`), NOT an object path
+/// (`o`): polkitd rejects an `o` with "Type of message ... does not match".
+fn register_args(session_id: &str) -> (Subject<'_>, &'static str, &'static str) {
+    (subject(session_id), LOCALE, AGENT_PATH)
+}
+
+/// Arguments of `UnregisterAuthenticationAgent` (`(sa{sv})s`, same quirk).
+fn unregister_args(session_id: &str) -> (Subject<'_>, &'static str) {
+    (subject(session_id), AGENT_PATH)
+}
+
+fn subject(session_id: &str) -> Subject<'_> {
     (
         "unix-session",
         HashMap::from([("session-id", Value::from(session_id))]),
@@ -328,7 +342,7 @@ async fn unregister_on(conn: &Connection, session_id: &str) -> zbus::Result<()> 
             AUTHORITY_PATH,
             Some(AUTHORITY_IFACE),
             "UnregisterAuthenticationAgent",
-            &(subject(session_id), ObjectPath::try_from(AGENT_PATH)?),
+            &unregister_args(session_id),
         )
         .await
         .map(|_| ());
@@ -388,11 +402,7 @@ pub async fn serve(
             AUTHORITY_PATH,
             Some(AUTHORITY_IFACE),
             "RegisterAuthenticationAgent",
-            &(
-                subject(&session_id),
-                LOCALE,
-                ObjectPath::try_from(AGENT_PATH)?,
-            ),
+            &register_args(&session_id),
         )
         .await;
     if let Err(e) = registered {
@@ -407,4 +417,25 @@ pub async fn serve(
         session_id,
         armed: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbus::zvariant::Type;
+
+    fn sig<T: Type>(_: &T) -> String {
+        T::SIGNATURE.to_string()
+    }
+
+    // polkit's Authority.xml: Register (sa{sv}) s s; Unregister (sa{sv}) s.
+    #[test]
+    fn register_signature_matches_polkit() {
+        assert_eq!(sig(&register_args("c1")), "((sa{sv})ss)");
+    }
+
+    #[test]
+    fn unregister_signature_matches_polkit() {
+        assert_eq!(sig(&unregister_args("c1")), "((sa{sv})s)");
+    }
 }

@@ -1,4 +1,4 @@
-# Pikko core
+# Plutos core
 
 `agentd` is the assistant's core: it turns a plain-words request into typed
 tool calls, applies the permission tiers, makes risky changes undoable, and

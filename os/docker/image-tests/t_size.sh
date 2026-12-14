@@ -41,7 +41,7 @@ iso_has_task3_layout() {
   xorriso -indev "$iso" -report_system_area plain 2>/dev/null | grep -Eqi '^GPT type GUID +: +[0-9]+ +28732ac11ff8d211ba4b00a0c93ec93b' ||
     { bad $t "no EFI system partition in the GPT"; return; }
   osirrox -indev "$iso" -extract /.disk/info "$IMG_WORK/disk-info" >/dev/null 2>&1
-  grep -q '^Pikko OS' "$IMG_WORK/disk-info" || { bad $t ".disk/info does not name Pikko OS"; return; }
+  grep -q '^Plutos OS' "$IMG_WORK/disk-info" || { bad $t ".disk/info does not name Plutos OS"; return; }
   osirrox -indev "$iso" -extract /boot/grub/grub.cfg "$IMG_WORK/grub.cfg" >/dev/null 2>&1
   grep -q 'boot=casper quiet splash panic=10' "$IMG_WORK/grub.cfg" || { bad $t "grub.cfg lacks Task 3's production command line"; return; }
   ok $t
@@ -79,7 +79,7 @@ menu_offers_try_then_install() {
   [ "$(grep -c 'pikko.install=1' "$IMG_WORK/grub.cfg")" = 1 ] || { bad $t "pikko.install=1 is not on exactly one boot line"; return; }
   install="$(awk '/^menuentry "Install Plutos OS"/{f=1} f&&/^[[:space:]]*linux /{print; exit}' "$IMG_WORK/grub.cfg")"
   case "$install" in *' boot=casper '*' pikko.install=1 '*) ;; *) bad $t "install entry: $install"; return ;; esac
-  grep -qi 'pikko os' <(sed -n 's/^menuentry "\([^"]*\)".*/\1/p' "$IMG_WORK/grub.cfg") && { bad $t "a menu title still says Pikko OS"; return; }
+  grep -qi 'pikko os' <(sed -n 's/^menuentry "\([^"]*\)".*/\1/p' "$IMG_WORK/grub.cfg") && { bad $t "a menu title still says Plutos OS"; return; }
   ok $t
 }
 

@@ -1,4 +1,4 @@
-Place names in Pikko Photos come from GeoNames (https://www.geonames.org),
+Place names in Plutos Photos come from GeoNames (https://www.geonames.org),
 file cities15000.zip with admin1CodesASCII.txt, licensed under Creative Commons
 Attribution 4.0 (https://creativecommons.org/licenses/by/4.0/).
 Data was downloaded on 2026-12-04 and converted by tools/build_places.py.

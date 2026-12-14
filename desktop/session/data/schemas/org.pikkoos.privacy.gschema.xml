@@ -3,8 +3,8 @@
   <schema id="org.pikkoos.privacy" path="/org/pikkoos/privacy/">
     <key name="screen-access" type="b">
       <default>false</default>
-      <summary>Let Pikko see and use the screen</summary>
-      <description>When on, Pikko may look at the screen and use it for you, after it has asked. Off means it never looks.</description>
+      <summary>Let Plutos see and use the screen</summary>
+      <description>When on, Plutos may look at the screen and use it for you, after it has asked. Off means it never looks.</description>
     </key>
   </schema>
 </schemalist>

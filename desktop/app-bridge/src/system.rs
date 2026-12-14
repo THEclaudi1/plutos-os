@@ -23,7 +23,7 @@ pub struct TimeInfoReply {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub struct AboutInfoReply {
-    /// "Pikko OS 1.0 on Ubuntu 26.04 LTS".
+    /// "Plutos OS 1.0 on Ubuntu 26.04 LTS".
     pub title: String,
     pub cpu: String,
     /// "7.6 GB".

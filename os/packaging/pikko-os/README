@@ -1,8 +1,8 @@
 pikko-os
 ========
 
-The Pikko OS metapackage. It holds no programs: it only depends on the packages
-that make up Pikko OS (all at one version), so one install brings them all.
+The Plutos OS metapackage. It holds no programs: it only depends on the packages
+that make up Plutos OS (all at one version), so one install brings them all.
 
 Installing it changes nothing about the running desktop. To switch this Ubuntu
-computer to Pikko, run pikko-convert; to go back, run: sudo pikko-convert --undo
+computer to Plutos, run pikko-convert; to go back, run: sudo pikko-convert --undo

@@ -3,12 +3,12 @@
  "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
-  <vendor>Pikko OS</vendor>
+  <vendor>Plutos OS</vendor>
   <vendor_url>https://pikkoos.org</vendor_url>
 
   <action id="org.pikkoos.snapup">
-    <description>Change which version of Pikko OS this computer starts</description>
-    <message>Your password is needed to change Pikko updates</message>
+    <description>Change which version of Plutos OS this computer starts</description>
+    <message>Your password is needed to change Plutos updates</message>
     <defaults>
       <allow_any>auth_admin</allow_any>
       <allow_inactive>auth_admin</allow_inactive>
@@ -20,8 +20,8 @@
   <!-- Only records "restart tonight" (a small file). It cannot restart, prepare or roll back,
        so the person at the screen does not need a password for it. -->
   <action id="org.pikkoos.snapup.tonight">
-    <description>Choose to restart tonight for a Pikko update</description>
-    <message>Restart tonight for the Pikko update</message>
+    <description>Choose to restart tonight for a Plutos update</description>
+    <message>Restart tonight for the Plutos update</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

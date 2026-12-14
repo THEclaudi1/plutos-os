@@ -111,7 +111,7 @@ fn run(cmd: Cmd) -> Result<(), String> {
                 None => verify(&iso, &sums, &sig),
             }
             .map_err(|e| e.to_string())?;
-            eprintln!("Image checked: it is the one Pikko signed.");
+            eprintln!("Image checked: it is the one Plutos signed.");
 
             let dev = if allow_file {
                 test_file_device(&device)?

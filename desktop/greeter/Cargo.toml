@@ -1,6 +1,6 @@
 [package]
 name = "pikko-greeter"
-description = "Pikko's sign-in screen: the greetd flow, the people, power and accessibility switches."
+description = "Plutos's sign-in screen: the greetd flow, the people, power and accessibility switches."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -43,7 +43,7 @@ copyright = "2026 Pikko OS contributors"
 license-file = ["../../core/packaging/copyright", "0"]
 changelog = "../packaging/changelog-greeter"
 extended-description = """\
-Pikko's sign-in screen and lock screen, and the greetd configuration that \
+Plutos's sign-in screen and lock screen, and the greetd configuration that \
 shows the sign-in screen. Installing it does not switch the computer's \
 display manager: that is a separate, deliberate step."""
 section = "x11"

@@ -8,7 +8,7 @@ use gtk4::{Application, ApplicationWindow, Label, cairo, gdk};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 /// The exact words (plan R8). The rig test compares this text through AT-SPI.
-const NOTE: &str = "Trying Pikko OS. Nothing on this computer is touched.";
+const NOTE: &str = "Trying Plutos OS. Nothing on this computer is touched.";
 /// Fixed layer namespace, so the compositor's rules and the rig can name the surface.
 const NAMESPACE: &str = "pikko-live-note";
 

@@ -97,8 +97,8 @@ done
 DIV="$(dpkg-divert --list | grep -c 'pikko-diverted' || true)"
 WANT_DIV="$(find /usr/share/wayland-sessions /usr/share/xsessions -maxdepth 1 -name '*.pikko-diverted' 2>/dev/null | wc -l || true)"
 [ "$DIV" -ge 1 ] && [ "$DIV" = "$WANT_DIV" ] || fail "diverted $DIV in dpkg-divert --list but $WANT_DIV files moved"
-[ -e /usr/share/wayland-sessions/pikko-preview.desktop ] || fail "Pikko's own session vanished"
-echo "ok: session files diverted ($DIV), Pikko's session kept"
+[ -e /usr/share/wayland-sessions/pikko-preview.desktop ] || fail "Plutos's own session vanished"
+echo "ok: session files diverted ($DIV), Plutos's session kept"
 
 # /etc/os-release byte-identical; the GNOME packages, keyring and apps untouched.
 [ "$(sha256sum /etc/os-release | cut -d' ' -f1)" = "$OSREL0" ] || fail "/etc/os-release changed"
@@ -113,7 +113,7 @@ echo "ok: /etc/os-release identical, packages and keyring untouched"
 echo "ok: home checksums unchanged"
 
 # Boot splash and menu switched (by the boot-theme script, test double or real).
-case "$(alt_query)" in *"Value: /usr/share/plymouth/themes/pikko/pikko.plymouth"*) ;; *) fail "the boot splash is not Pikko's: $(alt_query)" ;; esac
+case "$(alt_query)" in *"Value: /usr/share/plymouth/themes/pikko/pikko.plymouth"*) ;; *) fail "the boot splash is not Plutos's: $(alt_query)" ;; esac
 [ -f /etc/default/grub.d/90-pikko.cfg ] || fail "no /etc/default/grub.d/90-pikko.cfg"
 grep -q '^GRUB_THEME=' /etc/default/grub.d/90-pikko.cfg || fail "the boot menu theme is not set"
 echo "ok: boot splash and menu switched"
@@ -127,7 +127,7 @@ for u in localsearch-3 tracker-miner-fs-3 evolution-source-registry evolution-ca
   grep -qx 'ExecCondition=/usr/libexec/pikko/pikko-not-in-pikko' "$f" || fail "$f has no ExecCondition"
 done
 rc=0; XDG_CURRENT_DESKTOP=Pikko:wlroots /usr/libexec/pikko/pikko-not-in-pikko || rc=$?
-[ "$rc" = 1 ] || fail "pikko-not-in-pikko did not refuse in a Pikko session"
+[ "$rc" = 1 ] || fail "pikko-not-in-pikko did not refuse in a Plutos session"
 XDG_CURRENT_DESKTOP=ubuntu:GNOME /usr/libexec/pikko/pikko-not-in-pikko || fail "pikko-not-in-pikko refused in a GNOME session"
 echo "ok: skip drop-ins in place"
 

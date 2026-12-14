@@ -257,7 +257,7 @@ pub enum MediaState {
 pub struct MediaView {
     pub title: String,
     pub artist: String,
-    /// The player's name as the desktop shows it ("Pikko Music").
+    /// The player's name as the desktop shows it ("Plutos Music").
     pub app: String,
     /// The player's icon as a host-served picture
     /// (`bgicon/<n>.png`), when the host could draw one.
@@ -697,8 +697,8 @@ pub enum Event {
         wifi: Option<WifiView>,
         network: NetworkKind,
         battery: Option<BatteryView>,
-        /// Pikko is looking at the screen (computer control): the bar
-        /// shows a small dot labelled "Pikko is looking at your screen".
+        /// Plutos is looking at the screen (computer control): the bar
+        /// shows a small dot labelled "Plutos is looking at your screen".
         looking: bool,
     },
     /// The menus of the app in front, when it has published some (the
@@ -1152,7 +1152,7 @@ pub struct PowerView {
 /// list only); `name` and `place` (the folder it came from, from `~`
 /// inside home) are outside text, made plain and short by the host;
 /// `deleted` says when it was binned; `goes_in_days` is how long until it
-/// is deleted for good, only for items binned since Pikko first started
+/// is deleted for good, only for items binned since Plutos first started
 /// (`None`: kept until the Bin is emptied).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
@@ -1164,7 +1164,7 @@ pub struct BinItem {
     pub goes_in_days: Option<u32>,
 }
 
-/// One change "Moved by Pikko": agentd's change id (what Put back sends
+/// One change "Moved by Plutos": agentd's change id (what Put back sends
 /// with `agent_undo`), its summary (agentd's words, made plain and short)
 /// and when ("Today", "3 days ago").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]

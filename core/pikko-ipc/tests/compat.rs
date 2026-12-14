@@ -397,7 +397,7 @@ fn new_prefs_requests_round_trip() {
             pref: AiPref::Formality(Formality::Formal),
         },
         Request::SetPref {
-            pref: AiPref::AssistantName("Pikko".into()),
+            pref: AiPref::AssistantName("Plutos".into()),
         },
         Request::SetPref {
             pref: AiPref::WindowSort(false),
@@ -429,7 +429,7 @@ fn new_prefs_requests_round_trip() {
             spend_cap_usd: 5.0,
             tone: Tone::Brief,
             formality: Formality::Friendly,
-            assistant_name: "Pikko".into(),
+            assistant_name: "Plutos".into(),
             window_sort: true,
             show_me_how: false,
             notes_cloud: Default::default(),

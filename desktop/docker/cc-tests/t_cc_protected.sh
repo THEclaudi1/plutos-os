@@ -46,7 +46,7 @@ diagnostics() {
 PRACTICE=org.pikkoos.CcPractice
 SCRIPTS=desktop/docker/cc-tests/scripts
 END_PHASES="Done HandedOver GaveUp Stopped LimitReached"
-OWN_WORDS="That belongs to Pikko, so I didn't touch it."
+OWN_WORDS="That belongs to Plutos, so I didn't touch it."
 AP=/org/freedesktop/NetworkManager/AccessPoint/home
 
 shell_build

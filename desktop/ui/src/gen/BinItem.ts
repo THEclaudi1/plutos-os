@@ -5,7 +5,7 @@
  * list only); `name` and `place` (the folder it came from, from `~`
  * inside home) are outside text, made plain and short by the host;
  * `deleted` says when it was binned; `goes_in_days` is how long until it
- * is deleted for good, only for items binned since Pikko first started
+ * is deleted for good, only for items binned since Plutos first started
  * (`None`: kept until the Bin is emptied).
  */
 export type BinItem = { token: string, name: string, place: string, deleted: string, goes_in_days: number | null, };

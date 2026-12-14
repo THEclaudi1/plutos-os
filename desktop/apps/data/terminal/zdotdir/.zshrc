@@ -1,4 +1,4 @@
-# Pikko Terminal: load the person's .zshrc, restore ZDOTDIR, then the
+# Plutos Terminal: load the person's .zshrc, restore ZDOTDIR, then the
 # integration (which sits one folder up).
 __pikko_here=${${(%):-%x}:A:h}
 [ -r "${PIKKO_USER_ZDOTDIR:-$HOME}/.zshrc" ] && . "${PIKKO_USER_ZDOTDIR:-$HOME}/.zshrc"

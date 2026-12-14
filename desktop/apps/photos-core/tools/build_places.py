@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build data/places.bin for Pikko Photos from GeoNames (CC BY 4.0).
+"""Build data/places.bin for Plutos Photos from GeoNames (CC BY 4.0).
 
 Run by a person with network access, never at runtime:
   build_places.py                      downloads cities15000.zip and admin1CodesASCII.txt

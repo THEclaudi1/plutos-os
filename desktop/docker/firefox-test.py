@@ -1,4 +1,4 @@
-"""Pikko's Firefox files against a real Firefox (desktop/docker/firefox.Dockerfile).
+"""Plutos's Firefox files against a real Firefox (desktop/docker/firefox.Dockerfile).
 
 Starts Firefox ESR headless on a new profile with the pikko-browser .deb installed,
 then over WebDriver BiDi (Firefox's own remote protocol) checks that:
@@ -97,7 +97,7 @@ def main():
     manifest_path = f"/usr/lib/mozilla/native-messaging-hosts/{HOST}.json"
     with open(manifest_path, encoding="utf-8") as f:
         manifest = json.load(f)
-    check(manifest.get("allowed_extensions") == [ADDON], "only Pikko's add-on may use the host",
+    check(manifest.get("allowed_extensions") == [ADDON], "only Plutos's add-on may use the host",
           manifest.get("allowed_extensions"))
     check(os.access(manifest.get("path", ""), os.X_OK), "the host program is installed", manifest.get("path"))
 

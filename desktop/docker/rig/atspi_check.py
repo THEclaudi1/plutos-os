@@ -5,7 +5,7 @@
 
 Fails (exit 1, one line per problem on stderr) on any focusable node with
 an empty name, or with a role outside the set a screen reader handles for
-Pikko's surfaces. A node counts when it is focusable and visible (a row
+Plutos's surfaces. A node counts when it is focusable and visible (a row
 scrolled out of view still counts: Tab reaches it). WebKit's own scroll
 pane around each page (unnamed, never shown) is left out by its role. Roles are compared by
 AT-SPI's enum, so the check holds whatever names at-spi2-core prints for

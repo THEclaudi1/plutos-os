@@ -8,7 +8,7 @@ import type { MediaState } from "./MediaState";
  */
 export type MediaView = { title: string, artist: string, 
 /**
- * The player's name as the desktop shows it ("Pikko Music").
+ * The player's name as the desktop shows it ("Plutos Music").
  */
 app: string, 
 /**

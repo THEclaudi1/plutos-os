@@ -1,5 +1,5 @@
 # Pikko's default apps (ruling 16). GLib reads this file when XDG_CURRENT_DESKTOP
-# starts with "Pikko"; a person's own choices (~/.config/mimeapps.list) win, and
+# starts with "Plutos"; a person's own choices (~/.config/mimeapps.list) win, and
 # Firefox and any other app stay under "Open with".
 [Default Applications]
 inode/directory=org.pikkoos.Files.desktop

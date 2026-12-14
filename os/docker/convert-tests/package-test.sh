@@ -51,7 +51,7 @@ mkstub() { # NAME DESCRIPTION: an empty arch-all stub with no scripts
 Package: $1
 Version: $VERSION
 Architecture: all
-Maintainer: Pikko OS <noreply@invalid.example>
+Maintainer: Plutos OS <noreply@invalid.example>
 Section: misc
 Priority: optional
 Description: $2
@@ -59,8 +59,8 @@ Description: $2
 CTL
   dpkg-deb --build --root-owner-group "$d" "$DEBS/${1}_${VERSION}_all.deb" >/dev/null
 }
-mkstub pikko "Pikko (stub)"
-mkstub pikko-system "Pikko system (stub)"
+mkstub pikko "Plutos (stub)"
+mkstub pikko-system "Plutos system (stub)"
 log "pikko-convert helper with test hooks (used only for the offline round trip)"
 cargo build --quiet --manifest-path os/Cargo.toml -p pikko-convert --features test-hooks \
   --bin pikko-convert-helper

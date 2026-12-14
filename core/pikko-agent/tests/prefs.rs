@@ -10,7 +10,7 @@ fn defaults_are_window_sort_on_show_how_off() {
     assert!(!p.show_me_how);
     assert_eq!(p.tone, Tone::Brief);
     assert_eq!(p.formality, Formality::Friendly);
-    assert_eq!(p.assistant_name, "Pikko");
+    assert_eq!(p.assistant_name, "Plutos");
     assert!(p.cloud_folders.is_empty());
 }
 
@@ -99,7 +99,7 @@ fn style_line_brief_says_short() {
     let line = prefs::style_line(&p);
     assert!(line.contains("Keep answers short."), "{line}");
     assert!(line.contains("Be friendly and plain."), "{line}");
-    assert!(line.contains("Your name is Pikko."), "{line}");
+    assert!(line.contains("Your name is Plutos."), "{line}");
     p.tone = Tone::Chatty;
     p.formality = Formality::Formal;
     p.assistant_name = "Ravi".into();
