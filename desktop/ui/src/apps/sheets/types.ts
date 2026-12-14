@@ -38,6 +38,8 @@ export interface BookInfo {
   sheets?: SheetInfo[];
   handoff?: string;
   message?: string;
+  /** Said once on opening: an Excel file's read-only reason, or what stays in it untouched. */
+  notice?: string;
 }
 
 /** One edit as the assistant suggested it: `before` is what the cell holds now. */
