@@ -437,6 +437,7 @@ fn journal(mode: Mode) -> InstallJournal {
             picture: None,
             encrypt: false,
             drivers: false,
+            testing: false,
         },
         0,
     )

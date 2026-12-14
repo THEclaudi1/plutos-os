@@ -55,16 +55,25 @@ jobs:
           # shellcheck disable=SC2086 # TAGS is a space-separated list of release tags
           sh core/packaging/release/phase-fetch.sh site/pool/main/p/pikko "$RUNNER_TEMP/phase-table" $TAGS
           cat "$RUNNER_TEMP/phase-table"
+      # The testing channel's suite (docs/design/2026-12-13-testing-channel.md) is rebuilt with every
+      # site, or this deploy would remove it.
+      - name: Fetch the last few test builds, for the testing suite
+        if: steps.releases.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh core/packaging/release/testing-fetch.sh testing-debs 5
       - name: Build the signed apt repository
         if: steps.releases.outputs.latest != ''
         env:
           PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
-        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table"
+        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs
       - name: Verify the site, or deploy nothing
         if: steps.releases.outputs.latest != ''
         env:
           LATEST: ${{ steps.releases.outputs.latest }}
-        run: sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "${LATEST#v}"
+        run: |
+          sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "${LATEST#v}"
+          if [ -d site/dists/testing ]; then sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --suite testing; fi
       - uses: actions/upload-pages-artifact@v3
         if: steps.releases.outputs.latest != ''
         with:

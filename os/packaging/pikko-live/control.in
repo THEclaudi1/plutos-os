@@ -4,7 +4,7 @@ Architecture: @ARCH@
 Maintainer: Pikko OS <noreply@invalid.example>
 Section: admin
 Priority: optional
-Depends: calamares, pikko-system (= @VERSION@), pciutils, avahi-utils, libinput-tools, ntfs-3g, cryptsetup, btrfs-progs, dosfstools, e2fsprogs, efibootmgr, smartmontools, fwupd, ubuntu-drivers-common, squashfs-tools, @SHLIBS@
+Depends: calamares, qt6-wayland, qml6-module-qtquick-layouts, qml6-module-qtquick-controls, qml6-module-qtcore, pikko-system (= @VERSION@), pciutils, avahi-utils, libinput-tools, ntfs-3g, cryptsetup, btrfs-progs, dosfstools, e2fsprogs, efibootmgr, smartmontools, fwupd, ubuntu-drivers-common, squashfs-tools, @SHLIBS@
 Description: Pikko OS live session, installer and hardware check
  Only for the Pikko OS image: the hardware check (pikko-hwcheck), the installer's
  command line (pikko-install), its Calamares settings and branding, and the

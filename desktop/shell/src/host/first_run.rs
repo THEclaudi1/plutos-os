@@ -72,6 +72,9 @@ pub struct FirstRunHost {
     retry: Option<glib::SourceId>,
 }
 
+/// The installer's launcher (os/live/pikko-install.desktop), live image only.
+const INSTALLER_APP: &str = "pikko-install.desktop";
+
 impl Host {
     /// The gate (R18). Call once, after the screens are watched.
     pub fn start_first_run(self: &Rc<Self>) {
@@ -83,6 +86,15 @@ impl Host {
         // came to look around, so the setup screens wait for the installed system.
         let cmdline = std::fs::read_to_string("/proc/cmdline").unwrap_or_default();
         if crate::services::lockmgr::is_live(&cmdline) {
+            // "Install Plutos OS" in the boot menu: the installer opens at once. When it is
+            // closed the person is in the normal live session behind it.
+            if crate::services::lockmgr::wants_installer(&cmdline) {
+                glib::MainContext::default().spawn_local(async {
+                    if let Err(e) = crate::services::apps::launch(INSTALLER_APP).await {
+                        eprintln!("pikko-shell: the installer did not start: {e:?}");
+                    }
+                });
+            }
             return;
         }
         let state = firstrun_store::load();

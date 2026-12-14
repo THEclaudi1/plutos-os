@@ -5,6 +5,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { DisplayHeadView } from "../src/gen/apps/DisplayHeadView";
 import type { DisplaysReply } from "../src/gen/apps/DisplaysReply";
+import type { UpdateChannelReply } from "../src/gen/apps/UpdateChannelReply";
+import type { UpdatesReply } from "../src/gen/apps/UpdatesReply";
 import type { WifiListReply } from "../src/gen/apps/WifiListReply";
 import { appCalls, emitApp, mountApp, setReply } from "./harness";
 
@@ -467,4 +469,105 @@ test("Appearance has the switch for the dock hiding itself, and writes only that
   });
   const sets = await calls(page, "prefs_set");
   expect(sets.filter((c) => c.call === "prefs_set" && c.args.pref === "dock_autohide")).toHaveLength(1);
+});
+
+// ---------------------------------------------------------------- Updates &
+// recovery: the channel (Stable or Test builds) and "Update now". The host
+// (pikko-settings' update_channel module) runs `pikko updates ...` through
+// polkit; the page only shows what it answers.
+
+const NO_UPDATER: UpdatesReply = {
+  available: false,
+  words: "Plutos's updater arrives with Plutos OS 1.0. Until then Ubuntu updates this computer.",
+  mode: "manual",
+  window_from_hour: 1,
+  window_to_hour: 5,
+  safety_kind: "",
+  safety_words: "",
+  pending: [],
+  history: [],
+  safe_steps: [],
+  major: null,
+};
+
+const STABLE: UpdateChannelReply = { available: true, channel: "stable", version: "0.4.0", words: "" };
+const TESTING: UpdateChannelReply = {
+  available: true,
+  channel: "testing",
+  version: "0.4.0~test202612131200",
+  words: "This computer now gets test builds. Choose Update now to get the first one.",
+};
+const channelBox = (page: Page) => page.getByRole("region", { name: "Which updates this computer gets" });
+
+async function openUpdates(page: Page, over: Record<string, unknown> = {}) {
+  await mountApp(page, "settings", {
+    page: "updates",
+    replies: { ...BASE, updates_info: NO_UPDATER, updates_channel_info: STABLE, ...over },
+  });
+}
+
+test("Updates shows the channel this computer is on and the version", async ({ page }) => {
+  await openUpdates(page);
+  await expect(channelBox(page).getByRole("radio", { name: /Stable/ })).toBeChecked();
+  await expect(channelBox(page).getByRole("radio", { name: /Test builds/ })).not.toBeChecked();
+  await expect(channelBox(page)).toContainText("Plutos version 0.4.0");
+  // The sentence about the updater is still there beside it.
+  await expect(page.getByText("Ubuntu updates this computer.")).toBeVisible();
+});
+
+test("a computer on test builds shows Test builds chosen", async ({ page }) => {
+  await openUpdates(page, { updates_channel_info: { ...TESTING, words: "" } });
+  await expect(channelBox(page).getByRole("radio", { name: /Test builds/ })).toBeChecked();
+  await expect(channelBox(page)).toContainText("0.4.0~test202612131200");
+});
+
+test("choosing Test builds is one call, and the page says what it did", async ({ page }) => {
+  await openUpdates(page, { updates_set_channel: TESTING });
+  await channelBox(page).getByRole("radio", { name: /Test builds/ }).check();
+  await expect(channelBox(page).getByRole("status")).toHaveText(TESTING.words);
+  await expect(channelBox(page).getByRole("radio", { name: /Test builds/ })).toBeChecked();
+  expect(await calls(page, "updates_set_channel")).toEqual([
+    { call: "updates_set_channel", args: { channel: "testing" } },
+  ]);
+});
+
+test("a dismissed password prompt leaves the channel as it was", async ({ page }) => {
+  await openUpdates(page, { updates_set_channel: { err: "That was cancelled, so nothing was changed." } });
+  await channelBox(page).getByRole("radio", { name: /Test builds/ }).click({ force: true });
+  await expect(page.getByRole("alert")).toHaveText("That was cancelled, so nothing was changed.");
+  await expect(channelBox(page).getByRole("radio", { name: /Stable/ })).toBeChecked();
+});
+
+test("Update now is one call and shows the result", async ({ page }) => {
+  await openUpdates(page, {
+    updates_now: { ...STABLE, words: "Pikko updated from 0.3.0 to 0.4.0." , version: "0.4.0" },
+  });
+  await channelBox(page).getByRole("button", { name: "Update now" }).click();
+  await expect(channelBox(page).getByRole("status")).toHaveText("Pikko updated from 0.3.0 to 0.4.0.");
+  expect(await calls(page, "updates_now")).toEqual([{ call: "updates_now" }]);
+  await expect(channelBox(page).getByRole("button", { name: "Update now" })).toBeEnabled();
+});
+
+test("a failed update is shown in the host's words", async ({ page }) => {
+  await openUpdates(page, {
+    updates_now: { err: "The update didn't finish. Nothing was lost. Try again in a little while." },
+  });
+  await channelBox(page).getByRole("button", { name: "Update now" }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "The update didn't finish. Nothing was lost. Try again in a little while.",
+  );
+  await expect(channelBox(page).getByRole("status")).toHaveText("");
+});
+
+test("no channel choice on a computer that doesn't get Plutos updates", async ({ page }) => {
+  await openUpdates(page, { updates_channel_info: { ...STABLE, available: false, version: "" } });
+  await expect(page.getByText("Ubuntu updates this computer.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Which updates this computer gets" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
+});
+
+test("golden settings-updates-channel", async ({ page }) => {
+  await openUpdates(page, { updates_channel_info: { ...TESTING, words: "" } });
+  await expect(channelBox(page)).toContainText("0.4.0~test202612131200");
+  await expect(page).toHaveScreenshot("settings-updates-channel.png");
 });

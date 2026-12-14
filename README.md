@@ -27,7 +27,7 @@ It still feels like a real operating system: wallpaper, windows, a dock, a contr
 
 **Early preview, being tested on real laptops.** Pikko OS now boots from a USB stick as a whole desktop: the dock with the ask bar, menu bar, control centre, lock screen, Settings, built-in apps (Files, Notes, Terminal, Calculator, Camera, Photos, Music, Docs, Sheets, Slides, a text and PDF viewer, the Store), and an installer that puts Pikko beside Windows or on the whole disk.
 
-- **Try it without installing.** "Try Pikko" runs from the USB stick and never touches the computer's own disks; a hardware check says what works on that computer.
+- **Try it without installing.** "Try Plutos OS" runs from the USB stick and never touches the computer's own disks; a hardware check says what works on that computer.
 - **Install.** Beside Windows (Windows is shrunk only after a dry run says it is safe) or on the whole disk; a power cut during install can be resumed.
 - **What it needs.** A 64-bit Intel or AMD PC, 8 GB of memory and about 41 GB of free disk; UEFI (Secure Boot works) or older BIOS.
 

@@ -401,6 +401,49 @@ impl Configure {
         Ok(())
     }
 
+    /// "Get test builds": what `pikko updates channel testing` writes, so the new system follows
+    /// the testing suite of the Pikko apt site (docs/design/2026-12-13-testing-channel.md): the
+    /// source (the stable source's address and key, suite testing) and the unattended-upgrades
+    /// pattern. Nothing is written unless the person ticked the box.
+    fn testing_channel(&self, ctx: &mut Ctx) -> Result<(), StageError> {
+        if !ctx.journal.answers.testing {
+            return Ok(());
+        }
+        let stable = std::fs::read_to_string(self.t("etc/apt/sources.list.d/pikko.sources"))
+            .unwrap_or_default();
+        let field = |name: &str, default: &str| {
+            let prefix = format!("{name}:");
+            stable
+                .lines()
+                .take_while(|l| !l.trim().is_empty())
+                .find_map(|l| l.strip_prefix(prefix.as_str()))
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| default.to_string())
+        };
+        let (uri, key) = (
+            field(
+                "URIs",
+                "https://plutos-operating-system.github.io/plutos-os",
+            ),
+            field("Signed-By", "/etc/apt/keyrings/pikko.gpg"),
+        );
+        put(
+            &self.t("etc/apt/sources.list.d/pikko-testing.sources"),
+            &format!(
+                "# Written by the installer (Get test builds). Remove with: sudo pikko updates channel stable\nTypes: deb\nURIs: {uri}\nSuites: testing\nComponents: main\nSigned-By: {key}\n"
+            ),
+        )?;
+        put(
+            &self.t("etc/apt/apt.conf.d/54pikko-testing-channel"),
+            "// Written by the installer (Get test builds). Lets unattended-upgrades install the\n// Pikko test builds. Remove with: sudo pikko updates channel stable\nUnattended-Upgrade::Origins-Pattern {\n\t\"origin=Pikko,codename=testing\";\n};\n",
+        )?;
+        ctx.log(
+            "updates: this computer follows the testing channel (the person asked for test builds)",
+        );
+        Ok(())
+    }
+
     fn icon(&self, ctx: &mut Ctx) -> Result<(), StageError> {
         let a = ctx.journal.answers.clone();
         let Some(pic) = a.picture.filter(|p| !p.is_empty()) else {
@@ -809,6 +852,8 @@ impl Stage for Configure {
         // Always, and not a counted step: it only removes files, so it is safe
         // to repeat and does not move the resume points of a saved install.
         self.retire_live(ctx)?;
+        // Also always and not counted: two small files, the same ones every time.
+        self.testing_channel(ctx)?;
         unit += 1;
         ctx.report(unit.max(resume_from))?;
         step!(self.icon(ctx));

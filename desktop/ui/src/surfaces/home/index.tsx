@@ -49,6 +49,8 @@ const SAVE_AFTER_MS = 400;
 /** A saved question agentd does not offer again by now is over. */
 const EXPIRE_AFTER_MS = 2500;
 const RAIL_SHOWN = 8;
+/** The installer's launcher, in the live image only (os/live/pikko-install.desktop). */
+const INSTALLER_APP = "pikko-install.desktop";
 const COMPOSER_HINT = "Ask Plutos, give it a job, or drop a file";
 
 type Assistant = { mode: HomeAssistantMode; name: string; provider: string; person: string; cloud: boolean; online: boolean };
@@ -81,6 +83,7 @@ function Home() {
   const [off, setOff] = useState(false);
   const [working, setWorking] = useState<Working>(null);
   const [panel, setPanel] = useState(false);
+  const [canInstall, setCanInstall] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
@@ -148,6 +151,7 @@ function Home() {
       on("home_job_event", (d) => jobEvent(d)),
       on("home_assistant", (d) => setAssistant({ mode: d.mode, name: d.name, provider: d.provider, person: d.person, cloud: d.cloud_configured, online: d.online })),
       on("home_layout", (d) => setPanel(d.panel)),
+      on("home_install", (d) => setCanInstall(d.available)),
       on("indicator", (d) => setOff(d.state.kind === "off")),
     ];
     (async () => {
@@ -398,6 +402,9 @@ function Home() {
     setItems([]);
   }
 
+  // The live session only: the same installer the boot menu's entry opens.
+  const startInstaller = () =>
+    void call({ call: "apps_launch", args: { desktop_id: INSTALLER_APP } }).catch((e) => notice(message(e)));
   const openCommandBar = () => void call({ call: "shell_open", args: { target: "command_bar" } }).catch(() => undefined);
   const startAssistant = async () => {
     try {
@@ -514,6 +521,14 @@ function Home() {
               {briefMade ? `. Your brief, made at ${briefMade}.` : "."}
             </p>
           </header>
+          {canInstall && (
+            <section class="card notice" aria-label="Install Plutos OS">
+              <p>You're trying Plutos from the install stick. Like it? Put it on this computer, and nothing is changed until you choose a disk.</p>
+              <div class="actions">
+                <Button primary onClick={startInstaller}>Install Plutos OS</Button>
+              </div>
+            </section>
+          )}
           {damaged && <p class="note-line">The saved conversation couldn't be read, so this one starts fresh.</p>}
           {off && (
             <section class="card notice" aria-label="Notice">
