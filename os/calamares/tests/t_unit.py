@@ -596,6 +596,18 @@ class Prep(unittest.TestCase):
             prep.main(["--out", d + "/o", "--check-json", str(chk)])
             self.assertFalse((pathlib.Path(d) / "o/users-presets.conf").exists())
 
+    def test_calamares_has_the_qt_wayland_shell_plugin(self):
+        # The window is Qt on Wayland: without qt6-wayland (the xdg-shell plugin) Calamares dies with
+        # "No shell integration named xdg-shell found" and the installer never opens (seen in QEMU).
+        os_dir = CAL.parent
+        self.assertRegex((os_dir / "image/packages.list").read_text(), r"(?m)^qt6-wayland\b")
+        self.assertIn("qt6-wayland", (os_dir / "packaging/pikko-live/control.in").read_text())
+
+    def test_launcher_opens_the_window_on_the_apps_socket(self):
+        sh = (CAL / "pikko-installer").read_text()
+        self.assertIn("pikko/apps.env", sh)
+        self.assertNotIn("trusted.env\" 2>", sh)
+
     def test_launcher_appends_the_presets_to_the_users_config(self):
         text = (CAL / "pikko-installer").read_text()
         self.assertIn("users-presets.conf", text)

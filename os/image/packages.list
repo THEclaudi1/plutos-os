@@ -18,6 +18,7 @@ grub-pc-bin
 plymouth
 greetd
 calamares
+qt6-wayland # Calamares' window on Wayland: the xdg-shell plugin is in this package (without it Qt says "No shell integration named xdg-shell found")
 snapper
 btrfs-progs
 squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)
