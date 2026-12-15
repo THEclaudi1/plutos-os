@@ -4,7 +4,7 @@
 import type { Answer, ClientEvents, ConnState } from "../link/client";
 import type { Connection } from "../state/app";
 import type { PendingQuestion, Request } from "../link/protocol";
-import { DEMO_SCREEN_BASE64, DEMO_SCREEN_SIZE } from "./screenData";
+import { DEMO_SCREEN_JPEG_BASE64, DEMO_SCREEN_SIZE } from "./screenData";
 
 export const DEMO_NAME = "Demo computer";
 const STEPS = ["Opening Files", "Finding last week's notes", "Making your timetable"];
@@ -104,7 +104,7 @@ export class DemoComputer implements Connection {
       case "pending":
         return { ok: true, res: { type: "pending", data: this.open ? [this.open] : [] } };
       case "snapshot":
-        return { ok: true, res: { type: "snapshot", data: { ...DEMO_SCREEN_SIZE, jpeg_base64: DEMO_SCREEN_BASE64 } } };
+        return { ok: true, res: { type: "snapshot", data: { ...DEMO_SCREEN_SIZE, jpeg_base64: DEMO_SCREEN_JPEG_BASE64 } } };
       case "status":
         return { ok: true, res: { type: "status", data: { protocol: 1, version: "demo", locked: false } } };
       case "history":

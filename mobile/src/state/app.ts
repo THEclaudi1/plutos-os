@@ -580,7 +580,7 @@ export class App {
     const a = (await this.client?.request({ type: "snapshot" })) ?? { ok: false as const, why: "Not connected to your computer." };
     if (a.ok && a.res.type === "snapshot") {
       const d = a.res.data;
-      this.set({ shot: { status: "ready", url: `data:image/${d.jpeg_base64.startsWith("iVBOR") ? "png" : "jpeg"};base64,${d.jpeg_base64}`, at: this.deps.now(), width: d.width, height: d.height } });
+      this.set({ shot: { status: "ready", url: `data:image/jpeg;base64,${d.jpeg_base64}`, at: this.deps.now(), width: d.width, height: d.height } });
       return;
     }
     const message = a.ok ? (a.res.type === "refused" || a.res.type === "error" ? a.res.data.message : "The computer didn't send a picture.") : a.why;
