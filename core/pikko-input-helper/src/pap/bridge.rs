@@ -28,7 +28,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-use pap_tree::{Node, NodeValue, RectI, Role, States};
+use pap_tree::{Action, Node, NodeValue, RectI, Role, States};
 use pikko_agent::computer::{NeverShow, Rect};
 
 use super::ids::{IdAlloc, SourceKey};
@@ -132,6 +132,8 @@ impl Caps {
 #[derive(Debug, Default)]
 struct Used {
     nodes: usize,
+    /// Action descriptors (native sources' app verbs).
+    actions: usize,
     bytes: usize,
     strings: HashSet<String>,
     string_bytes: usize,
@@ -211,6 +213,12 @@ impl<'a> BridgeCtx<'a> {
     /// Takes `n` into the response if it fits every cap, as the
     /// `window_nodes`-th node of its window.
     fn admit(&mut self, n: &Node, window_nodes: usize) -> bool {
+        self.admit_costing(n, window_nodes, 0)
+    }
+
+    /// As `admit`, for a node that also costs `extra` bytes the bridge's
+    /// nodes don't (a native node's relations and line starts).
+    pub(super) fn admit_costing(&mut self, n: &Node, window_nodes: usize, extra: usize) -> bool {
         let caps = &self.caps;
         let used = &mut self.used;
         if used.nodes >= caps.nodes || window_nodes >= caps.window_nodes {
@@ -239,7 +247,8 @@ impl<'a> BridgeCtx<'a> {
             + n.key.as_ref().map_or(0, String::len)
             + n.role_raw.as_ref().map_or(0, String::len)
             + value
-            + 4 * n.actions.len();
+            + 4 * n.actions.len()
+            + extra;
         if cost > caps.bytes.saturating_sub(used.bytes)
             || new.len() > caps.strings.saturating_sub(used.strings.len())
             || new_bytes > caps.string_bytes.saturating_sub(used.string_bytes)
@@ -252,6 +261,42 @@ impl<'a> BridgeCtx<'a> {
         for s in new {
             used.strings.insert(s.to_string());
             used.string_log.push(s.to_string());
+        }
+        true
+    }
+
+    /// Takes an action descriptor into the response if it fits: at most
+    /// `pap_tree::MAX_ACTIONS` in all, its label in the string caps, and its
+    /// bytes (about as the mirror costs them) in the byte cap.
+    pub(super) fn admit_action(&mut self, a: &Action) -> bool {
+        let caps = &self.caps;
+        let used = &mut self.used;
+        if used.actions >= pap_tree::MAX_ACTIONS {
+            return false;
+        }
+        let label = a.label.as_str();
+        let new = !label.is_empty() && !used.strings.contains(label);
+        let cost = 128
+            + a.id.len()
+            + label.len()
+            + a.shortcut.as_ref().map_or(0, String::len)
+            + a.params
+                .iter()
+                .map(|p| 64 + p.name.len() + p.choices.iter().map(|c| 24 + c.len()).sum::<usize>())
+                .sum::<usize>();
+        if cost > caps.bytes.saturating_sub(used.bytes)
+            || (new
+                && (used.strings.len() >= caps.strings
+                    || label.len() > caps.string_bytes.saturating_sub(used.string_bytes)))
+        {
+            return false;
+        }
+        used.actions += 1;
+        used.bytes += cost;
+        if new {
+            used.string_bytes += label.len();
+            used.strings.insert(label.to_string());
+            used.string_log.push(label.to_string());
         }
         true
     }
@@ -405,7 +450,7 @@ fn build<R: AtspiRead>(
 }
 
 /// How many levels below a node a password field makes it secure.
-const WRAP_DEPTH: usize = 2;
+pub(super) const WRAP_DEPTH: usize = 2;
 
 /// Is any of `kids` on `bus`, or of theirs down to `depth` levels, secure
 /// (as far as the cache has them)?

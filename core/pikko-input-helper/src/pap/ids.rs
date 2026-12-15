@@ -24,6 +24,11 @@ pub enum SourceKey {
     SystemPrompt,
     /// The `index`-th protected rectangle the shell's guard named.
     Protected { index: usize },
+    /// A node of a native source (Task 16): the source's serial (one per
+    /// connection, never reused) and the provider's own id. A provider's ids
+    /// never become helper ids: two sources, or the same app connecting
+    /// again, never share a node.
+    Native { serial: u64, id: u64 },
 }
 
 /// A helper's first node id is random in `[FIRST_ID_LOW, FIRST_ID_HIGH)`:
@@ -60,6 +65,8 @@ pub struct IdAlloc {
     wrapped: bool,
     /// The source's id and the read that last saw it.
     ids: HashMap<SourceKey, (u64, u64)>,
+    /// The other way: which source an id stands for.
+    by_id: HashMap<u64, SourceKey>,
     read: u64,
 }
 
@@ -81,6 +88,7 @@ impl IdAlloc {
             next: first.clamp(1, MAX_ID),
             wrapped: false,
             ids: HashMap::new(),
+            by_id: HashMap::new(),
             read: 0,
         }
     }
@@ -93,8 +101,26 @@ impl IdAlloc {
             return *id;
         }
         let id = self.take_next();
+        self.by_id.insert(id, source.clone());
         self.ids.insert(source, (id, read));
         id
+    }
+
+    /// What `id` stands for, while it is remembered.
+    pub fn source_of(&self, id: u64) -> Option<&SourceKey> {
+        self.by_id.get(&id)
+    }
+
+    /// Forgets every native source's ids whose serial `live` doesn't hold
+    /// (its connection went): they then name nothing, and a source that
+    /// comes back gets new ones.
+    pub fn forget_native(&mut self, live: impl Fn(u64) -> bool) {
+        self.ids.retain(|k, _| match k {
+            SourceKey::Native { serial, .. } => live(*serial),
+            _ => true,
+        });
+        let ids = &self.ids;
+        self.by_id.retain(|_, k| ids.contains_key(k));
     }
 
     fn take_next(&mut self) -> u64 {
@@ -117,6 +143,10 @@ impl IdAlloc {
     pub fn end_read(&mut self) {
         let read = self.read;
         self.ids.retain(|_, (_, seen)| read - *seen < KEEP_READS);
+        if self.by_id.len() != self.ids.len() {
+            let ids = &self.ids;
+            self.by_id.retain(|_, k| ids.contains_key(k));
+        }
         self.read += 1;
     }
 
@@ -127,6 +157,86 @@ impl IdAlloc {
 
     pub fn is_empty(&self) -> bool {
         self.ids.is_empty()
+    }
+}
+
+/// The first desktop index an app verb gets (the standard verbs are 1-9).
+pub const FIRST_APP_VERB: u32 = 100;
+
+/// One app verb of one source: its serial, its index in the source's own
+/// space, and the verb's id (so a source that says an index is another verb
+/// now gets another desktop index).
+type VerbKey = (u64, u32, String);
+
+/// Hands out desktop-wide indices for the app verbs of every native source
+/// (F16), the way [`IdAlloc`] hands out node ids: the same verb of the same
+/// source keeps its index from read to read, an index is never handed out
+/// twice (they only count up), and a verb unseen for [`KEEP_READS`] reads,
+/// or whose source went, is forgotten. Standard verbs (1-9) aren't
+/// remapped: each source's are its own and are routed by their node.
+#[derive(Debug)]
+pub struct VerbAlloc {
+    next: u32,
+    verbs: HashMap<VerbKey, (u32, u64)>,
+    by_index: HashMap<u32, (u64, u32)>,
+    read: u64,
+}
+
+impl Default for VerbAlloc {
+    fn default() -> Self {
+        VerbAlloc::new()
+    }
+}
+
+impl VerbAlloc {
+    pub fn new() -> VerbAlloc {
+        VerbAlloc {
+            next: FIRST_APP_VERB,
+            verbs: HashMap::new(),
+            by_index: HashMap::new(),
+            read: 0,
+        }
+    }
+
+    /// The desktop index of app verb `index` (named `id`) of the source
+    /// `serial`; a new one if it has none. None once every index has been
+    /// handed out (the verb is then left out: none is ever handed out twice).
+    pub fn index_for(&mut self, serial: u64, index: u32, id: &str) -> Option<u32> {
+        let read = self.read;
+        if let Some((d, seen)) = self.verbs.get_mut(&(serial, index, id.to_owned())) {
+            *seen = read;
+            return Some(*d);
+        }
+        let d = self.next;
+        self.next = d.checked_add(1)?;
+        self.verbs.insert((serial, index, id.to_owned()), (d, read));
+        self.by_index.insert(d, (serial, index));
+        Some(d)
+    }
+
+    /// The source serial and the source's own index of desktop index `d`.
+    pub fn route(&self, d: u32) -> Option<(u64, u32)> {
+        self.by_index.get(&d).copied()
+    }
+
+    /// Forgets the verbs of every source `live` doesn't hold.
+    pub fn forget_sources(&mut self, live: impl Fn(u64) -> bool) {
+        self.verbs.retain(|(serial, _, _), _| live(*serial));
+        self.by_index.retain(|_, (serial, _)| live(*serial));
+    }
+
+    /// A read is over: verbs unseen for `KEEP_READS` reads are forgotten.
+    pub fn end_read(&mut self) {
+        let read = self.read;
+        let by_index = &mut self.by_index;
+        self.verbs.retain(|_, (d, seen)| {
+            let keep = read - *seen < KEEP_READS;
+            if !keep {
+                by_index.remove(d);
+            }
+            keep
+        });
+        self.read += 1;
     }
 }
 
@@ -171,6 +281,51 @@ mod tests {
         assert_eq!(ids.id_for(key("/next")), FIRST_ID_LOW + 1);
         assert!(IdAlloc::starting_at(u64::MAX).id_for(key("/a")) <= MAX_ID);
         assert_eq!(IdAlloc::starting_at(0).id_for(key("/a")), 1);
+    }
+
+    #[test]
+    fn verbs_keep_their_index_and_a_new_verb_gets_a_new_one() {
+        let mut v = VerbAlloc::new();
+        let a = v.index_for(1, 100, "notes.new").unwrap();
+        let b = v.index_for(2, 100, "sheet.insert_row").unwrap();
+        assert_eq!((a, b), (FIRST_APP_VERB, FIRST_APP_VERB + 1));
+        assert_eq!(v.index_for(1, 100, "notes.new"), Some(a));
+        let c = v.index_for(1, 100, "notes.delete").unwrap();
+        assert!(c != a && c != b);
+        assert_eq!(v.route(a), Some((1, 100)));
+        assert_eq!(v.route(c), Some((1, 100)));
+        v.forget_sources(|s| s != 1);
+        assert_eq!((v.route(a), v.route(c)), (None, None));
+        assert_eq!(v.route(b), Some((2, 100)));
+        // Gone verbs' indices are never handed out again.
+        assert!(v.index_for(1, 100, "notes.new").unwrap() > c);
+        for _ in 0..KEEP_READS {
+            v.end_read();
+        }
+        assert_eq!(
+            v.route(b),
+            Some((2, 100)),
+            "kept KEEP_READS - 1 reads after"
+        );
+        v.end_read();
+        assert_eq!(v.route(b), None, "unseen for KEEP_READS reads");
+        v.next = u32::MAX;
+        assert_eq!(v.index_for(3, 100, "x"), None, "never wraps round");
+    }
+
+    #[test]
+    fn native_ids_are_forgotten_with_their_source() {
+        let mut ids = IdAlloc::starting_at(1);
+        let n = ids.id_for(SourceKey::Native { serial: 7, id: 2 });
+        let w = ids.id_for(SourceKey::Window { id: 1 });
+        assert_eq!(
+            ids.source_of(n),
+            Some(&SourceKey::Native { serial: 7, id: 2 })
+        );
+        ids.forget_native(|s| s != 7);
+        assert_eq!(ids.source_of(n), None);
+        assert_eq!(ids.source_of(w), Some(&SourceKey::Window { id: 1 }));
+        assert!(ids.id_for(SourceKey::Native { serial: 7, id: 2 }) > w);
     }
 
     #[test]

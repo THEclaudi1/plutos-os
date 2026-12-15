@@ -16,10 +16,13 @@ PAP socket ($XDG_RUNTIME_DIR/pikko/pap/interim.sock, t_pap_interim.sh): it
 tries to connect every 0.2 s, sends the file's bytes (a surface's Hello and
 snapshot, from the interim_frames example) and prints `pap: the helper
 answered` on the helper's first message and `pap: the helper went` when the
-connection ends; then it tries again.
+connection ends; then it tries again. SIGUSR1 ends that for good: the
+connection is closed (`pap: stopped`) and never made again, while the
+windows stay, as when an app's provider stops and its window doesn't.
 """
 import argparse
 import os
+import signal
 import socket
 import sys
 import threading
@@ -36,9 +39,25 @@ PAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 PAGES = ["settings", "mail", "login", "payment", "injection"]
 
 
+PAP_STOP = threading.Event()
+PAP_SOCK = [None]
+
+
+def pap_stop():
+    """SIGUSR1: close the PAP connection and never connect again."""
+    PAP_STOP.set()
+    s = PAP_SOCK[0]
+    if s is not None:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    return GLib.SOURCE_CONTINUE
+
+
 def pap_interim(frames):
     path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "pikko/pap/interim.sock")
-    while True:
+    while not PAP_STOP.is_set():
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             s.connect(path)
@@ -46,6 +65,10 @@ def pap_interim(frames):
             s.close()
             time.sleep(0.2)
             continue
+        PAP_SOCK[0] = s
+        if PAP_STOP.is_set():
+            s.close()
+            break
         try:
             s.sendall(frames)
             answered = False
@@ -59,9 +82,13 @@ def pap_interim(frames):
         except OSError:
             pass
         finally:
+            PAP_SOCK[0] = None
             s.close()
+        if PAP_STOP.is_set():
+            break
         print("pap: the helper went", flush=True)
         time.sleep(0.2)
+    print("pap: stopped", flush=True)
 
 
 def main():
@@ -73,6 +100,7 @@ def main():
     if a.pap_frames:
         with open(a.pap_frames, "rb") as f:
             frames = f.read()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, pap_stop)
         threading.Thread(target=pap_interim, args=(frames,), daemon=True).start()
     wanted = PAGES if a.page == "all" else [a.page]
 

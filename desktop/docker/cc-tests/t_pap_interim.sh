@@ -10,10 +10,12 @@
 # $TMP/dump*.err.
 #   listener_absent_without_flag
 #   app_tree_reaches_the_helper_and_matches_its_window
+#   native_tree_is_the_windows_tree (Task 16)
 #   wrong_exe_peer_is_dropped
 #   closing_the_app_drops_its_source
-# Task 16 extends this test once the trees are merged into the desktop tree
-# (Notes's `window "Notes"` with a `[notes.new]` button, needing Task 14).
+#   provider_gone_falls_back_to_bridge (Task 16)
+# The practice app's surface stands in for a Plutos app's (Notes's tree, a
+# `[notes.new]` button, under the practice window's title).
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -52,6 +54,7 @@ dump_bg() { # OUT WAIT_MS: one PapRead after WAIT_MS, in the background
   "$DRIVE" --fake-guard "$TMP/guard.json" pap-dump focused "$2" >"$TMP/$1.jsonl" 2>"$TMP/$1.err" &
   DRIVE_PID=$!
 }
+nodes() { jq -c '.nodes[]?' "$TMP/$1.jsonl"; } # OUT: the nodes a dump holds
 
 # ---- listener_absent_without_flag
 unset PIKKO_PAP_INTERIM
@@ -99,6 +102,18 @@ grep -q "pap interim: turned away a program that isn't a Plutos app" "$TMP/dump1
 rig_assert_eq "$(grep -c "surface 1 connected" "$TMP/dump1.err")" 1 "only the real app's surface was taken"
 grep -q "pap read: 1 window(s) and 0 shell surface(s) have their app's own tree" "$TMP/dump1.err" \
   || { echo "the practice app's tree did not match its window" >&2; exit 1; }
+
+# ---- native_tree_is_the_windows_tree
+# The window node is the compositor's window (key, title); under it is the
+# app's own tree, not what AT-SPI reads.
+WIN="$(nodes dump1 | jq -c --arg k "window.$PRACTICE" 'select(.key == $k)')"
+rig_assert_eq "$(printf '%s' "$WIN" | jq -r .name)" "Practice Mail" "the window node is named by its title"
+NEW="$(nodes dump1 | jq -c 'select(.key == "notes.new")')"
+[ -n "$NEW" ] || { echo "no [notes.new] in the desktop tree" >&2; head -c 2000 "$TMP/dump1.jsonl" >&2; exit 1; }
+rig_assert_eq "$(printf '%s' "$NEW" | jq -r '"\(.role) \(.name)"')" "Button New note" "the app's button, as the app named it"
+rig_assert_eq "$(printf '%s' "$NEW" | jq -c '(.actions // []) | index(1) != null')" true "its press (1) stays 1"
+rig_assert_eq "$(printf '%s' "$WIN" | jq -c --argjson id "$(printf '%s' "$NEW" | jq .id)" '.children | index($id) != null')" true "it is the window's child"
+rig_assert_eq "$(nodes dump1 | jq -c 'select(.name == "Send" or .name == "Subject")' | wc -l | tr -d ' ')" 0 "the AT-SPI tree isn't read for it"
 rig_assert_eq "$([ -e "$SOCK" ] && echo yes || echo no)" no "the socket goes with the helper"
 rig_wait "grep -q '^pap: the helper went' '$TMP/mail.out'" 5 || { echo "the practice app never saw the helper go" >&2; exit 1; }
 
@@ -112,5 +127,26 @@ if grep -q "have their app's own tree" "$TMP/dump2.err"; then
   echo "a closed app's tree was still kept" >&2
   exit 1
 fi
+
+# ---- provider_gone_falls_back_to_bridge
+# The app stops its provider (SIGUSR1) and keeps its window: the helper
+# drops the source, and its next read of the window is the bridge's.
+rig_spawn python3 desktop/docker/rig/practice/practice_app.py --page mail --pap-frames "$TMP/mail.frames" >"$TMP/mail.out" 2>&1
+rig_wait "grep -q '^ready' '$TMP/mail.out'" 30 || { cat "$TMP/mail.out" >&2; echo "the mail page did not start again" >&2; exit 1; }
+APP_PID="$(sed -n 's/^ready pid=//p' "$TMP/mail.out" | head -n 1)"
+dump_bg dump3 6000
+rig_wait "grep -q 'pap interim: $PRACTICE surface 1 connected' '$TMP/dump3.err'" 8 || { echo "the practice app did not connect" >&2; exit 1; }
+kill -USR1 "$APP_PID"
+rig_wait "grep -q '^pap: stopped' '$TMP/mail.out'" 5 || { echo "the practice app did not stop its provider" >&2; exit 1; }
+rig_wait "grep -q 'pap interim: $PRACTICE surface 1 closed' '$TMP/dump3.err'" 5 || { echo "the helper kept the stopped source" >&2; exit 1; }
+wait "$DRIVE_PID" || { echo "pap-dump failed" >&2; exit 1; }
+rig_assert_eq "$(kill -0 "$APP_PID" 2>/dev/null && echo up || echo gone)" up "the window is still there"
+if grep -q "have their app's own tree" "$TMP/dump3.err"; then
+  echo "a gone provider's tree was still used" >&2
+  exit 1
+fi
+rig_assert_eq "$(nodes dump3 | jq -c 'select(.key == "notes.new")' | wc -l | tr -d ' ')" 0 "the gone tree is not in the read"
+rig_assert_eq "$(nodes dump3 | jq -c 'select(.role == "Button" and .name == "Send")' | wc -l | tr -d ' ')" 1 "the bridge reads the window"
+rig_assert_eq "$(nodes dump3 | jq -r --arg k "window.$PRACTICE" 'select(.key == $k) | .name')" "Practice Mail" "the same window, by the bridge"
 
 echo "pap interim OK"

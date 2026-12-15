@@ -27,7 +27,7 @@ use crate::pap::interim::{self, SharedSources};
 use crate::pap::serve::serve;
 
 /// Says how many windows and shell surfaces have their app's own tree
-/// (counts only). Task 16 puts those trees in the desktop tree.
+/// (counts only); `Desktop::build` reads those from it (Task 16).
 fn log_native(native: &SharedSources, view: &View) {
     let sources = native.lock().unwrap_or_else(|e| e.into_inner());
     if sources.is_empty() {
@@ -173,10 +173,11 @@ impl PikkoHelper {
         screens: Vec<Rect>,
         f: impl FnOnce(&mut Desktop, Option<&mut AtspiTree<ZbusAtspi>>, &View) -> T + Send + 'static,
     ) -> Result<T, HelperError> {
-        let (windows, atspi, desktop) = (
+        let (windows, atspi, desktop, native) = (
             self.windows.clone(),
             self.atspi.clone(),
             self.desktop.clone(),
+            self.native.clone(),
         );
         let never_show = self.config.never_show.clone();
         let system_prompt = state.system_prompt;
@@ -202,6 +203,7 @@ impl PikkoHelper {
                 scope_of: &proc_scope_app_id,
                 system_prompt,
                 protected: &protected,
+                native: Some(&native),
             };
             Ok(f(&mut desktop, slot.as_mut(), &view))
         })

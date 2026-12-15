@@ -494,6 +494,10 @@ fn valid_shell(s: &str) -> bool {
 /// (F46). Task 16 merges it into the desktop tree; Task 22 fills it from
 /// rings instead.
 pub struct NativeSource {
+    /// This source's number, new for every source the helper takes (and
+    /// never reused): the desktop tree's ids and verb indices for its nodes
+    /// hang off it, so an app that connects again starts afresh (Task 16).
+    pub serial: u64,
     pub pid: i32,
     /// The app's id; empty for a shell surface.
     pub app_id: String,
@@ -538,6 +542,7 @@ impl NativeSource {
             SurfaceName::Shell(s) => (String::new(), Some(s)),
         };
         NativeSource {
+            serial: next_serial(),
             pid,
             app_id,
             window_id: None,
@@ -596,6 +601,23 @@ impl NativeSource {
     }
 }
 
+/// A new source serial: they count up from 1 for the helper's life.
+fn next_serial() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Which source something came from: its place in [`Sources`] and its
+/// serial, so a source that went (and another that took its place) is
+/// never mistaken for it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SourceRef {
+    pub pid: i32,
+    pub tag: u32,
+    pub serial: u64,
+}
+
 /// Every native source, by (peer pid, surface tag).
 #[derive(Default)]
 pub struct Sources {
@@ -625,6 +647,13 @@ impl Sources {
 
     pub fn get_mut(&mut self, pid: i32, tag: u32) -> Option<&mut NativeSource> {
         self.map.get_mut(&(pid, tag))
+    }
+
+    /// The source `r` names, if it is still the one connected there.
+    pub fn by_ref_mut(&mut self, r: &SourceRef) -> Option<&mut NativeSource> {
+        self.map
+            .get_mut(&(r.pid, r.tag))
+            .filter(|s| s.serial == r.serial)
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&(i32, u32), &NativeSource)> {
