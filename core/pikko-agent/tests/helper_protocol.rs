@@ -1203,3 +1203,100 @@ async fn perform_carries_the_seq_of_the_tree_the_model_saw() {
         }
     );
 }
+
+#[tokio::test]
+async fn pap_invoke_round_trips_and_is_recorded() {
+    use pikko_agent::computer::bench::Fallback;
+    use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome};
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let inv = PapInvoke {
+        node: Some(70_213),
+        action: "sheet.insert_row".into(),
+        params: serde_json::json!({ "above": 3 }),
+        change_id: uuid::Uuid::new_v4(),
+        wait_for: Some("settled 150".into()),
+        timeout_ms: 2000,
+    };
+    // With nothing scripted, the fake answers done.
+    assert_eq!(
+        remote.pap_invoke(inv.clone()).await,
+        Ok(PapInvokeOutcome::Done {
+            result_seq: 0,
+            undo_token: None
+        })
+    );
+    for out in [
+        PapInvokeOutcome::Done {
+            result_seq: 7,
+            undo_token: Some(vec![0, 255, 9]),
+        },
+        PapInvokeOutcome::Refused("late".into()),
+        PapInvokeOutcome::Failed("no".into()),
+        PapInvokeOutcome::FellBack(Fallback::Shortcut),
+        PapInvokeOutcome::HandOver("yours".into()),
+        PapInvokeOutcome::Paused,
+        PapInvokeOutcome::Gone,
+    ] {
+        fake.push_invoke(Ok(out.clone()));
+        assert_eq!(remote.pap_invoke(inv.clone()).await, Ok(out));
+    }
+    assert_eq!(fake.invokes().len(), 8);
+    assert_eq!(fake.invokes()[0], inv, "the request arrives whole");
+
+    // The wire shape is pinned: other processes speak it.
+    let line = serde_json::to_string(&Envelope {
+        id: 3,
+        body: Request::PapInvoke {
+            invoke: PapInvoke {
+                node: None,
+                action: "notes.new".into(),
+                params: serde_json::json!({}),
+                change_id: uuid::Uuid::nil(),
+                wait_for: None,
+                timeout_ms: 2000,
+            },
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        line,
+        r#"{"id":3,"op":"pap_invoke","invoke":{"node":null,"action":"notes.new","params":{},"change_id":"00000000-0000-0000-0000-000000000000","wait_for":null,"timeout_ms":2000}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&Response::PapInvoked(PapInvokeOutcome::FellBack(
+            Fallback::Point
+        )))
+        .unwrap(),
+        r#"{"kind":"pap_invoked","value":{"fell_back":"point"}}"#
+    );
+}
+
+#[tokio::test]
+async fn old_helper_says_it_cant_use_named_actions() {
+    use pikko_agent::computer::pap::{CANT_INVOKE, PapInvoke};
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |_, s| {
+            answer_each_request_with(
+                s,
+                r#""kind":"error","value":{"error":"failed","detail":"The screen helper didn't understand that request."}"#,
+            )
+        },
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone())));
+    let inv = PapInvoke {
+        node: Some(5),
+        action: "press".into(),
+        params: serde_json::json!({}),
+        change_id: uuid::Uuid::new_v4(),
+        wait_for: None,
+        timeout_ms: 2000,
+    };
+    assert_eq!(
+        remote.pap_invoke(inv).await,
+        Err(HelperError::Failed(CANT_INVOKE.into()))
+    );
+    assert_eq!(CANT_INVOKE, "This helper can't use apps' named actions.");
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+}

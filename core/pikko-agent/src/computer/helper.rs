@@ -8,7 +8,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use super::action::{ComputerAction, Element, Point, Rect};
-use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapUpdate};
+use super::pap::{
+    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate,
+};
 
 /// A screen image. `scale` is pixels per point; a point `p` lands on pixel
 /// `(p - origin) * scale`.
@@ -176,6 +178,13 @@ pub trait InputHelper: Send + Sync {
         let _ = c;
         Err(HelperError::Failed(CANT_READ_TREES.into()))
     }
+    /// One named action (Task 17): sent to the app that owns the node, with
+    /// input only as the risk rules allow when it doesn't answer. A helper
+    /// without named actions says it can't.
+    async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        let _ = inv;
+        Err(HelperError::Failed(CANT_INVOKE.into()))
+    }
 }
 
 const CANT_OPEN_SETTINGS: &str = "I can't open System Settings from here.";
@@ -203,6 +212,8 @@ struct State {
     pap_last: Option<Vec<Vec<u8>>>,
     pap_reads: Vec<PapRead>,
     pap_configs: Vec<PapConfig>,
+    invokes: Vec<PapInvoke>,
+    invoke_answers: VecDeque<Result<PapInvokeOutcome, HelperError>>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -297,6 +308,15 @@ impl FakeHelper {
     /// What `pap_config` was told, in order.
     pub fn pap_configs(&self) -> Vec<PapConfig> {
         self.st().pap_configs.clone()
+    }
+    /// Queues what one `pap_invoke` answers. With none queued it answers
+    /// done.
+    pub fn push_invoke(&self, answer: Result<PapInvokeOutcome, HelperError>) {
+        self.st().invoke_answers.push_back(answer);
+    }
+    /// What `pap_invoke` was asked, in order.
+    pub fn invokes(&self) -> Vec<PapInvoke> {
+        self.st().invokes.clone()
     }
     /// What `allow_shared` was told, in order.
     pub fn allow_shared_calls(&self) -> Vec<bool> {
@@ -423,5 +443,16 @@ impl InputHelper for FakeHelper {
         self.check()?;
         self.st().pap_configs.push(c);
         Ok(())
+    }
+    async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        self.check()?;
+        let mut s = self.st();
+        s.invokes.push(inv);
+        s.invoke_answers
+            .pop_front()
+            .unwrap_or(Ok(PapInvokeOutcome::Done {
+                result_seq: 0,
+                undo_token: None,
+            }))
     }
 }

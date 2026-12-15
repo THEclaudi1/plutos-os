@@ -10,12 +10,20 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
+use super::bench::Fallback;
 use super::helper::{
     BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
 };
+use super::pap::read::{fence, read_window};
+use super::pap::{CANT_INVOKE, PapInvoke, PapInvokeOutcome, PapSettings};
 use super::redact::{is_notification_owner, redact};
-use super::rules::{NeverShow, Verdict, judge};
+use super::rules::{
+    NeverShow, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused, judge, judge_pap_in,
+    path_at, path_to, plan_pap,
+};
 use crate::model::ModelError;
+use crate::tier::Policy;
+use pap_tree::{Mirror, Refs, Role};
 
 /// Picks the next on-screen action. Returns the wire tool name and its arguments.
 #[async_trait]
@@ -125,6 +133,10 @@ pub struct SessionDeps {
     pub limits: Limits,
     pub clock: Arc<dyn Clock>,
     pub budget: Arc<dyn Budget>,
+    /// The `[pap]` values agentd uses (the invoke timeout).
+    pub pap: PapSettings,
+    /// The person's tiers: named actions go by `screen.<risk>`.
+    pub policy: Policy,
 }
 
 impl SessionDeps {
@@ -144,6 +156,8 @@ impl SessionDeps {
             limits: Limits::default(),
             clock: Arc::new(SystemClock),
             budget: Arc::new(NoBudget),
+            pap: PapSettings::default(),
+            policy: Policy::defaults(),
         }
     }
 }
@@ -199,6 +213,17 @@ pub struct Session {
     /// A Pause that arrived while a question or hand-over was open; it takes
     /// effect as soon as the session would carry on.
     pause_held: bool,
+    /// The PAP tree the model was last shown (`show_tree`): named actions
+    /// and refs are resolved in it, and its seq goes with every action.
+    pap: Option<PapView>,
+    /// Text `computer.node.read_text` read, for the model's next turn.
+    read_out: Option<String>,
+}
+
+/// The tree the model saw, with the refs it was shown.
+struct PapView {
+    mirror: Mirror,
+    refs: Refs,
 }
 
 impl Session {
@@ -222,7 +247,24 @@ impl Session {
             bar: None,
             limit_note: String::new(),
             pause_held: false,
+            pap: None,
+            read_out: None,
         }
+    }
+
+    /// The PAP tree the model is shown for its next action (the text loop,
+    /// Task 5, calls this each turn). From then on refs name its nodes,
+    /// named actions are resolved and judged in it, and every action
+    /// carries its seq to the helper.
+    pub fn show_tree(&mut self, mirror: Mirror) {
+        let refs = Refs::new(&mirror);
+        self.pap = Some(PapView { mirror, refs });
+    }
+
+    /// What `computer.node.read_text` read last, fenced as screen text, for
+    /// the model's next turn; once. The step log never holds it.
+    pub fn take_read_text(&mut self) -> Option<String> {
+        self.read_out.take()
     }
 
     pub fn goal(&self) -> &str {
@@ -404,7 +446,9 @@ impl Session {
             return Ok(());
         }
         let outline = outline(&elements, &deps.never_show);
-        let history: Vec<String> = self.steps.iter().map(|s| s.text.clone()).collect();
+        let mut history: Vec<String> = self.steps.iter().map(|s| s.text.clone()).collect();
+        // A read the model asked for reaches it with its next look, once.
+        history.extend(self.read_out.take());
 
         // The step's cost is held back from the real picture size before the
         // model is asked, and given back if the call is cancelled.
@@ -496,6 +540,22 @@ impl Session {
                 return Ok(());
             }
             _ => {}
+        }
+
+        // A click on something with a press is that press, by name (Task 17).
+        let (action, converted) = match self.pap.as_ref().and_then(|v| as_press(v, &action)) {
+            Some(press) => (press, true),
+            None => (action, false),
+        };
+        if matches!(
+            action,
+            ComputerAction::Act { .. }
+                | ComputerAction::Verb { .. }
+                | ComputerAction::ReadText { .. }
+        ) {
+            return self
+                .act_by_name(deps, action, approved, step_start, converted)
+                .await;
         }
 
         let h = &deps.helper;
@@ -593,6 +653,16 @@ impl Session {
             }
             _ => {}
         }
+        // No click or typing lands in a see-only part or a Settings window.
+        if let Some(v) = &self.pap {
+            extra.push(judge_pap_in(
+                &action,
+                &v.mirror,
+                &v.refs,
+                &deps.never_show,
+                &deps.policy,
+            ));
+        }
 
         let screens = h.screens().await?;
         // The "I can't tell what this key will do" questions come first: when they
@@ -650,12 +720,19 @@ impl Session {
         if self.state != SessionState::Running {
             return Ok(());
         }
-        match h.perform(&action).await {
+        // A key ref is resolved in the tree the model saw.
+        let seen = self.pap.as_ref().map(|v| v.mirror.seq());
+        match h.perform_seen(&action, seen).await {
             Ok(()) => {}
             // The person's own key or mouse cut a long type or drag short: that
             // is a pause (a Stop that came with it still wins), not a failure.
             Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
                 return self.pause_for_activity(deps).await;
+            }
+            // The helper keeps input out of see-only parts and Settings.
+            Err(HelperError::Failed(why)) if why == SEE_ONLY_WORDS || why == SETTINGS_WORDS => {
+                self.log(format!("Skipped: {why}"));
+                return Ok(());
             }
             Err(e) => return Err(e),
         }
@@ -665,6 +742,142 @@ impl Session {
             _ => target,
         };
         let mut text = describe(&action, about.as_ref());
+        if !approved.is_empty() {
+            text = format!("You said yes, so: {text}");
+        }
+        self.log(text);
+        Ok(())
+    }
+
+    /// A named action (Task 17): judged in the tree the model saw, then sent
+    /// to the helper, which has the app do it (or falls back to input only
+    /// as the risk rules allow). `read_text` is answered here, from that
+    /// tree; it never reaches the helper.
+    async fn act_by_name(
+        &mut self,
+        deps: &SessionDeps,
+        action: ComputerAction,
+        approved: &[String],
+        step_start: Instant,
+        converted: bool,
+    ) -> Result<(), HelperError> {
+        let Some(view) = &self.pap else {
+            self.log(format!("Skipped: {NO_TREE}"));
+            return Ok(());
+        };
+        let verdict = judge_pap_in(
+            &action,
+            &view.mirror,
+            &view.refs,
+            &deps.never_show,
+            &deps.policy,
+        );
+        let verdict = match verdict {
+            Verdict::AskFirst { preview } if approved.contains(&preview) => Verdict::Allow,
+            v => v,
+        };
+        if let ComputerAction::ReadText { node, from, len } = &action {
+            let id = view.refs.resolve(node);
+            let read = match (&verdict, id) {
+                (Verdict::Allow, Some(id)) => read_window(&view.mirror, id, *from, *len),
+                (Verdict::Reject { reason }, _) | (Verdict::HandOver { reason }, _) => {
+                    Err(reason.as_str())
+                }
+                _ => Err(super::pap::read::NOT_THERE),
+            };
+            let name = id
+                .and_then(|id| view.mirror.node(id))
+                .map(|n| n.name.trim())
+                .filter(|n| !n.is_empty())
+                .map_or_else(|| node.clone(), |n| format!("\"{}\"", capped(n)));
+            let text = match read {
+                Ok(window) => {
+                    let n = window.chars().count();
+                    let unit = if n == 1 { "character" } else { "characters" };
+                    self.read_out = Some(fence(&window));
+                    format!("Read {n} {unit} of {name}")
+                }
+                Err(why) => format!("Skipped: {why}"),
+            };
+            self.log(text);
+            return Ok(());
+        }
+        match verdict {
+            Verdict::Allow => {}
+            Verdict::AskFirst { preview } => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.log(format!("Asked you first: {preview}"));
+                self.pending = Some(Pending {
+                    action,
+                    preview: preview.clone(),
+                    agreed: approved.to_vec(),
+                });
+                self.state = SessionState::WaitingApproval { id, preview };
+                return Ok(());
+            }
+            Verdict::HandOver { reason } => {
+                self.log(reason.clone());
+                self.state = SessionState::HandedOver { reason };
+                return Ok(());
+            }
+            Verdict::Reject { reason } => {
+                self.log(format!("Skipped: {reason}"));
+                return Ok(());
+            }
+        }
+        let plan = match plan_pap(&action, &view.mirror, &view.refs, &deps.never_show) {
+            Ok(p) => p,
+            // judge_pap_in allowed it, so this can't happen; skip it all the same.
+            Err(_) => {
+                self.log(format!("Skipped: {}", super::rules::CANT_DO_THAT));
+                return Ok(());
+            }
+        };
+        let h = &deps.helper;
+        // Last checks, as for any action: the person's own input, Stop, Pause.
+        if h.user_active_since(step_start).await? {
+            return self.pause_for_activity(deps).await;
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
+        let inv = PapInvoke {
+            node: plan.node,
+            action: plan.verb.clone(),
+            params: plan.params.clone(),
+            change_id: uuid::Uuid::new_v4(),
+            wait_for: None,
+            timeout_ms: deps.pap.invoke_timeout_ms,
+        };
+        let mut text = match h.pap_invoke(inv).await {
+            Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
+            Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut)) => {
+                format!("{} with its shortcut", plan.done)
+            }
+            Ok(PapInvokeOutcome::FellBack(_)) => format!("{} by clicking it", plan.done),
+            Ok(PapInvokeOutcome::Refused(why)) => format!("Skipped: {}", capped(&why)),
+            Ok(PapInvokeOutcome::Failed(why)) => format!("It didn't work: {}", capped(&why)),
+            Ok(PapInvokeOutcome::HandOver(reason)) => {
+                self.log(capped(&reason));
+                self.state = SessionState::HandedOver { reason };
+                return Ok(());
+            }
+            Ok(PapInvokeOutcome::Paused) => return self.pause_for_activity(deps).await,
+            Ok(PapInvokeOutcome::Gone) => {
+                self.log(MOVED.into());
+                return Ok(());
+            }
+            Err(HelperError::Failed(why)) if why == CANT_INVOKE => format!("Skipped: {why}"),
+            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
+                return self.pause_for_activity(deps).await;
+            }
+            Err(e) => return Err(e),
+        };
+        if converted {
+            text = format!("{text} (a click turned into a press)");
+        }
         if !approved.is_empty() {
             text = format!("You said yes, so: {text}");
         }
@@ -767,6 +980,7 @@ const START_NOTE: &str =
     "I'll look at your screen, then work towards this step by step. You can stop me any time.";
 const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
 const UNKNOWN_FIELD: &str = "I can't tell where this will be typed.";
+const NO_TREE: &str = "I can't use apps' named actions here.";
 static DROP_DELETES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin)\b").expect("fixed pattern"));
 const SPENT: &str = "I stopped because you've reached your spending limit for cloud AI.";
@@ -780,6 +994,43 @@ fn rank(v: &Verdict) -> u8 {
         Verdict::Reject { .. } => 2,
         Verdict::HandOver { .. } => 3,
     }
+}
+
+/// A plain click (left, once) on a node with a press, outside any canvas,
+/// as that press by name: at a point, the deepest node there (or the
+/// nearest one above it with a press); by ref, the node itself. None when
+/// it stays a click: a canvas, no press, or a see-only part or Settings
+/// window (which `judge_pap` refuses).
+fn as_press(v: &PapView, action: &ComputerAction) -> Option<ComputerAction> {
+    let ComputerAction::Click {
+        target,
+        button: Button::Left,
+        count: 1,
+    } = action
+    else {
+        return None;
+    };
+    let path = match target {
+        Target::Point(p) => path_at(&v.mirror, *p),
+        Target::Element(id) => path_to(&v.mirror, v.refs.resolve(&id.0)?),
+    };
+    if input_refused(&path).is_some() {
+        return None;
+    }
+    // Up from the node it lands on, no higher than its window.
+    for n in path.iter().rev() {
+        if matches!(n.role, Role::Canvas | Role::Window | Role::Desktop) {
+            return None;
+        }
+        if n.actions.contains(&1) {
+            return Some(ComputerAction::Act {
+                node: format!("#{}", n.id),
+                action: "press".into(),
+                params: Value::Object(Default::default()),
+            });
+        }
+    }
+    None
 }
 
 /// Judges one end of a drag as if it were a click there. Letting go on the
@@ -987,6 +1238,9 @@ fn describe(action: &ComputerAction, target: Option<&Element>) -> String {
         ComputerAction::Done { summary } => format!("Finished: {summary}"),
         ComputerAction::GiveUp { reason } => format!("Gave up: {reason}"),
         ComputerAction::AskUser { question } => format!("Asked you: {question}"),
+        ComputerAction::Act { node, action, .. } => format!("Did {action} on {node}"),
+        ComputerAction::Verb { verb, .. } => format!("Did {verb}"),
+        ComputerAction::ReadText { node, .. } => format!("Read {node}"),
     }
 }
 

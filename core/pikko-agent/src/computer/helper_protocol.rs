@@ -9,7 +9,7 @@ use tokio::net::UnixStream;
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::pap::{PapConfig, PapRead, PapScope};
+use super::pap::{PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope};
 
 /// The largest request line the helper reads (typed text is the big one).
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
@@ -81,6 +81,10 @@ pub enum Request {
     /// agentd's `[pap]` values, once at session start (F28).
     PapConfig {
         config: PapConfig,
+    },
+    /// One named action (Task 17).
+    PapInvoke {
+        invoke: PapInvoke,
     },
 }
 
@@ -235,6 +239,8 @@ pub enum Response {
     PapFrames {
         frames: Vec<String>,
     },
+    /// The answer to `PapInvoke`.
+    PapInvoked(PapInvokeOutcome),
     Done,
     Error(HelperError),
 }
@@ -290,6 +296,7 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
                 frames: u.to_base64(),
             }),
         Request::PapConfig { config } => helper.pap_config(config).await.map(|()| Response::Done),
+        Request::PapInvoke { invoke } => helper.pap_invoke(invoke).await.map(Response::PapInvoked),
     };
     answer.unwrap_or_else(Response::Error)
 }

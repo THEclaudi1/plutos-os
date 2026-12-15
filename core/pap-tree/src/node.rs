@@ -7,7 +7,7 @@ use pap_schema::{pb, states};
 pub use pb::{ParamSpec, RelationKind, Role, TextInfo};
 
 bitflags! {
-    /// `Node.states`, bits 0-10 in the spec's order. Bits 11-31 are dropped.
+    /// `Node.states`, bits 0-11 in the spec's order. Bits 12-31 are dropped.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct States: u32 {
         const ENABLED = states::ENABLED;
@@ -22,6 +22,9 @@ bitflags! {
         const INVALID = states::INVALID;
         /// Set by the helper only, on a window it hides whole (F9).
         const HIDDEN = states::HIDDEN;
+        /// Set by the provider: the agent may read the node and everything
+        /// under it, and act on none of it (scrolling aside).
+        const SEE_ONLY = states::SEE_ONLY;
     }
 }
 

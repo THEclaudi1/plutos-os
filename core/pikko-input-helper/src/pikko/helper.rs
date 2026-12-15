@@ -2,9 +2,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use pikko_agent::computer::pap::{PapConfig, PapRead, PapUpdate};
+use pikko_agent::computer::pap::{PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate};
 use pikko_agent::computer::{
-    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
+    BarState, Button, Capture, ComputerAction, Element, ElementId, HelperError, HelperEvent,
+    InputHelper, Point, Rect, Target,
 };
 
 use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
@@ -15,15 +16,16 @@ use super::capture::WindowSource;
 use super::config::PikkoConfig;
 use super::elements::{self, NoShellGuard, Seen, ShellGuard};
 use super::input::{Pad, WlInput};
-use super::keymap::{CANT_TYPE, TypeStep, key_plan, type_plan};
+use super::keymap::{CANT_TYPE, TypeStep, key_plan, shortcut_plan, type_plan};
 use super::layout::RgbaFrame;
 use super::perform::{self, Act};
 use super::toplevels::LiveSource;
-use super::windows::proc_scope_app_id;
+use super::windows::{CompWindow, proc_scope_app_id};
 use super::wl::WlHandle;
 use super::xkb::XkbLookup;
-use crate::pap::desktop::{Desktop, View};
+use crate::pap::desktop::{Desktop, SourceRef, View};
 use crate::pap::interim::{self, SharedSources};
+use crate::pap::invoke::{self, InvokeEnv, RequestIds};
 use crate::pap::serve::serve;
 
 /// Says how many windows and shell surfaces have their app's own tree
@@ -67,8 +69,10 @@ pub struct PikkoHelper {
     /// The PAP desktop tree's ids and the trees sent lately (Task 4).
     desktop: Arc<std::sync::Mutex<Desktop>>,
     /// agentd's `[pap]` values, from its last `PapConfig`.
-    #[allow(dead_code)] // read by the settle and invoke stages (Tasks 17, 29)
+    #[allow(dead_code)] // read by the settle stage (Task 29)
     pap_config: std::sync::Mutex<PapConfig>,
+    /// Invoke request ids (Task 17): each sent once, never again.
+    request_ids: RequestIds,
     /// Trees from Plutos's own apps and shell on the stage 2 socket
     /// (`pap::interim`; empty while it is off).
     native: SharedSources,
@@ -106,6 +110,7 @@ impl PikkoHelper {
             atspi: Arc::new(std::sync::Mutex::new(None)),
             desktop: Arc::new(std::sync::Mutex::new(Desktop::new())),
             pap_config: std::sync::Mutex::new(PapConfig::default()),
+            request_ids: RequestIds::new(),
             native: SharedSources::default(),
             #[cfg(feature = "test-hooks")]
             delay_before_copy: std::env::var("PIKKO_HELPER_DELAY_BEFORE_COPY_MS")
@@ -394,9 +399,31 @@ impl InputHelper for PikkoHelper {
         .await?
     }
     async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
-        // Kept for the stages that use it (settle, invoke timeouts, canvas).
+        // Kept for the stages that use it (settle, canvas).
         *self.pap_config.lock().unwrap_or_else(|e| e.into_inner()) = c;
         Ok(())
+    }
+    async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // The shell is asked first (R5): a locked or shared screen is refused,
+        // and while a system prompt is open nothing is done.
+        let state = elements::check(&*self.guard).await?;
+        if state.system_prompt {
+            return Ok(PapInvokeOutcome::HandOver(SYSTEM_PROMPT_OPEN.into()));
+        }
+        let mut inv = inv;
+        // agentd bounds it too; the helper's own bounds stand whoever asks.
+        inv.timeout_ms = inv.timeout_ms.clamp(100, 10_000);
+        invoke::invoke(
+            &self.desktop,
+            &self.native,
+            &self.request_ids,
+            &LiveEnv(self),
+            inv,
+        )
+        .await
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         // The shell's own events (its buttons) and the latch's Pause, in order.
@@ -411,6 +438,55 @@ impl InputHelper for PikkoHelper {
             Err(_) if !own.is_empty() => Ok(own),
             Err(e) => Err(e),
         }
+    }
+}
+
+const SYSTEM_PROMPT_OPEN: &str = "This needs you: Your computer is asking you to prove it's you.";
+const CANT_LIST: &str = "I can't list the windows right now.";
+
+/// The compositor's windows now, read on a blocking thread.
+async fn windows_now(windows: Arc<dyn WindowSource>) -> Result<Vec<CompWindow>, HelperError> {
+    tokio::task::spawn_blocking(move || windows.windows())
+        .await
+        .map_err(|_| HelperError::Failed(CANT_LIST.into()))?
+        .map_err(|_| HelperError::Failed(CANT_LIST.into()))
+}
+
+/// The helper's live side, as `invoke` sees it (Task 17).
+struct LiveEnv<'a>(&'a PikkoHelper);
+
+#[async_trait]
+impl InvokeEnv for LiveEnv<'_> {
+    fn now_unix_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        InputHelper::user_active_since(self.0, t).await
+    }
+    async fn press_node(&self, id: u64) -> Result<(), HelperError> {
+        // Through `perform`: the node is found where it is now, and the
+        // shell, Plutos's surfaces, Settings and see-only parts are checked.
+        let press = ComputerAction::Click {
+            target: Target::Element(ElementId(format!("#{id}"))),
+            button: Button::Left,
+            count: 1,
+        };
+        InputHelper::perform_seen(self.0, &press, None).await
+    }
+    async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError> {
+        let list = windows_now(self.0.windows.clone()).await?;
+        let focused = {
+            let sources = self.0.native.lock().unwrap_or_else(|e| e.into_inner());
+            invoke::source_window_focused(&list, &sources, src)
+        };
+        // A key for another window would land there: none is pressed.
+        if !focused {
+            return Ok(false);
+        }
+        perform::perform_shortcut(&*self.0.guard, &Live(self.0), combo).await?;
+        Ok(true)
     }
 }
 
@@ -459,6 +535,17 @@ impl perform::Surface for Live<'_> {
             })
             .await
     }
+    async fn input_refusal(
+        &self,
+        _state: &elements::GuardState,
+        at: Option<Point>,
+    ) -> Result<Option<&'static str>, HelperError> {
+        // The windows now: a Settings window anywhere it lands, and the
+        // see-only parts of the apps' own trees.
+        let list = windows_now(self.0.windows.clone()).await?;
+        let sources = self.0.native.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(invoke::input_refusal(&list, &sources, at))
+    }
 }
 
 impl Input {
@@ -498,6 +585,10 @@ impl Input {
             Act::Scroll(at, dir, amount) => self.pad.scroll(*at, *dir, *amount, screens),
             Act::Press(combo) => {
                 let plan = key_plan(combo, &self.lookup)?;
+                self.pad.keys(&plan)
+            }
+            Act::Shortcut(combo) => {
+                let plan = shortcut_plan(combo, &self.lookup)?;
                 self.pad.keys(&plan)
             }
             Act::Type(text) => {

@@ -115,6 +115,51 @@ pub fn computer_tool_schemas() -> Vec<Value> {
     ]
 }
 
+/// The sentence the text loop's prompt adds (Task 17).
+const NAMED_ACTION_NOTE: &str =
+    "Prefer a named action on a node over a click; click a point only on a canvas.";
+
+/// The text loop's instructions (Task 5 builds that loop): today's, plus
+/// the named-action sentence. The screenshot loop's are unchanged.
+pub fn text_loop_system_prompt() -> String {
+    format!("{} {NAMED_ACTION_NOTE}", system_prompt())
+}
+
+/// The named actions on the PAP tree (Task 17): offered in the text loop
+/// only, which shows the model the tree they name nodes in.
+pub fn pap_tool_schemas() -> Vec<Value> {
+    let node = json!({"type":"string","description":"A node's ref from the tree, such as [save] or [#45]."});
+    vec![
+        tool(
+            "computer.node.act",
+            "Do a named action on a node: a standard verb (press, focus, set_value, select, expand, collapse, \
+             scroll_into_view, scroll_by, context_menu) or one of the app's verbs the node lists.",
+            json!({"node":node,"action":{"type":"string"},"params":{"type":"object"}}),
+            &["node", "action"],
+        ),
+        tool(
+            "computer.app.verb",
+            "Do one of an app's own verbs, by its id (such as notes.new). Name its window when more than \
+             one window has it.",
+            json!({"window":node,"verb":{"type":"string"},"params":{"type":"object"}}),
+            &["verb"],
+        ),
+        tool(
+            "computer.node.read_text",
+            "Read part of a long value: up to len characters (at most 2000) from character from.",
+            json!({"node":node,"from":{"type":"integer","minimum":0},"len":{"type":"integer","minimum":1,"maximum":2000}}),
+            &["node", "from", "len"],
+        ),
+    ]
+}
+
+/// The text loop's tools: today's actions and the named ones.
+pub fn text_loop_tool_schemas() -> Vec<Value> {
+    let mut all = computer_tool_schemas();
+    all.extend(pap_tool_schemas());
+    all
+}
+
 /// Chooses the next on-screen action with a vision-capable model.
 pub struct OpenAiVisionModel {
     client: Arc<OpenAiCompatClient>,

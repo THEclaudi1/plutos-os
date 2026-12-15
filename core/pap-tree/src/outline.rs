@@ -533,7 +533,7 @@ fn shows_enabled(n: &Node) -> bool {
 }
 
 /// The state words, in order.
-const STATE_WORDS: [(States, &str); 8] = [
+const STATE_WORDS: [(States, &str); 9] = [
     (States::FOCUSED, "focused"),
     (States::SELECTED, "selected"),
     (States::CHECKED, "checked"),
@@ -542,6 +542,7 @@ const STATE_WORDS: [(States, &str); 8] = [
     (States::REQUIRED, "required"),
     (States::INVALID, "invalid"),
     (States::HIDDEN, "hidden"),
+    (States::SEE_ONLY, "see only"),
 ];
 
 /// What the model sees of a node, to tell whether its line changed.

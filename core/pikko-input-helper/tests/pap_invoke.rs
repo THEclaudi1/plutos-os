@@ -1,0 +1,892 @@
+//! The helper's invoke path (Task 17): a named action is sent to the app's
+//! own tree with a wall-clock deadline; a node the bridge read, a node
+//! without that action, and an invoke that wasn't answered in time fall back
+//! to input only within the risk rules; nothing lands in a see-only node or
+//! a Settings window. The helper is a binary crate, so the modules are
+//! included from `src/`; the input itself is a recording stand-in.
+#![allow(dead_code, unused_imports)]
+
+#[path = "../src/logic.rs"]
+mod logic;
+#[path = "../src/pap/mod.rs"]
+mod pap;
+#[path = "support/pikko_mods.rs"]
+mod pikko;
+#[path = "../src/walk.rs"]
+mod walk;
+
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use async_trait::async_trait;
+use pap::desktop::{Desktop, SourceRef, View};
+use pap::interim::{NativeSource, SharedSources, SurfaceName, Taken};
+use pap::invoke::{
+    InvokeEnv, RequestIds, SETTINGS_WORDS, TIMED_OUT, input_refusal, invoke, source_window_focused,
+};
+use pap::serve::serve;
+use pap_schema::{Body, Frame, StringTable, decode_frame, encode_frame, encode_parts, pb};
+use pap_tree::{Action, Mirror, Node, RectI, Risk, Role, Shape, States, UndoKind, diff};
+use pikko::atspi::{AtspiTree, FixtureAtspi};
+use pikko::windows::CompWindow;
+use pikko_agent::computer::bench::Fallback;
+use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate};
+use pikko_agent::computer::rules::SEE_ONLY_WORDS;
+use pikko_agent::computer::{HelperError, NeverShow, Point, Rect};
+use serde_json::json;
+use tokio::sync::mpsc;
+use uuid::Uuid;
+
+const SCREENS: &[Rect] = &[Rect {
+    x: 0.0,
+    y: 0.0,
+    width: 1440.0,
+    height: 900.0,
+}];
+const APP: &str = "org.pikkoos.CcPractice";
+const SETTINGS: &str = "org.pikkoos.Settings";
+/// The helper's wall clock in these tests.
+const NOW_MS: u64 = 1_765_000_000_123;
+
+fn r(x: f64, y: f64, w: f64, h: f64) -> Rect {
+    Rect {
+        x,
+        y,
+        width: w,
+        height: h,
+    }
+}
+
+fn rect(x: i32, y: i32, w: i32, h: i32) -> Option<RectI> {
+    Some(RectI { x, y, w, h })
+}
+
+/// The practice mail window: client area at 100,50, at the front, focused.
+fn mail_window() -> CompWindow {
+    CompWindow {
+        id: 1,
+        pid: 46,
+        app_id: APP.into(),
+        title: "Practice Mail".into(),
+        rect: r(100.0, 50.0, 480.0, 360.0),
+        output: "HEADLESS-1".into(),
+        stacking: 0,
+        state: 1,
+    }
+}
+
+/// Settings, behind the mail window and to its right.
+fn settings_window() -> CompWindow {
+    CompWindow {
+        id: 2,
+        pid: 47,
+        app_id: SETTINGS.into(),
+        title: "Settings".into(),
+        rect: r(700.0, 50.0, 500.0, 400.0),
+        output: "HEADLESS-1".into(),
+        stacking: 1,
+        state: 0,
+    }
+}
+
+fn fixture(name: &str) -> String {
+    let path = format!("{}/tests/fixtures/atspi/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+fn no_scope(_: i32) -> Option<String> {
+    None
+}
+
+/// One read of the desktop (All scope): agentd's copy of the answer.
+fn read(d: &mut Desktop, windows: &[CompWindow], native: Option<&SharedSources>) -> Mirror {
+    let reader = FixtureAtspi::from_json(&fixture("practice-mail.json")).expect("fixture");
+    let mut tree = AtspiTree::new(reader, windows.to_vec());
+    let never_show = NeverShow::default();
+    let view = View {
+        windows,
+        screens: SCREENS,
+        never_show: &never_show,
+        scope_of: &no_scope,
+        system_prompt: false,
+        protected: &[],
+        native,
+    };
+    let req = PapRead {
+        since: None,
+        scope: PapScope::All,
+        shape: Shape::default(),
+    };
+    let u = serve(d, Some(&mut tree), &view, &req).expect("a read");
+    let mut m = Mirror::new();
+    for f in &u.frames {
+        m.apply(&decode_frame(f, usize::MAX).unwrap()).unwrap();
+    }
+    m
+}
+
+fn keyed(m: &Mirror, key: &str) -> u64 {
+    m.iter()
+        .find(|n| n.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("no [{key}]"))
+        .id
+}
+
+fn named(m: &Mirror, name: &str) -> u64 {
+    m.iter()
+        .find(|n| n.name == name)
+        .unwrap_or_else(|| panic!("no {name:?}"))
+        .id
+}
+
+// ---- a provider -------------------------------------------------------------
+
+/// One surface's provider: its frames, as a real one numbers them.
+struct Provider {
+    tree: Mirror,
+    strings: StringTable,
+    seq: u64,
+}
+
+impl Provider {
+    fn new() -> Provider {
+        Provider {
+            tree: Mirror::new(),
+            strings: StringTable::default(),
+            seq: 0,
+        }
+    }
+
+    fn snapshot(&mut self, nodes: Vec<Node>, actions: Vec<Action>) -> Vec<Frame> {
+        let root = nodes[0].id;
+        self.tree = Mirror::from_tree(0, root, nodes, None);
+        self.tree.set_actions(actions);
+        let parts = self.tree.to_snapshot(&mut self.strings);
+        let first = self.seq + 1;
+        self.seq += parts.len() as u64;
+        encode_parts(first, &parts)
+            .iter()
+            .map(|f| decode_frame(f, usize::MAX).unwrap())
+            .collect()
+    }
+
+    fn frame(&mut self, body: Body) -> Frame {
+        let f = encode_frame(self.seq + 1, self.seq, &body);
+        self.seq += 1;
+        decode_frame(&f, usize::MAX).unwrap()
+    }
+}
+
+/// The practice window's own tree:
+/// - 2 "New note" (`notes.new`, press) at 10,20;
+/// - 3 a see-only part holding 4, an "Auto-send" switch (press);
+/// - verbs: 100 `doc.outline` (read, shortcut Ctrl+S), 101 `mail.send_now`
+///   (send), 102 `mail.discard` (delete), 103 `doc.rename` (change, a
+///   string param `name`).
+fn mail_nodes() -> (Vec<Node>, Vec<Action>) {
+    let nodes = vec![
+        Node {
+            name: "Practice Mail".into(),
+            bounds: rect(0, 0, 480, 360),
+            children: vec![2, 3],
+            actions: vec![100, 101, 102, 103],
+            ..Node::new(1, Role::Window)
+        },
+        Node {
+            name: "New note".into(),
+            key: Some("notes.new".into()),
+            states: States::ENABLED,
+            bounds: rect(10, 20, 100, 30),
+            actions: vec![1],
+            ..Node::new(2, Role::Button)
+        },
+        Node {
+            name: "Rules".into(),
+            states: States::ENABLED | States::SEE_ONLY,
+            bounds: rect(200, 100, 200, 100),
+            children: vec![4],
+            actions: vec![7],
+            ..Node::new(3, Role::Group)
+        },
+        Node {
+            name: "Auto-send".into(),
+            states: States::ENABLED,
+            bounds: rect(210, 110, 80, 30),
+            actions: vec![1],
+            ..Node::new(4, Role::Switch)
+        },
+    ];
+    let verb = |index, id: &str, label: &str, risk, shortcut: Option<&str>| Action {
+        index,
+        id: id.into(),
+        label: label.into(),
+        params: vec![],
+        risk,
+        undo: UndoKind::App,
+        shortcut: shortcut.map(str::to_string),
+    };
+    let mut rename = verb(103, "doc.rename", "Rename", Risk::Change, None);
+    rename.params = vec![pb::ParamSpec {
+        name: "name".into(),
+        kind: pb::ParamKind::String as i32,
+        choices: vec![],
+    }];
+    let actions = vec![
+        verb(
+            100,
+            "doc.outline",
+            "Show outline",
+            Risk::Read,
+            Some("Ctrl+S"),
+        ),
+        verb(101, "mail.send_now", "Send now", Risk::Send, None),
+        verb(102, "mail.discard", "Discard", Risk::Delete, None),
+        rename,
+    ];
+    (nodes, actions)
+}
+
+/// The mail window's source, and where its invokes arrive.
+fn mail_source() -> (NativeSource, mpsc::Receiver<pb::Invoke>, Provider) {
+    let (tx, rx) = mpsc::channel(8);
+    let mut s = NativeSource::new(46, SurfaceName::App(APP.into()), tx);
+    let mut p = Provider::new();
+    let (nodes, actions) = mail_nodes();
+    for f in p.snapshot(nodes, actions) {
+        assert!(matches!(s.take(&f), Taken::Applied(_)));
+    }
+    (s, rx, p)
+}
+
+struct World {
+    desktop: Mutex<Desktop>,
+    native: SharedSources,
+    rx: mpsc::Receiver<pb::Invoke>,
+    provider: Provider,
+    /// agentd's copy of the first read.
+    seen: Mirror,
+    src: SourceRef,
+}
+
+/// The mail window from its own provider, read once.
+fn world() -> World {
+    let native = SharedSources::default();
+    let (s, rx, provider) = mail_source();
+    let serial = s.serial;
+    assert!(native.lock().unwrap().add(46, 1, s));
+    let mut d = Desktop::new();
+    let seen = read(&mut d, &[mail_window()], Some(&native));
+    World {
+        desktop: Mutex::new(d),
+        native,
+        rx,
+        provider,
+        seen,
+        src: SourceRef {
+            pid: 46,
+            tag: 1,
+            serial,
+        },
+    }
+}
+
+/// The bridge's practice mail window, read once (no native source).
+fn bridge_world() -> (Mutex<Desktop>, SharedSources, Mirror) {
+    let native = SharedSources::default();
+    let mut d = Desktop::new();
+    let seen = read(&mut d, &[mail_window()], Some(&native));
+    (Mutex::new(d), native, seen)
+}
+
+// ---- the input stand-in -----------------------------------------------------
+
+#[derive(Default)]
+struct Env {
+    active: Mutex<bool>,
+    /// What `shortcut` answers: whether the source's window has focus.
+    unfocused: Mutex<bool>,
+    presses: Mutex<Vec<u64>>,
+    shortcuts: Mutex<Vec<(SourceRef, String)>>,
+    /// What `press_node` answers instead of Ok.
+    press_error: Mutex<Option<HelperError>>,
+    active_checks: Mutex<usize>,
+}
+
+impl Env {
+    fn presses(&self) -> Vec<u64> {
+        self.presses.lock().unwrap().clone()
+    }
+    fn shortcuts(&self) -> Vec<(SourceRef, String)> {
+        self.shortcuts.lock().unwrap().clone()
+    }
+    fn no_input(&self) {
+        assert!(self.presses().is_empty(), "pressed {:?}", self.presses());
+        assert!(self.shortcuts().is_empty(), "keys {:?}", self.shortcuts());
+    }
+}
+
+#[async_trait]
+impl InvokeEnv for Env {
+    fn now_unix_ms(&self) -> u64 {
+        NOW_MS
+    }
+    async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {
+        *self.active_checks.lock().unwrap() += 1;
+        Ok(*self.active.lock().unwrap())
+    }
+    async fn press_node(&self, id: u64) -> Result<(), HelperError> {
+        if let Some(e) = self.press_error.lock().unwrap().clone() {
+            return Err(e);
+        }
+        self.presses.lock().unwrap().push(id);
+        Ok(())
+    }
+    async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError> {
+        if *self.unfocused.lock().unwrap() {
+            return Ok(false);
+        }
+        self.shortcuts
+            .lock()
+            .unwrap()
+            .push((src.clone(), combo.to_string()));
+        Ok(true)
+    }
+}
+
+fn inv(node: Option<u64>, action: &str) -> PapInvoke {
+    PapInvoke {
+        node,
+        action: action.into(),
+        params: json!({}),
+        change_id: Uuid::new_v4(),
+        wait_for: None,
+        timeout_ms: 2000,
+    }
+}
+
+async fn run(w: &World, env: &Env, ids: &RequestIds, i: PapInvoke) -> PapInvokeOutcome {
+    invoke(&w.desktop, &w.native, ids, env, i)
+        .await
+        .expect("an outcome")
+}
+
+/// The invokes the provider got so far.
+fn sent(rx: &mut mpsc::Receiver<pb::Invoke>) -> Vec<pb::Invoke> {
+    let mut out = Vec::new();
+    while let Ok(i) = rx.try_recv() {
+        out.push(i);
+    }
+    out
+}
+
+/// Answers the next invoke the provider gets, as the provider would.
+async fn answer_next(
+    rx: &mut mpsc::Receiver<pb::Invoke>,
+    provider: &mut Provider,
+    native: &SharedSources,
+    status: pb::InvokeStatus,
+    token: Option<Vec<u8>>,
+) {
+    let i = rx.recv().await.expect("an invoke");
+    let f = provider.frame(Body::InvokeResult(pb::InvokeResult {
+        request_id: i.request_id,
+        status: status as i32,
+        result_seq: provider.seq + 1,
+        undo_token: token,
+        message: None,
+    }));
+    let mut sources = native.lock().unwrap();
+    let s = sources.get_mut(46, 1).expect("the source");
+    assert!(matches!(s.take(&f), Taken::Applied(_)));
+}
+
+// ---- the brief's tests ------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn timeout_falls_back_to_shortcut_then_point() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    let new_note = keyed(&w.seen, "notes.new");
+
+    // A read verb with a shortcut: after the timeout, its key.
+    let start = tokio::time::Instant::now();
+    let out = run(&w, &env, &ids, inv(Some(window), "doc.outline")).await;
+    assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Shortcut));
+    assert!(start.elapsed() >= std::time::Duration::from_millis(2000));
+    assert_eq!(env.shortcuts(), vec![(w.src.clone(), "Ctrl+S".to_string())]);
+    assert!(env.presses().is_empty());
+    let got = sent(&mut w.rx);
+    assert_eq!(got.len(), 1, "sent once, never again");
+    assert_eq!(
+        (got[0].node, got[0].action),
+        (None, 100),
+        "an app verb takes no node"
+    );
+
+    // A plain press without one: a click at its centre.
+    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
+    assert_eq!(env.presses(), vec![new_note]);
+    let got = sent(&mut w.rx);
+    assert_eq!(
+        (got[0].node, got[0].action),
+        (Some(2), 1),
+        "the provider's own id"
+    );
+
+    // With the window not focused the key would go elsewhere: no key.
+    *env.unfocused.lock().unwrap() = true;
+    let out = run(&w, &env, &ids, inv(Some(window), "doc.outline")).await;
+    assert!(
+        matches!(out, PapInvokeOutcome::Failed(_)),
+        "nothing to click for a verb: {out:?}"
+    );
+    assert_eq!(env.shortcuts().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn bridge_node_falls_back_at_once() {
+    let (desktop, native, seen) = bridge_world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let to = named(&seen, "To");
+    let start = tokio::time::Instant::now();
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(to), "press"))
+        .await
+        .unwrap();
+    assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
+    assert_eq!(start.elapsed(), std::time::Duration::ZERO, "no wait");
+    assert_eq!(env.presses(), vec![to]);
+    // A bridge node has no app verbs.
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(to), "doc.outline"))
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        PapInvokeOutcome::Refused("I can't do that on screen.".into())
+    );
+    assert_eq!(env.presses().len(), 1);
+}
+
+#[tokio::test]
+async fn invoke_carries_unix_deadline_and_no_wait_for() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::starting_at(70_000);
+    let new_note = keyed(&w.seen, "notes.new");
+    let mut i = inv(Some(new_note), "press");
+    i.timeout_ms = 1500;
+    i.wait_for = Some("node save enabled".into());
+    let change_id = i.change_id;
+    let (out, ()) = tokio::join!(invoke(&w.desktop, &w.native, &ids, &env, i), async {
+        // Peek at what was sent, then answer it.
+        let got = loop {
+            if let Ok(i) = w.rx.try_recv() {
+                break i;
+            }
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(got.deadline_unix_ms, NOW_MS + 1500);
+        assert_eq!(got.request_id, 70_000);
+        assert_eq!(got.change_id, change_id.to_string());
+        assert_eq!((got.node, got.action), (Some(2), 1));
+        assert!(
+            !has_field(&prost::Message::encode_to_vec(&got), 6),
+            "no wait_for on the wire"
+        );
+        let f = w.provider.frame(Body::InvokeResult(pb::InvokeResult {
+            request_id: got.request_id,
+            status: pb::InvokeStatus::Done as i32,
+            result_seq: 9,
+            undo_token: Some(vec![1, 2, 3]),
+            message: None,
+        }));
+        let mut sources = w.native.lock().unwrap();
+        assert!(matches!(
+            sources.get_mut(46, 1).unwrap().take(&f),
+            Taken::Applied(_)
+        ));
+    });
+    assert_eq!(
+        out.unwrap(),
+        PapInvokeOutcome::Done {
+            result_seq: 9,
+            undo_token: Some(vec![1, 2, 3])
+        }
+    );
+    env.no_input();
+}
+
+/// True when the protobuf bytes have a field `n` at the top level.
+fn has_field(mut b: &[u8], n: u64) -> bool {
+    fn varint(b: &mut &[u8]) -> u64 {
+        let mut v = 0u64;
+        for shift in (0..64).step_by(7) {
+            let byte = b[0];
+            *b = &b[1..];
+            v |= u64::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                break;
+            }
+        }
+        v
+    }
+    while !b.is_empty() {
+        let key = varint(&mut b);
+        if key >> 3 == n {
+            return true;
+        }
+        match key & 7 {
+            0 => {
+                varint(&mut b);
+            }
+            1 => b = &b[8..],
+            2 => {
+                let len = varint(&mut b) as usize;
+                b = &b[len..];
+            }
+            5 => b = &b[4..],
+            _ => panic!("bad wire type"),
+        }
+    }
+    false
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_send_hands_over_never_falls_back() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    for verb in ["mail.send_now", "mail.discard"] {
+        let out = run(&w, &env, &ids, inv(Some(window), verb)).await;
+        assert!(
+            matches!(out, PapInvokeOutcome::HandOver(_)),
+            "{verb}: {out:?}"
+        );
+    }
+    assert_eq!(sent(&mut w.rx).len(), 2, "each sent once");
+    env.no_input();
+    assert_eq!(*env.active_checks.lock().unwrap(), 0, "not even looked for");
+
+    // A bridge button that sends is never clicked either.
+    let (desktop, native, seen) = bridge_world();
+    let send = named(&seen, "Send");
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(send), "press"))
+        .await
+        .unwrap();
+    assert!(matches!(out, PapInvokeOutcome::HandOver(_)), "{out:?}");
+    env.no_input();
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_change_fails_without_input() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    let mut i = inv(Some(window), "doc.rename");
+    i.params = json!({ "name": "Draft" });
+    let out = run(&w, &env, &ids, i).await;
+    assert_eq!(out, PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    assert_eq!(
+        TIMED_OUT,
+        "It didn't answer in time; it may or may not have happened."
+    );
+    env.no_input();
+    let got = sent(&mut w.rx);
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].params.len(), 1);
+    assert_eq!(got[0].params[0].name, "name");
+    assert_eq!(
+        got[0].params[0].value,
+        Some(pb::param_value::Value::Text("Draft".into()))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn fallback_pauses_when_student_typed() {
+    let mut w = world();
+    let env = Env::default();
+    *env.active.lock().unwrap() = true;
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::Paused);
+    env.no_input();
+    assert_eq!(sent(&mut w.rx).len(), 1);
+    // A bridge node too, with no invoke to wait for.
+    let (desktop, native, seen) = bridge_world();
+    let out = invoke(
+        &desktop,
+        &native,
+        &ids,
+        &env,
+        inv(Some(named(&seen, "To")), "press"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(out, PapInvokeOutcome::Paused);
+    env.no_input();
+}
+
+// ---- the rulings' tests -----------------------------------------------------
+
+#[tokio::test]
+async fn an_answered_invoke_is_done_refused_or_failed() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    for (status, want) in [
+        (
+            pb::InvokeStatus::Refused,
+            PapInvokeOutcome::Refused("The app didn't do it.".into()),
+        ),
+        (
+            pb::InvokeStatus::Failed,
+            PapInvokeOutcome::Failed("The app couldn't do it.".into()),
+        ),
+    ] {
+        let i = inv(Some(new_note), "press");
+        let (out, ()) = tokio::join!(
+            invoke(&w.desktop, &w.native, &ids, &env, i),
+            answer_next(&mut w.rx, &mut w.provider, &w.native, status, None)
+        );
+        assert_eq!(out.unwrap(), want);
+    }
+    env.no_input();
+}
+
+#[tokio::test]
+async fn a_gone_node_is_gone_never_a_bridge_node_with_its_key() {
+    // The provider's button carries the key the bridge's Send has.
+    let native = SharedSources::default();
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut s = NativeSource::new(46, SurfaceName::App(APP.into()), tx);
+    let (mut nodes, actions) = mail_nodes();
+    nodes[1].key = Some("send-btn".into());
+    nodes[1].name = "Draft".into();
+    for f in Provider::new().snapshot(nodes, actions) {
+        assert!(matches!(s.take(&f), Taken::Applied(_)));
+    }
+    assert!(native.lock().unwrap().add(46, 1, s));
+    let mut d = Desktop::new();
+    let seen = read(&mut d, &[mail_window()], Some(&native));
+    let old = keyed(&seen, "send-btn");
+    let desktop = Mutex::new(d);
+    let env = Env::default();
+    let ids = RequestIds::new();
+
+    // The app goes: its node is gone at once, before any read.
+    assert!(native.lock().unwrap().remove(46, 1).is_some());
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(old), "press"))
+        .await
+        .unwrap();
+    assert_eq!(out, PapInvokeOutcome::Gone);
+    // And after the bridge reads the window (its Send is [send-btn] now).
+    let now = read(
+        &mut desktop.lock().unwrap(),
+        &[mail_window()],
+        Some(&native),
+    );
+    let bridge_send = keyed(&now, "send-btn");
+    assert_ne!(bridge_send, old);
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(old), "press"))
+        .await
+        .unwrap();
+    assert_eq!(out, PapInvokeOutcome::Gone);
+    env.no_input();
+    assert!(rx.try_recv().is_err(), "nothing was sent");
+    // An id no read ever handed out is gone too.
+    let out = invoke(&desktop, &native, &ids, &env, inv(Some(1), "press"))
+        .await
+        .unwrap();
+    assert_eq!(out, PapInvokeOutcome::Gone);
+}
+
+#[tokio::test]
+async fn a_node_the_provider_dropped_is_gone() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    // The provider's tree loses "New note" (a dialog closed).
+    let (mut nodes, actions) = mail_nodes();
+    nodes[0].children = vec![3];
+    nodes.remove(1);
+    let new = {
+        let mut m = Mirror::from_tree(0, 1, nodes, None);
+        m.set_actions(actions);
+        m
+    };
+    let d = diff(&w.provider.tree, &new, &mut w.provider.strings);
+    w.provider.tree = new;
+    let f = w.provider.frame(Body::Diff(d));
+    assert!(matches!(
+        w.native.lock().unwrap().get_mut(46, 1).unwrap().take(&f),
+        Taken::Applied(_)
+    ));
+    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::Gone);
+    env.no_input();
+    assert!(sent(&mut w.rx).is_empty());
+}
+
+#[tokio::test]
+async fn see_only_nodes_get_no_verb_but_scrolling() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let rules = named(&w.seen, "Rules");
+    let switch = named(&w.seen, "Auto-send");
+    // The merged tree keeps the provider's bit.
+    let n = w.seen.node(rules).unwrap();
+    assert!(n.states.contains(States::SEE_ONLY));
+    for node in [switch, rules] {
+        let out = run(&w, &env, &ids, inv(Some(node), "press")).await;
+        assert_eq!(out, PapInvokeOutcome::Refused(SEE_ONLY_WORDS.into()));
+    }
+    assert!(sent(&mut w.rx).is_empty(), "not invoked");
+    env.no_input();
+    // Scrolling it into view changes nothing: it is sent.
+    let i = inv(Some(rules), "scroll_into_view");
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            None
+        )
+    );
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+}
+
+#[test]
+fn input_never_lands_in_see_only_or_settings() {
+    let native = SharedSources::default();
+    let (s, _rx, _p) = mail_source();
+    let serial = s.serial;
+    assert!(native.lock().unwrap().add(46, 1, s));
+    let sources = native.lock().unwrap();
+    let windows = [mail_window(), settings_window()];
+    let at = |x, y| Some(Point { x, y });
+    // Inside the see-only part (200,100 in the window at 100,50).
+    assert_eq!(
+        input_refusal(&windows, &sources, at(320.0, 170.0)),
+        Some(SEE_ONLY_WORDS)
+    );
+    // Its switch, under it.
+    assert_eq!(
+        input_refusal(&windows, &sources, at(315.0, 165.0)),
+        Some(SEE_ONLY_WORDS)
+    );
+    // "New note" is fine.
+    assert_eq!(input_refusal(&windows, &sources, at(150.0, 80.0)), None);
+    // Anywhere in a Settings window, whatever reads it.
+    assert_eq!(
+        input_refusal(&windows, &sources, at(900.0, 200.0)),
+        Some(SETTINGS_WORDS)
+    );
+    assert_eq!(
+        SETTINGS_WORDS,
+        "Settings is yours to change, so I didn't touch it."
+    );
+    // Off every window.
+    assert_eq!(input_refusal(&windows, &sources, at(50.0, 800.0)), None);
+    // Typing goes to the focused window: the mail window, fine...
+    assert_eq!(input_refusal(&windows, &sources, None), None);
+    // ...but not once Settings has focus.
+    let mut front = settings_window();
+    front.state = 1;
+    front.stacking = 0;
+    let mut back = mail_window();
+    back.state = 0;
+    back.stacking = 1;
+    assert_eq!(
+        input_refusal(&[back, front], &sources, None),
+        Some(SETTINGS_WORDS)
+    );
+    // The source's window has focus; with Settings in front it hasn't.
+    let me = SourceRef {
+        pid: 46,
+        tag: 1,
+        serial,
+    };
+    assert!(source_window_focused(&windows, &sources, &me));
+    let mut back = mail_window();
+    back.state = 0;
+    assert!(!source_window_focused(&[back], &sources, &me));
+    let other = SourceRef { serial: 0, ..me };
+    assert!(!source_window_focused(&windows, &sources, &other));
+}
+
+#[test]
+fn request_ids_start_somewhere_new_and_never_repeat() {
+    let firsts: Vec<u64> = (0..4).map(|_| RequestIds::new().take()).collect();
+    for f in &firsts {
+        assert!((1 << 16..1 << 32).contains(f), "{f}");
+    }
+    assert!(firsts.windows(2).any(|w| w[0] != w[1]), "{firsts:?}");
+    let ids = RequestIds::starting_at(5);
+    assert_eq!((ids.take(), ids.take()), (5, 6));
+    // They stay within what a page's JSON number holds exactly.
+    let ids = RequestIds::starting_at((1 << 53) - 1);
+    assert_eq!(ids.take(), (1 << 53) - 1);
+    let next = ids.take();
+    assert!((1..1 << 53).contains(&next), "{next}");
+}
+
+#[tokio::test]
+async fn an_app_verb_without_a_node_needs_one_window_with_it() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let i = inv(None, "doc.outline");
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            None
+        )
+    );
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+    // A standard verb needs a node; an unknown verb is refused.
+    for (node, verb) in [
+        (None, "press"),
+        (None, "doc.frobnicate"),
+        (None, "frobnicate"),
+    ] {
+        let out = run(&w, &env, &ids, inv(node, verb)).await;
+        assert_eq!(
+            out,
+            PapInvokeOutcome::Refused("I can't do that on screen.".into()),
+            "{verb}"
+        );
+    }
+    // Params that don't fit the verb are refused before anything is sent.
+    let mut i = inv(None, "doc.rename");
+    i.params = json!({ "name": 5 });
+    let out = run(&w, &env, &ids, i).await;
+    assert!(matches!(out, PapInvokeOutcome::Refused(_)), "{out:?}");
+    assert!(sent(&mut w.rx).is_empty());
+}
+
+#[test]
+fn invoke_runs_on_any_thread() {
+    // The helper's `pap_invoke` is an async-trait method: its future must
+    // be Send, so no lock is held across a wait.
+    fn send<T: Send>(_: &T) {}
+    let w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let f = invoke(&w.desktop, &w.native, &ids, &env, inv(None, "doc.outline"));
+    send(&f);
+}

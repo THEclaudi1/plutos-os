@@ -92,3 +92,50 @@ impl Default for PapConfig {
         }
     }
 }
+
+/// What a helper without named actions answers `pap_invoke` with.
+pub const CANT_INVOKE: &str = "This helper can't use apps' named actions.";
+
+/// One named action on the desktop tree (Task 17): `action` on `node`.
+///
+/// - `node` is a desktop node id from the tree the model saw; an app verb
+///   may name its window instead, or no node when one window has it.
+/// - `action` is a standard verb (`press`, `set_value`, …) or an app
+///   verb's id (`notes.new`).
+/// - `wait_for` is the helper's to check once the action is done; it is
+///   never sent to the app.
+/// - `timeout_ms` is how long the app has to answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PapInvoke {
+    pub node: Option<u64>,
+    pub action: String,
+    #[serde(default)]
+    pub params: serde_json::Value,
+    pub change_id: uuid::Uuid,
+    #[serde(default)]
+    pub wait_for: Option<String>,
+    pub timeout_ms: u32,
+}
+
+/// What came of a [`PapInvoke`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PapInvokeOutcome {
+    /// The app did it; its tree shows the result from `result_seq`.
+    Done {
+        result_seq: u64,
+        undo_token: Option<Vec<u8>>,
+    },
+    /// Not done, and nothing happened (the app or the helper said no).
+    Refused(String),
+    /// It went wrong, or may or may not have happened.
+    Failed(String),
+    /// The app didn't do it, so the helper did it with input.
+    FellBack(crate::computer::bench::Fallback),
+    /// Only the student may finish this.
+    HandOver(String),
+    /// The student used the mouse or keyboard, so nothing was done.
+    Paused,
+    /// The node isn't there any more (MOVED: look again).
+    Gone,
+}

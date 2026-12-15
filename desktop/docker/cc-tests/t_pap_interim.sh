@@ -14,6 +14,8 @@
 #   wrong_exe_peer_is_dropped
 #   closing_the_app_drops_its_source
 #   provider_gone_falls_back_to_bridge (Task 16)
+#   an_invoke_reaches_the_app_and_is_done (Task 17)
+#   an_unanswered_press_is_sent_once_and_never_done_blind (Task 17)
 # The practice app's surface stands in for a Plutos app's (Notes's tree, a
 # `[notes.new]` button, under the practice window's title).
 # shellcheck disable=SC2016
@@ -148,5 +150,40 @@ fi
 rig_assert_eq "$(nodes dump3 | jq -c 'select(.key == "notes.new")' | wc -l | tr -d ' ')" 0 "the gone tree is not in the read"
 rig_assert_eq "$(nodes dump3 | jq -c 'select(.role == "Button" and .name == "Send")' | wc -l | tr -d ' ')" 1 "the bridge reads the window"
 rig_assert_eq "$(nodes dump3 | jq -r --arg k "window.$PRACTICE" 'select(.key == $k) | .name')" "Practice Mail" "the same window, by the bridge"
+
+# ---- an_invoke_reaches_the_app_and_is_done
+# `drive` reads the tree until [notes.new] is there, then presses it by
+# name: the press goes to the app, once, with a deadline still ahead, and
+# the app's answer comes back.
+kill "$APP_PID" 2>/dev/null || true
+rig_spawn python3 desktop/docker/rig/practice/practice_app.py --page mail --pap-frames "$TMP/mail.frames" --pap-answer "done" >"$TMP/mail.out" 2>&1
+rig_wait "grep -q '^ready' '$TMP/mail.out'" 30 || { cat "$TMP/mail.out" >&2; echo "the mail page did not start again" >&2; exit 1; }
+APP_PID="$(sed -n 's/^ready pid=//p' "$TMP/mail.out" | head -n 1)"
+press_new_note() { # TIMEOUT_MS: drive's answer, as JSON (its last line)
+  "$DRIVE" --fake-guard "$TMP/guard.json" \
+    "{\"PapInvoke\":{\"app_id\":\"$PRACTICE\",\"verb\":\"press\",\"key\":\"notes.new\",\"timeout_ms\":$1}}" \
+    2>>"$TMP/dump_invoke.err" | tail -n 1
+}
+outcome() { jq -r '.value | if type == "object" then keys[0] else . end'; }
+OUT="$(press_new_note 2000)"
+rig_assert_eq "$(printf '%s' "$OUT" | jq -r .kind)" pap_invoked "drive got an invoke's answer"
+rig_assert_eq "$(printf '%s' "$OUT" | outcome)" "done" "the app did it by name"
+rig_assert_eq "$(grep -c '^pap: invoke ' "$TMP/mail.out")" 1 "it was sent once"
+rig_assert_eq "$(grep '^pap: invoke ' "$TMP/mail.out")" "pap: invoke action=1 node=2 deadline=ahead" \
+  "a press on the app's own node, before its deadline"
+
+# ---- an_unanswered_press_is_sent_once_and_never_done_blind
+# The app never answers: after the timeout a press may fall back to a click
+# at the node, but this node has no bounds, so nothing is clicked; it is
+# never sent again.
+kill "$APP_PID" 2>/dev/null || true
+rig_spawn python3 desktop/docker/rig/practice/practice_app.py --page mail --pap-frames "$TMP/mail.frames" >"$TMP/mail.out" 2>&1
+rig_wait "grep -q '^ready' '$TMP/mail.out'" 30 || { cat "$TMP/mail.out" >&2; echo "the mail page did not start again" >&2; exit 1; }
+OUT="$(press_new_note 500)"
+case "$(printf '%s' "$OUT" | outcome)" in
+  gone | paused) ;;
+  *) echo "an unanswered press with nowhere to click answered: $OUT" >&2; exit 1 ;;
+esac
+rig_assert_eq "$(grep -c '^pap: invoke ' "$TMP/mail.out")" 1 "it was sent once, never again"
 
 echo "pap interim OK"

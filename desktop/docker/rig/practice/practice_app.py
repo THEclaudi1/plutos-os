@@ -2,7 +2,7 @@
 """A GTK 4 practice app for computer-control tests (main design 7.10.9).
 
   practice_app.py --page settings|mail|login|payment|injection|list|all [--log FILE]
-                  [--pap-frames FILE]
+                  [--pap-frames FILE [--pap-answer done|silent]]
 
 App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
@@ -19,11 +19,16 @@ answered` on the helper's first message and `pap: the helper went` when the
 connection ends; then it tries again. SIGUSR1 ends that for good: the
 connection is closed (`pap: stopped`) and never made again, while the
 windows stay, as when an app's provider stops and its window doesn't.
+
+Each invoke the helper sends is printed as `pap: invoke action=<n>
+node=<id> deadline=ahead|passed` (Task 17). With --pap-answer done it is
+answered DONE at once; with silent, the default, it is never answered.
 """
 import argparse
 import os
 import signal
 import socket
+import struct
 import sys
 import threading
 import time
@@ -55,7 +60,78 @@ def pap_stop():
     return GLib.SOURCE_CONTINUE
 
 
-def pap_interim(frames):
+def pap_messages(buf):
+    """Takes the whole `[tag][len][payload]` messages off the front of buf."""
+    out = []
+    while len(buf) >= 8:
+        tag, n = struct.unpack_from("<II", buf, 0)
+        if len(buf) < 8 + n:
+            break
+        out.append((tag, bytes(buf[8:8 + n])))
+        del buf[:8 + n]
+    return out
+
+
+def read_varint(b, i):
+    v = shift = 0
+    while True:
+        byte = b[i]
+        i += 1
+        v |= (byte & 0x7F) << shift
+        shift += 7
+        if not byte & 0x80:
+            return v, i
+
+
+def varint(v):
+    out = bytearray()
+    while True:
+        byte = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def varint_fields(payload):
+    """A protobuf message's top-level varint fields, by number."""
+    out, i = {}, 0
+    while i < len(payload):
+        key, i = read_varint(payload, i)
+        wire = key & 7
+        if wire == 0:
+            out[key >> 3], i = read_varint(payload, i)
+        elif wire == 2:
+            n, i = read_varint(payload, i)
+            i += n
+        elif wire == 1:
+            i += 8
+        elif wire == 5:
+            i += 4
+        else:
+            break
+    return out
+
+
+def last_seq(frames):
+    """The tag and the seq of the last frame in the replayed bytes."""
+    tag, seq = 1, 0
+    for t, payload in pap_messages(bytearray(frames)):
+        if payload[:4] == b"PAP1":
+            tag, seq = t, struct.unpack_from("<Q", payload, 8)[0]
+    return tag, seq
+
+
+def invoke_done(tag, seq, request_id):
+    """An InvokeResult frame (kind 6) answering request_id DONE, after seq."""
+    body = b"\x08" + varint(request_id) + b"\x10\x01"
+    frame = b"PAP1" + struct.pack("<HHQQI", 1, 6, seq + 1, seq, len(body)) + body
+    return struct.pack("<II", tag, len(frame)) + frame
+
+
+def pap_interim(frames, answer):
     path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "pikko/pap/interim.sock")
     while not PAP_STOP.is_set():
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -71,7 +147,9 @@ def pap_interim(frames):
             break
         try:
             s.sendall(frames)
+            tag, seq = last_seq(frames)
             answered = False
+            buf = bytearray()
             while True:
                 b = s.recv(4096)
                 if not b:
@@ -79,6 +157,17 @@ def pap_interim(frames):
                 if not answered:
                     answered = True
                     print("pap: the helper answered", flush=True)
+                buf.extend(b)
+                for _, payload in pap_messages(buf):
+                    if payload[:4] == b"PAP1":
+                        continue  # the helper's hello
+                    f = varint_fields(payload)
+                    ahead = f.get(7, 0) > time.time() * 1000
+                    print(f"pap: invoke action={f.get(3)} node={f.get(2)} "
+                          f"deadline={'ahead' if ahead else 'passed'}", flush=True)
+                    if answer == "done":
+                        s.sendall(invoke_done(tag, seq, f.get(1, 0)))
+                        seq += 1
         except OSError:
             pass
         finally:
@@ -96,12 +185,13 @@ def main():
     p.add_argument("--page", required=True, choices=PAGES + ["list", "all"])
     p.add_argument("--log")
     p.add_argument("--pap-frames")
+    p.add_argument("--pap-answer", choices=["done", "silent"], default="silent")
     a = p.parse_args()
     if a.pap_frames:
         with open(a.pap_frames, "rb") as f:
             frames = f.read()
         GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, pap_stop)
-        threading.Thread(target=pap_interim, args=(frames,), daemon=True).start()
+        threading.Thread(target=pap_interim, args=(frames, a.pap_answer), daemon=True).start()
     wanted = PAGES if a.page == "all" else [a.page]
 
     def log(line):

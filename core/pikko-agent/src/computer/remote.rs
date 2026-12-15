@@ -20,7 +20,10 @@ use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Pe
 use super::helper_protocol::{
     BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
 };
-use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapSettings, PapUpdate};
+use super::pap::{
+    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapSettings,
+    PapUpdate,
+};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -439,6 +442,21 @@ impl InputHelper for RemoteHelper {
     }
     async fn pap_config(&self, config: PapConfig) -> Result<(), HelperError> {
         old_helper(self.ask(&Request::PapConfig { config }, done).await)
+    }
+    async fn pap_invoke(&self, invoke: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        let r = self
+            .ask(&Request::PapInvoke { invoke }, |r| match r {
+                Response::PapInvoked(o) => Some(o),
+                _ => None,
+            })
+            .await;
+        // A helper from before named actions can't do them.
+        match r {
+            Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+                Err(HelperError::Failed(CANT_INVOKE.into()))
+            }
+            other => other,
+        }
     }
 }
 
