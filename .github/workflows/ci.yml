@@ -606,7 +606,7 @@ jobs:
       - run: npm ci
       - name: Install Maestro
         run: |
-          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=1.41.0 bash
+          curl -fsSL "https://get.maestro.mobile.dev" | MAESTRO_VERSION=2.14.0 bash
           echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
       - run: ./gradlew assembleDebug
         working-directory: mobile/android
