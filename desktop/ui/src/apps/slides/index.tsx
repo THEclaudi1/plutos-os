@@ -8,15 +8,18 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
+import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
+import { documentsChanged, done, failed, refused, startPap, UndoTokens } from "../office/pap";
+import { word } from "../office/words";
 import { Editor } from "./Editor";
 import { Present } from "./Present";
 import { Presenter } from "./Presenter";
 import "./slides.css";
-import { type Deck, THEME_LABEL, THEMES, type Theme, words } from "./types";
+import { blankSlide, type Deck, MAX_SLIDES, type Slide, THEME_LABEL, THEMES, type Theme, words } from "./types";
 
 const MAX_UNDO = 100;
 const TOO_BIG = "This deck is too big to save. The limit is 5 MB of text, so remove some slides or split it into two decks.";
@@ -92,8 +95,19 @@ function Slides({ app }: { app: AppApi }) {
   const [make, setMake] = useState<string | null>(null);
   const undo = useRef<Deck[]>([]);
   const redo = useRef<Deck[]>([]);
-  const cur = useRef({ deck: null as Deck | null, dirty: false, hasFile: false, showing: null as Showing });
+  /** Slides added for the agent, kept for `slides.undo`. */
+  const tokens = useRef(new UndoTokens<Slide>("slides")).current;
+  /** The token of the deck shown, when it was opened by one (the agent's
+   * snapshot names it); a new or saved-as deck has none. */
+  const fileToken = useRef<string | null>(null);
+  const setFileToken = (t: string | null) => {
+    if (fileToken.current === t) return;
+    fileToken.current = t;
+    documentsChanged();
+  };
+  const cur = useRef({ deck: null as Deck | null, index: 0, dirty: false, hasFile: false, showing: null as Showing });
   cur.current.deck = deck;
+  cur.current.index = index;
   cur.current.dirty = dirty;
   cur.current.hasFile = hasFile;
   cur.current.showing = showing;
@@ -134,6 +148,7 @@ function Slides({ app }: { app: AppApi }) {
     const body = await loadBody(r.body_url);
     undo.current = [];
     redo.current = [];
+    tokens.clear();
     setDeck(body);
     setIndex(0);
     setName(r.name ?? "Untitled");
@@ -152,6 +167,8 @@ function Slides({ app }: { app: AppApi }) {
       if (!cur.current.hasFile) {
         const r = (await appCall({ call: "slides_save_as" })) as { name?: string; cancelled?: boolean };
         if (r.cancelled) return false;
+        // Another file now, whose token this page was never given.
+        setFileToken(null);
       }
       const r = await upload(d);
       setName((r.name ?? name).replace(/\.pikkoslides$/, ""));
@@ -183,7 +200,7 @@ function Slides({ app }: { app: AppApi }) {
 
   const openToken = async (token: string) => {
     try {
-      await show((await appCall({ call: "slides_open", args: { token } })) as OpenReply);
+      if (await show((await appCall({ call: "slides_open", args: { token } })) as OpenReply)) setFileToken(token);
     } catch (e) {
       report("slides_open", e);
       setNotice({ text: words(e), bad: true });
@@ -193,7 +210,7 @@ function Slides({ app }: { app: AppApi }) {
   const newDeck = async () => {
     if (!(await guard())) return;
     try {
-      await show((await appCall({ call: "slides_new" })) as OpenReply);
+      if (await show((await appCall({ call: "slides_new" })) as OpenReply)) setFileToken(null);
     } catch (e) {
       setNotice({ text: words(e), bad: true });
     }
@@ -246,6 +263,7 @@ function Slides({ app }: { app: AppApi }) {
     }
     try {
       if (await show((await appCall({ call: "slides_open", args: { token } })) as OpenReply)) {
+        setFileToken(token);
         setNotice({
           text: place === "cloud" ? "Made in the cloud, as you agreed." : "Made on this device. Fill in the highlighted parts.",
           bad: false,
@@ -276,6 +294,77 @@ function Slides({ app }: { app: AppApi }) {
       setNotice({ text: words(e), bad: true });
     }
   };
+
+  // ---- the agent's verbs (PAP) -----------------------------------------------
+
+  /** `slides.add_slide`: a blank slide after the one shown, as Add slide. */
+  const addSlide = (): VerbResult => {
+    const d = cur.current.deck;
+    if (!d) return refused("The deck isn't open yet.");
+    if (cur.current.showing) return refused("The deck is being presented.");
+    if (d.slides.length >= MAX_SLIDES) return refused(`A deck holds at most ${MAX_SLIDES} slides.`);
+    const at = Math.min(cur.current.index, d.slides.length - 1) + 1;
+    const slide = blankSlide();
+    const slides = [...d.slides];
+    slides.splice(at, 0, slide);
+    change({ ...d, slides }, at);
+    return done(tokens.issue(slide));
+  };
+
+  /** `slides.undo`: takes the slide back out, while it is still the blank
+   * slide that was added (an edit makes a new slide object). */
+  const undoChange = (token: string): VerbResult => {
+    const slide = tokens.take(token);
+    if (!slide) return refused("That change can't be undone here any more.");
+    const d = cur.current.deck;
+    if (!d) return refused("The deck isn't open yet.");
+    if (cur.current.showing) {
+      tokens.keep(token, slide);
+      return refused("The deck is being presented.");
+    }
+    const at = d.slides.indexOf(slide);
+    if (at < 0 || d.slides.length <= 1) return refused("That slide changed since, so I left it.");
+    const slides = d.slides.filter((s) => s !== slide);
+    change({ ...d, slides }, Math.min(cur.current.index, slides.length - 1));
+    return done();
+  };
+
+  /** `slides.export_pdf`: as Export PDF, but never asks where to save (an
+   * unsaved new deck is refused) and says how it went. */
+  const exportPdf = async (): Promise<VerbResult> => {
+    if (!cur.current.hasFile) return refused("Save the deck first, then it can be exported.");
+    if (cur.current.dirty && !(await save())) return failed("The deck couldn't be saved, so it wasn't exported.");
+    setBusy(true);
+    try {
+      const r = (await appCall({ call: "slides_export", args: { format: "pdf" } })) as { name?: string };
+      setNotice({ text: `Made ${r.name ?? "a copy"} beside your deck.`, bad: false });
+      return done();
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+      return failed(words(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const latest = useRef({ addSlide, undoChange, exportPdf });
+  latest.current = { addSlide, undoChange, exportPdf };
+
+  useEffect(() => {
+    startPap(() => (fileToken.current ? [fileToken.current] : []));
+    const off = [
+      registerVerb({ id: "slides.add_slide", label: word("verbSlidesAddSlide"), params: [], risk: "change", undo: "app" }, async () =>
+        latest.current.addSlide(),
+      ),
+      registerVerb(
+        { id: "slides.export_pdf", label: word("verbSlidesExportPdf"), params: [], risk: "change", undo: "files" },
+        () => latest.current.exportPdf(),
+      ),
+      registerUndoVerb("slides", word("verbUndo"), async (token) => latest.current.undoChange(token)),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
 
   // ---- presenting ------------------------------------------------------------
 
@@ -389,8 +478,8 @@ function Slides({ app }: { app: AppApi }) {
         <button type="button" class="slides-key" onClick={() => void openDeck()}>
           Open
         </button>
-        <button type="button" class="slides-key" onClick={() => void save()} disabled={busy}>
-          Save
+        <button type="button" class="slides-key" data-pap-key="save" onClick={() => void save()} disabled={busy}>
+          {word("save")}
         </button>
         <label>
           <span class="visually-hidden">Theme</span>
@@ -409,11 +498,11 @@ function Slides({ app }: { app: AppApi }) {
         <button type="button" class="slides-key" onClick={() => void fromDocument()} disabled={make !== null}>
           From a document
         </button>
-        <button type="button" class="slides-key" onClick={() => void doExport("pptx")} disabled={busy}>
-          Export PowerPoint
+        <button type="button" class="slides-key" data-pap-key="export" onClick={() => void doExport("pptx")} disabled={busy}>
+          {word("exportPowerPoint")}
         </button>
-        <button type="button" class="slides-key" onClick={() => void doExport("pdf")} disabled={busy}>
-          Export PDF
+        <button type="button" class="slides-key" data-pap-key="export.pdf" onClick={() => void doExport("pdf")} disabled={busy}>
+          {word("exportPdf")}
         </button>
         <OnlyOfficeButton
           run={(step) => appCall({ call: "slides_edit_in_only_office", args: { step } })}

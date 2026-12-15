@@ -13,6 +13,7 @@ import type { HistoryRow } from "../gen/apps/HistoryRow";
 import type { NotesSummary } from "../gen/apps/NotesSummary";
 import type { Recovered } from "../gen/apps/Recovered";
 import type { UnitGroup } from "../gen/apps/UnitGroup";
+import { cellRef } from "../apps/sheets/types";
 
 export interface MockNote {
   id: string;
@@ -22,6 +23,14 @@ export interface MockNote {
   updated: number;
   /** What a start-up recovery replaced. */
   backup?: string;
+}
+
+/** Sheets: one workbook the host holds (sheet 0 only), for the PAP tests. */
+export interface MockBook {
+  /** The file's name, e.g. "Marks.pikkosheet". */
+  name: string;
+  /** What was typed in each cell of sheet 0, by A1 name; an empty cell has none. */
+  cells: Record<string, string>;
 }
 
 export interface MockApp {
@@ -45,6 +54,10 @@ export interface MockApp {
    * refusal as `{ err: "words" }`. A call with none falls through to the
    * Calculator and Notes answers, else null. */
   replies: Record<string, unknown>;
+  /** Sheets: the workbook every `sheets_*` call works on, when set. */
+  book: MockBook | null;
+  /** The files exports made beside their document, by name. */
+  made: string[];
   clear(): void;
 }
 
@@ -190,6 +203,8 @@ const mock: MockApp = {
   grouping: "indian",
   history: [],
   replies: {},
+  book: null,
+  made: [],
   clear() {
     mock.calls.length = 0;
     mock.tabs.length = 0;
@@ -215,6 +230,70 @@ function noteOf(id: string): MockNote {
   return n;
 }
 
+const A1 = /^([A-Z]+)(\d+)$/;
+
+/** A cell of the mock workbook as the module sends it (shown as typed). */
+function cellData(row: number, col: number, input: string) {
+  const kind = input === "" ? "empty" : /^-?\d+(\.\d+)?$/.test(input) ? "num" : "text";
+  return { sheet: 0, row, col, shown: input, input, fmt: "general", bold: false, kind };
+}
+
+function bookCells(book: MockBook): { row: number; col: number; input: string }[] {
+  return Object.entries(book.cells).map(([name, input]) => {
+    const m = A1.exec(name)!;
+    let col = 0;
+    for (const ch of m[1]!) col = col * 26 + (ch.charCodeAt(0) - 64);
+    return { row: Number(m[2]) - 1, col: col - 1, input };
+  });
+}
+
+function setCell(book: MockBook, row: number, col: number, input: string) {
+  const name = cellRef(row, col);
+  if (input === "") delete book.cells[name];
+  else book.cells[name] = input;
+  return cellData(row, col, input);
+}
+
+/** The Sheets calls, answered from `mock.book` (null: not a Sheets call). */
+function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
+  const base = book.name.replace(/\.[^.]*$/, "");
+  switch (body.call) {
+    case "sheets_current":
+    case "sheets_open": {
+      const cells = bookCells(book);
+      const rows = Math.max(0, ...cells.map((c) => c.row + 1));
+      const cols = Math.max(0, ...cells.map((c) => c.col + 1));
+      return { ok: { open: true, name: book.name, saved: true, dirty: false, sheets: [{ name: "Sheet1", rows, cols }] } };
+    }
+    case "sheets_window": {
+      const a = body.args;
+      const cells = bookCells(book)
+        .filter((c) => c.row >= a.row0 && c.row < a.row0 + Math.min(a.rows, 60) && c.col >= a.col0 && c.col < a.col0 + Math.min(a.cols, 30))
+        .map((c) => cellData(c.row, c.col, c.input));
+      return { ok: { sheet: 0, row0: a.row0, col0: a.col0, cells } };
+    }
+    case "sheets_set_cell":
+      return { ok: { cells: [setCell(book, body.args.row, body.args.col, body.args.input)] } };
+    case "sheets_apply":
+      if (body.args.edits.length > 500) throw new HostErr("That is too many changes at once.");
+      return { ok: { cells: body.args.edits.map((e) => setCell(book, e.row, e.col, e.input)) } };
+    case "sheets_save":
+      return { ok: { name: book.name } };
+    case "sheets_export":
+      mock.made.push(`${base}.${body.args.format}`);
+      return { ok: { name: `${base}.${body.args.format}` } };
+    case "sheets_look":
+      return { ok: { state: "off" } };
+    case "sheets_recover_find":
+      return { ok: { found: false } };
+    case "sheets_charts":
+      return { ok: { charts: [] } };
+    case "sheets_autosave":
+      return { ok: null };
+  }
+  return null;
+}
+
 function answer(body: AppCall): unknown {
   if (Object.prototype.hasOwnProperty.call(mock.replies, body.call)) {
     const r = mock.replies[body.call] as { err?: unknown } | null;
@@ -223,7 +302,17 @@ function answer(body: AppCall): unknown {
     }
     return r;
   }
+  if (mock.book) {
+    const r = answerBook(mock.book, body);
+    if (r) return r.ok;
+  }
   switch (body.call) {
+    case "docs_export":
+    case "slides_export": {
+      const name = `Untitled.${body.args.format}`;
+      mock.made.push(name);
+      return { name };
+    }
     case "app_ready":
       return { state: null };
     case "calc_grouping":

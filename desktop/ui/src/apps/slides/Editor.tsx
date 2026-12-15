@@ -1,6 +1,7 @@
 // The editor: the slide sorter on the left, one slide's fields in the middle
 // and its speaker notes underneath. Only what the format has: five fixed
 // layouts and three themes. No free-form drawing and no animations.
+import { word } from "../office/words";
 import { SlideView } from "./SlideView";
 import {
   blankSlide,
@@ -71,8 +72,9 @@ export function Editor({ deck, index, change, select, addPicture }: EditorProps)
               <button
                 type="button"
                 class="sorter-item"
+                data-pap-key={`slide.${i + 1}`}
                 aria-current={i === index ? "true" : undefined}
-                aria-label={`Slide ${i + 1}: ${runsText(s.title) || "empty"}`}
+                aria-label={word("slide", { n: i + 1, title: runsText(s.title) || word("emptySlide") })}
                 onClick={() => select(i)}
               >
                 <span class="sorter-n">{i + 1}</span>

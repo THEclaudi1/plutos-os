@@ -11,8 +11,8 @@ import * as esbuild from "esbuild";
 import type { Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { MockReply } from "../src/lib/mock-bridge";
-import type { MockNote } from "../src/lib/mock-appbridge";
-export type { MockApp, MockNote } from "../src/lib/mock-appbridge";
+import type { MockBook, MockNote } from "../src/lib/mock-appbridge";
+export type { MockApp, MockBook, MockNote } from "../src/lib/mock-appbridge";
 
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
@@ -187,6 +187,8 @@ export interface MountAppOptions {
   hash?: string;
   /** Settings: the window's size; the default is 900x900. */
   size?: { width: number; height: number };
+  /** Sheets: the workbook the host holds (every `sheets_*` call uses it). */
+  book?: MockBook;
 }
 
 /**
@@ -221,6 +223,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       window.__mockApp!.notes = o.notes as never;
       window.__mockApp!.recovered = o.recovered as never;
       window.__mockApp!.replies = o.replies;
+      window.__mockApp!.book = o.book as never;
     },
     {
       grouping: opts.grouping ?? "indian",
@@ -228,6 +231,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       notes: opts.notes ?? [],
       recovered: opts.recovered ?? [],
       replies: opts.page ? { app_ready: { state: null, launch: { page: opts.page } }, ...opts.replies } : (opts.replies ?? {}),
+      book: opts.book ?? null,
     },
   );
   await page.goto(`${base}/apps/${app}/index.html${opts.hash ? `#${opts.hash}` : ""}`);

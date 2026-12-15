@@ -12,12 +12,16 @@ import type { SheetFormat } from "../../gen/apps/SheetFormat";
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
+import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import { type AppApi, startApp } from "../_shell";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
+import { documentsChanged, done, failed, refused, startPap, UndoTokens } from "../office/pap";
+import { word } from "../office/words";
 import { AskPanel, type AskResult } from "./Ask";
 import { Charts } from "./Charts";
 import { FormulaBar } from "./FormulaBar";
 import { Grid, type View } from "./Grid";
+import { type CellInput, insertRowPlan, parseA1 } from "./pap";
 import "./sheets.css";
 import { type BookInfo, type CellData, type ChartData, type Edit, keyOf, MAX_COLS, MAX_ROWS, words } from "./types";
 
@@ -26,6 +30,12 @@ export const AUTOSAVE_MS = 5000;
 const BLOCK_ROWS = 30;
 const BLOCK_COLS = 15;
 const MAX_UNDO = 100;
+/** The module's window limits and its most edits in one step. */
+const WINDOW_ROWS = 60;
+const WINDOW_COLS = 30;
+const MAX_EDITS = 500;
+/** The most windows one verb reads (a sheet of 6,000 rows by 60 columns). */
+const MAX_WINDOWS = 200;
 
 type Choice = "save" | "discard" | "cancel";
 type Notice = { text: string; bad: boolean } | null;
@@ -44,6 +54,17 @@ interface Step {
   /** What the cells held before: putting these back undoes the step. */
   back: { row: number; col: number; input: string }[];
 }
+
+/** A change made for the agent, kept for `sheet.undo`: what it wrote, and
+ * what puts it back. It is taken back only while every cell it wrote still
+ * holds what it wrote. */
+interface AgentChange {
+  sheet: number;
+  applied: CellInput[];
+  back: CellInput[];
+}
+
+const BUSY_TYPING = "A cell is being typed in. Try again once it's done.";
 
 /** How often a visible window compares its file with the disk. */
 export const LOOK_MS = 2000;
@@ -351,6 +372,8 @@ function Sheets({ app }: { app: AppApi }) {
       if (asNew || !cur.current.hasFile) {
         const r = (await appCall({ call: "sheets_save_as" })) as { cancelled?: boolean };
         if (r.cancelled) return false;
+        // Another file now, whose token this page was never given.
+        setFileToken(null);
       }
       const r = (await appCall({ call: "sheets_save" })) as { name: string };
       cur.current.hasFile = true;
@@ -374,7 +397,7 @@ function Sheets({ app }: { app: AppApi }) {
 
   const openToken = async (token: string) => {
     try {
-      show((await appCall({ call: "sheets_open", args: { token } })) as BookInfo);
+      if (show((await appCall({ call: "sheets_open", args: { token } })) as BookInfo)) setFileToken(token);
     } catch (e) {
       report("sheets_open", e);
       setNotice({ text: words(e), bad: true });
@@ -394,7 +417,7 @@ function Sheets({ app }: { app: AppApi }) {
   const newBook = async () => {
     if (!(await guard())) return;
     try {
-      show((await appCall({ call: "sheets_new" })) as BookInfo);
+      if (show((await appCall({ call: "sheets_new" })) as BookInfo)) setFileToken(null);
     } catch (e) {
       report("sheets_new", e);
       setNotice({ text: words(e), bad: true });
@@ -421,6 +444,186 @@ function Sheets({ app }: { app: AppApi }) {
       setBusy(false);
     }
   };
+
+  // ---- the agent's verbs (PAP) ----------------------------------------------------------
+
+  const tokens = useRef(new UndoTokens<AgentChange>("sheet")).current;
+  /** The token of the workbook shown, when it was opened by one (the agent's
+   * snapshot names it); a new or saved-as workbook has none. */
+  const fileToken = useRef<string | null>(null);
+  function setFileToken(t: string | null) {
+    if (fileToken.current === t) return;
+    fileToken.current = t;
+    documentsChanged();
+  }
+
+  const readWindow = async (sh: number, row0: number, col0: number): Promise<CellInput[]> => {
+    const r = (await appCall({ call: "sheets_window", args: { sheet: sh, row0, rows: WINDOW_ROWS, col0, cols: WINDOW_COLS } })) as {
+      cells?: CellData[];
+    };
+    return (r.cells ?? [])
+      .filter((c) => c.sheet === sh)
+      .map((c) => ({ row: c.row, col: c.col, input: c.input, style: c.bold ? `${c.fmt}+bold` : c.fmt }));
+  };
+
+  /** Every non-empty cell of sheet `sh` (its used rows and columns), and its name. */
+  const readUsed = async (sh: number): Promise<{ cells: CellInput[]; name: string } | { error: string }> => {
+    const book = (await appCall({ call: "sheets_current" })) as BookInfo;
+    const s = book.sheets?.[sh];
+    if (!book.open || !s) return { error: "The workbook isn't open." };
+    const across = Math.ceil(s.rows / WINDOW_ROWS);
+    const down = Math.ceil(s.cols / WINDOW_COLS);
+    if (across * down > MAX_WINDOWS) return { error: "This sheet is too big to change that way here." };
+    const cells: CellInput[] = [];
+    for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) cells.push(...(await readWindow(sh, i * WINDOW_ROWS, j * WINDOW_COLS)));
+    return { cells, name: s.name };
+  };
+
+  /** What the cells at `at` hold now, by keyOf (an empty cell is absent). */
+  const readAt = async (sh: number, at: readonly { row: number; col: number }[]): Promise<Map<string, string>> => {
+    const blocks = new Map<string, [number, number]>();
+    for (const c of at) {
+      const b: [number, number] = [Math.floor(c.row / WINDOW_ROWS) * WINDOW_ROWS, Math.floor(c.col / WINDOW_COLS) * WINDOW_COLS];
+      blocks.set(String(b), b);
+    }
+    if (blocks.size > MAX_WINDOWS) throw new Error("That is too many cells to read at once.");
+    const out = new Map<string, string>();
+    for (const [row0, col0] of blocks.values()) for (const c of await readWindow(sh, row0, col0)) out.set(keyOf(c.row, c.col), c.input);
+    return out;
+  };
+
+  /** Writes `edits` to sheet `sh` as one step; `back` takes it back, and is
+   * the student's Ctrl+Z step too when `history`. Returns the edits as the
+   * module kept them. */
+  const writeStep = async (sh: number, edits: CellInput[], back: CellInput[], history: boolean): Promise<CellInput[]> => {
+    const r = (await appCall({ call: "sheets_apply", args: { sheet: sh, edits } })) as { cells?: CellData[] };
+    const got = r.cells ?? [];
+    put(got);
+    if (history) {
+      undo.current.push({ sheet: sh, back });
+      if (undo.current.length > MAX_UNDO) undo.current.shift();
+    }
+    markChanged();
+    void refreshInfo();
+    if (panel === "charts") void refreshCharts(sh);
+    const kept = new Map(got.filter((c) => c.sheet === sh).map((c) => [keyOf(c.row, c.col), c.input]));
+    return edits.map((e) => ({ ...e, input: kept.get(keyOf(e.row, e.col)) ?? e.input }));
+  };
+
+  /** `sheet.insert_row`: an empty row above row `above` (1-based) of the sheet shown. */
+  const insertRow = async (above: number): Promise<VerbResult> => {
+    if (!Number.isInteger(above) || above < 1 || above > MAX_ROWS) return refused(`Give a row number from 1 to ${MAX_ROWS}.`);
+    if (cur.current.draft !== null) return refused(BUSY_TYPING);
+    const sh = cur.current.sheet;
+    try {
+      const used = await readUsed(sh);
+      if ("error" in used) return refused(used.error);
+      const plan = insertRowPlan(used.cells, above - 1, used.name);
+      if ("error" in plan) return refused(plan.error);
+      // Below the last row in use with nothing pointing there: nothing moves.
+      if (plan.edits.length === 0) return done();
+      if (plan.edits.length > MAX_EDITS) return refused(`That would change more than ${MAX_EDITS} cells at once, so insert this row by hand.`);
+      const applied = await writeStep(sh, plan.edits, plan.back, true);
+      return done(tokens.issue({ sheet: sh, applied, back: plan.back }));
+    } catch (e) {
+      report("sheet.insert_row", e);
+      return failed(words(e));
+    }
+  };
+
+  /** `sheet.set_cell`: types `value` into the cell named `cell` (A1) of the sheet shown. */
+  const setCellVerb = async (cell: string, value: string): Promise<VerbResult> => {
+    const at = parseA1(cell);
+    if (!at) return refused("Name a cell the way the sheet does, such as B7.");
+    if (cur.current.draft !== null) return refused(BUSY_TYPING);
+    const sh = cur.current.sheet;
+    try {
+      const was = (await readAt(sh, [at])).get(keyOf(at.row, at.col)) ?? "";
+      if (was === value) return done();
+      const back = [{ ...at, input: was }];
+      const applied = await writeStep(sh, [{ ...at, input: value }], back, true);
+      return done(tokens.issue({ sheet: sh, applied, back }));
+    } catch (e) {
+      report("sheet.set_cell", e);
+      return failed(words(e));
+    }
+  };
+
+  /** `sheet.export_pdf`: as Export PDF, but never asks where to save (an
+   * unsaved new workbook is refused) and says how it went. */
+  const exportPdf = async (): Promise<VerbResult> => {
+    if (cur.current.draft !== null) return refused(BUSY_TYPING);
+    if (!cur.current.hasFile) return refused("Save the workbook first, then it can be exported.");
+    if (cur.current.dirty && !(await save(false))) return failed("The workbook couldn't be saved, so it wasn't exported.");
+    setBusy(true);
+    try {
+      const r = (await appCall({ call: "sheets_export", args: { format: "pdf" } })) as { name: string };
+      setNotice({ text: `Made ${r.name} next to your workbook.`, bad: false });
+      return done();
+    } catch (e) {
+      report("sheets_export", e);
+      setNotice({ text: words(e), bad: true });
+      return failed(words(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /** `sheet.undo`: takes back the change `token` names, if every cell it
+   * wrote still holds what it wrote. */
+  const undoChange = async (token: string): Promise<VerbResult> => {
+    const c = tokens.take(token);
+    if (!c) return refused("That change can't be undone here any more.");
+    if (cur.current.draft !== null) {
+      tokens.keep(token, c);
+      return refused(BUSY_TYPING);
+    }
+    try {
+      const now = await readAt(c.sheet, c.applied);
+      if (c.applied.some((e) => (now.get(keyOf(e.row, e.col)) ?? "") !== e.input)) {
+        return refused("Those cells changed since, so I left them as they are.");
+      }
+      await writeStep(c.sheet, c.back, c.applied, false);
+      return done();
+    } catch (e) {
+      tokens.keep(token, c);
+      report("sheet.undo", e);
+      return failed(words(e));
+    }
+  };
+
+  const latest = useRef({ insertRow, setCellVerb, exportPdf, undoChange });
+  latest.current = { insertRow, setCellVerb, exportPdf, undoChange };
+
+  useEffect(() => {
+    startPap(() => (fileToken.current ? [fileToken.current] : []));
+    const off = [
+      registerVerb(
+        { id: "sheet.insert_row", label: word("verbSheetInsertRow"), params: [{ name: "above", kind: "number" }], risk: "change", undo: "app" },
+        (p) => latest.current.insertRow(p.above as number),
+      ),
+      registerVerb(
+        {
+          id: "sheet.set_cell",
+          label: word("verbSheetSetCell"),
+          params: [
+            { name: "cell", kind: "string" },
+            { name: "value", kind: "string" },
+          ],
+          risk: "change",
+          undo: "app",
+        },
+        (p) => latest.current.setCellVerb(p.cell as string, p.value as string),
+      ),
+      registerVerb(
+        { id: "sheet.export_pdf", label: word("verbSheetExportPdf"), params: [], risk: "change", undo: "files" },
+        () => latest.current.exportPdf(),
+      ),
+      registerUndoVerb("sheet", word("verbUndo"), (token) => latest.current.undoChange(token)),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
 
   // ---- autosave ----------------------------------------------------------------------
 
@@ -578,11 +781,13 @@ function Sheets({ app }: { app: AppApi }) {
       try {
         // A page that started again after being hidden: the host still holds this window's workbook.
         const now = (await appCall({ call: "sheets_current" })) as BookInfo;
+        const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
         if (now.open) {
           show(now);
           cur.current.dirty = now.dirty === true;
+          // The workbook this window was started for.
+          setFileToken(launch?.open?.[0] ?? null);
         } else {
-          const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
           const token = launch?.open?.[0];
           if (token) await openToken(token);
           else if (launch?.template) show((await appCall({ call: "sheets_new_from_template", args: { template: launch.template } })) as BookInfo);
@@ -606,7 +811,10 @@ function Sheets({ app }: { app: AppApi }) {
     if (!(await guard())) return;
     try {
       const r = (await appCall({ call: "sheets_recover_take" })) as BookInfo;
-      if (show(r)) markChanged();
+      if (show(r)) {
+        setFileToken(null);
+        markChanged();
+      }
       setRecover(null);
     } catch (e) {
       setNotice({ text: words(e), bad: true });
@@ -669,17 +877,17 @@ function Sheets({ app }: { app: AppApi }) {
         <button type="button" class="quiet" onClick={() => void openDialog()}>
           Open
         </button>
-        <button type="button" class="primary" aria-disabled={busy ? "true" : undefined} onClick={() => void save(false)}>
-          Save
+        <button type="button" class="primary" data-pap-key="save" aria-disabled={busy ? "true" : undefined} onClick={() => void save(false)}>
+          {word("save")}
         </button>
         <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void save(true)}>
           Save as
         </button>
-        <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("xlsx")}>
-          Export Excel
+        <button type="button" class="quiet" data-pap-key="export" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("xlsx")}>
+          {word("exportExcel")}
         </button>
-        <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
-          Export PDF
+        <button type="button" class="quiet" data-pap-key="export.pdf" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
+          {word("exportPdf")}
         </button>
         <OnlyOfficeButton
           run={(step) => appCall({ call: "sheets_edit_in_only_office", args: { step } })}
