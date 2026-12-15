@@ -14,6 +14,8 @@ import { useBreath } from "./useApp";
 type Props = { app: App; state: AppState };
 
 function statusLine(s: AppState): { text: string; live: boolean } {
+  // The demo is not a connection: it works offline and never claims to be connected.
+  if (s.demo) return { text: "Demo", live: false };
   if (!s.online) return { text: "This phone is offline", live: false };
   switch (s.conn) {
     case "live":
@@ -52,6 +54,8 @@ function Pip({ live }: { live: boolean }) {
 export function Banner({ app, state }: Props) {
   const [sure, setSure] = useState(false);
   const name = state.computerName || "your computer";
+  // In the demo the banner above says what is going on; the network doesn't matter.
+  if (state.demo) return null;
   if (!state.online) {
     return (
       <View style={s.banner} accessible accessibilityLiveRegion="polite">
