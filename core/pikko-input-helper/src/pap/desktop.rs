@@ -113,6 +113,32 @@ impl Desktop {
         }
     }
 
+    /// The element a PAP ref names now (see `ref_element_seen`): the
+    /// desktop is read again (All scope), so a window that moved since the
+    /// last answer is clicked where it is, and a key is resolved in the
+    /// tree of the newest `PapRead` answered, the one the model saw.
+    pub fn ref_now<R: AtspiRead>(
+        &mut self,
+        tree: Option<&mut AtspiTree<R>>,
+        view: &View,
+        r: &str,
+    ) -> Option<Element> {
+        let now = self
+            .build(tree, view, &PapScope::All, &Shape::default())
+            .mirror;
+        let seen = self.kept.back().map(|k| &k.mirror);
+        ref_element_seen(&now, seen, r)
+    }
+
+    /// Node ids start at `first` (tests; they start at a random value
+    /// otherwise, see `IdAlloc::new`).
+    pub fn ids_from(self, first: u64) -> Desktop {
+        Desktop {
+            ids: IdAlloc::starting_at(first),
+            ..self
+        }
+    }
+
     pub fn with_caps(self, caps: Caps) -> Desktop {
         Desktop { caps, ..self }
     }
@@ -263,15 +289,8 @@ impl Desktop {
 
 /// A seq to start at, different each time the helper starts.
 fn boot_seq() -> u64 {
-    use std::hash::{BuildHasher, Hasher};
-    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    h.write_u128(now);
-    h.write_u32(std::process::id());
     // Room to count up for ever; never 0.
-    (h.finish() >> 16) + 1
+    (super::ids::boot_random() >> 16) + 1
 }
 
 /// The windows on screen, front to back.
@@ -497,7 +516,40 @@ fn centre_inside(b: RectI, outer: RectI) -> bool {
 /// for a ref the tree doesn't have, a node with no bounds, and one that is
 /// offscreen or whose centre is outside its window.
 pub fn ref_element(m: &Mirror, r: &str) -> Option<Element> {
-    let id = Refs::new(m).resolve(r)?;
+    ref_element_seen(m, None, r)
+}
+
+/// As `ref_element`, where the model looked: a key (`save`, `[save]`) is
+/// resolved in `seen`, the tree of the newest `PapRead` answered (unique in
+/// that tree, which may be one window's), and an id (`#45`) desktop-wide.
+/// Either way the node is then looked up in `now`, the desktop as it is,
+/// for its bounds and every check. With no `seen`, a key must be unique in
+/// `now`.
+pub fn ref_element_seen(now: &Mirror, seen: Option<&Mirror>, r: &str) -> Option<Element> {
+    let id = match (id_ref(r), seen) {
+        (Some(id), _) => id,
+        (None, Some(seen)) => Refs::new(seen).resolve(r)?,
+        (None, None) => Refs::new(now).resolve(r)?,
+    };
+    element_at(now, id, r)
+}
+
+/// The id an id ref (`#45`, `[#45]`, `45`) names; None for a key.
+fn id_ref(r: &str) -> Option<u64> {
+    let s = r.trim();
+    let s = s
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(s);
+    let digits = s.strip_prefix('#').unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Too long for a u64: no node has it.
+    Some(digits.parse().unwrap_or(0))
+}
+
+fn element_at(m: &Mirror, id: u64, r: &str) -> Option<Element> {
     let n = m.node(id)?;
     let b = n.bounds?;
     let mut parent: HashMap<u64, u64> = HashMap::new();

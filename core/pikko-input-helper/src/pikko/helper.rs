@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use pikko_agent::computer::pap::{PapConfig, PapRead, PapScope, PapUpdate};
+use pikko_agent::computer::pap::{PapConfig, PapRead, PapUpdate};
 use pikko_agent::computer::{
     BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
 };
@@ -398,20 +398,19 @@ impl perform::Surface for Live<'_> {
     async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError> {
         self.0.run_act(act, screens).await
     }
-    async fn pap_tree(
+    async fn pap_ref(
         &self,
         state: &elements::GuardState,
         screens: &[Rect],
-    ) -> Result<Option<pap_tree::Mirror>, HelperError> {
+        r: &str,
+    ) -> Result<Option<Element>, HelperError> {
         // Read now, not the last tree sent: a window may have moved since.
+        let r = r.to_string();
         self.0
-            .on_desktop(state, screens.to_vec(), |desktop, tree, view| {
-                desktop
-                    .build(tree, view, &PapScope::All, &pap_tree::Shape::default())
-                    .mirror
+            .on_desktop(state, screens.to_vec(), move |desktop, tree, view| {
+                desktop.ref_now(tree, view, &r)
             })
             .await
-            .map(Some)
     }
 }
 

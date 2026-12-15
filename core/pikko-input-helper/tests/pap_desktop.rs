@@ -23,7 +23,7 @@ use pap_tree::{Mirror, Node, NodeValue, RectI, Refs, Role, Shape, States, compac
 use pikko::atspi::{AtspiTree, FixtureAtspi};
 use pikko::windows::CompWindow;
 use pikko_agent::computer::pap::{PapRead, PapScope, PapUpdate};
-use pikko_agent::computer::{NeverShow, Rect};
+use pikko_agent::computer::{Element, NeverShow, Rect};
 use serde_json::{Value, json};
 
 const SCREENS: &[Rect] = &[Rect {
@@ -376,10 +376,8 @@ fn hidden_whole_window_has_no_children_and_says_hidden() {
         })
     );
     let outline = compact_outline(&m, &Shape::default(), &Refs::new(&m));
-    assert!(
-        outline.lines().any(|l| l.trim() == "[#3] window hidden"),
-        "{outline}"
-    );
+    let line = format!("[#{}] window hidden", kp.id);
+    assert!(outline.lines().any(|l| l.trim() == line), "{outline}");
     for f in &u.frames {
         assert!(!contains(f, b"KeePassXC") && !contains(f, b"keepassxc"));
     }
@@ -645,8 +643,9 @@ fn seqs_start_somewhere_new_each_boot() {
     assert!(a > 1 && b > 1);
 }
 
-/// A made-up window whose `n` nodes each carry `strings` distinct strings
-/// of about `len` bytes (name, description, key and raw role).
+/// A made-up window whose `n` nodes each carry 4 distinct strings of about
+/// `len` bytes (name, description, key and raw role), in panels of 1,000
+/// (one node's child list must fit a frame part).
 fn many_strings(n: usize, len: usize) -> String {
     let pad = "x".repeat(len.saturating_sub(12));
     let kids: Vec<Value> = (0..n)
@@ -662,12 +661,23 @@ fn many_strings(n: usize, len: usize) -> String {
             })
         })
         .collect();
+    let panels: Vec<Value> = kids
+        .chunks(1_000)
+        .map(|c| {
+            json!({
+                "role": "panel", "name": "",
+                "states": ["sensitive", "showing", "visible"],
+                "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
+                "children": c
+            })
+        })
+        .collect();
     json!({"apps": [{"name": "big", "pid": 46, "root": {
         "role": "application", "name": "big", "children": [{
             "role": "frame", "name": "Practice Mail",
             "states": ["active", "sensitive", "showing", "visible"],
             "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
-            "children": kids
+            "children": panels
         }]
     }}]})
     .to_string()
@@ -759,4 +769,162 @@ fn strings_fit_counts_distinct_strings_and_bytes() {
     assert!(!strings_fit(&nodes(MAX_STRINGS + 1, 0)));
     let big = MAX_STRING_TABLE_BYTES / 4000 + 1;
     assert!(!strings_fit(&nodes(big, 4000)));
+}
+
+/// The mail page in two apps: the practice app (window 1, in front) and a
+/// second copy (pid 47, window 2 at 700,100, behind it). Both have a Send
+/// button keyed "send-btn".
+fn two_mails() -> String {
+    let mut v: Value = serde_json::from_str(&fixture("practice-mail.json")).unwrap();
+    let mut second = v["apps"][0].clone();
+    second["pid"] = json!(47);
+    v["apps"].as_array_mut().unwrap().push(second);
+    v.to_string()
+}
+
+fn back_mail() -> CompWindow {
+    let mut w = win(2, 47, "org.example.Mail2", "Practice Mail", 1);
+    w.rect = r(700.0, 100.0, 480.0, 360.0);
+    w
+}
+
+/// What `perform` asks: the element a ref names now.
+fn ref_now(d: &mut Desktop, json: &str, windows: &[CompWindow], r: &str) -> Option<Element> {
+    let mut tree = AtspiTree::new(FixtureAtspi::from_json(json).unwrap(), windows.to_vec());
+    let never_show = NeverShow::default();
+    let view = View {
+        windows,
+        screens: SCREENS,
+        never_show: &never_show,
+        scope_of: &no_scope,
+        system_prompt: false,
+        protected: &[],
+    };
+    d.ref_now(Some(&mut tree), &view, r)
+}
+
+#[test]
+fn a_key_resolves_in_the_tree_the_model_saw_and_an_id_desktop_wide() {
+    let mut d = Desktop::new();
+    let json = two_mails();
+    let windows = [mail_window(), back_mail()];
+    let front = r(116.0, 192.0, 448.0, 34.0);
+    let back = r(716.0, 242.0, 448.0, 34.0);
+    // Nothing answered yet: the key is in both windows, so names nothing.
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]").is_none());
+
+    // The model saw the whole desktop: still in both.
+    let all = mirror_of(&read(&mut d, &json, &windows, &req(None, PapScope::All)));
+    let back_send = all
+        .iter()
+        .find(|n| n.name == "Send" && n.bounds.is_some_and(|b| b.x == 716))
+        .expect("the back window's Send")
+        .id;
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]").is_none());
+
+    // The model saw the focused window: the key names its Send.
+    read(&mut d, &json, &windows, &req(None, PapScope::Focused));
+    for k in ["send-btn", "[send-btn]"] {
+        let e = ref_now(&mut d, &json, &windows, k).expect(k);
+        assert_eq!(e.frame, front, "{k}");
+        assert!(!e.secure);
+    }
+    // An id names a node anywhere on the desktop, read as it is now.
+    let e = ref_now(&mut d, &json, &windows, &format!("#{back_send}")).unwrap();
+    assert_eq!(e.frame, back);
+    assert_eq!(e.app_bundle, "org.example.Mail2");
+
+    // The front window is now a never-show app's: the Send the model saw
+    // is gone from the tree, and the window itself is refused.
+    let mut hidden = mail_window();
+    hidden.app_id = KEEPASS.into();
+    let now = [hidden, back_mail()];
+    assert!(ref_now(&mut d, &json, &now, "[send-btn]").is_none());
+    let seen = mirror_of(&read(
+        &mut d,
+        &json,
+        &windows,
+        &req(None, PapScope::Focused),
+    ));
+    let win1 = root_children(&seen)[root_children(&seen).len() - 1].id;
+    let e = ref_now(&mut d, &json, &now, &format!("#{win1}")).unwrap();
+    assert!(e.secure, "a hidden window is refused");
+    assert_eq!(e.window_title, "");
+}
+
+#[test]
+fn a_window_that_becomes_hidden_is_a_diff_without_its_title_or_children() {
+    let mut d = Desktop::new();
+    let json = fixture("practice-mail.json");
+    let first = read(&mut d, &json, &[mail_window()], &req(None, PapScope::All));
+    let s1 = last_seq(&first);
+    let mut m = mirror_of(&first);
+    let window = root_children(&m)[0].id;
+    assert!(!root_children(&m)[0].children.is_empty());
+
+    // The window's title now has a never-show word in it.
+    let mut private = mail_window();
+    private.title = "Practice Mail - Private".into();
+    let second = read(&mut d, &json, &[private], &req(Some(s1), PapScope::All));
+    let fs = frames(&second);
+    assert_eq!(fs.len(), 1);
+    assert!(matches!(fs[0].body, Body::Diff(_)), "{:?}", fs[0].body);
+    for word in [
+        &b"Private"[..],
+        b"Practice Mail",
+        b"CcPractice",
+        b"Subject",
+        b"Send",
+        b"Hello",
+    ] {
+        assert!(
+            !contains(&second.frames[0], word),
+            "{:?} in the diff",
+            String::from_utf8_lossy(word)
+        );
+    }
+    apply(&mut m, &second);
+    let w = m.node(window).unwrap();
+    assert!(w.states.contains(States::HIDDEN));
+    assert!(w.children.is_empty() && w.name.is_empty() && w.key.is_none());
+    assert_eq!(m.len(), 2, "the desktop and the hidden window");
+}
+
+#[test]
+fn a_system_prompt_after_a_read_is_a_diff_removing_every_window() {
+    let mut d = Desktop::new();
+    let json = fixture("practice-mail.json");
+    let windows = [mail_window(), keepass_window()];
+    let first = read(&mut d, &json, &windows, &req(None, PapScope::All));
+    let s1 = last_seq(&first);
+    let mut m = mirror_of(&first);
+    let before: Vec<u64> = root_children(&m).iter().map(|n| n.id).collect();
+    assert_eq!(before.len(), 2);
+
+    let prompt = Guard {
+        system_prompt: true,
+        protected: vec![],
+    };
+    let (second, _) = read_with(
+        &mut d,
+        &json,
+        &windows,
+        &prompt,
+        &req(Some(s1), PapScope::All),
+    );
+    let fs = frames(&second);
+    assert_eq!(fs.len(), 1);
+    assert_eq!(fs[0].header.base_seq, s1);
+    let Body::Diff(diff) = &fs[0].body else {
+        panic!("not a diff: {:?}", fs[0].body);
+    };
+    for w in &before {
+        assert!(diff.removed.contains(w), "window {w} is removed");
+    }
+    assert!(!contains(&second.frames[0], b"Practice Mail"));
+    apply(&mut m, &second);
+    let kids = root_children(&m);
+    assert_eq!(kids.len(), 1);
+    assert_eq!(kids[0].name, SYSTEM_PROMPT_NAME);
+    assert_eq!(m.len(), 2, "the desktop and the prompt, nothing else");
 }

@@ -33,8 +33,8 @@ const IFACE_VALUE: &str = "org.a11y.atspi.Value";
 /// At most this many characters of one object's text are read, so the value
 /// stays within the PAP mirror's per-node limit (4 bytes a character at most).
 const MAX_TEXT_CHARS: i32 = (pap_tree::MAX_VALUE_BYTES / 4) as i32;
-/// How many children of a text field are looked at for a password field
-/// inside it before its text is read.
+/// How many children (and then grandchildren) of a text field are looked at
+/// for a password field inside it before its text is read.
 const WRAPPED_CHILDREN: usize = 8;
 const IFACE_PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// `Component.GetExtents` coord type WINDOW.
@@ -401,6 +401,7 @@ async fn read_detail(conn: &Connection, n: &NodeRef, raw: &mut Raw) -> Option<()
         wraps = wrapped(conn, n, &raw.children).await;
         if wraps == Wraps::Password {
             raw.states.push("secure".into());
+            super::note_wrapped_password();
         }
     }
     if has(IFACE_TEXT) && wraps == Wraps::Nothing && may_read_text(&raw.role, &raw.states) {
@@ -457,16 +458,26 @@ enum Wraps {
     Unknown,
 }
 
-/// Looks at the first `WRAPPED_CHILDREN` children of `n` on its own bus
-/// for a password field.
+/// Looks at the first `WRAPPED_CHILDREN` children of `n` on its own bus,
+/// then at as many of theirs, for a password field.
 async fn wrapped(conn: &Connection, n: &NodeRef, kids: &[NodeRef]) -> Wraps {
     let mut out = Wraps::Nothing;
-    for k in kids
-        .iter()
-        .filter(|k| k.bus == n.bus)
-        .take(WRAPPED_CHILDREN)
-    {
+    let mut grandkids = Vec::new();
+    let mine = |k: &&NodeRef| k.bus == n.bus;
+    for k in kids.iter().filter(mine).take(WRAPPED_CHILDREN) {
         match read_role(conn, k).await {
+            Some(role) if crate::pikko::atspi_roles::is_secure_role(&role) => {
+                return Wraps::Password;
+            }
+            Some(_) => match children_of(conn, k).await {
+                Some(theirs) => grandkids.extend(theirs),
+                None => out = Wraps::Unknown,
+            },
+            None => out = Wraps::Unknown,
+        }
+    }
+    for g in grandkids.iter().filter(mine).take(WRAPPED_CHILDREN) {
+        match read_role(conn, g).await {
             Some(role) if crate::pikko::atspi_roles::is_secure_role(&role) => {
                 return Wraps::Password;
             }
@@ -475,6 +486,24 @@ async fn wrapped(conn: &Connection, n: &NodeRef, kids: &[NodeRef]) -> Wraps {
         }
     }
     out
+}
+
+async fn children_of(conn: &Connection, n: &NodeRef) -> Option<Vec<NodeRef>> {
+    let kids: Vec<(String, OwnedObjectPath)> =
+        call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetChildren", &())
+            .await
+            .ok()?
+            .body()
+            .deserialize()
+            .ok()?;
+    Some(
+        kids.into_iter()
+            .map(|(bus, path)| NodeRef {
+                bus,
+                path: path.to_string(),
+            })
+            .collect(),
+    )
 }
 
 /// The role (GetRole), named as libatspi names it; an enum value beyond the

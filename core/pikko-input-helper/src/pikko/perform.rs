@@ -44,15 +44,17 @@ pub trait Surface: Send + Sync {
     ) -> Result<Vec<Element>, HelperError>;
     /// Does the action with the points found.
     async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError>;
-    /// The PAP desktop tree as it is now, read after the guard answered,
-    /// for an action that names a node by a PAP ref (F1). None from a
-    /// helper that reads no app trees.
-    async fn pap_tree(
+    /// The element a PAP ref (`#45`, `[save]`) names in the desktop as it
+    /// is now, read after the guard answered (F1; see
+    /// `pap::desktop::ref_element_seen`). None for a ref it doesn't name,
+    /// and from a helper that reads no app trees.
+    async fn pap_ref(
         &self,
         state: &GuardState,
         screens: &[Rect],
-    ) -> Result<Option<pap_tree::Mirror>, HelperError> {
-        let _ = (state, screens);
+        r: &str,
+    ) -> Result<Option<Element>, HelperError> {
+        let _ = (state, screens, r);
         Ok(None)
     }
 }
@@ -94,8 +96,7 @@ async fn target(
     id: &pikko_agent::computer::ElementId,
 ) -> Result<Element, HelperError> {
     if !logic::is_element_id(&id.0)
-        && let Some(tree) = surface.pap_tree(state, screens).await?
-        && let Some(e) = crate::pap::desktop::ref_element(&tree, &id.0)
+        && let Some(e) = surface.pap_ref(state, screens, &id.0).await?
     {
         return Ok(e);
     }
@@ -233,6 +234,8 @@ mod tests {
         ran: Mutex<Vec<Act>>,
         never: NeverShow,
         pap: Option<pap_tree::Mirror>,
+        /// The tree of the newest PapRead answered.
+        pap_seen: Option<pap_tree::Mirror>,
         pap_reads: Mutex<usize>,
     }
     impl FakeSurface {
@@ -243,6 +246,7 @@ mod tests {
                 ran: Mutex::new(vec![]),
                 never: NeverShow::default(),
                 pap: None,
+                pap_seen: None,
                 pap_reads: Mutex::new(0),
             }
         }
@@ -265,13 +269,16 @@ mod tests {
             self.ran.lock().unwrap().push(act);
             Ok(())
         }
-        async fn pap_tree(
+        async fn pap_ref(
             &self,
             _: &GuardState,
             _: &[Rect],
-        ) -> Result<Option<pap_tree::Mirror>, HelperError> {
+            r: &str,
+        ) -> Result<Option<Element>, HelperError> {
             *self.pap_reads.lock().unwrap() += 1;
-            Ok(self.pap.clone())
+            Ok(self.pap.as_ref().and_then(|now| {
+                crate::pap::desktop::ref_element_seen(now, self.pap_seen.as_ref(), r)
+            }))
         }
     }
 
@@ -527,6 +534,10 @@ mod tests {
     /// and a password field (46), a hidden window (3), and a KeePassXC
     /// window (5) that is, for a moment, not hidden.
     fn desktop() -> pap_tree::Mirror {
+        pap_tree::Mirror::from_tree(7, 1, desktop_nodes(), Some(45))
+    }
+
+    fn desktop_nodes() -> Vec<pap_tree::Node> {
         use pap_tree::{Node, RectI, Role, States};
         let rect = |x, y, w, h| Some(RectI { x, y, w, h });
         let node = |id, role, key: Option<&str>, name: &str| Node {
@@ -535,7 +546,7 @@ mod tests {
             states: States::ENABLED,
             ..Node::new(id, role)
         };
-        let nodes = vec![
+        vec![
             Node {
                 children: vec![4, 2, 3, 5],
                 bounds: rect(0, 0, 1440, 900),
@@ -589,8 +600,7 @@ mod tests {
                 bounds: rect(10, 710, 50, 20),
                 ..node(51, Role::Button, Some("unlock"), "Unlock")
             },
-        ];
-        pap_tree::Mirror::from_tree(7, 1, nodes, Some(45))
+        ]
     }
 
     #[tokio::test]
@@ -656,5 +666,76 @@ mod tests {
             Some(&Act::Click(pt(20.0, 20.0), Button::Left, 1))
         );
         assert_eq!(*s.pap_reads.lock().unwrap(), reads);
+    }
+
+    /// A key is resolved in the tree the model last saw (the newest PapRead
+    /// answered, here only the practice window), an id desktop-wide.
+    #[tokio::test]
+    async fn perform_resolves_a_key_where_the_model_looked() {
+        use pap_tree::{Node, RectI, Role, States};
+        let rect = |x, y, w, h| Some(RectI { x, y, w, h });
+        // Now: another window (6) has a "save" (61) too.
+        let mut now = desktop_nodes();
+        now[0].children.push(6);
+        now.push(Node {
+            key: Some("window.org.example.Other".into()),
+            name: "Other".into(),
+            bounds: rect(900, 450, 400, 300),
+            children: vec![61],
+            ..Node::new(6, Role::Window)
+        });
+        now.push(Node {
+            key: Some("save".into()),
+            name: "Save".into(),
+            states: States::ENABLED,
+            bounds: rect(910, 460, 100, 40),
+            ..Node::new(61, Role::Button)
+        });
+        // What the model saw: a Focused read of the practice window.
+        let mut seen: Vec<Node> = desktop_nodes()
+            .into_iter()
+            .filter(|n| [1, 2, 45].contains(&n.id))
+            .collect();
+        seen[0].children = vec![2];
+        seen[1].children = vec![45];
+
+        let mut s = FakeSurface::new(vec![]);
+        s.pap = Some(pap_tree::Mirror::from_tree(9, 1, now, Some(45)));
+        let g = FakeGuard::new(card());
+        let click = |id: &str| ComputerAction::Click {
+            target: Target::Element(ElementId(id.into())),
+            button: Button::Left,
+            count: 1,
+        };
+        // No tree answered yet: "save" is in two windows, so names nothing.
+        assert_eq!(
+            words(perform(&g, &s, &click("[save]")).await.unwrap_err()),
+            "I can't find that on screen."
+        );
+        s.pap_seen = Some(pap_tree::Mirror::from_tree(8, 1, seen, Some(45)));
+        for r in ["save", "[save]"] {
+            perform(&g, &s, &click(r)).await.unwrap();
+            assert_eq!(
+                s.ran().last(),
+                Some(&Act::Click(pt(160.0, 80.0), Button::Left, 1)),
+                "{r}: the Save the model saw"
+            );
+        }
+        // An id names a node anywhere on the desktop.
+        perform(&g, &s, &click("#61")).await.unwrap();
+        assert_eq!(
+            s.ran().last(),
+            Some(&Act::Click(pt(960.0, 480.0), Button::Left, 1))
+        );
+        // And is still refused where today's checks refuse.
+        let done = s.ran().len();
+        for r in ["#3", "#46", "#4", "#5"] {
+            assert_eq!(
+                words(perform(&g, &s, &click(r)).await.unwrap_err()),
+                "I'm not allowed to use that app or window.",
+                "{r}"
+            );
+        }
+        assert_eq!(s.ran().len(), done);
     }
 }

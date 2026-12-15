@@ -45,10 +45,14 @@ pub fn serve<R: AtspiRead>(
         );
     }
     // The caps keep every string in the table; a string sent as ref 0 would
-    // reach agentd as no name at all, so a tree that doesn't fit is a bug
-    // and is never sent.
+    // reach agentd as no name at all, so a tree that doesn't fit is a bug:
+    // it is logged (a count) and never sent. No panic: this runs holding
+    // the desktop's lock.
     if !strings_fit(&built.mirror) {
-        debug_assert!(false, "a PAP answer's strings don't fit one string table");
+        eprintln!(
+            "pap read: a tree of {} node(s) has more strings than one table holds; not sent",
+            built.mirror.len()
+        );
         return Err(HelperError::Failed(CANT_READ.into()));
     }
     Ok(PapUpdate {

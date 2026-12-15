@@ -113,12 +113,32 @@ PW="$(nodes | jq -c 'select(.role == "PasswordInput")' | head -n 1)"
 [ -n "$PW" ] || { echo "no PasswordInput node: \"password text\" didn't map" >&2; exit 1; }
 rig_assert_eq "$(printf '%s' "$PW" | secure)" true "the password field is SECURE"
 rig_assert_eq "$(printf '%s' "$PW" | jq -r 'has("value")')" false "and carries no value"
-# A text field that holds the password field is secure too, with no value.
+# Every text field above the password field (one level up, two, or more)
+# is secure too, with no value. Which layer marked it is printed for the
+# record: the reader logs (once, no names) when it finds a text field holding
+# a password field and leaves its text unread; otherwise it was the bridge's
+# rule (a node with a password field within two levels below it).
 PW_ID="$(printf '%s' "$PW" | jq -r .id)"
-OUTER="$(nodes | jq -c --argjson id "$PW_ID" 'select((.children // []) | index($id))' | head -n 1)"
-if [ -n "$OUTER" ] && [ "$(printf '%s' "$OUTER" | jq -r .role)" = TextInput ]; then
-  rig_assert_eq "$(printf '%s' "$OUTER" | secure)" true "the text field around the password field is SECURE"
-  rig_assert_eq "$(printf '%s' "$OUTER" | jq -r 'has("value")')" false "and carries no value"
+parent_of() { nodes | jq -c --argjson id "$1" 'select((.children // []) | index($id))' | head -n 1; }
+wrappers=0
+at="$PW_ID"
+while :; do
+  UP="$(parent_of "$at")"
+  [ -n "$UP" ] || break
+  [ "$(printf '%s' "$UP" | jq -r .role)" = Window ] && break
+  if [ "$(printf '%s' "$UP" | jq -r .role)" = TextInput ]; then
+    wrappers=$((wrappers + 1))
+    rig_assert_eq "$(printf '%s' "$UP" | secure)" true "the text field $wrappers level(s) around the password field is SECURE"
+    rig_assert_eq "$(printf '%s' "$UP" | jq -r 'has("value")')" false "and carries no value"
+  fi
+  at="$(printf '%s' "$UP" | jq -r .id)"
+done
+if [ "$wrappers" -eq 0 ]; then
+  echo "password wrapper: none (the password field is not inside a text field)"
+elif grep -q "a text field holds a password field" "$TMP/dump.err"; then
+  echo "password wrapper: $wrappers text field(s); SECURE from the reader (its text was never asked for)"
+else
+  echo "password wrapper: $wrappers text field(s); SECURE from the bridge's rule (the reader didn't see the password field below it)"
 fi
 if grep -q "hunter2x" "$TMP/dump.jsonl"; then
   echo "the typed password reached the frames" >&2

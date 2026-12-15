@@ -404,6 +404,26 @@ fn build<R: AtspiRead>(
     read
 }
 
+/// How many levels below a node a password field makes it secure.
+const WRAP_DEPTH: usize = 2;
+
+/// Is any of `kids` on `bus`, or of theirs down to `depth` levels, secure
+/// (as far as the cache has them)?
+fn holds_secure<R: AtspiRead>(
+    tree: &AtspiTree<R>,
+    kids: &[NodeRef],
+    bus: &str,
+    depth: usize,
+) -> bool {
+    depth > 0
+        && kids.iter().any(|k| {
+            k.bus == bus
+                && tree.cached(k).is_some_and(|c| {
+                    is_secure(&c.role, &c.states) || holds_secure(tree, &c.children, bus, depth - 1)
+                })
+        })
+}
+
 fn build_nodes<R: AtspiRead>(
     tree: &AtspiTree<R>,
     root: &NodeRef,
@@ -438,14 +458,10 @@ fn build_nodes<R: AtspiRead>(
                 }
                 let mut node = to_node(raw, (win.rect.width, win.rect.height));
                 // A field that holds a password field (a toolkit may wrap one
-                // in an outer text field) is secure too: its text, if the
-                // reader got any, never leaves the helper.
-                if raw.children.iter().any(|k| {
-                    k.bus == root.bus
-                        && tree
-                            .cached(k)
-                            .is_some_and(|c| is_secure(&c.role, &c.states))
-                }) {
+                // in an outer text field, one or two levels up) is secure
+                // too: its text, if the reader got any, never leaves the
+                // helper.
+                if holds_secure(tree, &raw.children, &root.bus, WRAP_DEPTH) {
                     node.states.insert(States::SECURE);
                     node.value = None;
                 }

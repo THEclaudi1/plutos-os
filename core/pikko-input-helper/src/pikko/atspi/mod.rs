@@ -58,6 +58,16 @@ pub struct Raw {
     pub actions: Vec<String>,
 }
 
+/// Says once per helper run, on stderr, that a text field around a password
+/// field was found and its text left unread (no names: the live test reads
+/// it to tell which layer marked the field).
+pub fn note_wrapped_password() {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        eprintln!("atspi: a text field holds a password field; its text is not read");
+    }
+}
+
 /// A password field (by role) or anything in the `secure` state: its text is
 /// never read.
 pub fn is_secure(role: &str, states: &[String]) -> bool {
@@ -136,6 +146,30 @@ fn rect_of(v: &Value) -> Option<Rect> {
 }
 
 impl FixtureAtspi {
+    /// As the real reader: is a password field among `n`'s first 8 children
+    /// on its bus, or among the first 8 of theirs?
+    fn wraps_password(&self, n: &NodeRef, raw: &Raw) -> bool {
+        let secure = |k: &NodeRef| {
+            self.nodes
+                .get(k)
+                .is_some_and(|c| crate::pikko::atspi_roles::is_secure_role(&c.raw.role))
+        };
+        let kids: Vec<&NodeRef> = raw
+            .children
+            .iter()
+            .filter(|k| k.bus == n.bus)
+            .take(8)
+            .collect();
+        kids.iter().any(|k| secure(k))
+            || kids
+                .iter()
+                .filter_map(|k| self.nodes.get(*k))
+                .flat_map(|c| c.raw.children.iter())
+                .filter(|g| g.bus == n.bus)
+                .take(8)
+                .any(secure)
+    }
+
     pub fn from_json(s: &str) -> Result<Self, String> {
         let v: Value = serde_json::from_str(s).map_err(|e| format!("fixture is not JSON: {e}"))?;
         let apps = v
@@ -295,19 +329,10 @@ impl AtspiRead for FixtureAtspi {
         // other interfaces only when the object has them.
         // As the real reader: a text field around a password field is
         // secure, and its text is never asked for.
-        let wraps = may_read_text(&raw.role, &raw.states)
-            && raw
-                .children
-                .iter()
-                .filter(|k| k.bus == n.bus)
-                .take(8)
-                .any(|k| {
-                    self.nodes
-                        .get(k)
-                        .is_some_and(|c| crate::pikko::atspi_roles::is_secure_role(&c.raw.role))
-                });
+        let wraps = may_read_text(&raw.role, &raw.states) && self.wraps_password(n, &raw);
         if wraps {
             raw.states.push("secure".into());
+            note_wrapped_password();
         }
         if may_read_text(&raw.role, &raw.states) {
             self.detail_calls.push(("Text.GetText", n.clone()));
