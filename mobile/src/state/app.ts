@@ -15,7 +15,7 @@ import {
 import { DemoComputer, DEMO_NAME } from "../demo/computer";
 import { cleanName, pair } from "../link/pairing";
 import type { Ev, Hello, PendingQuestion, Request, Res, SessionPhase } from "../link/protocol";
-import { parseQr, type QrError, type QrLink } from "../link/qrlink";
+import { parseQr, relayUrl, type QrError, type QrLink } from "../link/qrlink";
 import { LinkError } from "../link/room";
 import { randomSecret, rawStaticKey, type StaticKey } from "../noise/noise";
 import { answerMessage, approvalKey, ApprovalKeyError, type ApprovalKey } from "../native/approvalKey";
@@ -50,6 +50,8 @@ export interface Question {
   deadline: number;
   busy?: "approve" | "decline";
   error?: string;
+  /** The approval key can never sign again: the only way on is to pair again. */
+  pairAgain?: boolean;
 }
 
 export type Shot =
@@ -101,7 +103,8 @@ function signWithin(p: Promise<Signed>, ms: number): Promise<Signed> {
 export interface Connection {
   start(): void;
   stop(): void;
-  nudge(): void;
+  /** Try now; `awayMs` is how long the app was in the background. */
+  nudge(awayMs?: number): void;
   request(req: Request): Promise<Answer>;
   state: ConnState;
 }
@@ -168,6 +171,8 @@ export class App {
   private seq = 0;
   private lastShotAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** When the app went to the background, or null while it is in front. */
+  private awayAt: number | null = null;
 
   constructor(readonly deps: Deps) {
     this.state = initial(deps);
@@ -235,7 +240,9 @@ export class App {
     } catch {
       key = null;
     }
-    if (!computerKey || computerKey.length !== 32 || !key) {
+    const roomOk = /^[0-9a-f]{32}$/i.test(rec.room);
+    const relayOk = relayUrl(rec.relay, { allowLocalWs: ALLOW_LOCAL_WS }) !== null;
+    if (!computerKey || computerKey.length !== 32 || !key || !roomOk || !relayOk) {
       // A damaged record can't connect: forget it so the next launch doesn't repeat this.
       this.rec = null;
       this.deps.forget().catch(() => {});
@@ -273,10 +280,17 @@ export class App {
     this.startTicks();
   }
 
+  /** The app went to the background. */
+  sleep() {
+    if (this.awayAt === null) this.awayAt = this.deps.now();
+  }
+
   /** The page came to the front or the network came back. */
   wake() {
+    const away = this.awayAt === null ? 0 : this.deps.now() - this.awayAt;
+    this.awayAt = null;
     this.set({ online: this.deps.online() });
-    this.client?.nudge();
+    this.client?.nudge(away);
   }
 
   setOnline(online: boolean) {
@@ -601,11 +615,11 @@ export class App {
   async answer(id: string, yes: boolean) {
     const mark = (patch: Partial<Question>) =>
       this.set({ questions: this.state.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)) });
-    mark({ busy: yes ? "approve" : "decline", error: undefined });
+    mark({ busy: yes ? "approve" : "decline", error: undefined, pairAgain: undefined });
     // The computer only believes an answer the phone's hardware key signed (the demo has no computer to check).
     let sig = "";
     if (!this.state.demo) {
-      if (!this.client || !this.rec) {
+      if (!this.client || !this.rec || this.state.conn !== "live") {
         // No computer to send it to: don't ask for a fingerprint first.
         mark({ busy: undefined, error: "Not connected to your computer." });
         return;
@@ -620,7 +634,7 @@ export class App {
             : signed.error === "invalidated"
               ? "Your phone's security settings changed. Pair this phone again."
               : "Your phone couldn't confirm it's you. Try again.";
-        mark({ busy: undefined, error });
+        mark({ busy: undefined, error, pairAgain: signed.error === "invalidated" || undefined });
         return;
       }
       sig = signed.sig;

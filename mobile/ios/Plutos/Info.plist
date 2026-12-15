@@ -37,8 +37,6 @@
 	<string>Plutos uses Face ID to confirm that you approve or decline what your computer asks.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Plutos uses the camera to scan the pairing code on your computer.</string>
-	<key>NSLocationWhenInUseUsageDescription</key>
-	<string/>
 	<key>RCTNewArchEnabled</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

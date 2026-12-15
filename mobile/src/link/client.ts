@@ -41,6 +41,10 @@ export interface ClientEvents {
 
 export type Answer = { ok: true; res: Res } | { ok: false; why: string };
 
+/** Away longer than this, a live connection may be dead without knowing it. */
+export const STALE_AFTER_MS = 30_000;
+/** How long the check after coming back waits for its answer. */
+export const CHECK_MS = 5_000;
 
 export class LinkClient {
   state: ConnState = "connecting";
@@ -52,6 +56,7 @@ export class LinkClient {
   private silent = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private checking = false;
 
   constructor(
     private readonly cfg: ClientConfig,
@@ -69,11 +74,37 @@ export class LinkClient {
     this.drop("The connection was closed.");
   }
 
-  /** Try now (the page came back to the front, or the network returned). */
-  nudge() {
-    if (this.stopped || this.state === "live" || this.state === "removed" || this.running) return;
+  /**
+   * Try now (the page came back to the front, or the network returned).
+   * `awayMs` is how long the app was in the background: after a long time away
+   * a "live" socket may be half dead (the phone slept, the network changed), so
+   * ask the computer for its status and start over if it doesn't answer.
+   */
+  nudge(awayMs = 0) {
+    if (this.stopped || this.state === "removed" || this.running) return;
+    if (this.state === "live") {
+      if (awayMs > STALE_AFTER_MS) void this.check();
+      return;
+    }
     if (this.timer) clearTimeout(this.timer);
     void this.connect();
+  }
+
+  private async check() {
+    const chan = this.chan;
+    if (this.checking || !chan) return;
+    this.checking = true;
+    try {
+      const a = await this.request({ type: "status" }, CHECK_MS);
+      if (a.ok || chan !== this.chan || this.stopped || this.state === "removed") return;
+      // No answer: drop this socket and connect again now.
+      this.drop("The connection dropped.");
+      if (this.timer) clearTimeout(this.timer);
+      this.set("offline");
+      void this.connect();
+    } finally {
+      this.checking = false;
+    }
   }
 
   private set(state: ConnState) {
@@ -206,7 +237,7 @@ export class LinkClient {
   }
 
   /** Sends a request and waits for the answer that carries its id. */
-  request(req: Request): Promise<Answer> {
+  request(req: Request, ms?: number): Promise<Answer> {
     const chan = this.chan;
     if (!chan || this.state === "removed") return Promise.resolve({ ok: false, why: "Not connected to your computer." });
     const id = this.nextId++;
@@ -214,7 +245,7 @@ export class LinkClient {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         resolve({ ok: false, why: "Your computer didn't answer in time." });
-      }, this.cfg.requestMs ?? 130_000);
+      }, ms ?? this.cfg.requestMs ?? 130_000);
       this.pending.set(id, { resolve, timer });
       try {
         chan.send({ id, req });

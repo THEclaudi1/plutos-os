@@ -88,9 +88,11 @@ final class ApprovalKey: NSObject {
     var flags: SecAccessControlCreateFlags = [.privateKeyUsage]
     flags.insert(hasBiometry ? .biometryCurrentSet : .userPresence)
 
+    // WhenPasscodeSet: the key can't exist without a passcode, and iOS deletes it
+    // if the passcode is ever turned off.
     guard
       let access = SecAccessControlCreateWithFlags(
-        kCFAllocatorDefault, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, flags, nil)
+        kCFAllocatorDefault, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, flags, nil)
     else { throw Failure.other }
 
     let attributes: [String: Any] = [
@@ -123,12 +125,15 @@ final class ApprovalKey: NSObject {
   /// Signs the UTF-8 message: ECDSA over SHA-256, DER, base64. Shows the system
   /// prompt with the reason.
   private static func signature(of message: String, reason: String) throws -> String {
-    // A key bound to an older fingerprint or face can never sign again: say so
-    // before showing a prompt that cannot succeed.
-    if biometrySetChanged() { throw Failure.invalidated }
+    // A key bound to an older fingerprint or face, or made while a passcode that
+    // is now gone was set, can never sign again: say so before showing a prompt
+    // that cannot succeed.
+    if biometrySetChanged() || passcodeRemoved() { throw Failure.invalidated }
 
     let context = LAContext()
-    context.localizedReason = reason
+    // The question's summary can be empty; the prompt needs some words.
+    let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+    context.localizedReason = trimmed.isEmpty ? "Confirm it's you" : reason
     if loadState(account: modeAccount) == Data("biometry".utf8) {
       // No "Enter Password" button: a biometry-bound key cannot use the passcode.
       // A passcode-only (.userPresence) key keeps the system default.
@@ -169,6 +174,7 @@ final class ApprovalKey: NSObject {
     if error.domain == LAErrorDomain {
       switch LAError.Code(rawValue: error.code) {
       case .userCancel?, .appCancel?: return .cancelled
+      case .passcodeNotSet?: return .invalidated
       default: break
       }
     } else if error.domain == NSOSStatusErrorDomain {
@@ -207,10 +213,20 @@ final class ApprovalKey: NSObject {
     _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
     guard let now = context.evaluatedPolicyDomainState else {
       // Biometrics were turned off or all removed: the bound key cannot be used again.
-      // A lockout also leaves no state, but the set has not changed.
-      return error?.domain == LAErrorDomain && error?.code == LAError.biometryNotEnrolled.rawValue
+      // So does a removed passcode (iOS deletes the key with it). A lockout also
+      // leaves no state, but the set has not changed.
+      return error?.domain == LAErrorDomain
+        && (error?.code == LAError.biometryNotEnrolled.rawValue
+          || error?.code == LAError.passcodeNotSet.rawValue)
     }
     return now != saved
+  }
+
+  /// True when the phone no longer has a passcode: the key went with it.
+  private static func passcodeRemoved() -> Bool {
+    var error: NSError?
+    if LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) { return false }
+    return error?.domain == LAErrorDomain && error?.code == LAError.passcodeNotSet.rawValue
   }
 
   private static func stateQuery(_ account: String) -> [String: Any] {

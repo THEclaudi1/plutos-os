@@ -14,8 +14,9 @@ export function Root({ app, onScan }: { app: App; onScan?: () => void }) {
   const state = useAppState(app);
   const [scanning, setScanning] = useState(false);
   useEffect(() => {
-    // Coming back to the front: reconnect now rather than at the next retry.
-    const sub = Lifecycle.addEventListener("change", (s) => s === "active" && app.wake());
+    // Coming back to the front: reconnect now rather than at the next retry,
+    // and check a live connection if the app was away a while.
+    const sub = Lifecycle.addEventListener("change", (s) => (s === "active" ? app.wake() : app.sleep()));
     return () => sub.remove();
   }, [app]);
   const b = state.boot;

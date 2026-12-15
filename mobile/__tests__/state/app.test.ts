@@ -44,6 +44,32 @@ describe("starting", () => {
     expect(app.get().boot).toEqual({ name: "welcome" });
     expect(forget).toHaveBeenCalled();
   });
+  it.each([
+    ["a room that isn't 16 bytes of hex", { room: "not-a-room" }],
+    ["a relay that isn't an allowed address", { relay: "http://relay.example" }],
+    ["a relay that doesn't parse", { relay: "nope" }],
+  ])("goes back to welcome, and forgets, with %s", async (_name, bad) => {
+    const rec = { version: 2, linkKey: "A".repeat(43) + "=", approvalKey: "", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_only", pairedAt: 0, ...bad } as const;
+    const forget = jest.fn(async () => {});
+    const connection = jest.fn();
+    const app = new App(deps({ load: async () => ({ ...rec }), forget, connection }));
+    await app.init();
+    expect(app.get().boot).toEqual({ name: "welcome" });
+    expect(forget).toHaveBeenCalled();
+    expect(connection).not.toHaveBeenCalled();
+  });
+  it("connects with a good stored record", async () => {
+    const rec = { version: 2, linkKey: "A".repeat(43) + "=", approvalKey: "", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_only", pairedAt: 0 } as const;
+    const forget = jest.fn(async () => {});
+    const start = jest.fn();
+    const connection = jest.fn(() => ({ start, stop() {}, nudge() {}, request: async () => ({ ok: false as const, why: "x" }), state: "connecting" as const }));
+    const app = new App(deps({ load: async () => ({ ...rec }), forget, connection }));
+    await app.init();
+    expect(app.get().boot).toEqual({ name: "main" });
+    expect(start).toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+    app.dispose();
+  });
   it("takes a scanned link, with or without the address in front", () => {
     const app = new App(deps());
     app.useScannedLink(`https://phone.example/pair${link}`);
@@ -176,6 +202,7 @@ describe("answering with the approval key", () => {
     const app = new App(d);
     (app as unknown as { rec: unknown }).rec = { ...rec };
     (app as unknown as { client: unknown }).client = { request, start() {}, stop() {}, nudge() {}, state: "live" };
+    (app as unknown as { set(p: object): void }).set({ conn: "live" });
     emit(app, { type: "question", data: q });
     return { app, request };
   }
@@ -201,8 +228,17 @@ describe("answering with the approval key", () => {
     const { app, request } = setup(async () => ({ ok: false, error: "invalidated" }));
     await app.answer(q.id, true);
     expect(request).not.toHaveBeenCalled();
-    expect(app.get().questions[0]).toMatchObject({ error: "Your phone's security settings changed. Pair this phone again." });
+    expect(app.get().questions[0]).toMatchObject({ error: "Your phone's security settings changed. Pair this phone again.", pairAgain: true });
     expect(app.get().questions[0]!.busy).toBeUndefined();
+  });
+  it("only the changed-settings error offers to pair again, and a new try clears it", async () => {
+    let result: Awaited<ReturnType<Sign>> = { ok: false, error: "invalidated" };
+    const { app } = setup(async () => result);
+    await app.answer(q.id, true);
+    expect(app.get().questions[0]!.pairAgain).toBe(true);
+    result = { ok: false, error: "unavailable" };
+    await app.answer(q.id, true);
+    expect(app.get().questions[0]!.pairAgain).toBeUndefined();
   });
   it("says to try again when the key is unavailable", async () => {
     const { app } = setup(async () => ({ ok: false, error: "unavailable" }));
@@ -225,6 +261,16 @@ describe("answering with the approval key", () => {
     expect(sign).not.toHaveBeenCalled();
     expect(app.get().questions[0]).toMatchObject({ error: "Not connected to your computer." });
   });
+  it.each(["connecting", "offline", "unreachable"] as const)("doesn't ask for a fingerprint while %s", async (conn) => {
+    const sign = jest.fn<ReturnType<Sign>, Parameters<Sign>>(async () => ({ ok: true, sig: "S" }));
+    const { app, request } = setup(sign);
+    (app as unknown as { set(p: object): void }).set({ conn });
+    await app.answer(q.id, true);
+    expect(sign).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(app.get().questions[0]).toMatchObject({ error: "Not connected to your computer." });
+    expect(app.get().questions[0]!.busy).toBeUndefined();
+  });
   it("treats a prompt that never returns as unavailable after two minutes", async () => {
     jest.useFakeTimers();
     const { app, request } = setup(() => new Promise(() => {}));
@@ -236,6 +282,25 @@ describe("answering with the approval key", () => {
     expect(request).not.toHaveBeenCalled();
     expect(app.get().questions[0]).toMatchObject({ error: "Your phone couldn't confirm it's you. Try again." });
     jest.useRealTimers();
+  });
+});
+
+describe("coming back to the front", () => {
+  it("tells the connection how long the app was away", async () => {
+    const rec = { version: 2, linkKey: "A".repeat(43) + "=", approvalKey: "", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_only", pairedAt: 0 } as const;
+    const nudge = jest.fn();
+    const d = deps({ load: async () => ({ ...rec }), connection: () => ({ start() {}, stop() {}, nudge, request: async () => ({ ok: false as const, why: "x" }), state: "live" as const }) });
+    const app = new App(d);
+    await app.init();
+    app.sleep();
+    d.clock.t += 45_000;
+    app.sleep(); // a second background event keeps the first time
+    app.wake();
+    expect(nudge).toHaveBeenLastCalledWith(45_000);
+    // Waking without having slept (the Try again button) is no time away.
+    app.wake();
+    expect(nudge).toHaveBeenLastCalledWith(0);
+    app.dispose();
   });
 });
 

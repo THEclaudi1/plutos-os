@@ -87,6 +87,7 @@ const ACTIONS = [
   "startDemo",
   "leaveDemo",
   "wake",
+  "sleep",
 ] as const;
 
 export type FakeApp = { [K in (typeof ACTIONS)[number]]: jest.Mock };

@@ -51,6 +51,7 @@ function Card({ app, q, now, can }: { app: App; q: Question; now: number; can: b
           <T style={s.bad}>{q.error}</T>
         </View>
       )}
+      {q.pairAgain && <Button kind="soft" label="Pair again" onPress={() => app.forget()} />}
       {can ? (
         <View style={s.answers}>
           <Button

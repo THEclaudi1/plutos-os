@@ -29,9 +29,9 @@ export async function loadPairing(): Promise<PairingRecord | null> {
     if (!item) return null;
     password = item.password;
   } catch {
-    // An unreadable item (for example a lost Keystore key after a restore)
-    // is the same as no pairing.
-    await forgetQuietly();
+    // The Keychain or Keystore could not be read just now (it may be locked, or
+    // busy): no pairing this time, but keep the item. Only an item that was read
+    // and is broken is removed, below.
     return null;
   }
   try {

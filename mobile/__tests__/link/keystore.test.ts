@@ -85,9 +85,14 @@ test("staticKeyOf yields a 32-byte public key", () => {
   expect(k.publicKey.length).toBe(32);
 });
 
-test("load returns null when the Keychain read rejects", async () => {
+test("load returns null, and keeps the item, when the Keychain read rejects", async () => {
+  await savePairing(rec);
   (Keychain.getGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("decrypt failed"));
   await expect(loadPairing()).resolves.toBeNull();
+  expect(Keychain.resetGenericPassword).not.toHaveBeenCalled();
+  expect(mockStore.has(SERVICE)).toBe(true);
+  // A later read that works still finds the pairing.
+  expect(await loadPairing()).toEqual(rec);
 });
 
 test("load returns null when the cleanup also rejects", async () => {
@@ -95,6 +100,11 @@ test("load returns null when the cleanup also rejects", async () => {
   (Keychain.resetGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("reset failed"));
   await expect(loadPairing()).resolves.toBeNull();
   (Keychain.getGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("decrypt failed"));
-  (Keychain.resetGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("reset failed"));
   await expect(loadPairing()).resolves.toBeNull();
+});
+
+test("a stored item that is not an object is removed", async () => {
+  mockStore.set(SERVICE, { username: "pairing", password: "null" });
+  expect(await loadPairing()).toBeNull();
+  expect(mockStore.has(SERVICE)).toBe(false);
 });
