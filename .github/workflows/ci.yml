@@ -472,7 +472,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The phone app (mobile/): whether the change touches it or this workflow. The three
+  # The phone app (mobile/): whether the change touches it or this workflow. The four
   # mobile jobs below run only then (a pull request's changed files, or a push's).
   mobile-changes:
     if: github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
@@ -560,6 +560,26 @@ jobs:
         working-directory: mobile/ios
       - run: xcodebuild -workspace Plutos.xcworkspace -scheme Plutos -sdk iphonesimulator -configuration Debug build CODE_SIGNING_ALLOWED=NO
         working-directory: mobile/ios
+
+  # The phone app against the real pikko-linkd and plutos-relay (both built here).
+  mobile-interop:
+    needs: mobile-changes
+    if: needs.mobile-changes.outputs.changed == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run test:interop
 
   # Weekly: has Ubuntu's labwc moved past the version pikko-labwc is cut from?
   # Fails (exit 1) when it has, so the maintainer is told.
