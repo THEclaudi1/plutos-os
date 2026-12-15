@@ -731,8 +731,8 @@ pub fn shell_sources(sources: &Sources) -> Vec<(String, (i32, u32))> {
 /// helper started after it may hold the path by then).
 pub struct Listener {
     path: PathBuf,
-    /// The inode of the socket file it bound; None while it waits.
-    bound: Arc<Mutex<Option<u64>>>,
+    /// The socket file it bound; None while it waits.
+    bound: Arc<Mutex<Option<Arc<Pinned>>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -750,20 +750,75 @@ impl Listener {
 impl Drop for Listener {
     fn drop(&mut self) {
         self.task.abort();
-        let ours = *self.bound.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ino) = ours {
-            remove_if(&self.path, ino);
+        let ours = lock_any(&self.bound).take();
+        if let Some(pin) = ours {
+            remove_if(&self.path, &pin);
         }
     }
 }
 
-/// Removes the file at `path` only if it is still the one with inode
-/// `ino` (another helper may have put its own socket there since). True
-/// when the path is free now: removed, or there was nothing.
-pub fn remove_if(path: &Path, ino: u64) -> bool {
-    use std::os::unix::fs::MetadataExt;
+/// A file, known by its device and inode, and held (Linux: an `O_PATH`
+/// descriptor) so that number can't go to another file while it is held:
+/// otherwise a socket removed and bound again in a moment often gets the
+/// same inode number, and "still the same file" would be wrong.
+pub struct Pinned {
+    dev: u64,
+    ino: u64,
+    _held: Option<std::fs::File>,
+}
+
+impl Pinned {
+    /// The file at `path` now (a link itself, not where it points).
+    pub fn of(path: &Path) -> std::io::Result<Pinned> {
+        use std::os::unix::fs::MetadataExt;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::{FromRawFd, OwnedFd};
+            use std::os::unix::ffi::OsStrExt;
+            let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+            // SAFETY: a valid C string; the descriptor is ours to own.
+            let fd = unsafe {
+                libc::open(
+                    c.as_ptr(),
+                    libc::O_PATH | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+                )
+            };
+            if fd < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // SAFETY: just opened, owned by nobody else.
+            let file = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+            let m = file.metadata()?;
+            Ok(Pinned {
+                dev: m.dev(),
+                ino: m.ino(),
+                _held: Some(file),
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let m = std::fs::symlink_metadata(path)?;
+            Ok(Pinned {
+                dev: m.dev(),
+                ino: m.ino(),
+                _held: None,
+            })
+        }
+    }
+
+    /// Whether the file at `path` is this one.
+    pub fn is_at(&self, path: &Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::symlink_metadata(path).is_ok_and(|m| m.dev() == self.dev && m.ino() == self.ino)
+    }
+}
+
+/// Removes the file at `path` only if it is still `pin` (another helper may
+/// have put its own socket there since). True when the path is free now:
+/// removed, or there was nothing.
+pub fn remove_if(path: &Path, pin: &Pinned) -> bool {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.ino() == ino => match std::fs::remove_file(path) {
+        Ok(_) if pin.is_at(path) => match std::fs::remove_file(path) {
             Ok(()) => true,
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         },
@@ -824,8 +879,8 @@ pub fn listen_with(
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     let bound = Arc::new(Mutex::new(None));
     let first = claim(&path, &*peers, false);
-    if let Ok(Claim::Bound(_, ino)) = &first {
-        *lock_any(&bound) = Some(*ino);
+    if let Ok(Claim::Bound(_, pin)) = &first {
+        *lock_any(&bound) = Some(pin.clone());
     }
     let task = tokio::spawn(serve_socket(
         path.clone(),
@@ -853,7 +908,7 @@ struct Shared {
 
 enum Claim {
     /// Bound, with the socket file's inode.
-    Bound(tokio::net::UnixListener, u64),
+    Bound(tokio::net::UnixListener, Arc<Pinned>),
     /// Another helper serves it.
     Held,
     /// Its queue is full: someone serves it, or stalls it on purpose.
@@ -865,8 +920,15 @@ enum Claim {
 /// Takes the socket path unless another helper serves it (`take_full`:
 /// a full queue doesn't count as one).
 fn claim(path: &Path, peers: &dyn Peers, take_full: bool) -> std::io::Result<Claim> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
+    use std::os::unix::fs::PermissionsExt;
+    // The file as it is now, held until the end, so that "still the file
+    // probed" can't be fooled by a new socket given the same inode number.
+    let probed = match Pinned::of(path) {
+        Ok(p) => Some(p),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(probed) = probed {
         match peers.probe(path) {
             Ok(s) => {
                 let helper = match (peers.server(s.as_fd()), peers.me()) {
@@ -889,14 +951,14 @@ fn claim(path: &Path, peers: &dyn Peers, take_full: bool) -> std::io::Result<Cla
             Err(_) => {}
         }
         // Only the file probed: another helper may have just bound its own.
-        if !remove_if(path, meta.ino()) {
+        if !remove_if(path, &probed) {
             return Ok(Claim::Moved);
         }
     }
     let listener = tokio::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
-    let ino = std::fs::symlink_metadata(path)?.ino();
-    Ok(Claim::Bound(listener, ino))
+    let pin = Pinned::of(path)?;
+    Ok(Claim::Bound(listener, Arc::new(pin)))
 }
 
 /// Waits for the socket if another helper holds it, then accepts, and
@@ -905,13 +967,13 @@ async fn serve_socket(
     path: PathBuf,
     first: std::io::Result<Claim>,
     retry: Duration,
-    bound: Arc<Mutex<Option<u64>>>,
+    bound: Arc<Mutex<Option<Arc<Pinned>>>>,
     shared: Shared,
 ) {
     let mut next = Some(first);
     loop {
-        let (listener, ino) = wait_for_socket(&path, &mut next, retry, &shared).await;
-        *lock_any(&bound) = Some(ino);
+        let (listener, pin) = wait_for_socket(&path, &mut next, retry, &shared).await;
+        *lock_any(&bound) = Some(pin.clone());
         let mut checked = tokio::time::Instant::now();
         loop {
             if let Ok(r) = tokio::time::timeout(retry, listener.accept()).await {
@@ -924,7 +986,7 @@ async fn serve_socket(
             }
             if checked.elapsed() >= retry {
                 checked = tokio::time::Instant::now();
-                if !still_ours(&path, ino) {
+                if !pin.is_at(&path) {
                     eprintln!("pap interim: the socket file was replaced; claiming it again");
                     break;
                 }
@@ -934,19 +996,13 @@ async fn serve_socket(
     }
 }
 
-/// Whether the file at `path` is still the socket with inode `ino`.
-fn still_ours(path: &Path, ino: u64) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.ino() == ino)
-}
-
 /// Claims the socket every `retry` until it is this helper's.
 async fn wait_for_socket(
     path: &Path,
     next: &mut Option<std::io::Result<Claim>>,
     retry: Duration,
     shared: &Shared,
-) -> (tokio::net::UnixListener, u64) {
+) -> (tokio::net::UnixListener, Arc<Pinned>) {
     let mut said = false;
     let mut fulls = 0;
     loop {
@@ -955,11 +1011,11 @@ async fn wait_for_socket(
             None => claim(path, &*shared.peers, fulls >= FULL_TRIES),
         };
         match c {
-            Ok(Claim::Bound(l, ino)) => {
+            Ok(Claim::Bound(l, pin)) => {
                 if said {
                     eprintln!("pap interim: the socket is this helper's now");
                 }
-                return (l, ino);
+                return (l, pin);
             }
             Ok(Claim::Full) => fulls += 1,
             Ok(Claim::Held | Claim::Moved) => {
