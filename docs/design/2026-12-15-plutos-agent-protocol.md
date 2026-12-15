@@ -201,8 +201,13 @@ sleeping and looking again.
 - **Diff:** upserted nodes, removed ids, new focus. Unlike AccessKit, an
   upsert carries only the fields that changed, plus the node id. A change
   too big for one frame (scrolling a long page moves every node) is sent as
-  consecutive diff frames marked `more` until the last; the reader applies
-  them as one change.
+  consecutive diff frames marked `more` until the last. The reader:
+  1. holds the frames marked `more` and applies them, with the next frame
+     not marked `more`, as one change, checking the tree only then;
+  2. drops the held frames and asks for a snapshot on a base sequence gap
+     among them, as for any gap;
+  3. drops the held frames when a snapshot, or any frame that is not a
+     diff, arrives for that surface while it holds them.
 - **Text delta:** an insert or delete range inside one node's value, so
   typing in a long essay doesn't resend the essay.
 - **Settle:** the app reports busy or idle for the surface. A page load, a
