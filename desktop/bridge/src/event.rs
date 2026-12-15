@@ -805,6 +805,12 @@ pub enum Event {
     Privacy {
         camera: Vec<String>,
         microphone: Vec<String>,
+        /// The names above that are on the never-show list: the dots show
+        /// them, and the assistant's PAP tree calls each "an app". Left out
+        /// when there are none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        never_show: Option<Vec<String>>,
     },
     /// The phones connected now through the phone link, for the menu bar's
     /// phone dot: their names, plain text, at most six, and nothing else.

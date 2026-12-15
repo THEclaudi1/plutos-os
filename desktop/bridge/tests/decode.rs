@@ -420,10 +420,22 @@ fn dock_events_have_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(Event::Privacy {
             camera: vec!["Camera".into()],
-            microphone: vec![]
+            microphone: vec![],
+            never_show: None,
         })
         .unwrap(),
         serde_json::json!({"event":"privacy","data":{"camera":["Camera"],"microphone":[]}})
+    );
+    // A never-show app among them is named (for the dot), and marked.
+    assert_eq!(
+        serde_json::to_value(Event::Privacy {
+            camera: vec![],
+            microphone: vec!["Notes".into(), "KeePassXC".into()],
+            never_show: Some(vec!["KeePassXC".into()]),
+        })
+        .unwrap(),
+        serde_json::json!({"event":"privacy","data":{"camera":[],
+            "microphone":["Notes","KeePassXC"],"never_show":["KeePassXC"]}})
     );
     // The phone dot: the names of the phones connected now, none for no dot.
     assert_eq!(

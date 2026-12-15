@@ -19,7 +19,7 @@ use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ClockFormat, FrontApp, FrontTracker, LocalTime, clock_text, front_app,
 };
-use pikko_shell_core::nevershow::NeverShowFile;
+use pikko_shell_core::nevershow::{NeverShowFile, never_show_names};
 use pikko_shell_core::toplevel::Toplevel;
 use pikko_web_host::layer::{Edges, LayerSpec};
 
@@ -92,15 +92,7 @@ impl MenuBarState {
         Event::MenuBar {
             front_app: self.front_app.as_ref().map(|f| f.name.clone()),
             front_detail: self.front_app.as_ref().map(|f| f.detail.clone()),
-            front_never_show: self
-                .front_app
-                .as_ref()
-                .filter(|f| {
-                    self.never_show
-                        .current()
-                        .hides_app(self.front_app_id.as_deref(), &f.name)
-                })
-                .map(|_| true),
+            front_never_show: self.front_never_show().then_some(true),
             clock: self.clock.clone(),
             wifi: self.wifi.clone(),
             network: self.network,
@@ -136,6 +128,22 @@ impl MenuBarState {
     pub fn drop_menu(&mut self, app_id: &str) -> bool {
         let had = self.menus.remove(app_id).is_some();
         had && self.front_app_id.as_deref() == Some(app_id)
+    }
+
+    /// Whether the app in front is on the never-show list (its name is
+    /// shown, never named to the assistant).
+    pub fn front_never_show(&self) -> bool {
+        self.front_app.as_ref().is_some_and(|f| {
+            self.never_show
+                .current()
+                .hides_app(self.front_app_id.as_deref(), &f.name)
+        })
+    }
+
+    /// The names among `names` (apps using the camera or the microphone)
+    /// that are on the never-show list.
+    pub fn never_show_names<'a>(&self, names: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+        never_show_names(names, &self.never_show.current())
     }
 
     /// The front app's name, as shown (for the ask bar's placeholder).

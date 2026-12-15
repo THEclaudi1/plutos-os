@@ -145,6 +145,21 @@ pub fn mark_dock(apps: &mut [DockApp], windows: &[Toplevel], list: &NeverShow) {
 /// A file's modification time and size, when it exists.
 type Stamp = Option<(SystemTime, u64)>;
 
+/// The names among `names` (apps using the camera or the microphone) that
+/// are on the list, each once, in order.
+pub fn never_show_names<'a>(
+    names: impl IntoIterator<Item = &'a String>,
+    list: &NeverShow,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for n in names {
+        if list.hides_app(Some(n), n) && !out.contains(n) {
+            out.push(n.clone());
+        }
+    }
+    out
+}
+
 /// `~/.config/pikko/never-show.toml`, read again whenever it changes.
 #[derive(Debug)]
 pub struct NeverShowFile {
@@ -275,6 +290,22 @@ mod tests {
         mark_dock(&mut apps, &windows, &l);
         let marked: Vec<Option<bool>> = apps.iter().map(|a| a.never_show).collect();
         assert_eq!(marked, [None, Some(true), Some(true), None, Some(true)]);
+    }
+
+    #[test]
+    fn capture_apps_on_the_list_are_named_once() {
+        let l = NeverShow::default();
+        let camera = ["Firefox".to_owned(), "KeePassXC".to_owned()];
+        let mic = [
+            "KeePassXC".to_owned(),
+            "Bitwarden".to_owned(),
+            "Notes".to_owned(),
+        ];
+        assert_eq!(
+            never_show_names(camera.iter().chain(&mic), &l),
+            ["KeePassXC", "Bitwarden"]
+        );
+        assert!(never_show_names(&["Notes".to_owned()], &l).is_empty());
     }
 
     #[test]

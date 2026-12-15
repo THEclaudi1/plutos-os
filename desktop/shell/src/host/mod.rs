@@ -30,7 +30,7 @@ use pikko_shell_core::dock::{
     DOCK_HEIGHT, DockAgent, page_query, reserved_height, resting_input_height,
 };
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
-use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
+use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, ask_placeholder_for, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::outputs::{
@@ -3033,9 +3033,15 @@ impl Host {
 
     fn privacy_event(&self) -> Event {
         let p = self.privacy.borrow();
+        let hidden = self
+            .menubar
+            .borrow()
+            .never_show_names(p.camera.iter().chain(&p.microphone));
         Event::Privacy {
             camera: p.camera.clone(),
             microphone: p.microphone.clone(),
+            // Never named to the assistant (the page calls each "an app").
+            never_show: (!hidden.is_empty()).then_some(hidden),
         }
     }
 
@@ -5531,7 +5537,11 @@ fn shell_open(
         // placeholder. The name stays in the shell; nothing goes to agentd.
         ShellTarget::AskBar => {
             let host = host.ok_or(NOT_OPEN)?;
-            let placeholder = ask_placeholder(host.menubar.borrow().front_name());
+            // A never-show app in front is not named.
+            let placeholder = {
+                let bar = host.menubar.borrow();
+                ask_placeholder_for(bar.front_name(), bar.front_never_show())
+            };
             host.focus_ask_bar(Some(placeholder));
             Ok(json!(true))
         }

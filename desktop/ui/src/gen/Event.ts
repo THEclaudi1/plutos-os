@@ -65,7 +65,13 @@ front_never_show?: boolean, clock: string, wifi: WifiView | null, network: Netwo
  * Plutos is looking at the screen (computer control): the bar
  * shows a small dot labelled "Plutos is looking at your screen".
  */
-looking: boolean, } } | { "event": "app_menu", "data": { app_id: string, groups: Array<MenuGroup>, } } | { "event": "glass", "data": { version: number, } } | { "event": "dock", "data": { pinned: Array<DockApp>, running: Array<DockApp>, } } | { "event": "ask_bar_focus", "data": { placeholder: string, } } | { "event": "dock_canned_ask", "data": { kind: CannedAsk, } } | { "event": "keyboard_released" } | { "event": "dock_autohide", "data": { on: boolean, } } | { "event": "lock_auth", "data": { state: LockAuthState, } } | { "event": "lock_caps", "data": { on: boolean, } } | { "event": "lock_view", "data": { time: string, date: string, cards: Array<SleptCardView>, held: string | null, } } | { "event": "lock_reply", "data": LockCard } | { "event": "greeter", "data": GreeterState } | { "event": "first_run", "data": FirstRunView } | { "event": "tour_hint", "data": { chip: string | null, } } | { "event": "keyboard_focus" } | { "event": "force_quit_open" } | { "event": "privacy", "data": { camera: Array<string>, microphone: Array<string>, } } | { "event": "phone", "data": { names: Array<string>, } } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, 
+looking: boolean, } } | { "event": "app_menu", "data": { app_id: string, groups: Array<MenuGroup>, } } | { "event": "glass", "data": { version: number, } } | { "event": "dock", "data": { pinned: Array<DockApp>, running: Array<DockApp>, } } | { "event": "ask_bar_focus", "data": { placeholder: string, } } | { "event": "dock_canned_ask", "data": { kind: CannedAsk, } } | { "event": "keyboard_released" } | { "event": "dock_autohide", "data": { on: boolean, } } | { "event": "lock_auth", "data": { state: LockAuthState, } } | { "event": "lock_caps", "data": { on: boolean, } } | { "event": "lock_view", "data": { time: string, date: string, cards: Array<SleptCardView>, held: string | null, } } | { "event": "lock_reply", "data": LockCard } | { "event": "greeter", "data": GreeterState } | { "event": "first_run", "data": FirstRunView } | { "event": "tour_hint", "data": { chip: string | null, } } | { "event": "keyboard_focus" } | { "event": "force_quit_open" } | { "event": "privacy", "data": { camera: Array<string>, microphone: Array<string>, 
+/**
+ * The names above that are on the never-show list: the dots show
+ * them, and the assistant's PAP tree calls each "an app". Left out
+ * when there are none.
+ */
+never_show?: Array<string>, } } | { "event": "phone", "data": { names: Array<string>, } } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, 
 /**
  * This computer has a Wi-Fi adapter.
  */

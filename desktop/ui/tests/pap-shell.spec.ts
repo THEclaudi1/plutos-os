@@ -330,3 +330,59 @@ test.describe("at scale 2", () => {
     for (const [k, v] of Object.entries(box)) expect(Math.abs(b[k as keyof typeof b] - v), k).toBeLessThanOrEqual(1);
   });
 });
+
+// ---- A never-show app stays unnamed everywhere in the menu bar's tree
+
+const VAULT_MENUS: Event = {
+  event: "app_menu",
+  data: {
+    app_id: "org.keepassxc.KeePassXC",
+    groups: [{ label: "Entry", items: [{ id: "copy", label: "Copy password", shortcut: null, enabled: true, checked: null, separator: false }] }],
+  },
+};
+
+/** A fresh whole snapshot (after a resync), so diffs can't hide anything. */
+async function freshSnapshot(page: Page) {
+  const snapshots = async () => (await frames(page)).filter((f) => f.kind === "snapshot" && !f.more).length;
+  const before = await snapshots();
+  await emit(page, { event: "pap_resync" });
+  await expect.poll(snapshots).toBeGreaterThan(before);
+}
+
+test("a_never_show_front_apps_menus_are_left_out", async ({ page }) => {
+  await mount(page, "menubar", [BAR(VAULT, "org.keepassxc.KeePassXC · Passwords.kdbx", true), VAULT_MENUS], OBSERVED);
+  await snapshotSent(page);
+  await expect(page.getByRole("navigation", { name: `${VAULT} menus` })).toBeVisible();
+  await freshSnapshot(page);
+  const text = await allText(page);
+  expect(text).not.toContain(VAULT);
+  expect(text).not.toContain("Copy password");
+  expect(text).not.toContain("Entry");
+});
+
+test("an_ordinary_front_apps_menus_are_in_the_tree", async ({ page }) => {
+  await mount(page, "menubar", [BAR("Notes", "org.pikkoos.Notes · Groceries"), { ...VAULT_MENUS, data: { ...(VAULT_MENUS as Extract<Event, { event: "app_menu" }>).data, app_id: "notes" } }], OBSERVED);
+  await snapshotSent(page);
+  await named(page, "Notes menus");
+  expect(await allText(page)).not.toContain("Groceries");
+});
+
+test("a_never_show_app_using_the_microphone_is_an_app", async ({ page }) => {
+  const privacy: Event = { event: "privacy", data: { camera: [], microphone: ["Notes", VAULT, "Bitwarden"], never_show: [VAULT, "Bitwarden"] } };
+  await mount(page, "menubar", [BAR("Files", "")], OBSERVED);
+  await snapshotSent(page);
+  await emit(page, privacy);
+  // The dot stays, and says an app uses the microphone.
+  const dot = page.locator('[data-part="privacy-microphone"]');
+  await expect(dot).toHaveAccessibleName("Microphone is in use by Notes, an app");
+  await dot.click();
+  // On screen the card names them all (the person's own screen)...
+  await expect(page.locator(".privacy-apps li")).toHaveText(["Notes", VAULT, "Bitwarden"]);
+  await freshSnapshot(page);
+  // ...and the assistant's tree never does.
+  const text = await allText(page);
+  expect(text).toContain("Microphone is in use by Notes, an app");
+  expect(text).not.toContain(VAULT);
+  expect(text).not.toContain("Bitwarden");
+  expect((await nodes(page)).some((n) => n.name === "Notes")).toBe(true);
+});

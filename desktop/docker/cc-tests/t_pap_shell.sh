@@ -10,7 +10,10 @@
 # PIKKO_PAP_INTERIM_SHELL_EXE.
 #   dock_items_are_listed_without_actions
 #   ccbar_and_cards_never_appear
-#   never_show_apps_and_window_titles_never_appear
+#   never_show_apps_and_window_titles_never_appear (the dock, the menu bar,
+#     its app menus, and the ask bar's "Ask to change" placeholder; the
+#     privacy dots' names are covered in tests/pap-shell.spec.ts, as the rig
+#     has no PipeWire stream to show one)
 #   actions_from_shell_are_stripped
 # The practice app plays an ordinary app with a window title, then (on the
 # never-show list in $HOME/.config/pikko/never-show.toml, read by the shell
@@ -206,6 +209,12 @@ printf '%s\n' "$SHELL_TEXT3" | grep -qF "All apps" || { echo "no dock tree in th
 for t in "$PRACTICE_NAME" "$PRACTICE_TITLE" "$PRACTICE"; do
   rig_assert_eq "$(printf '%s\n' "$SHELL_TEXT3" | grep -cF "$t" || true)" 0 "no \"$t\" (a never-show app) in the shell's trees"
 done
+# In front (it just opened), it is not named in the ask bar either: the
+# menu bar's "Ask to change" leaves its name out.
+REPLY="$(shell_call_as menu_bar '{"id":7,"body":{"call":"shell_open","args":{"target":"ask_bar"}}}')"
+rig_assert_eq "$(reply_err "$REPLY")" "" "Ask to change is answered"
+rig_assert_eq "$(shell_json 's["ask_placeholder"]')" "Ask to change this app" "the ask bar does not name a never-show app"
+rig_key Escape || true
 echo "ok: never_show_apps_and_window_titles_never_appear"
 
 # ---- actions_from_shell_are_stripped

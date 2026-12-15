@@ -73,6 +73,17 @@ const CAPTURES: readonly Capture[] = ["camera", "microphone"];
 const CAPTURE_NAME: Record<Capture, string> = { camera: "Camera", microphone: "Microphone" };
 const NO_PRIVACY: Record<Capture, string[]> = { camera: [], microphone: [] };
 
+/** `apps` as the assistant may hear them: an app on the never-show list
+ * (`hidden`) is "an app" (once), never its name. */
+function unnamed(apps: string[], hidden: string[]): string[] {
+  const out: string[] = [];
+  for (const a of apps) {
+    const n = hidden.includes(a) ? "an app" : a;
+    if (n !== "an app" || !out.includes(n)) out.push(n);
+  }
+  return out;
+}
+
 const BAR_HEIGHT = 32;
 /** Tapping Super (labwc's rc.xml) gives the keyboard to the ask bar. */
 const ASK_LABEL = "Ask Plutos (Super)";
@@ -151,6 +162,8 @@ function MenuBar() {
   const [present, setPresent] = useState({ available: false, on: false });
   /** The apps using the camera and the microphone now (the host reads PipeWire). */
   const [privacy, setPrivacy] = useState(NO_PRIVACY);
+  /** The capture apps on the never-show list. */
+  const [privacyHidden, setPrivacyHidden] = useState<string[]>([]);
   /** The phones connected through the phone link now (names; none, no dot). */
   const [phones, setPhones] = useState<string[]>([]);
   const [layouts, setLayouts] = useState<KeyboardLayoutView>(NO_LAYOUTS);
@@ -179,7 +192,10 @@ function MenuBar() {
       on("present", setPresent),
       on("keyboard_layout", setLayouts),
       on("phone", (d) => setPhones(d.names)),
-      on("privacy", (d) => setPrivacy({ camera: d.camera, microphone: d.microphone })),
+      on("privacy", (d) => {
+        setPrivacy({ camera: d.camera, microphone: d.microphone });
+        setPrivacyHidden(d.never_show ?? []);
+      }),
       on("keyboard_focus", () => {
         engagedRef.current = true;
         setEngaged(true);
@@ -664,7 +680,13 @@ function MenuBar() {
             {front}
           </h1>
           {appMenus.groups.length > 0 && (
-            <nav class="appmenus" data-part="app-menus" aria-label={`${front} menus`}>
+            <nav
+              class="appmenus"
+              data-part="app-menus"
+              aria-label={`${front} menus`}
+              // A never-show app in front is not named to the assistant.
+              data-pap-omit={bar.front_never_show ? "" : undefined}
+            >
               {appMenus.groups.map((g, i) => {
                 const isOpen = popup?.kind === "appmenu" && popup.index === i;
                 return (
@@ -707,7 +729,9 @@ function MenuBar() {
                 class="privacy"
                 data-part={`privacy-${which}`}
                 data-capture={which}
-                aria-label={`${CAPTURE_NAME[which]} is in use by ${privacy[which].join(", ")}`}
+                // A never-show app is "an app" here (this name is what the
+                // assistant's tree reads); the dot still shows.
+                aria-label={`${CAPTURE_NAME[which]} is in use by ${unnamed(privacy[which], privacyHidden).join(", ")}`}
                 title={`${CAPTURE_NAME[which]} is in use`}
                 aria-haspopup="dialog"
                 aria-expanded={popup?.kind === "privacy" && popup.which === which ? "true" : "false"}
@@ -787,7 +811,7 @@ function MenuBar() {
               {shown.text}
             </p>
           ) : shown.kind === "privacy" ? (
-            <PrivacyCard which={shown.which} apps={privacy[shown.which]} onClose={close} />
+            <PrivacyCard which={shown.which} apps={privacy[shown.which]} hidden={privacyHidden} onClose={close} />
           ) : shown.kind === "jobs" ? (
             <Menu
               id={JOBS_MENU_ID}
@@ -915,7 +939,7 @@ function jobsText(jobs: { running: number; waiting: number }): string {
 /** Which apps are using the camera or the microphone: app names as text
  * nodes. It goes by itself when the use stops (the dot goes, and the card
  * with it). */
-function PrivacyCard({ which, apps, onClose }: { which: Capture; apps: string[]; onClose(): void }) {
+function PrivacyCard({ which, apps, hidden, onClose }: { which: Capture; apps: string[]; hidden: string[]; onClose(): void }) {
   const done = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => done.current?.focus(), []);
   const onKeyDown = (e: KeyboardEvent) => {
@@ -934,7 +958,10 @@ function PrivacyCard({ which, apps, onClose }: { which: Capture; apps: string[];
       <p class="privacy-by">{apps.length === 1 ? "Being used by" : "Being used by these apps"}</p>
       <ul class="privacy-apps" aria-label="Apps">
         {apps.map((a) => (
-          <li dir="auto">{a}</li>
+          // A never-show app is shown here, and left out of the assistant's tree.
+          <li dir="auto" data-pap-omit={hidden.includes(a) ? "" : undefined}>
+            {a}
+          </li>
         ))}
       </ul>
       <button type="button" class="about-done" ref={done} onClick={onClose}>
