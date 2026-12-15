@@ -453,6 +453,11 @@ pub struct DockApp {
     pub windows: Vec<u32>,
     /// The one of them that has the keyboard, if any (a click minimises it).
     pub active_window: Option<u32>,
+    /// The app is on the never-show list: the dock shows it, and leaves it
+    /// out of what the assistant reads (its PAP tree). Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub never_show: Option<bool>,
 }
 
 /// One of a notification's buttons: `action` is the app's name for it (sent
@@ -693,6 +698,12 @@ pub enum Event {
     MenuBar {
         front_app: Option<String>,
         front_detail: Option<String>,
+        /// The app in front is on the never-show list: the bar shows its
+        /// name, and leaves it out of what the assistant reads (its PAP
+        /// tree). Left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        front_never_show: Option<bool>,
         clock: String,
         wifi: Option<WifiView>,
         network: NetworkKind,

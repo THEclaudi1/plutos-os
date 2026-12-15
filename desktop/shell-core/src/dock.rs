@@ -254,6 +254,7 @@ impl Group {
             detail: (!lines.is_empty()).then(|| lines.join("\n")),
             windows: self.windows,
             active_window: self.active,
+            never_show: None,
         }
     }
 }

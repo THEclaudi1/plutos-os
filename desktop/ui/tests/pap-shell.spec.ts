@@ -59,7 +59,7 @@ async function snapshotSent(page: Page) {
  * render after its first snapshot, so a later diff may bring it). */
 async function named(page: Page, name: string): Promise<PapPageNode> {
   await expect.poll(async () => (await nodes(page)).some((n) => n.name === name)).toBe(true);
-  return (await nodes(page)).find((n) => n.name === name)!;
+  return (await nodes(page)).findLast((n) => n.name === name)!;
 }
 
 /** Every text a node carries, for looking for what must never be read. */
@@ -182,4 +182,151 @@ test("a_resync_sends_a_fresh_snapshot", async ({ page }) => {
   await expect.poll(snapshots).toBeGreaterThan(before);
   const opens = (await calls(page)).filter((c) => c.call === "pap_open").length;
   expect(opens).toBe(2);
+});
+
+// ---- What the shell's trees never say (review of Task 15)
+
+/** Every text the frames so far carry, in any field. */
+async function allText(page: Page): Promise<string> {
+  return (await nodes(page)).flatMap(texts).join("\n");
+}
+
+const SECRET_TITLE = "Bank statement - Private";
+const VAULT = "KeePassXC";
+
+const DOCK_WITH_SECRETS: Event = {
+  event: "dock",
+  data: {
+    pinned: [
+      { desktop_id: "org.gnome.Nautilus.desktop", name: "Files", detail: null, windows: [], active_window: null },
+      {
+        desktop_id: "org.keepassxc.KeePassXC.desktop",
+        name: VAULT,
+        detail: "org.keepassxc.KeePassXC · Passwords.kdbx",
+        windows: [7],
+        active_window: null,
+        never_show: true,
+      },
+    ],
+    running: [
+      {
+        desktop_id: "firefox_firefox.desktop",
+        name: "Firefox",
+        detail: `firefox_firefox · ${SECRET_TITLE}`,
+        windows: [3],
+        active_window: 3,
+      },
+    ],
+  },
+};
+
+const BAR = (front: string, detail: string, never?: boolean): Event => ({
+  event: "menu_bar",
+  data: {
+    front_app: front,
+    front_detail: detail,
+    ...(never ? { front_never_show: true } : {}),
+    clock: "Fri 27 Nov  10:42",
+    wifi: null,
+    network: "cable",
+    battery: null,
+    looking: false,
+  },
+});
+
+test("hover_titles_never_enter_the_dock_tree", async ({ page }) => {
+  await mount(page, "dock", [DOCK_WITH_SECRETS], OBSERVED);
+  await snapshotSent(page);
+  await named(page, "Firefox, open");
+  const text = await allText(page);
+  expect(text).not.toContain(SECRET_TITLE);
+  expect(text).not.toContain("firefox_firefox");
+  // The dock still says what it shows.
+  expect(text).toContain("Files");
+});
+
+test("a_never_show_app_is_left_out_of_the_dock_tree", async ({ page }) => {
+  await mount(page, "dock", [DOCK_WITH_SECRETS], OBSERVED);
+  await snapshotSent(page);
+  await named(page, "Firefox, open");
+  // On screen, but never named to the assistant.
+  await expect(page.getByRole("button", { name: `${VAULT}, open` })).toBeVisible();
+  const text = await allText(page);
+  expect(text).not.toContain(VAULT);
+  expect(text).not.toContain("Passwords.kdbx");
+});
+
+test("the_menu_bar_tree_has_no_hover_title_and_no_never_show_app", async ({ page }) => {
+  await mount(page, "menubar", [BAR("Firefox", `firefox_firefox · ${SECRET_TITLE}`)], OBSERVED);
+  await snapshotSent(page);
+  await named(page, "Firefox");
+  expect(await allText(page)).not.toContain(SECRET_TITLE);
+
+  await emit(page, BAR(VAULT, "org.keepassxc.KeePassXC · Passwords.kdbx", true));
+  await expect(page.locator(".front")).toHaveText(VAULT);
+  const snapshots = async () => (await frames(page)).filter((f) => f.kind === "snapshot" && !f.more).length;
+  const before = await snapshots();
+  await emit(page, { event: "pap_resync" });
+  await expect.poll(snapshots).toBeGreaterThan(before);
+  const text = await allText(page);
+  expect(text).not.toContain(VAULT);
+  expect(text).not.toContain("Passwords.kdbx");
+});
+
+test("the_home_thread_is_not_in_the_tree", async ({ page }) => {
+  await mount(page, "home", [], OBSERVED);
+  await snapshotSent(page);
+  await named(page, "Working for you");
+  await expect(page.locator(".thread .hello h1")).toBeVisible();
+  const greeting = (await page.locator(".thread .hello h1").textContent()) ?? "";
+  const list = await nodes(page);
+  expect(list.some((n) => n.name === "Conversation")).toBe(false);
+  expect(greeting.length).toBeGreaterThan(0);
+  expect((await allText(page)).includes(greeting)).toBe(false);
+});
+
+for (const [surface, field] of [
+  ["dock", "#ask"],
+  ["home", ".composer input"],
+] as const) {
+  test(`${surface}_ask_drafts_are_never_read`, async ({ page }) => {
+    await mount(page, surface, surface === "dock" ? [DOCK] : [], OBSERVED);
+    await snapshotSent(page);
+    await page.locator(field).fill("my bank pin is 4321");
+    await page.waitForTimeout(400);
+    const snapshots = async () => (await frames(page)).filter((f) => f.kind === "snapshot" && !f.more).length;
+    const before = await snapshots();
+    await emit(page, { event: "pap_resync" });
+    await expect.poll(snapshots).toBeGreaterThan(before);
+    expect(await allText(page)).not.toContain("4321");
+    // The field itself is still there, by its label.
+    const ask = (await nodes(page)).filter((n) => n.role === "TextInput" || n.role === "PasswordInput");
+    expect(ask.length).toBeGreaterThan(0);
+  });
+}
+
+test.describe("at scale 2", () => {
+  test.use({ deviceScaleFactor: 2 });
+
+  test("bounds are layout points, not device pixels", async ({ page }) => {
+    await mount(page, "dock", [DOCK], OBSERVED);
+    await snapshotSent(page);
+    const { id } = await named(page, "All apps");
+    expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
+    await page.waitForTimeout(400);
+    // The node as the frames so far leave it (a diff sends only what changed).
+    let all: PapPageNode | undefined;
+    for (const f of await frames(page)) {
+      const list = f.kind === "snapshot" ? f.nodes : f.kind === "diff" ? f.upserts : [];
+      for (const n of list) {
+        if (n.id === id) all = { ...all, ...Object.fromEntries(Object.entries(n).filter(([, v]) => v !== undefined)) } as PapPageNode;
+      }
+    }
+    const box = await page.getByRole("button", { name: "All apps" }).evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+    });
+    const b = all!.bounds!;
+    for (const [k, v] of Object.entries(box)) expect(Math.abs(b[k as keyof typeof b] - v), k).toBeLessThanOrEqual(1);
+  });
 });

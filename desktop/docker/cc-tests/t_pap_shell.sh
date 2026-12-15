@@ -10,7 +10,11 @@
 # PIKKO_PAP_INTERIM_SHELL_EXE.
 #   dock_items_are_listed_without_actions
 #   ccbar_and_cards_never_appear
+#   never_show_apps_and_window_titles_never_appear
 #   actions_from_shell_are_stripped
+# The practice app plays an ordinary app with a window title, then (on the
+# never-show list in $HOME/.config/pikko/never-show.toml, read by the shell
+# and the helper) a never-show one.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
@@ -24,7 +28,30 @@ cd "$(dirname "$0")/../../.."
 
 TMP="$(mktemp -d /tmp/cc-pap-shell.XXXXXX)"
 # shellcheck disable=SC2154
-trap 'rc=$?; [ "$rc" -eq 0 ] || { for f in "$TMP"/dump*.err "$RIG_OUT/shell.log"; do echo "--- $f"; tail -n 60 "$f" >&2 2>/dev/null; done; }; rig_down; rm -rf "$TMP"' EXIT
+trap 'rc=$?; [ "$rc" -eq 0 ] || diagnostics; rig_down; rm -rf "$TMP"' EXIT
+# On failure: each dump's shell.* nodes (bounds, how many children, what is
+# under them by name) and the helper's and the shell's PAP lines.
+diagnostics() {
+  local f
+  for f in "$TMP"/dump*.jsonl; do
+    [ -e "$f" ] || continue
+    echo "--- $f: top-level keys, then shell.* nodes" >&2
+    jq -r '.nodes[]? | select(.key != null) | .key' "$f" 2>/dev/null | sort | uniq -c | head -n 20 >&2
+    jq -c '.nodes[]? | select(.key // "" | startswith("shell.")) | {key, role, bounds, children: (.children // [] | length)}' "$f" >&2 2>/dev/null
+    echo "--- $f: names (first 40)" >&2
+    jq -r '.nodes[]? | select(.name != null) | "\(.role) \(.name)"' "$f" 2>/dev/null | head -n 40 >&2
+  done
+  for f in "$TMP"/dump*.err; do
+    [ -e "$f" ] || continue
+    echo "--- $f: PAP lines" >&2
+    grep -i "pap" "$f" | tail -n 20 >&2 || echo "(none)" >&2
+  done
+  echo "--- shell.log: PAP lines" >&2
+  grep -i "pap" "$RIG_OUT/shell.log" 2>/dev/null | tail -n 20 >&2 || echo "(none)" >&2
+  echo "--- shell.log: last lines" >&2
+  tail -n 30 "$RIG_OUT/shell.log" >&2 2>/dev/null || true
+  echo "--- surfaces: $(shell_json '[(x["kind"], x["visible"]) for x in s["surfaces"]]' 2>&1)" >&2
+}
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 # The rig's outputs are 1440x900 (HEADLESS-1 at 0,0).
@@ -47,9 +74,25 @@ echo '{}' >"$TMP/guard.json"
 # by rig_up).
 export PIKKO_PAP_INTERIM=1 PIKKO_PAP_INTERIM_SHELL_EXE
 PIKKO_PAP_INTERIM_SHELL_EXE="$(readlink -f "$SHELL_BIN")"
-# The dock and the menu bar (the dock shows only with the home off).
+# A home of the test's own: its never-show list is written below.
+export HOME="$TMP/home"
+mkdir -p "$HOME/.config/pikko"
+PRACTICE=org.pikkoos.CcPractice
+PRACTICE_NAME=CcPractice
+PRACTICE_TITLE="Practice Mail"
+# The dock and the menu bar (the dock shows only with the home off). The
+# dock hides itself by default, and a hidden dock is out of every tree on
+# purpose (aria-hidden): it is checked as it is when shown.
+gsettings set org.pikkoos.appearance dock-autohide false
 PIKKO_TEST_NO_DOCK=0 PIKKO_TEST_NO_MENUBAR=0 PIKKO_TEST_NO_HOME=1 shell_start
 cc_pair_setup
+practice_up() {
+  rig_spawn python3 desktop/docker/rig/practice/practice_app.py --page mail >"$TMP/mail.out" 2>&1
+  rig_wait "grep -q '^ready' '$TMP/mail.out'" 30 || { cat "$TMP/mail.out" >&2; echo "the practice app did not start" >&2; exit 1; }
+  APP_PID="$(sed -n 's/^ready pid=//p' "$TMP/mail.out" | head -n 1)"
+}
+# An ordinary app with a window title, in the dock and in front.
+practice_up
 
 dump_bg() { # OUT WAIT_MS: one PapRead of everything after WAIT_MS, in the background
   "$DRIVE" --fake-guard "$TMP/guard.json" pap-dump all "$2" >"$TMP/$1.jsonl" 2>"$TMP/$1.err" &
@@ -99,6 +142,13 @@ rig_assert_eq "$(printf '%s\n' "$UNDER" | jq -c 'select((.actions // []) | lengt
   "nothing in the dock offers an action"
 rig_assert_eq "$(subtree dump1 shell.menubar | jq -c 'select((.actions // []) | length > 0)' | grep -c . || true)" 0 \
   "nothing in the menu bar offers an action"
+# An ordinary app is named, its window title (hover text) is not.
+SHELL_TEXT1="$( (subtree dump1 shell.dock; subtree dump1 shell.menubar) | jq -r '[.name, .description, .value.text] | map(select(. != null)) | .[]')"
+rig_assert_eq "$([ "$(printf '%s\n' "$SHELL_TEXT1" | grep -c "^$PRACTICE_NAME" || true)" -ge 1 ] && echo yes || echo no)" yes \
+  "the practice app is in the shell's trees, by name"
+for t in "$PRACTICE_TITLE" "$PRACTICE"; do
+  rig_assert_eq "$(printf '%s\n' "$SHELL_TEXT1" | grep -cF "$t" || true)" 0 "no \"$t\" (hover text) in the shell's trees"
+done
 # Its items sit inside it, on the screen.
 rig_assert_eq "$(printf '%s' "$ALL_APPS" | jq -r --argjson d "$DOCK" \
   '.bounds as $b | $d.bounds as $r | ($b.x >= $r.x and $b.y >= $r.y and $b.x + $b.w <= $r.x + $r.w and $b.y + $b.h <= $r.y + $r.h)')" true \
@@ -139,19 +189,34 @@ for s in ccbar banners dialog lock; do
 done
 echo "ok: ccbar_and_cards_never_appear"
 
+# ---- never_show_apps_and_window_titles_never_appear
+# The practice app goes on the never-show list and opens again (the dock
+# and the menu bar are told of the new window): neither its name nor its
+# window's title is in any shell tree (on screen, the dock still shows it).
+printf 'bundle_ids = ["%s"]\n' "$PRACTICE" >"$HOME/.config/pikko/never-show.toml"
+kill "$APP_PID"
+rig_wait "! kill -0 $APP_PID 2>/dev/null" 10 || true
+practice_up
+sleep 1
+dump_bg dump3 7000
+dump_done
+SHELL_TEXT3="$(nodes dump3 | jq -r 'select(.key // "" | startswith("shell.")) | .key' | while read -r k; do subtree dump3 "$k"; done |
+  jq -r '[.name, .description, .key, .value.text] | map(select(. != null)) | .[]')"
+printf '%s\n' "$SHELL_TEXT3" | grep -qF "All apps" || { echo "no dock tree in the read" >&2; exit 1; }
+for t in "$PRACTICE_NAME" "$PRACTICE_TITLE" "$PRACTICE"; do
+  rig_assert_eq "$(printf '%s\n' "$SHELL_TEXT3" | grep -cF "$t" || true)" 0 "no \"$t\" (a never-show app) in the shell's trees"
+done
+echo "ok: never_show_apps_and_window_titles_never_appear"
+
 # ---- actions_from_shell_are_stripped
-# The test hook speaks for the dock's page: a tree whose nodes offer press
-# and an app verb. The helper's read has none of it.
+# The test hook holds the dock's page (it is told nobody observes, and what
+# it sends is dropped) and speaks for it: a tree whose nodes offer press and
+# an app verb, through every check a page's frame passes. The helper's read
+# has none of it.
 FRAME='{"kind":"snapshot","seq":1,"root":1,"nodes":[{"id":1,"role":"Pane","name":"Injected dock","children":[2],"actions":[1],"bounds":{"x":0,"y":0,"w":1440,"h":96}},{"id":2,"role":"Button","name":"Press me","actions":[1],"bounds":{"x":10,"y":10,"w":40,"h":40}}],"actions":[{"index":100,"id":"dock.open","label":"Open","params":[],"risk":"change","undo":"none"}],"more":false}'
 dump_bg dump2 7000
 rig_wait "grep -q 'pap interim: shell dock surface [0-9]* connected' '$TMP/dump2.err'" 8 || { echo "the dock did not reach the helper again" >&2; exit 1; }
-# The page sends its own fresh tree once the helper is back: let it land
-# first, so the injected one is the last.
-sleep 2
-OPEN="$(shell_call_as dock '{"id":1,"body":{"call":"pap_open"}}')"
-rig_assert_eq "$(reply_err "$OPEN")" "" "the dock opens its tree"
-SENT="$(shell_call_as dock "{\"id\":2,\"body\":{\"call\":\"pap_frame\",\"args\":{\"frame\":$FRAME}}}")"
-rig_assert_eq "$(reply_err "$SENT")" "" "the shell takes the frame"
+shell_test PapInject dock "$FRAME" || { echo "the shell refused the frame" >&2; exit 1; }
 dump_done
 PRESS="$(subtree dump2 shell.dock | jq -c 'select(.name == "Press me")')"
 [ -n "$PRESS" ] || { echo "the injected tree is not in the read" >&2; head -c 3000 "$TMP/dump2.jsonl" >&2; exit 1; }

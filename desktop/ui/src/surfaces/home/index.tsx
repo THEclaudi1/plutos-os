@@ -525,7 +525,8 @@ function Home() {
         <Fading show={!assistant.online && assistant.mode !== "off"} class="banner">
           <p role="status">You're offline. Plutos can still work on this computer.</p>
         </Fading>
-        <div class="thread" role="log" aria-label="Conversation" aria-live="polite" tabIndex={0}>
+        {/* The thread is the assistant's own conversation: not in its PAP tree. */}
+        <div class="thread" role="log" aria-label="Conversation" aria-live="polite" tabIndex={0} data-pap-omit="">
           <header class="hello">
             <h1>{greeting(new Date(), assistant.person)}</h1>
             <p>
@@ -616,6 +617,8 @@ function Home() {
             value={text}
             placeholder={COMPOSER_HINT}
             aria-label={`Ask ${who}`}
+            // A draft is the person's until they ask: never read (PAP).
+            data-pap-no-value=""
             maxLength={2000}
             autoComplete="off"
             onInput={(e) => setText((e.target as HTMLInputElement).value)}

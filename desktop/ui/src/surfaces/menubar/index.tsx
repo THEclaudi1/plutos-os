@@ -637,7 +637,8 @@ function MenuBar() {
           }}
         />
       )}
-      <header class="bar">
+      {/* Hover text (window titles) never reaches the assistant (PAP). */}
+      <header class="bar" data-pap-no-title="">
         <div class="glass" aria-hidden="true" style={glass ? { backgroundImage: `url(${glass})` } : undefined} />
         <div class="side left">
           <MenuButton
@@ -652,7 +653,14 @@ function MenuBar() {
           >
             <Logo size={22} />
           </MenuButton>
-          <h1 class="front" data-part="front-app" dir="auto" title={bar.front_detail ?? undefined}>
+          <h1
+            class="front"
+            data-part="front-app"
+            dir="auto"
+            title={bar.front_detail ?? undefined}
+            // A never-show app in front is not named to the assistant.
+            data-pap-omit={bar.front_never_show ? "" : undefined}
+          >
             {front}
           </h1>
           {appMenus.groups.length > 0 && (

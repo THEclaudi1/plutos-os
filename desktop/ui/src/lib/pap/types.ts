@@ -282,7 +282,7 @@ export type RelationKind = (typeof RELATION_KINDS)[number];
 /** A node's value: text or a number, at most one set. `{}` (in a diff) means
  * the node has no value now. Never sent on a node with STATE.SECURE. */
 export type { PapValueJson } from "../../gen/apps/PapValueJson";
-/** Surface pixels (CSS px x devicePixelRatio), relative to the surface's
+/** Layout points (CSS px, whatever the screen's scale), relative to the surface's
  * top-left corner; x and y may be negative, w and h never are. */
 export type { PapRect } from "../../gen/apps/PapRect";
 export type { PapRelationJson } from "../../gen/apps/PapRelationJson";

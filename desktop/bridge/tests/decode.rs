@@ -355,6 +355,7 @@ fn dock_events_have_the_documented_shape() {
         detail: Some("firefox · Plutos OS".into()),
         windows: vec![3, 9],
         active_window: Some(9),
+        never_show: None,
     };
     let stray = DockApp {
         desktop_id: None,
@@ -362,6 +363,7 @@ fn dock_events_have_the_documented_shape() {
         detail: Some("org.example.TestApp".into()),
         windows: vec![4],
         active_window: None,
+        never_show: None,
     };
     let files = DockApp {
         desktop_id: Some("org.gnome.Nautilus.desktop".into()),
@@ -369,6 +371,7 @@ fn dock_events_have_the_documented_shape() {
         detail: None,
         windows: vec![],
         active_window: None,
+        never_show: None,
     };
     let ev = Event::Dock {
         pinned: vec![firefox, files],
@@ -2573,6 +2576,7 @@ fn menu_bar_event_has_the_documented_shape() {
     let ev = Event::MenuBar {
         front_app: Some("Firefox".into()),
         front_detail: Some("org.mozilla.firefox · Plutos OS".into()),
+        front_never_show: None,
         clock: "Fri 27 Nov  10:42".into(),
         wifi: Some(WifiView {
             ssid: "Home".into(),
@@ -2596,6 +2600,7 @@ fn menu_bar_event_has_the_documented_shape() {
     let bare = Event::MenuBar {
         front_app: None,
         front_detail: None,
+        front_never_show: None,
         clock: "Fri 27 Nov  10:42".into(),
         wifi: None,
         network: NetworkKind::Cable,
@@ -3568,5 +3573,46 @@ fn pap_events_have_the_documented_shape() {
     assert_eq!(
         serde_json::to_value(Event::PapResync).unwrap(),
         serde_json::json!({"event":"pap_resync"})
+    );
+}
+
+/// A never-show app's dock item and the menu bar's front app say so only
+/// when they are on the list (the page leaves them out of its PAP tree); the
+/// events are otherwise exactly what they were.
+#[test]
+fn never_show_marks_are_sent_only_when_set() {
+    let vault = DockApp {
+        desktop_id: Some("org.keepassxc.KeePassXC.desktop".into()),
+        name: "KeePassXC".into(),
+        detail: None,
+        windows: vec![],
+        active_window: None,
+        never_show: Some(true),
+    };
+    let v = serde_json::to_value(&vault).unwrap();
+    assert_eq!(v["never_show"], serde_json::json!(true));
+    let plain = DockApp {
+        never_show: None,
+        ..vault
+    };
+    assert!(
+        serde_json::to_value(&plain)
+            .unwrap()
+            .get("never_show")
+            .is_none()
+    );
+    let bar = Event::MenuBar {
+        front_app: Some("KeePassXC".into()),
+        front_detail: None,
+        front_never_show: Some(true),
+        clock: "10:42".into(),
+        wifi: None,
+        network: NetworkKind::Cable,
+        battery: None,
+        looking: false,
+    };
+    assert_eq!(
+        serde_json::to_value(&bar).unwrap()["data"]["front_never_show"],
+        serde_json::json!(true)
     );
 }

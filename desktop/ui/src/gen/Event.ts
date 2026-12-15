@@ -54,7 +54,13 @@ person: string, cloud_configured: boolean, online: boolean, } } | { "event": "ho
  * all jobs". Left out when agent mode is off, so the event is
  * exactly what it was.
  */
-stoppable?: boolean, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
+stoppable?: boolean, } } | { "event": "agent_card_pushed", "data": AgentCard } | { "event": "agent_card_queued", "data": AgentCard } | { "event": "a11y", "data": { high_contrast: boolean, reduce_motion: boolean, text_scale: number, } } | { "event": "menu_bar", "data": { front_app: string | null, front_detail: string | null, 
+/**
+ * The app in front is on the never-show list: the bar shows its
+ * name, and leaves it out of what the assistant reads (its PAP
+ * tree). Left out otherwise.
+ */
+front_never_show?: boolean, clock: string, wifi: WifiView | null, network: NetworkKind, battery: BatteryView | null, 
 /**
  * Plutos is looking at the screen (computer control): the bar
  * shows a small dot labelled "Plutos is looking at your screen".

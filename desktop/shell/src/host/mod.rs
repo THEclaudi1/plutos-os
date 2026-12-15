@@ -554,6 +554,9 @@ impl Host {
         view.connect_web_process_terminated(move |v, reason| {
             if let Some(w) = w.upgrade() {
                 release_keyboard(&w);
+                // Its page's PAP tree goes with it, before the view is made
+                // again (the new page opens a fresh one).
+                crate::pap::release(&w);
                 if let Some(host) = host.upgrade() {
                     let page = page.borrow().clone();
                     host.web_died(surface, v, &w, &loaded, page, reason);
@@ -1555,6 +1558,8 @@ impl Host {
         self.wallpaper_changed();
         // A restart toast waiting for a screen shows now.
         self.restart_toast_sync();
+        // Only the main screen's menu bar publishes a PAP tree.
+        crate::pap::follow_main_menubar(self);
     }
 
     /// Lays the surfaces out again on the screens there are now (the main
@@ -4448,6 +4453,22 @@ impl Host {
             .iter()
             .find(|o| &o.window == window)
             .and_then(|o| o.view.clone())
+    }
+
+    /// The main screen's menu bar window (the one whose PAP tree is
+    /// published).
+    pub(crate) fn main_menubar_window(&self) -> Option<gtk4::Window> {
+        self.main_menubar().map(|(w, _)| w)
+    }
+
+    /// The window of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn window_of(&self, surface: Surface) -> Option<gtk4::Window> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .map(|o| o.window.clone())
     }
 
     /// Whether `window` is the one of `surface` whose PAP tree is published:

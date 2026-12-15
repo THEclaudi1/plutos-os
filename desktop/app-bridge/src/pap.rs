@@ -446,7 +446,8 @@ pub struct PapValueJson {
     pub number: Option<f64>,
 }
 
-/// Surface pixels relative to the surface's top-left corner.
+/// Layout points (CSS px, whatever the screen's scale) relative to the
+/// surface's top-left corner: the same unit as the host's own rects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]

@@ -123,6 +123,8 @@ export function startShellProvider(surface: ShellTree): Provider | undefined {
     console.error(`pap: ${String(folder)} publishes no tree`);
     return undefined;
   }
+  // Hover text never enters a shell tree (window titles, app ids).
+  document.body.setAttribute("data-pap-no-title", "");
   let observed = false;
   /** Bumped with every `pap_open`: replies to older frames are stale. */
   let epoch = 0;

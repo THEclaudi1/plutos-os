@@ -823,6 +823,8 @@ function Dock() {
         class="dock"
         ref={dockRef}
         aria-label="Dock"
+        // Hover text (window titles) never reaches the assistant (PAP).
+        data-pap-no-title=""
         data-autohide={autohide ? "true" : "false"}
         data-shown={visible ? "true" : "false"}
         aria-hidden={away ? "true" : undefined}
@@ -857,6 +859,8 @@ function Dock() {
             spellcheck={false}
             placeholder={placeholder}
             value={text}
+            // A draft is the person's until they ask: never read (PAP).
+            data-pap-no-value=""
             onInput={(e) => setText(e.currentTarget.value)}
             onFocus={() => setAskFocused(!quietFocus.current)}
             onBlur={() => {
@@ -876,7 +880,8 @@ function Dock() {
           {apps.map((app, i) => {
             const open = app.windows.length > 0;
             return (
-              <li key={`${app.desktop_id ?? ""}:${i}`}>
+              // A never-show app is left out of what the assistant reads.
+              <li key={`${app.desktop_id ?? ""}:${i}`} data-pap-omit={app.never_show ? "" : undefined}>
                 <button
                   type="button"
                   class="app"

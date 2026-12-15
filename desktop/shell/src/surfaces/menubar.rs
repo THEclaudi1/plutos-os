@@ -19,6 +19,7 @@ use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ClockFormat, FrontApp, FrontTracker, LocalTime, clock_text, front_app,
 };
+use pikko_shell_core::nevershow::NeverShowFile;
 use pikko_shell_core::toplevel::Toplevel;
 use pikko_web_host::layer::{Edges, LayerSpec};
 
@@ -80,6 +81,9 @@ pub struct MenuBarState {
     recording: bool,
     /// Another program is sharing the screen (reason `Shared`); same dot.
     shared: bool,
+    /// The never-show list: a front app on it is marked, so the page leaves
+    /// its name out of its PAP tree (Task 15).
+    never_show: NeverShowFile,
 }
 
 impl MenuBarState {
@@ -88,6 +92,15 @@ impl MenuBarState {
         Event::MenuBar {
             front_app: self.front_app.as_ref().map(|f| f.name.clone()),
             front_detail: self.front_app.as_ref().map(|f| f.detail.clone()),
+            front_never_show: self
+                .front_app
+                .as_ref()
+                .filter(|f| {
+                    self.never_show
+                        .current()
+                        .hides_app(self.front_app_id.as_deref(), &f.name)
+                })
+                .map(|_| true),
             clock: self.clock.clone(),
             wifi: self.wifi.clone(),
             network: self.network,
