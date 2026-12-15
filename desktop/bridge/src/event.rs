@@ -946,6 +946,15 @@ pub enum Event {
         recording: bool,
         window: bool,
     },
+    /// PAP: whether anyone observes the page's tree now (the same JSON an
+    /// app page gets). A page learns only this, never who observes or what
+    /// was read. Only the surfaces that publish a tree get it.
+    PapObserved {
+        on: bool,
+    },
+    /// PAP: the page opens again (`pap_open`) and sends a fresh snapshot
+    /// (the host dropped a change it never finished, or the surface moved).
+    PapResync,
 }
 
 /// What an app in the Apps grid is.

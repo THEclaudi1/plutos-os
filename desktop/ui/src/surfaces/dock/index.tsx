@@ -54,7 +54,7 @@ import { render, type ComponentChildren, type RefObject } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./dock.css";
-import { call, on } from "../../lib/bridge";
+import { call, on, startShellProvider } from "../../lib/bridge";
 import type { AgentCard } from "../../gen/AgentCard";
 import type { DockApp } from "../../gen/DockApp";
 import type { Rect } from "../../gen/Rect";
@@ -1133,3 +1133,5 @@ const root = document.getElementById("root");
 if (root) {
   render(<Dock />, root);
 }
+// What the dock shows, for the assistant to read (see-only).
+startShellProvider("dock");

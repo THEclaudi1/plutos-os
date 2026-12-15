@@ -82,12 +82,36 @@ pub enum Namespace {
     Crash,
     /// The conversation home: its thread, its jobs, its files.
     Home,
+    /// PAP: the page's tree for the agent, see-only (`pap_open`,
+    /// `pap_frame`). Only the surfaces [`pap_surface_name`] lists.
+    Pap,
+}
+
+/// The name a surface's PAP tree goes by (`shell.<name>` under the helper's
+/// desktop root, F15), for the four surfaces that publish one: the dock,
+/// the menu bar, the app grid and the home (Question 4's default). They
+/// publish see-only trees: no actions, no verbs, and the host refuses every
+/// invoke. Every other surface is `None` and never starts a provider: the
+/// cc bar, banners, dialogs, cards, the lock screen, the greeter, first-run
+/// and every surface added later until it is listed here.
+pub fn pap_surface_name(s: Surface) -> Option<&'static str> {
+    match s {
+        Surface::Dock => Some("dock"),
+        Surface::MenuBar => Some("menubar"),
+        Surface::AppsGrid => Some("appgrid"),
+        Surface::Home => Some("home"),
+        _ => None,
+    }
 }
 
 /// Whether surface `s` may make calls in namespace `ns`. Anything not
 /// listed is refused, so a new namespace starts out allowed nowhere.
 pub fn allowed(s: Surface, ns: Namespace) -> bool {
     use Namespace as N;
+    // One list says who publishes a tree.
+    if ns == N::Pap {
+        return pap_surface_name(s).is_some();
+    }
     match s {
         Surface::MenuBar => matches!(
             ns,

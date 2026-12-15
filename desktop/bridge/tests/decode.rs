@@ -13,7 +13,7 @@ use pikko_bridge::{
     PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction, ResultGroup, ResultItem,
     ResultKind, SearchMode, ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput,
     Surface, TextScale, TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen,
-    WifiNet, WifiView, WindowAction, WindowView, allowed, decode,
+    WifiNet, WifiView, WindowAction, WindowView, allowed, decode, pap_surface_name,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -35,7 +35,7 @@ const ALL_SURFACES: [Surface; 14] = [
     Surface::TestPage,
 ];
 
-const ALL_NAMESPACES: [Namespace; 24] = [
+const ALL_NAMESPACES: [Namespace; 25] = [
     Namespace::Surface,
     Namespace::Shell,
     Namespace::Agent,
@@ -60,6 +60,7 @@ const ALL_NAMESPACES: [Namespace; 24] = [
     Namespace::Present,
     Namespace::Background,
     Namespace::Home,
+    Namespace::Pap,
 ];
 
 fn ask(text: &str) -> String {
@@ -1576,7 +1577,14 @@ fn permission_table_matches_spec_7_4() {
     let table: [(Surface, &[Namespace]); 15] = [
         (
             Surface::MenuBar,
-            &[N::Surface, N::Shell, N::Power, N::Present, N::Background],
+            &[
+                N::Surface,
+                N::Shell,
+                N::Power,
+                N::Present,
+                N::Background,
+                N::Pap,
+            ],
         ),
         (
             Surface::Dock,
@@ -1587,6 +1595,7 @@ fn permission_table_matches_spec_7_4() {
                 N::Apps,
                 N::Windows,
                 N::FirstRun,
+                N::Pap,
             ],
         ),
         (
@@ -1627,7 +1636,15 @@ fn permission_table_matches_spec_7_4() {
         (Surface::FirstRun, &[N::Surface, N::FirstRun]),
         (
             Surface::Home,
-            &[N::Surface, N::Shell, N::Agent, N::Apps, N::Windows, N::Home],
+            &[
+                N::Surface,
+                N::Shell,
+                N::Agent,
+                N::Apps,
+                N::Windows,
+                N::Home,
+                N::Pap,
+            ],
         ),
         (Surface::TestPage, &[N::Surface]),
     ];
@@ -2089,6 +2106,18 @@ fn every_call_decodes_and_names_its_namespace() {
             },
             Namespace::Power,
         ),
+        (
+            serde_json::json!({"call":"pap_open"}),
+            Call::PapOpen,
+            Namespace::Pap,
+        ),
+        (
+            serde_json::json!({"call":"pap_frame","args":{"frame":{"kind":"settle","seq":2,"busy":false}}}),
+            Call::PapFrame {
+                frame: serde_json::json!({"kind":"settle","seq":2,"busy":false}),
+            },
+            Namespace::Pap,
+        ),
     ];
     for (body, call, ns) in cases {
         let raw = serde_json::json!({ "id": 3, "body": body }).to_string();
@@ -2117,6 +2146,8 @@ fn every_call_decodes_and_names_its_namespace() {
             Surface::MenuBar
         } else if ns == Namespace::Wallpaper {
             Surface::WallpaperPicker
+        } else if ns == Namespace::Pap {
+            Surface::Dock
         } else {
             Surface::CommandBar
         };
@@ -2260,7 +2291,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 110, "{call_inline}");
+    assert_eq!(variants, 112, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -3370,4 +3401,172 @@ mod home {
             );
         }
     }
+}
+
+// ------------------------------------------------- PAP: see-only shell trees
+
+/// Every surface the shell hosts.
+const EVERY_SURFACE: [Surface; 18] = [
+    Surface::MenuBar,
+    Surface::Dock,
+    Surface::ControlCentre,
+    Surface::NotificationHistory,
+    Surface::Banners,
+    Surface::Osd,
+    Surface::CommandBar,
+    Surface::Dialog,
+    Surface::WallpaperPicker,
+    Surface::Overview,
+    Surface::AppsGrid,
+    Surface::ScreenshotBar,
+    Surface::ComputerControlBar,
+    Surface::Lock,
+    Surface::Greeter,
+    Surface::FirstRun,
+    Surface::Home,
+    Surface::TestPage,
+];
+
+fn pap_frame_call() -> String {
+    body(serde_json::json!({"call":"pap_frame","args":{"frame":{
+        "kind":"snapshot","seq":1,"root":1,"more":false,
+        "nodes":[{"id":1,"role":"Pane","name":"Dock","children":[2]},
+                 {"id":2,"role":"Button","name":"Files","actions":[1,2]}]}}}))
+}
+
+/// Only the dock, the menu bar, the app grid and the home publish a tree
+/// (Question 4's default), each under its own name: an allowlist, so a
+/// surface added later publishes nothing until it is listed.
+#[test]
+fn only_the_dock_menu_bar_app_grid_and_home_publish_a_tree() {
+    for s in EVERY_SURFACE {
+        let name = match s {
+            Surface::Dock => Some("dock"),
+            Surface::MenuBar => Some("menubar"),
+            Surface::AppsGrid => Some("appgrid"),
+            Surface::Home => Some("home"),
+            _ => None,
+        };
+        assert_eq!(pap_surface_name(s), name, "{s:?}");
+        assert_eq!(allowed(s, Namespace::Pap), name.is_some(), "{s:?}");
+        for raw in [
+            body(serde_json::json!({"call":"pap_open"})),
+            pap_frame_call(),
+        ] {
+            match name {
+                Some(_) => assert!(decode(s, &raw).is_ok(), "{s:?}: {raw}"),
+                None => assert_eq!(
+                    decode(s, &raw),
+                    Err(BridgeError::NotAllowed(Namespace::Pap)),
+                    "{s:?}: {raw}"
+                ),
+            }
+        }
+    }
+}
+
+/// The cc bar, banners, dialogs (cards and prompts among them), the lock
+/// screen, the greeter and first-run never start a provider: the bridge
+/// refuses their PAP calls, whatever the page says.
+#[test]
+fn ccbar_banners_dialogs_and_the_lock_screen_never_start_a_provider() {
+    for s in [
+        Surface::ComputerControlBar,
+        Surface::Banners,
+        Surface::NotificationHistory,
+        Surface::Dialog,
+        Surface::Lock,
+        Surface::Greeter,
+        Surface::FirstRun,
+        Surface::ControlCentre,
+        Surface::CommandBar,
+        Surface::Osd,
+    ] {
+        assert_eq!(pap_surface_name(s), None, "{s:?}");
+        assert!(!allowed(s, Namespace::Pap), "{s:?}");
+        assert_eq!(
+            decode(s, &body(serde_json::json!({"call":"pap_open"}))),
+            Err(BridgeError::NotAllowed(Namespace::Pap)),
+            "{s:?}"
+        );
+        assert_eq!(
+            decode(s, &pap_frame_call()),
+            Err(BridgeError::NotAllowed(Namespace::Pap)),
+            "{s:?}"
+        );
+    }
+}
+
+/// Each name becomes the key `shell.<name>` under the helper's desktop root,
+/// so it must be one the helper takes (1 to 32 of `a-z`, `0-9`, `_`, `-`)
+/// and different for each surface.
+#[test]
+fn shell_pap_names_are_keys_the_helper_takes() {
+    let names: Vec<&str> = EVERY_SURFACE
+        .into_iter()
+        .filter_map(pap_surface_name)
+        .collect();
+    assert_eq!(names, ["menubar", "dock", "appgrid", "home"]);
+    for n in &names {
+        assert!((1..=32).contains(&n.len()), "{n}");
+        assert!(
+            n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-'),
+            "{n}"
+        );
+    }
+    let unique: HashSet<&&str> = names.iter().collect();
+    assert_eq!(unique.len(), names.len());
+}
+
+/// `pap_frame` carries the page's frame as it was sent: the host checks it
+/// with the app bridge's PAP rules (its own shape, floats and limits). The
+/// call itself takes exactly `frame`.
+#[test]
+fn pap_frame_carries_the_frame_as_sent() {
+    let raw = pap_frame_call();
+    let env = decode(Surface::Dock, &raw).unwrap();
+    let sent: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(
+        env.body,
+        Call::PapFrame {
+            frame: sent["body"]["args"]["frame"].clone()
+        }
+    );
+    for bad in [
+        serde_json::json!({"call":"pap_frame","args":{}}),
+        serde_json::json!({"call":"pap_frame","args":{"frame":{"kind":"settle","seq":1,"busy":false},"tab":1}}),
+        serde_json::json!({"call":"pap_open","args":{"surface":"ccbar"}}),
+    ] {
+        assert_eq!(
+            decode(Surface::Dock, &body(bad.clone())),
+            Err(BridgeError::Malformed),
+            "{bad}"
+        );
+    }
+}
+
+/// A shell page never answers an invoke: there is no call for it, from any
+/// surface (the host refuses every invoke for a shell tree itself).
+#[test]
+fn the_shell_has_no_call_to_answer_an_invoke() {
+    let raw = body(serde_json::json!({"call":"pap_result","args":{"result":{
+        "requestId":7,"status":"done","resultSeq":0}}}));
+    for s in EVERY_SURFACE {
+        assert_eq!(decode(s, &raw), Err(BridgeError::Malformed), "{s:?}");
+    }
+}
+
+/// What the host tells a shell page: the same JSON an app page gets
+/// (`pikko_app_bridge::PapHostEvent`), never an invoke.
+#[test]
+fn pap_events_have_the_documented_shape() {
+    assert_eq!(
+        serde_json::to_value(Event::PapObserved { on: true }).unwrap(),
+        serde_json::json!({"event":"pap_observed","data":{"on":true}})
+    );
+    assert_eq!(
+        serde_json::to_value(Event::PapResync).unwrap(),
+        serde_json::json!({"event":"pap_resync"})
+    );
 }

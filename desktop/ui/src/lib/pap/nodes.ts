@@ -15,6 +15,9 @@
 // (not for its own name, an ancestor's name, a label reference or an
 // editable's value), and it stays secure for its element's lifetime. Inside
 // an element marked data-pap-see-only, nodes offer no verb but scrolling.
+// An element the shell protects (data-pikko-protected: an agent card, an
+// approval, a banner) is never read at all: no node, no text, not as a
+// label.
 import {
   LEAF,
   NAME_FROM_CONTENT,
@@ -213,6 +216,7 @@ class Walk {
     if (!isRoot) {
       if (SKIP_TAGS.has(el.tagName.toUpperCase())) return;
       if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return;
+      if (isProtected(el)) return;
       if (el instanceof HTMLInputElement && el.type === "hidden") return;
       // A row of a viewport-only container counts only where it shows.
       if (ctx.rows?.has(el) && !meets(el.getBoundingClientRect(), ctx.rowClip!)) return;
@@ -441,7 +445,8 @@ function textIn(el: Element): string {
       SKIP_TAGS.has(e.tagName.toUpperCase()) ||
       e.hasAttribute("hidden") ||
       e.getAttribute("aria-hidden") === "true" ||
-      isSecure(e)
+      isSecure(e) ||
+      isProtected(e)
     ) {
       return true;
     }
@@ -474,6 +479,22 @@ function idrefs(el: Element, attr: string): Element[] {
     });
 }
 
+/** What marks an element the shell protects from computer control (an
+ * agent card, an approval, a banner). The same name as protect.ts's
+ * PROTECTED_ATTR, not imported: that module pulls in the shell's bridge,
+ * which an app page must never load. */
+const PROTECTED_ATTR = "data-pikko-protected";
+
+/** `el` is protected by the shell (it and everything in it are never read). */
+function isProtected(el: Element): boolean {
+  return el.hasAttribute(PROTECTED_ATTR);
+}
+
+/** `el` or an element around it is protected by the shell. */
+function insideProtected(el: Element): boolean {
+  return el.closest(`[${PROTECTED_ATTR}]`) !== null;
+}
+
 /** `el` or an element around it is secure. */
 export function insideSecure(el: Element): boolean {
   for (let e: Element | null = el; e; e = e.parentElement) if (isSecure(e)) return true;
@@ -483,7 +504,7 @@ export function insideSecure(el: Element): boolean {
 function refText(el: Element, attr: string): string {
   return clean(
     idrefs(el, attr)
-      .filter((t) => !insideSecure(t))
+      .filter((t) => !insideSecure(t) && !insideProtected(t))
       .map((t) => clean(t.getAttribute("aria-label") ?? "") || textIn(t))
       .join(" "),
   );
@@ -504,7 +525,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
     const labels = [...(el.labels ?? [])]
-      .filter((l) => !insideSecure(l))
+      .filter((l) => !insideSecure(l) && !insideProtected(l))
       .map(textIn)
       .filter(Boolean)
       .join(" ");
@@ -519,7 +540,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
   const caption = { FIELDSET: "legend", FIGURE: "figcaption", TABLE: "caption" }[el.tagName];
   if (caption) {
     const c = el.querySelector(`:scope > ${caption}`);
-    if (c && !insideSecure(c)) {
+    if (c && !insideSecure(c) && !insideProtected(c)) {
       const t = textIn(c);
       if (t) return t;
     }

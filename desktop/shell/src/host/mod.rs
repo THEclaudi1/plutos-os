@@ -947,7 +947,7 @@ impl Host {
 
     /// Drops the hidden panel's web view (the window stays, empty).
     fn free_panel_view(&self, surface: Surface) {
-        let freed: Vec<WebView> = self
+        let freed: Vec<(gtk4::Window, WebView)> = self
             .open
             .borrow_mut()
             .iter_mut()
@@ -955,10 +955,14 @@ impl Host {
             .filter_map(|o| {
                 let v = o.view.take()?;
                 o.window.set_child(None::<&gtk4::Widget>);
-                Some(v)
+                Some((o.window.clone(), v))
             })
             .collect();
-        // The last references: the views (and their pages) go here.
+        // The last references: the views (and their pages) go here, and
+        // with them their PAP trees.
+        for (w, _) in &freed {
+            crate::pap::release(w);
+        }
         drop(freed);
         // Its results go with it.
         self.results.borrow_mut().clear(surface);
@@ -4436,6 +4440,31 @@ impl Host {
             .and_then(|o| o.native.clone())
     }
 
+    /// The web view in `window` now (a page made again after a web process
+    /// death is a new view in the same window).
+    pub(crate) fn view_in(&self, window: &gtk4::Window) -> Option<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == window)
+            .and_then(|o| o.view.clone())
+    }
+
+    /// Whether `window` is the one of `surface` whose PAP tree is published:
+    /// a menu bar is on every screen, and only the main screen's publishes
+    /// (one `shell.menubar`). The dock, the home and the app grid have one
+    /// window each.
+    pub(crate) fn publishes_tree(&self, surface: Surface, window: &gtk4::Window) -> bool {
+        match surface {
+            Surface::MenuBar => self.main_menubar().is_some_and(|(main, _)| &main == window),
+            _ => self
+                .open
+                .borrow()
+                .iter()
+                .any(|o| o.surface == surface && &o.window == window),
+        }
+    }
+
     /// The web view of the open surface `surface`, for the test hooks.
     #[cfg(feature = "test-hooks")]
     #[allow(dead_code)]
@@ -4814,6 +4843,17 @@ async fn handle(
                 host.set_cmdbar_menu(open);
             }
             Ok(json!(true))
+        }
+        // PAP, see-only (Task 15): the dock's, the menu bar's, the app
+        // grid's and the home's trees for the agent to read. Every other
+        // surface is refused (the bridge refuses them first).
+        Call::PapOpen => {
+            let (host, w) = (host.ok_or(NOT_OPEN)?, window.ok_or(NOT_OPEN)?);
+            crate::pap::open(&host, surface, &w).map(|on| json!({ "on": on }))
+        }
+        Call::PapFrame { frame } => {
+            let (host, w) = (host.ok_or(NOT_OPEN)?, window.ok_or(NOT_OPEN)?);
+            crate::pap::frame(&host, surface, &w, &frame).map(|()| Value::Null)
         }
         Call::SurfaceSetNativeSlot { slot, rect } => {
             let w = window.ok_or(NOT_OPEN)?;

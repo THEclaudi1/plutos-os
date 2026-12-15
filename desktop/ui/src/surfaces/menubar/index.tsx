@@ -31,7 +31,7 @@ import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./menubar.css";
-import { call, on } from "../../lib/bridge";
+import { call, on, startShellProvider } from "../../lib/bridge";
 import type { Event } from "../../gen/Event";
 import type { IndicatorView } from "../../gen/IndicatorView";
 import type { KeyboardLayoutView } from "../../gen/KeyboardLayoutView";
@@ -940,3 +940,5 @@ const root = document.getElementById("root");
 if (root) {
   render(<MenuBar />, root);
 }
+// What the menu bar shows, for the assistant to read (see-only).
+startShellProvider("menubar");

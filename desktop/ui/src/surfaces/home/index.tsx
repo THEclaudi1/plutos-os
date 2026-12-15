@@ -16,7 +16,7 @@ import { render, type ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./home.css";
-import { call, on } from "../../lib/bridge";
+import { call, on, startShellProvider } from "../../lib/bridge";
 import { PROTECTED_ATTR } from "../../lib/protect";
 import { usePresence } from "../../lib/presence";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -833,4 +833,7 @@ function Approval(p: ItemProps & { i: Extract<Item, { kind: "approval" }> }) {
 
 const root = document.getElementById("root");
 if (root) render(<Home />, root);
+// What the home shows, for the assistant to read (see-only; its cards and
+// approvals are protected, so never read).
+startShellProvider("home");
 export { EMPTY_THREAD };
