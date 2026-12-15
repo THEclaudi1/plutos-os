@@ -1,0 +1,80 @@
+//! `PapRead` answered with frames of the merged desktop tree (Task 4).
+//!
+//! Each answer is self-contained (F5): its string table starts empty, and
+//! its frames' `new_strings` carry every string it uses, so a second reader
+//! (`pikko pap dump`) never disturbs a session's reads.
+//!
+//! - `since` names a tree the helper still keeps (`Desktop::kept`): one
+//!   diff from it, if it fits one frame.
+//! - Anything else (`None`, an old or unknown seq, a change too big for one
+//!   frame): a snapshot in parts, the first with base_seq 0.
+//!
+//! The tree sent is kept under the seq of the answer's last frame, which is
+//! the seq agentd's mirror is at once it has applied the answer.
+
+use pap_schema::{Body, StringTable, encode_frame, encode_parts};
+use pap_tree::{Mirror, diff, fits_in_one_frame};
+use pikko_agent::computer::HelperError;
+use pikko_agent::computer::pap::{PapRead, PapUpdate};
+
+use super::desktop::{Desktop, View, strings_fit};
+use crate::pikko::atspi::{AtspiRead, AtspiTree};
+
+const CANT_READ: &str = "I couldn't read the screen.";
+
+/// Reads the desktop for `req` and answers with frames. The shell's guard
+/// was asked before (locked and shared screens are refused there); its
+/// system prompt and protected surfaces are in `view`.
+pub fn serve<R: AtspiRead>(
+    desktop: &mut Desktop,
+    tree: Option<&mut AtspiTree<R>>,
+    view: &View,
+    req: &PapRead,
+) -> Result<PapUpdate, HelperError> {
+    let built = desktop.build(tree, view, &req.scope, &req.shape);
+    if built.hidden_unread > 0 {
+        // Counts only, never names (Task 8 measures it).
+        eprintln!(
+            "pap read: {} window(s) hidden whole, not read completely{}",
+            built.hidden_unread,
+            if built.budget_spent {
+                "; the read budget ran out"
+            } else {
+                ""
+            }
+        );
+    }
+    // The caps keep every string in the table; a string sent as ref 0 would
+    // reach agentd as no name at all, so a tree that doesn't fit is a bug
+    // and is never sent.
+    if !strings_fit(&built.mirror) {
+        debug_assert!(false, "a PAP answer's strings don't fit one string table");
+        return Err(HelperError::Failed(CANT_READ.into()));
+    }
+    Ok(PapUpdate {
+        frames: frames(desktop, req.since, built.mirror),
+    })
+}
+
+/// `m` as frames for a reader at `since` (see the module docs); `m` is kept.
+pub fn frames(desktop: &mut Desktop, since: Option<u64>, m: Mirror) -> Vec<Vec<u8>> {
+    let mut strings = StringTable::default();
+    if let Some(base) = since {
+        let d = desktop.kept(base).and_then(|old| {
+            let d = diff(old, &m, &mut strings);
+            fits_in_one_frame(old, &m, &d).then_some(d)
+        });
+        if let Some(d) = d {
+            let seq = desktop.take_seqs(1);
+            let frame = encode_frame(seq, base, &Body::Diff(d));
+            desktop.keep(seq, m);
+            return vec![frame];
+        }
+    }
+    let parts = m.to_snapshot(&mut strings);
+    let first = desktop.take_seqs(parts.len());
+    let frames = encode_parts(first, &parts);
+    let last = first.wrapping_add(parts.len().saturating_sub(1) as u64);
+    desktop.keep(last, m);
+    frames
+}

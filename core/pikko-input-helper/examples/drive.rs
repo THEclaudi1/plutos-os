@@ -3,6 +3,12 @@
 //! response as one JSON line, then closes the pair.
 //!
 //!   cargo run -p pikko-input-helper --example drive -- [--fake-guard FILE] REQUEST_JSON...
+//!   cargo run -p pikko-input-helper --example drive -- [--fake-guard FILE] pap-dump [SCOPE]
+//!
+//! `pap-dump` sends one `PapRead` (a snapshot; SCOPE is `focused`, `all`,
+//! the default, or `app:<app id>`) and prints each frame of the answer as
+//! one line of `pap_schema::frame_to_json`, its string refs resolved
+//! through the answer's own string table.
 //!
 //! Needs the helper binary built (`cargo build -p pikko-input-helper`), found
 //! beside this example's folder, or at `$PIKKO_INPUT_HELPER`.
@@ -10,7 +16,8 @@
 use std::path::PathBuf;
 
 use pikko_agent::computer::helper_protocol::handle;
-use pikko_agent::computer::{ChildLauncher, RemoteHelper, Request};
+use pikko_agent::computer::pap::{PapRead, PapScope, PapUpdate};
+use pikko_agent::computer::{ChildLauncher, InputHelper, RemoteHelper, Request};
 
 fn helper_binary() -> Result<PathBuf, String> {
     if let Some(p) = std::env::var_os("PIKKO_INPUT_HELPER") {
@@ -40,8 +47,18 @@ async fn main() -> std::process::ExitCode {
         helper_args.push(args.remove(0));
         helper_args.push(args.remove(0));
     }
+    let dump = match args.first().map(String::as_str) {
+        Some("pap-dump") => match scope(args.get(1).map(String::as_str)) {
+            Some(s) if args.len() <= 2 => Some(s),
+            _ => {
+                eprintln!("pap-dump takes one scope: focused, all or app:<app id>");
+                return std::process::ExitCode::from(2);
+            }
+        },
+        _ => None,
+    };
     let mut requests = Vec::new();
-    for text in &args {
+    for text in args.iter().filter(|_| dump.is_none()) {
         match serde_json::from_str::<Request>(text) {
             Ok(r) => requests.push(r),
             Err(e) => {
@@ -58,6 +75,20 @@ async fn main() -> std::process::ExitCode {
         }
     };
     let remote = RemoteHelper::new(Box::new(ChildLauncher::new(program).with_args(helper_args)));
+    if let Some(scope) = dump {
+        let read = PapRead {
+            since: None,
+            scope,
+            shape: pap_tree::Shape::default(),
+        };
+        return match remote.pap_read(read).await {
+            Ok(update) => print_frames(&update),
+            Err(e) => {
+                eprintln!("The helper couldn't read the trees: {e}");
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
     for request in requests {
         let response = handle(&remote, request).await;
         match serde_json::to_string(&response) {
@@ -70,5 +101,43 @@ async fn main() -> std::process::ExitCode {
     }
     // Dropping the helper closes the pair; the child exits.
     drop(remote);
+    std::process::ExitCode::SUCCESS
+}
+
+fn scope(arg: Option<&str>) -> Option<PapScope> {
+    match arg {
+        None | Some("all") => Some(PapScope::All),
+        Some("focused") => Some(PapScope::Focused),
+        Some(a) => a
+            .strip_prefix("app:")
+            .filter(|id| !id.is_empty())
+            .map(|id| PapScope::App(id.to_string())),
+    }
+}
+
+/// Each frame as one JSON line. The answer is self-contained: its table
+/// starts empty and each frame's new strings are added as it is read.
+fn print_frames(update: &PapUpdate) -> std::process::ExitCode {
+    use pap_schema::{Body, StringTable, decode_frame, frame_to_json};
+    let mut strings = StringTable::default();
+    for bytes in &update.frames {
+        let frame = match decode_frame(bytes, usize::MAX) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("The helper sent a frame I can't read: {e}");
+                return std::process::ExitCode::from(1);
+            }
+        };
+        let new = match &frame.body {
+            Body::Snapshot(s) => s.new_strings.as_slice(),
+            Body::Diff(d) => d.new_strings.as_slice(),
+            _ => &[],
+        };
+        if let Err(e) = strings.extend(new) {
+            eprintln!("The helper sent strings I can't read: {e}");
+            return std::process::ExitCode::from(1);
+        }
+        println!("{}", frame_to_json(&frame, &strings));
+    }
     std::process::ExitCode::SUCCESS
 }

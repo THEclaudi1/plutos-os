@@ -293,6 +293,22 @@ impl AtspiRead for FixtureAtspi {
         }
         // As the real reader does: the text only when it may be read, the
         // other interfaces only when the object has them.
+        // As the real reader: a text field around a password field is
+        // secure, and its text is never asked for.
+        let wraps = may_read_text(&raw.role, &raw.states)
+            && raw
+                .children
+                .iter()
+                .filter(|k| k.bus == n.bus)
+                .take(8)
+                .any(|k| {
+                    self.nodes
+                        .get(k)
+                        .is_some_and(|c| crate::pikko::atspi_roles::is_secure_role(&c.raw.role))
+                });
+        if wraps {
+            raw.states.push("secure".into());
+        }
         if may_read_text(&raw.role, &raw.states) {
             self.detail_calls.push(("Text.GetText", n.clone()));
         } else {

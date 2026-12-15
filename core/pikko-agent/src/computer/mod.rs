@@ -4,6 +4,7 @@ pub mod action;
 pub mod consent;
 pub mod helper;
 pub mod helper_protocol;
+pub mod pap;
 pub mod redact;
 pub mod remote;
 pub mod rules;

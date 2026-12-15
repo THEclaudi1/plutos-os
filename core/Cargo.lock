@@ -3069,6 +3069,8 @@ dependencies = [
  "base64 0.22.1",
  "image",
  "libc",
+ "pap-schema",
+ "pap-tree",
  "pikko-appsrc",
  "pikko-doc",
  "pikko-genapp",

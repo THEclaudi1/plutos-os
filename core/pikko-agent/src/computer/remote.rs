@@ -17,7 +17,10 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::helper_protocol::{Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response};
+use super::helper_protocol::{
+    BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
+};
+use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapUpdate};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -390,6 +393,35 @@ impl InputHelper for RemoteHelper {
             _ => None,
         })
         .await
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let req = Request::PapRead {
+            since: req.since,
+            scope: req.scope,
+            shape: req.shape,
+        };
+        // Frames that aren't base64 are a garbled answer: the helper is replaced.
+        old_helper(
+            self.ask(&req, |r| match r {
+                Response::PapFrames { frames } => PapUpdate::from_base64(&frames),
+                _ => None,
+            })
+            .await,
+        )
+    }
+    async fn pap_config(&self, config: PapConfig) -> Result<(), HelperError> {
+        old_helper(self.ask(&Request::PapConfig { config }, done).await)
+    }
+}
+
+/// A helper from before PAP doesn't know the PAP requests: it answers them
+/// with its "didn't understand" error, which here says what it means.
+fn old_helper<T>(r: Result<T, HelperError>) -> Result<T, HelperError> {
+    match r {
+        Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+            Err(HelperError::Failed(CANT_READ_TREES.into()))
+        }
+        other => other,
     }
 }
 

@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use super::action::{ComputerAction, Element, Point, Rect};
+use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapUpdate};
 
 /// A screen image. `scale` is pixels per point; a point `p` lands on pixel
 /// `(p - origin) * scale`.
@@ -151,6 +152,17 @@ pub trait InputHelper: Send + Sync {
         let _ = which;
         Err(HelperError::Failed(CANT_OPEN_SETTINGS.into()))
     }
+    /// One read of the merged desktop tree as PAP frames (Task 4). A helper
+    /// without PAP says it can't, and agentd keeps today's screenshot loop.
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let _ = req;
+        Err(HelperError::Failed(CANT_READ_TREES.into()))
+    }
+    /// agentd's `[pap]` values, sent once at session start (F28).
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        let _ = c;
+        Err(HelperError::Failed(CANT_READ_TREES.into()))
+    }
 }
 
 const CANT_OPEN_SETTINGS: &str = "I can't open System Settings from here.";
@@ -172,6 +184,10 @@ struct State {
     captures: usize,
     shared: bool,
     allow_shared: Vec<bool>,
+    pap: VecDeque<Vec<Vec<u8>>>,
+    pap_last: Option<Vec<Vec<u8>>>,
+    pap_reads: Vec<PapRead>,
+    pap_configs: Vec<PapConfig>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -252,6 +268,20 @@ impl FakeHelper {
     /// Makes every call fail with `e`.
     pub fn fail_with(&self, e: HelperError) {
         self.st().fail = Some(e);
+    }
+    /// Queues the frames one `pap_read` answers. Reads take them in order;
+    /// past the last, the last repeats. With none pushed, `pap_read` says
+    /// the helper can't read app trees, as an old helper does.
+    pub fn push_pap(&self, frames: Vec<Vec<u8>>) {
+        self.st().pap.push_back(frames);
+    }
+    /// What `pap_read` was asked, in order.
+    pub fn pap_reads(&self) -> Vec<PapRead> {
+        self.st().pap_reads.clone()
+    }
+    /// What `pap_config` was told, in order.
+    pub fn pap_configs(&self) -> Vec<PapConfig> {
+        self.st().pap_configs.clone()
     }
     /// What `allow_shared` was told, in order.
     pub fn allow_shared_calls(&self) -> Vec<bool> {
@@ -346,6 +376,25 @@ impl InputHelper for FakeHelper {
     async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
         self.check()?;
         self.st().allow_shared.push(allow);
+        Ok(())
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        self.check()?;
+        let mut s = self.st();
+        s.pap_reads.push(req);
+        if let Some(next) = s.pap.pop_front() {
+            s.pap_last = Some(next);
+        }
+        match &s.pap_last {
+            Some(frames) => Ok(PapUpdate {
+                frames: frames.clone(),
+            }),
+            None => Err(HelperError::Failed(CANT_READ_TREES.into())),
+        }
+    }
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        self.check()?;
+        self.st().pap_configs.push(c);
         Ok(())
     }
 }

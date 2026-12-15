@@ -936,3 +936,235 @@ async fn ask_does_not_drop_a_healthy_new_connection_on_mismatch() {
         "one bad helper, one good one, kept"
     );
 }
+
+// ---- PAP reads (Task 4) ------------------------------------------------------
+
+/// Two real frames: a one-part snapshot of a window with a button, then a
+/// diff that renames the button.
+fn pap_frames() -> Vec<Vec<u8>> {
+    use pap_schema::{Body, encode_frame, pb};
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![
+            pb::Node {
+                id: 1,
+                role: Some(pb::Role::Window as i32),
+                name_ref: Some(1),
+                children: Some(pb::IdList { ids: vec![2] }),
+                ..pb::Node::default()
+            },
+            pb::Node {
+                id: 2,
+                role: Some(pb::Role::Button as i32),
+                name_ref: Some(2),
+                actions: Some(pb::U32List { values: vec![1] }),
+                ..pb::Node::default()
+            },
+        ],
+        new_strings: vec!["Practice Mail".into(), "Send".into()],
+        ..pb::Snapshot::default()
+    };
+    let diff = pb::Diff {
+        upserts: vec![pb::Node {
+            id: 2,
+            name_ref: Some(1),
+            ..pb::Node::default()
+        }],
+        new_strings: vec!["Send now".into()],
+        ..pb::Diff::default()
+    };
+    vec![
+        encode_frame(41, 0, &Body::Snapshot(snap)),
+        encode_frame(42, 41, &Body::Diff(diff)),
+    ]
+}
+
+#[tokio::test]
+async fn pap_read_round_trips_base64_frames() {
+    use pikko_agent::computer::pap::{PapRead, PapScope};
+    let fake = Arc::new(FakeHelper::new());
+    let frames = pap_frames();
+    fake.push_pap(frames.clone());
+
+    // The request line as another process writes it, straight to the server.
+    let mut stream = pair_with_server(fake.clone());
+    let line = ask(
+        &mut stream,
+        b"{\"id\":5,\"op\":\"pap_read\",\"since\":null,\"scope\":\"focused\",\"shape\":{}}\n",
+    )
+    .await;
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["id"], 5);
+    assert_eq!(answer["kind"], "pap_frames", "{line}");
+    let sent: Vec<Vec<u8>> = answer["value"]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(f.as_str().unwrap())
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(sent, frames, "the frames arrive byte for byte");
+    for f in &sent {
+        pap_schema::decode_frame(f, pap_schema::MAX_PART_BYTES).unwrap();
+    }
+
+    // And through RemoteHelper, as agentd reads it.
+    let (remote, _) = in_process(fake.clone());
+    let req = PapRead {
+        since: Some(41),
+        scope: PapScope::App("org.pikkoos.CcPractice".into()),
+        shape: pap_tree::Shape::default(),
+    };
+    let update = remote.pap_read(req.clone()).await.unwrap();
+    assert_eq!(update.frames, frames);
+    assert_eq!(
+        fake.pap_reads().last(),
+        Some(&req),
+        "the request arrives whole"
+    );
+
+    // The wire shape is pinned: other processes speak it.
+    assert_eq!(
+        serde_json::to_string(&Envelope {
+            id: 9,
+            body: Request::PapRead {
+                since: Some(3),
+                scope: PapScope::All,
+                shape: pap_tree::Shape {
+                    max_lines: None,
+                    ..pap_tree::Shape::default()
+                },
+            },
+        })
+        .unwrap(),
+        r#"{"id":9,"op":"pap_read","since":3,"scope":"all","shape":{"depth":null,"skip_roles":[],"viewport_only":false,"max_lines":null,"max_children":40}}"#
+    );
+    assert_eq!(
+        serde_json::to_string(&PapScope::App("x".into())).unwrap(),
+        r#"{"app":"x"}"#
+    );
+}
+
+#[tokio::test]
+async fn pap_config_round_trips_and_is_recorded() {
+    use pikko_agent::computer::pap::PapConfig;
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let c = PapConfig {
+        invoke_timeout_ms: 2500,
+        settle_ms: 300,
+        canvas_fps: 4,
+        thin_min_nodes: 7,
+        tile_px: 32,
+    };
+    remote.pap_config(c.clone()).await.unwrap();
+    assert_eq!(fake.pap_configs(), vec![c]);
+    assert_eq!(
+        PapConfig::default(),
+        PapConfig {
+            invoke_timeout_ms: 2000,
+            settle_ms: 150,
+            canvas_fps: 5,
+            thin_min_nodes: 5,
+            tile_px: 64,
+        },
+        "the [pap] defaults"
+    );
+}
+
+#[tokio::test]
+async fn old_helper_bad_request_says_cant_read_trees() {
+    use pikko_agent::computer::pap::{PapConfig, PapRead, PapScope};
+    // A helper from before PAP: it can't parse the new requests, so it
+    // answers each with its "didn't understand" error.
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |_, s| {
+            answer_each_request_with(
+                s,
+                r#""kind":"error","value":{"error":"failed","detail":"The screen helper didn't understand that request."}"#,
+            )
+        },
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone())));
+    let cant = Err(HelperError::Failed(
+        "This helper can't read app trees.".into(),
+    ));
+    let req = PapRead {
+        since: None,
+        scope: PapScope::Focused,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(remote.pap_read(req).await, cant);
+    assert_eq!(
+        remote.pap_config(PapConfig::default()).await,
+        cant.map(|_: pikko_agent::computer::pap::PapUpdate| ())
+    );
+    assert_eq!(
+        launcher.launches.load(Ordering::SeqCst),
+        1,
+        "an old helper is not a broken one"
+    );
+}
+
+#[tokio::test]
+async fn default_pap_read_says_cant_read_trees() {
+    use pikko_agent::computer::pap::{PapConfig, PapRead, PapScope};
+
+    /// Only the methods every helper must have.
+    struct Bare;
+    #[async_trait::async_trait]
+    impl InputHelper for Bare {
+        async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+            Ok(vec![])
+        }
+        async fn capture(&self, _: Option<&str>) -> Result<Capture, HelperError> {
+            Err(HelperError::Unreachable)
+        }
+        async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+            Ok(vec![])
+        }
+        async fn element_at(&self, _: Point) -> Result<Option<Element>, HelperError> {
+            Ok(None)
+        }
+        async fn focused(&self) -> Result<Option<Element>, HelperError> {
+            Ok(None)
+        }
+        async fn perform(&self, _: &ComputerAction) -> Result<(), HelperError> {
+            Ok(())
+        }
+        async fn user_active_since(&self, _: Instant) -> Result<bool, HelperError> {
+            Ok(false)
+        }
+        async fn bar(&self, _: BarState) -> Result<(), HelperError> {
+            Ok(())
+        }
+        async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+            Ok(vec![])
+        }
+    }
+    let cant = HelperError::Failed("This helper can't read app trees.".into());
+    let req = PapRead {
+        since: None,
+        scope: PapScope::All,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(Bare.pap_read(req).await, Err(cant.clone()));
+    assert_eq!(
+        Bare.pap_config(PapConfig::default()).await,
+        Err(cant.clone())
+    );
+    // A FakeHelper with nothing pushed answers the same, so a session test
+    // can stand for an old helper.
+    let fake = FakeHelper::new();
+    let req = PapRead {
+        since: None,
+        scope: PapScope::All,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(fake.pap_read(req).await, Err(cant));
+}

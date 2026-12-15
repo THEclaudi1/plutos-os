@@ -9,6 +9,7 @@ use tokio::net::UnixStream;
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
+use super::pap::{PapConfig, PapRead, PapScope};
 
 /// The largest request line the helper reads (typed text is the big one).
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
@@ -22,7 +23,10 @@ pub const MAX_TYPED_CHARS: usize = 2000;
 pub const TOO_MUCH_TO_TYPE: &str = "That's too much to type at once.";
 
 pub(crate) const GARBLED: &str = "The screen helper sent something I didn't understand.";
-const BAD_REQUEST: &str = "The screen helper didn't understand that request.";
+/// What a helper answers a line it can't read as a request, such as a
+/// request newer than the helper (`RemoteHelper` turns it into "This helper
+/// can't read app trees." for the PAP requests).
+pub(crate) const BAD_REQUEST: &str = "The screen helper didn't understand that request.";
 const TOO_BIG: &str = "That request was too big.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -59,6 +63,19 @@ pub enum Request {
     /// ends (`false`), a shared screen is not a reason to refuse.
     AllowShared {
         allow: bool,
+    },
+    /// One read of the merged desktop tree as PAP frames (Task 4): a diff
+    /// from `since` if the helper still keeps that tree, else a snapshot.
+    PapRead {
+        #[serde(default)]
+        since: Option<u64>,
+        scope: PapScope,
+        #[serde(default)]
+        shape: pap_tree::Shape,
+    },
+    /// agentd's `[pap]` values, once at session start (F28).
+    PapConfig {
+        config: PapConfig,
     },
 }
 
@@ -209,6 +226,10 @@ pub enum Response {
     Active(bool),
     Events(Vec<HelperEvent>),
     Shared(bool),
+    /// The answer to `PapRead`: whole frames, each as base64 text.
+    PapFrames {
+        frames: Vec<String>,
+    },
     Done,
     Error(HelperError),
 }
@@ -246,6 +267,21 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         }
         Request::Shared => helper.shared().await.map(Response::Shared),
         Request::AllowShared { allow } => helper.allow_shared(allow).await.map(|()| Response::Done),
+        Request::PapRead {
+            since,
+            scope,
+            shape,
+        } => helper
+            .pap_read(PapRead {
+                since,
+                scope,
+                shape,
+            })
+            .await
+            .map(|u| Response::PapFrames {
+                frames: u.to_base64(),
+            }),
+        Request::PapConfig { config } => helper.pap_config(config).await.map(|()| Response::Done),
     };
     answer.unwrap_or_else(Response::Error)
 }
@@ -256,6 +292,9 @@ pub fn write_envelope(out: &mut Vec<u8>, response: &Envelope<Response>) -> serde
     let framing = 256;
     out.reserve(match &response.body {
         Response::Capture(c) => c.png.len().div_ceil(3) * 4 + framing,
+        Response::PapFrames { frames } => {
+            frames.iter().map(|f| f.len() + 3).sum::<usize>() + framing
+        }
         _ => framing,
     });
     serde_json::to_writer(&mut *out, response)?;

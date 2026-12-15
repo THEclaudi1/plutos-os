@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
 pub use super::helper::HELPER_STOPPED;
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
+use super::pap::{PapConfig, PapRead, PapUpdate};
 use super::redact::{redact, redact_image, to_snapshot_jpeg};
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
@@ -976,5 +977,13 @@ impl InputHelper for Tee {
     async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
         let _call = self.call();
         self.note(self.inner.allow_shared(allow).await)
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let _call = self.call();
+        self.note(self.inner.pap_read(req).await)
+    }
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        let _call = self.call();
+        self.note(self.inner.pap_config(c).await)
     }
 }

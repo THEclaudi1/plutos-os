@@ -436,7 +436,19 @@ fn build_nodes<R: AtspiRead>(
                 {
                     return hidden(Hidden::NeverShow);
                 }
-                let node = to_node(raw, (win.rect.width, win.rect.height));
+                let mut node = to_node(raw, (win.rect.width, win.rect.height));
+                // A field that holds a password field (a toolkit may wrap one
+                // in an outer text field) is secure too: its text, if the
+                // reader got any, never leaves the helper.
+                if raw.children.iter().any(|k| {
+                    k.bus == root.bus
+                        && tree
+                            .cached(k)
+                            .is_some_and(|c| is_secure(&c.role, &c.states))
+                }) {
+                    node.states.insert(States::SECURE);
+                    node.value = None;
+                }
                 if !full && cx.admit(&node, nodes.len()) {
                     Some((raw, node))
                 } else {
@@ -538,7 +550,7 @@ fn to_node(raw: &Raw, window: (f64, f64)) -> Node {
 
 /// A string as the string table will carry it: at most
 /// `pap_schema::MAX_STRING_BYTES`, cut at a character boundary.
-fn label(s: &str) -> String {
+pub(crate) fn label(s: &str) -> String {
     cut(s, pap_schema::MAX_STRING_BYTES).to_string()
 }
 
@@ -562,7 +574,7 @@ fn outside(r: &Rect, (w, h): (f64, f64)) -> bool {
 }
 
 /// Whole pixels; None if any number isn't finite.
-fn rect_i(r: Rect) -> Option<RectI> {
+pub(crate) fn rect_i(r: Rect) -> Option<RectI> {
     let all = [r.x, r.y, r.width, r.height];
     if !all.iter().all(|v| v.is_finite()) {
         return None;

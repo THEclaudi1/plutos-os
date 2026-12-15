@@ -17,6 +17,13 @@ pub enum SourceKey {
     /// A compositor window (`CompWindow::id`). The window node is keyed by
     /// it, so it keeps its id whether it is read or hidden whole.
     Window { id: u32 },
+    /// The desktop tree's root.
+    Desktop,
+    /// The one window node that stands for everything while a system prompt
+    /// is open.
+    SystemPrompt,
+    /// The `index`-th protected rectangle the shell's guard named.
+    Protected { index: usize },
 }
 
 /// Hands out node ids. The same source keeps its id from read to read; an id

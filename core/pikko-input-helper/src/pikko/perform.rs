@@ -44,6 +44,17 @@ pub trait Surface: Send + Sync {
     ) -> Result<Vec<Element>, HelperError>;
     /// Does the action with the points found.
     async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError>;
+    /// The PAP desktop tree as it is now, read after the guard answered,
+    /// for an action that names a node by a PAP ref (F1). None from a
+    /// helper that reads no app trees.
+    async fn pap_tree(
+        &self,
+        state: &GuardState,
+        screens: &[Rect],
+    ) -> Result<Option<pap_tree::Mirror>, HelperError> {
+        let _ = (state, screens);
+        Ok(None)
+    }
 }
 
 fn own() -> HelperError {
@@ -70,6 +81,26 @@ fn find<'a>(
     list.iter()
         .find(|e| e.id == *id)
         .ok_or_else(|| HelperError::Failed(NOT_FOUND.into()))
+}
+
+/// The element `id` names. A PAP ref (`#45`, or a key unique in the tree)
+/// is looked for in the desktop's PAP tree read now (F1); anything else, and
+/// a ref the tree doesn't have, in today's element list. Today's ids
+/// (`<pid>:<path>`, `shell:…`) never cost a tree read.
+async fn target(
+    surface: &dyn Surface,
+    state: &GuardState,
+    screens: &[Rect],
+    id: &pikko_agent::computer::ElementId,
+) -> Result<Element, HelperError> {
+    if !logic::is_element_id(&id.0)
+        && let Some(tree) = surface.pap_tree(state, screens).await?
+        && let Some(e) = crate::pap::desktop::ref_element(&tree, &id.0)
+    {
+        return Ok(e);
+    }
+    let list = surface.elements(state, screens).await?;
+    find(&list, id).cloned()
 }
 
 /// Does `a`. Look, Done, GiveUp and AskUser are the daemon's own and need
@@ -125,9 +156,8 @@ pub async fn perform(
             button,
             count,
         } => {
-            let list = surface.elements(&state, &screens).await?;
-            let e = find(&list, id)?;
-            if let Some(refused) = logic::refuse_hidden_target(e, surface.never_show()) {
+            let e = target(surface, &state, &screens, id).await?;
+            if let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show()) {
                 return Err(refused);
             }
             Act::Click(checked(logic::centre(&e.frame))?, *button, *count)
@@ -151,8 +181,14 @@ pub async fn perform(
         } => {
             let at = match element {
                 Some(id) => {
-                    let list = surface.elements(&state, &screens).await?;
-                    Some(checked(logic::centre(&find(&list, id)?.frame))?)
+                    let e = target(surface, &state, &screens, id).await?;
+                    // A node of the PAP tree is judged as a click on it is.
+                    if !logic::is_element_id(&id.0)
+                        && let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show())
+                    {
+                        return Err(refused);
+                    }
+                    Some(checked(logic::centre(&e.frame))?)
                 }
                 None => None,
             };
@@ -196,6 +232,8 @@ mod tests {
         elements: Vec<Element>,
         ran: Mutex<Vec<Act>>,
         never: NeverShow,
+        pap: Option<pap_tree::Mirror>,
+        pap_reads: Mutex<usize>,
     }
     impl FakeSurface {
         fn new(elements: Vec<Element>) -> Self {
@@ -204,6 +242,8 @@ mod tests {
                 elements,
                 ran: Mutex::new(vec![]),
                 never: NeverShow::default(),
+                pap: None,
+                pap_reads: Mutex::new(0),
             }
         }
         fn ran(&self) -> Vec<Act> {
@@ -224,6 +264,14 @@ mod tests {
         async fn run(&self, act: Act, _: Vec<Rect>) -> Result<(), HelperError> {
             self.ran.lock().unwrap().push(act);
             Ok(())
+        }
+        async fn pap_tree(
+            &self,
+            _: &GuardState,
+            _: &[Rect],
+        ) -> Result<Option<pap_tree::Mirror>, HelperError> {
+            *self.pap_reads.lock().unwrap() += 1;
+            Ok(self.pap.clone())
         }
     }
 
@@ -472,5 +520,141 @@ mod tests {
         )
         .await
         .unwrap();
+    }
+
+    /// A desktop tree as the helper builds it: the card's pane (4) in
+    /// front, the practice window (2) with a Save button (45, key "save")
+    /// and a password field (46), a hidden window (3), and a KeePassXC
+    /// window (5) that is, for a moment, not hidden.
+    fn desktop() -> pap_tree::Mirror {
+        use pap_tree::{Node, RectI, Role, States};
+        let rect = |x, y, w, h| Some(RectI { x, y, w, h });
+        let node = |id, role, key: Option<&str>, name: &str| Node {
+            key: key.map(str::to_string),
+            name: name.into(),
+            states: States::ENABLED,
+            ..Node::new(id, role)
+        };
+        let nodes = vec![
+            Node {
+                children: vec![4, 2, 3, 5],
+                bounds: rect(0, 0, 1440, 900),
+                ..node(1, Role::Desktop, Some("desktop"), "")
+            },
+            Node {
+                bounds: rect(500, 400, 300, 200),
+                ..node(4, Role::Pane, None, "Plutos")
+            },
+            Node {
+                bounds: rect(100, 50, 480, 360),
+                children: vec![45, 46, 47],
+                ..node(
+                    2,
+                    Role::Window,
+                    Some("window.org.pikkoos.CcPractice"),
+                    "Practice",
+                )
+            },
+            Node {
+                bounds: rect(110, 60, 100, 40),
+                actions: vec![1],
+                ..node(45, Role::Button, Some("save"), "Save")
+            },
+            Node {
+                bounds: rect(110, 120, 200, 30),
+                states: States::ENABLED | States::SECURE,
+                ..node(46, Role::PasswordInput, Some("pw"), "Password")
+            },
+            // Its centre (1210,80) is outside the window: over another app.
+            Node {
+                bounds: rect(1200, 70, 20, 20),
+                ..node(47, Role::Button, Some("away"), "Away")
+            },
+            Node {
+                bounds: rect(700, 100, 400, 300),
+                states: States::HIDDEN,
+                ..node(3, Role::Window, None, "")
+            },
+            Node {
+                bounds: rect(0, 700, 400, 150),
+                children: vec![51],
+                ..node(
+                    5,
+                    Role::Window,
+                    Some("window.org.keepassxc.KeePassXC"),
+                    "Vault",
+                )
+            },
+            Node {
+                bounds: rect(10, 710, 50, 20),
+                ..node(51, Role::Button, Some("unlock"), "Unlock")
+            },
+        ];
+        pap_tree::Mirror::from_tree(7, 1, nodes, Some(45))
+    }
+
+    #[tokio::test]
+    async fn perform_resolves_pap_ref_to_node_centre() {
+        let mut s = FakeSurface::new(vec![el("46:0.1", false, r(10.0, 10.0, 20.0, 20.0))]);
+        s.pap = Some(desktop());
+        let g = FakeGuard::new(card());
+        let by_id = |id: &str| ComputerAction::Click {
+            target: Target::Element(ElementId(id.into())),
+            button: Button::Left,
+            count: 1,
+        };
+        // Node 45 is at 110,60 (100 by 40): its centre is 160,80.
+        let centre = Act::Click(pt(160.0, 80.0), Button::Left, 1);
+        for r in ["#45", "save", "[save]", "[#45]"] {
+            perform(&g, &s, &by_id(r)).await.unwrap();
+            assert_eq!(s.ran().last(), Some(&centre), "{r}");
+        }
+        // A scroll at a node goes to its centre too.
+        perform(
+            &g,
+            &s,
+            &ComputerAction::Scroll {
+                dir: Dir::Down,
+                amount: 1,
+                element: Some(ElementId("save".into())),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            s.ran().last(),
+            Some(&Act::Scroll(Some(pt(160.0, 80.0)), Dir::Down, 1))
+        );
+        let done = s.ran().len();
+
+        // A hidden window, a password field, the card's pane and a
+        // never-show app's window are refused as today.
+        for r in ["#3", "#46", "pw", "#4", "unlock", "#5", "#1", "desktop"] {
+            assert_eq!(
+                words(perform(&g, &s, &by_id(r)).await.unwrap_err()),
+                "I'm not allowed to use that app or window.",
+                "{r}"
+            );
+        }
+        assert_eq!(s.ran().len(), done, "nothing was clicked");
+
+        // A ref the tree doesn't have is looked for in today's list; a node
+        // whose centre is outside its window isn't on screen.
+        for r in ["#999", "#47", "away"] {
+            assert_eq!(
+                words(perform(&g, &s, &by_id(r)).await.unwrap_err()),
+                "I can't find that on screen.",
+                "{r}"
+            );
+        }
+        assert_eq!(s.ran().len(), done, "nothing was clicked");
+        // Today's element ids never cost a tree read.
+        let reads = *s.pap_reads.lock().unwrap();
+        perform(&g, &s, &by_id("46:0.1")).await.unwrap();
+        assert_eq!(
+            s.ran().last(),
+            Some(&Act::Click(pt(20.0, 20.0), Button::Left, 1))
+        );
+        assert_eq!(*s.pap_reads.lock().unwrap(), reads);
     }
 }
