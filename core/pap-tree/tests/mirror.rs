@@ -835,3 +835,142 @@ fn a_hostile_children_list_is_stored_as_a_real_tree() {
     let entries: usize = m.iter().map(|n| n.children.len()).sum();
     assert_eq!(entries, m.len() - 1);
 }
+
+// ---- split diffs (Diff.more) ----
+
+fn kids(id: u64, children: &[u64]) -> pb::Node {
+    pb::Node {
+        id,
+        children: Some(pb::IdList {
+            ids: children.to_vec(),
+        }),
+        ..Default::default()
+    }
+}
+
+fn leaf(id: u64) -> pb::Node {
+    pb::Node {
+        id,
+        role: Some(pb::Role::Button as i32),
+        ..Default::default()
+    }
+}
+
+fn part(upserts: Vec<pb::Node>, more: bool) -> Body {
+    Body::Diff(pb::Diff {
+        upserts,
+        more,
+        ..Default::default()
+    })
+}
+
+/// Root 1 with parents 2 and 3; node 4 sits under 2.
+fn two_parents() -> Mirror {
+    Mirror::from_tree(
+        1,
+        1,
+        vec![
+            with_children(node(1, Role::Window, "W"), &[2, 3]),
+            with_children(node(2, Role::Group, "old"), &[4]),
+            node(3, Role::Group, "new"),
+            node(4, Role::Button, "N"),
+        ],
+        None,
+    )
+}
+
+#[test]
+fn split_diff_moves_a_node_between_parents_as_one_change() {
+    let mut m = two_parents();
+    let a = m
+        .apply(&frame(2, 1, part(vec![kids(3, &[4])], true)))
+        .unwrap();
+    assert!(a.held && !a.complete);
+    assert_eq!(m.seq(), 1);
+    assert_eq!(m.node(3).unwrap().children, Vec::<u64>::new());
+    let a = m
+        .apply(&frame(3, 2, part(vec![kids(2, &[])], false)))
+        .unwrap();
+    assert!(!a.held && a.complete);
+    assert_eq!(m.seq(), 3);
+    assert_eq!(m.node(3).unwrap().children, vec![4]);
+    assert!(m.node(2).unwrap().children.is_empty());
+    let parents = m.iter().filter(|n| n.children.contains(&4)).count();
+    assert_eq!(parents, 1);
+}
+
+#[test]
+fn split_diff_new_subtree_before_its_parent() {
+    let mut m = two_parents();
+    m.apply(&frame(2, 1, part(vec![leaf(11), leaf(12)], true)))
+        .unwrap();
+    assert!(m.node(11).is_none());
+    m.apply(&frame(
+        3,
+        2,
+        part(vec![kids(10, &[11, 12]), kids(3, &[10])], false),
+    ))
+    .unwrap();
+    for id in [10, 11, 12] {
+        assert!(m.node(id).is_some(), "node {id} was swept");
+    }
+    assert_eq!(m.node(10).unwrap().children, vec![11, 12]);
+}
+
+#[test]
+fn gap_inside_a_held_batch_asks_for_a_snapshot() {
+    let mut m = two_parents();
+    m.apply(&frame(5, 1, part(vec![kids(3, &[4])], true))).ok();
+    // seq 5 names base 1 = the mirror's seq, so it was held.
+    let err = m.apply(&frame(8, 7, part(vec![kids(2, &[])], false)));
+    assert_eq!(err.unwrap_err(), MirrorError::NeedSnapshot);
+    same_tree(&m, &two_parents());
+    assert_eq!(m.seq(), 1);
+    // The held frames are gone: only a snapshot applies now.
+    assert_eq!(
+        m.apply(&frame(9, 1, part(vec![], false))).unwrap_err(),
+        MirrorError::NeedSnapshot
+    );
+}
+
+#[test]
+fn snapshot_while_held_drops_the_batch() {
+    let mut m = two_parents();
+    m.apply(&frame(2, 1, part(vec![leaf(20), kids(3, &[20])], true)))
+        .unwrap();
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![kids(1, &[2]), leaf(2)],
+        ..Default::default()
+    };
+    let a = m.apply(&frame(3, 0, Body::Snapshot(snap))).unwrap();
+    assert!(a.complete && !a.held);
+    assert!(m.node(20).is_none());
+    assert!(m.node(3).is_none());
+    assert_eq!(m.seq(), 3);
+    // A new diff chains from the snapshot, with nothing held over.
+    m.apply(&frame(4, 3, part(vec![], false))).unwrap();
+    assert_eq!(m.seq(), 4);
+}
+
+#[test]
+fn held_batch_obeys_the_change_limits() {
+    let mut m = two_parents();
+    let mut seq = 1;
+    let mut err = None;
+    while err.is_none() {
+        let ups: Vec<pb::Node> = (0..2_000)
+            .map(|i| leaf(1_000 + (seq - 1) * 2_000 + i))
+            .collect();
+        match m.apply(&frame(seq + 1, seq, part(ups, true))) {
+            Ok(a) => assert!(a.held),
+            Err(e) => err = Some(e),
+        }
+        seq += 1;
+        assert!(seq < 100, "the limit never tripped");
+    }
+    assert_eq!(err.unwrap(), MirrorError::NeedSnapshot);
+    assert!(seq > 40, "tripped too early");
+    same_tree(&m, &two_parents());
+    assert_eq!(m.seq(), 1);
+}

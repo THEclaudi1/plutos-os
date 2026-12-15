@@ -11,6 +11,11 @@
 //! - Either way the tree is the last good one: a frame is checked whole
 //!   before any of it is applied, and snapshot parts are buffered until the
 //!   last one. Every error means "resync".
+//! - A change split over several diff frames (`more = true`) is held, then
+//!   applied as one change when its last frame arrives, and the tree is
+//!   checked and swept only then. A gap among the held frames, a limit
+//!   exceeded by the batch, or a frame that isn't a diff drops them; the
+//!   tree stays as it was before the first.
 //! - Memory is bounded by [`crate::MAX_NODES`], [`crate::MAX_TREE_BYTES`]
 //!   and [`crate::MAX_VALUE_BYTES`], for the tree and for a pending snapshot
 //!   alike, so at most two trees' worth.
@@ -74,6 +79,9 @@ pub struct Applied {
     pub seq: u64,
     /// False while snapshot parts are pending: the tree has not changed yet.
     pub complete: bool,
+    /// True when the frame was a diff with `more = true`, held until the
+    /// last frame of its change arrives: the tree has not changed yet.
+    pub held: bool,
     /// `(node, by_user)` of `Activated` frames (Task 28's `Pressed`).
     pub activations: Vec<(u64, bool)>,
 }
@@ -88,6 +96,29 @@ pub struct Mirror {
     /// The stream's string table (consumer side).
     strings: StringTable,
     pending: Option<Pending>,
+    /// The frames of a split change held so far (`more = true`).
+    held: Held,
+}
+
+/// The diff frames of one split change, waiting for its last frame.
+#[derive(Debug, Clone, Default)]
+struct Held {
+    frames: Vec<(Header, pb::Diff)>,
+    /// Upserts over all held frames.
+    nodes: usize,
+    /// Encoded size of all held frames.
+    bytes: usize,
+}
+
+/// Whether a diff sweeps the tree once applied.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sweep {
+    /// A frame inside a split change: the tree may be invalid.
+    Skip,
+    /// Only when the frame changed the structure.
+    IfStructural,
+    /// The last frame of a split change: always.
+    Always,
 }
 
 /// A snapshot whose parts are still arriving.
@@ -115,6 +146,7 @@ impl Mirror {
             busy: false,
             strings: StringTable::default(),
             pending: None,
+            held: Held::default(),
         }
     }
 
@@ -166,11 +198,17 @@ impl Mirror {
         let mut out = Applied {
             seq: h.seq,
             complete: true,
+            held: false,
             activations: Vec::new(),
         };
+        // A frame that isn't a diff means the producer started over: the
+        // frames held for a split change are dropped.
+        if !matches!(f.body, Body::Diff(_)) {
+            self.drop_held();
+        }
         let result = match &f.body {
             Body::Snapshot(s) => self.snapshot_part(h, s).map(|done| out.complete = done),
-            Body::Diff(d) => self.apply_diff(h, d),
+            Body::Diff(d) => self.diff_frame(h, d).map(|held| out.held = held),
             Body::TextDelta(d) => self.apply_delta(h, d).map(|done| out.complete = done),
             Body::Settle(s) => {
                 self.busy = s.busy;
@@ -191,7 +229,7 @@ impl Mirror {
         match result {
             Ok(()) => {
                 if !matches!(f.body, Body::Snapshot(_) | Body::TextDelta(_)) {
-                    out.complete = self.pending.is_none();
+                    out.complete = self.pending.is_none() && !out.held;
                 }
                 Ok(out)
             }
@@ -199,6 +237,7 @@ impl Mirror {
                 // A broken part sequence is dropped; a bad frame the producer
                 // thinks applied leaves the stream out of step.
                 self.pending = None;
+                self.drop_held();
                 if matches!(e, MirrorError::Bad(_)) {
                     self.need_snapshot = true;
                 }
@@ -383,7 +422,77 @@ impl Mirror {
         Ok(true)
     }
 
-    fn apply_diff(&mut self, h: &Header, d: &pb::Diff) -> Result<(), MirrorError> {
+    fn drop_held(&mut self) {
+        self.held = Held::default();
+    }
+
+    /// One diff frame. Returns true when it was held (`more = true`).
+    fn diff_frame(&mut self, h: &Header, d: &pb::Diff) -> Result<bool, MirrorError> {
+        if self.held.frames.is_empty() && !d.more {
+            return self.apply_diff(h, d, Sweep::IfStructural).map(|()| false);
+        }
+        if self.pending.is_some() {
+            return Err(bad("a diff inside a snapshot's parts"));
+        }
+        if self.need_snapshot {
+            return Err(MirrorError::NeedSnapshot);
+        }
+        if h.seq == 0 {
+            return Err(bad("frame seq 0"));
+        }
+        match self.held.frames.last() {
+            None if h.base_seq != self.seq => {
+                return Err(MirrorError::BaseMismatch {
+                    have: self.seq,
+                    got: h.base_seq,
+                });
+            }
+            Some((last, _)) if h.base_seq != last.seq => return Err(self.resync()),
+            _ => {}
+        }
+        // The held frames together obey the limits of one change.
+        let nodes = self.held.nodes + d.upserts.len();
+        let bytes = self.held.bytes + prost::Message::encoded_len(d);
+        if nodes > MAX_NODES || bytes > MAX_TREE_BYTES || self.held.frames.len() >= MAX_NODES {
+            return Err(self.resync());
+        }
+        if d.more {
+            self.held.nodes = nodes;
+            self.held.bytes = bytes;
+            self.held.frames.push((*h, d.clone()));
+            return Ok(true);
+        }
+
+        // The last frame: apply the batch to a copy, check the tree once,
+        // and replace ours only if every frame applied.
+        let held = std::mem::take(&mut self.held);
+        let mut scratch = Mirror {
+            tree: self.tree.clone(),
+            seq: self.seq,
+            need_snapshot: false,
+            busy: self.busy,
+            strings: self.strings.clone(),
+            pending: None,
+            held: Held::default(),
+        };
+        for (fh, fd) in &held.frames {
+            scratch.apply_diff(fh, fd, Sweep::Skip)?;
+        }
+        scratch.apply_diff(h, d, Sweep::Always)?;
+        self.tree = scratch.tree;
+        self.strings = scratch.strings;
+        self.seq = scratch.seq;
+        Ok(false)
+    }
+
+    /// Drops the held frames and asks for a snapshot.
+    fn resync(&mut self) -> MirrorError {
+        self.drop_held();
+        self.need_snapshot = true;
+        MirrorError::NeedSnapshot
+    }
+
+    fn apply_diff(&mut self, h: &Header, d: &pb::Diff, sweep: Sweep) -> Result<(), MirrorError> {
         if self.pending.is_some() {
             return Err(bad("a diff inside a snapshot's parts"));
         }
@@ -427,7 +536,7 @@ impl Mirror {
         if let Some(f) = d.focus {
             self.tree.focus = (f != 0).then_some(f);
         }
-        if structural {
+        if sweep == Sweep::Always || (structural && sweep == Sweep::IfStructural) {
             self.tree.sweep();
         }
         self.seq = h.seq;
