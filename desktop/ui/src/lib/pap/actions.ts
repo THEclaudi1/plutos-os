@@ -1,0 +1,282 @@
+// Invokes: what the host asks the page to do, and the standard verbs.
+//
+// An invoke names an action by index: a standard verb (1-9) on a node, or an
+// app verb (100 and up, verbs.ts) with or without one. The page runs them
+// one at a time, in order, and each request id at most once. It never
+// starts one after its deadline (F10): that one is answered `refused` with
+// message "late" and never runs. It refuses, without running anything, an
+// unknown index, an unknown or gone node, a verb the node does not offer
+// now, a disabled node, and params that don't match the verb's. After a
+// verb runs the page sends the frames that show its result and names the
+// last one in `resultSeq` (its own seq, F12; 0 when nothing changed).
+//
+// The standard verbs run on a node's element the way the page's own code
+// would: a click, a focus without scrolling, a value set with the input and
+// change events an app listens for. None of them calls window.focus() or
+// moves the pointer (synthetic events carry no pointer), so the student can
+// keep typing in another window while the agent works. A secure field never
+// gets a value set and is never read.
+import { insideSecure, liveNode } from "./nodes";
+import { isEditableRoot } from "./roles";
+import {
+  FIRST_APP_VERB,
+  STANDARD_VERBS,
+  isLate,
+  type PapPageInvoke,
+  type PapPageResult,
+  type ParamSpecJson,
+  type StandardVerb,
+} from "./types";
+import { checkParams, verbAt, verbReply, type VerbResult } from "./verbs";
+
+/** What the invoker needs from its provider. */
+export interface InvokeHost {
+  /** The element of node `id` as the host knows it, if still in the page. */
+  element(id: number): Element | undefined;
+  /** The seq of the last frame sent. */
+  seq(): number;
+  /** Sends the frames for what changed, now (nothing if not observed). */
+  flush(): void;
+  stopped(): boolean;
+}
+
+/** Results kept to answer a repeated request id with; older repeats are
+ * refused, never run again. */
+const RESULTS_KEPT = 256;
+const VERB_AT = new Map<number, StandardVerb>(
+  Object.entries(STANDARD_VERBS).map(([name, index]) => [index, name as StandardVerb]),
+);
+
+type Prepared = { refused: string } | { start: () => Promise<VerbResult> };
+
+export class Invoker {
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly seen = new Set<number>();
+  private readonly results = new Map<number, Promise<PapPageResult>>();
+
+  constructor(private readonly host: InvokeHost) {}
+
+  invoke(inv: PapPageInvoke): Promise<PapPageResult> {
+    const id = inv?.requestId;
+    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0) {
+      return Promise.resolve({ requestId: 0, status: "refused", resultSeq: 0, message: "Bad invoke." });
+    }
+    const kept = this.results.get(id);
+    if (kept) return kept.then((r) => ({ ...r }));
+    if (this.seen.has(id)) return Promise.resolve({ requestId: id, status: "refused", resultSeq: 0, message: "Already run." });
+    this.seen.add(id);
+    const p = this.queue.then(() => this.run(inv));
+    this.queue = p.catch(() => undefined);
+    this.results.set(id, p);
+    if (this.results.size > RESULTS_KEPT) this.results.delete(this.results.keys().next().value!);
+    return p.then((r) => ({ ...r }));
+  }
+
+  private async run(inv: PapPageInvoke): Promise<PapPageResult> {
+    const start = this.host.seq();
+    const reply = (r: VerbResult): PapPageResult => {
+      const seq = this.host.seq();
+      const out: PapPageResult = { requestId: inv.requestId, status: r.status, resultSeq: seq > start ? seq : 0 };
+      if (r.undoToken !== undefined) out.undoToken = r.undoToken;
+      if (r.message !== undefined) out.message = r.message;
+      return out;
+    };
+    if (this.host.stopped()) return reply({ status: "refused", message: "The page is closing." });
+    // Checked as it would start: everything from here to the verb's start is
+    // synchronous.
+    if (typeof inv.deadlineUnixMs !== "string" || isLate(inv.deadlineUnixMs)) return reply({ status: "refused", message: "late" });
+    const p = this.prepare(inv);
+    if ("refused" in p) return reply({ status: "refused", message: p.refused });
+    let result: VerbResult;
+    try {
+      result = await p.start();
+    } catch (e) {
+      // The verb's own error, never its params (an undo token among them).
+      console.error(`pap: action ${inv.action} failed:`, e instanceof Error ? e.name : typeof e);
+      result = { status: "failed", message: "The app could not do it." };
+    }
+    // The app renders what changed (a framework batches to a microtask or
+    // the next frame), then the frames that show it go out before the reply.
+    await nextFrame();
+    try {
+      this.host.flush();
+    } catch (e) {
+      console.error("pap: could not send the frames for an action", e);
+    }
+    return reply(result);
+  }
+
+  private prepare(inv: PapPageInvoke): Prepared {
+    const { action } = inv;
+    const node = inv.node ?? undefined;
+    const verb = typeof action === "number" ? VERB_AT.get(action) : undefined;
+    if (verb) {
+      if (node === undefined) return { refused: "A standard verb needs a node." };
+      const el = typeof node === "number" ? this.host.element(node) : undefined;
+      if (!el) return { refused: "Unknown node." };
+      const live = liveNode(el);
+      if (!live.actions.includes(action)) return { refused: `The node has no ${verb}.` };
+      if (!live.enabled) return { refused: "The node is disabled." };
+      if (typeof el.checkVisibility === "function" && !el.checkVisibility()) return { refused: "The node is not shown." };
+      let params: unknown = inv.params;
+      const value = (params as Record<string, unknown> | undefined)?.value;
+      if (verb === "set_value" && typeof value === "number" && Number.isFinite(value)) {
+        params = { ...(params as object), value: String(value) };
+      }
+      const c = checkParams(STANDARD_PARAMS[verb], params);
+      if ("refused" in c) return c;
+      return { start: async () => runStandard(verb, el, c.ok) };
+    }
+    if (typeof action === "number" && action >= FIRST_APP_VERB) {
+      const reg = verbAt(action);
+      if (!reg) return { refused: "Unknown verb." };
+      if (node !== undefined && (typeof node !== "number" || !this.host.element(node))) return { refused: "Unknown node." };
+      const c = checkParams(reg.descriptor.params, inv.params);
+      if ("refused" in c) return c;
+      return { start: async () => verbReply(reg.descriptor, await reg.run(c.ok)) };
+    }
+    return { refused: "Unknown action." };
+  }
+}
+
+/** The next animation frame, or 50 ms when frames stop (a hidden surface). */
+function nextFrame(): Promise<void> {
+  return new Promise((r) => {
+    const t = setTimeout(r, 50);
+    requestAnimationFrame(() => {
+      clearTimeout(t);
+      r();
+    });
+  });
+}
+
+/** The params each standard verb takes. set_value's `value` may also be a
+ * number (a range or number field); it is set as text. scroll_by's dx and dy
+ * are surface pixels, as node bounds are. */
+export const STANDARD_PARAMS: Record<StandardVerb, ParamSpecJson[]> = {
+  press: [],
+  focus: [],
+  set_value: [{ name: "value", kind: "string" }],
+  select: [],
+  expand: [],
+  collapse: [],
+  scroll_into_view: [],
+  scroll_by: [
+    { name: "dx", kind: "number" },
+    { name: "dy", kind: "number" },
+  ],
+  context_menu: [],
+};
+
+const done: VerbResult = { status: "done" };
+
+/** Runs standard verb `verb` on `el` with params already checked against
+ * STANDARD_PARAMS. The caller has checked that the element offers it and is
+ * enabled. */
+export function runStandard(verb: StandardVerb, el: Element, params: Record<string, unknown>): VerbResult {
+  switch (verb) {
+    case "press":
+      click(el);
+      return done;
+    case "focus":
+      if (!(el instanceof HTMLElement || el instanceof SVGElement)) return { status: "refused", message: "It can't take focus." };
+      el.focus({ preventScroll: true });
+      return done;
+    case "set_value":
+      return setValue(el, String(params.value));
+    case "select":
+      return select(el);
+    case "expand":
+    case "collapse":
+      return expand(el, verb === "expand");
+    case "scroll_into_view":
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+      return done;
+    case "scroll_by": {
+      const dpr = window.devicePixelRatio || 1;
+      el.scrollBy({ left: (params.dx as number) / dpr, top: (params.dy as number) / dpr, behavior: "instant" });
+      return done;
+    }
+    case "context_menu": {
+      const r = el.getBoundingClientRect();
+      el.dispatchEvent(
+        new MouseEvent("contextmenu", {
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+          view: window,
+          button: 2,
+          clientX: r.left + r.width / 2,
+          clientY: r.top + r.height / 2,
+        }),
+      );
+      return done;
+    }
+  }
+}
+
+/** A click as the element's own click() gives it: no pointer moves, no focus
+ * changes. */
+function click(el: Element) {
+  if (el instanceof HTMLElement) el.click();
+  else el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, composed: true, view: window }));
+}
+
+function fire(el: Element, value: string) {
+  el.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, inputType: "insertReplacementText", data: value }));
+  el.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+function setValue(el: Element, value: string): VerbResult {
+  // Never through a verb either: the field's value is the student's alone.
+  if (insideSecure(el)) return { status: "refused", message: "A secure field's value is never set." };
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    // The prototype's setter, so a framework that wraps `value` on the
+    // element still sees the change as the user's.
+    const proto = el instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
+    fire(el, value);
+    return done;
+  }
+  if (el instanceof HTMLSelectElement) {
+    const option = [...el.options].find((o) => o.value === value) ?? [...el.options].find((o) => (o.label || o.text).trim() === value);
+    if (!option || option.disabled) return { status: "refused", message: "No such choice." };
+    el.value = option.value;
+    fire(el, option.value);
+    return done;
+  }
+  if (isEditableRoot(el)) {
+    el.textContent = value;
+    fire(el, value);
+    return done;
+  }
+  return { status: "refused", message: "This control has no value the page can set." };
+}
+
+function select(el: Element): VerbResult {
+  if (el instanceof HTMLOptionElement) {
+    if (!el.selected) {
+      el.selected = true;
+      const owner = el.closest("select");
+      if (owner) fire(owner, el.value);
+    }
+    return done;
+  }
+  const chosen =
+    el.getAttribute("aria-selected") === "true" ||
+    (el instanceof HTMLInputElement && (el.type === "radio" || el.type === "checkbox") && el.checked);
+  if (!chosen) click(el);
+  return done;
+}
+
+/** Expands or collapses: a click only when the state differs, so a second
+ * call changes nothing. */
+function expand(el: Element, open: boolean): VerbResult {
+  const details = el instanceof HTMLDetailsElement ? el : el.tagName === "SUMMARY" ? el.parentElement : null;
+  if (details instanceof HTMLDetailsElement) {
+    if (details.open !== open) details.open = open;
+    return done;
+  }
+  if ((el.getAttribute("aria-expanded") === "true") !== open) click(el);
+  return done;
+}

@@ -498,6 +498,7 @@ fn json_mirror_names_fields() {
             ..Default::default()
         }],
         new_strings: vec!["Save".into()],
+        more: true,
         ..Default::default()
     });
     let f = decode_frame(&encode_frame(4, 3, &body), MAX_PART_BYTES).unwrap();
@@ -509,6 +510,8 @@ fn json_mirror_names_fields() {
     assert_eq!(j["seq"], 4);
     assert_eq!(j["base_seq"], 3);
     assert_eq!(j["upserts"], serde_json::json!([{"id": 5, "name": "Save"}]));
+    // A split diff's frames say that more of the same change follows.
+    assert_eq!(j["more"], true);
 }
 
 #[test]
