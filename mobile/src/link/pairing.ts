@@ -8,7 +8,7 @@ import type { Paired } from "./protocol";
 import type { QrLink } from "./qrlink";
 import { LinkError, RoomSocket } from "./room";
 
-export const PROTOCOL = 1;
+export const PROTOCOL = 2;
 
 export interface PairOptions {
   WS?: typeof WebSocket;
@@ -35,6 +35,8 @@ export async function pair(
   qr: QrLink,
   phoneName: string,
   key: StaticKey,
+  /** Base64 of the phone's 65-byte approval public key. */
+  approvalPublic: string,
   hooks: PairingHooks,
   opts: PairOptions = {},
 ): Promise<Paired> {
@@ -68,11 +70,13 @@ export async function pair(
       const p = JSON.parse(new TextDecoder().decode(hello)) as { v?: number; name?: string };
       if (typeof p.name === "string" && p.name) computerName = p.name;
       if (typeof p.v === "number" && p.v > PROTOCOL) throw new LinkError("newer", "This computer needs a newer version of the phone app.");
+      // A computer that doesn't know protocol 2 can't check this phone's answers.
+      if (typeof p.v !== "number" || p.v < 2) throw new LinkError("older", "Update Plutos on your computer");
     } catch (e) {
       if (e instanceof LinkError) throw e;
     }
     const name = cleanName(phoneName);
-    sock.send(handshakeFrame(KIND_PAIR, 3, await hs.writeMessage(new TextEncoder().encode(JSON.stringify({ v: PROTOCOL, name })))));
+    sock.send(handshakeFrame(KIND_PAIR, 3, await hs.writeMessage(new TextEncoder().encode(JSON.stringify({ v: PROTOCOL, name, approval_key: approvalPublic })))));
     const code = compareCode(hs.handshakeHash);
     const chan = new SecureChannel(sock, hs.split());
     hooks.onCode(code, computerName);

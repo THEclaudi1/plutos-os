@@ -4,7 +4,7 @@ import { hex } from "./bytes";
 
 export class LinkError extends Error {
   constructor(
-    readonly reason: "network" | "no-reply" | "closed" | "timeout" | "protocol" | "wrong-computer" | "newer" | "denied",
+    readonly reason: "network" | "no-reply" | "closed" | "timeout" | "protocol" | "wrong-computer" | "newer" | "older" | "denied",
     message: string,
   ) {
     super(message);

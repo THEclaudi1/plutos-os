@@ -18,7 +18,7 @@ import type { Ev, Hello, PendingQuestion, Request, Res, SessionPhase } from "../
 import { parseQr, type QrError, type QrLink } from "../link/qrlink";
 import { LinkError } from "../link/room";
 import { randomSecret, rawStaticKey, type StaticKey } from "../noise/noise";
-import { approvalKey, type ApprovalKey } from "../native/approvalKey";
+import { answerMessage, approvalKey, ApprovalKeyError, type ApprovalKey } from "../native/approvalKey";
 
 export type Tab = "tasks" | "questions" | "screen";
 export type TaskStatus = "working" | "waiting" | "done" | "stopped" | "failed";
@@ -84,6 +84,20 @@ export interface AppState {
 }
 
 /** What the app needs from a connection; LinkClient is one, and demo mode can stand in. */
+/** How long to wait for the fingerprint or face prompt before giving up. */
+const SIGN_MS = 120_000;
+
+type Signed = Awaited<ReturnType<ApprovalKey["sign"]>>;
+
+/** The prompt can hang forever if Android destroys the activity under it. */
+function signWithin(p: Promise<Signed>, ms: number): Promise<Signed> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Signed>((res) => {
+    timer = setTimeout(() => res({ ok: false, error: "unavailable" }), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 export interface Connection {
   start(): void;
   stop(): void;
@@ -296,18 +310,20 @@ export class App {
     try {
       const secret = randomSecret();
       const linkKey = toBase64(secret);
+      // The hardware key comes first: the computer needs its public half at pairing.
+      const approvalPublic = await this.deps.approvalKey.create();
       const paired = await pair(
         qr,
         name,
         rawStaticKey(secret),
+        approvalPublic,
         { onCode: (code, computer) => this.set({ boot: { name: "pairing", stage: "code", code, computer } }), signal: this.abort.signal },
         { WS: this.deps.WS },
       );
       const rec: PairingRecord = {
         version: 2,
         linkKey,
-        // The approval key is made later; "" until then.
-        approvalKey: "",
+        approvalKey: approvalPublic,
         computerKey: toBase64(qr.computerKey),
         room: paired.room,
         relay: qr.relay,
@@ -333,7 +349,11 @@ export class App {
               ? "Couldn't reach the relay. Check this phone's connection and try again."
               : err?.reason === "wrong-computer"
                 ? "This isn't the computer in the QR. Nothing was paired."
-                : err?.reason === "newer"
+                : err?.reason === "older"
+                  ? "Update Plutos on your computer"
+                  : e instanceof ApprovalKeyError
+                    ? "This phone couldn't make its approval key. Check that a screen lock, fingerprint or face is set up, then try again."
+                    : err?.reason === "newer"
                   ? "This computer needs a newer version of this app."
                   : "Pairing didn't work. Make a new QR in Plutos settings and try again.";
       this.set({ boot: { name: "pair-failed", reason: message, again: err?.reason === "network" } });
@@ -385,6 +405,7 @@ export class App {
     this.client?.stop();
     this.client = null;
     this.rec = null;
+    await this.deps.approvalKey.remove().catch(() => {});
     await this.deps.forget().catch(() => {});
     this.tasksReset();
     this.set({ boot: { name: "welcome" }, conn: "connecting", computerName: "" });
@@ -541,7 +562,28 @@ export class App {
     const mark = (patch: Partial<Question>) =>
       this.set({ questions: this.state.questions.map((q) => (q.id === id ? { ...q, ...patch } : q)) });
     mark({ busy: yes ? "approve" : "decline", error: undefined });
-    const a = (await this.client?.request(yes ? { type: "approve", id } : { type: "decline", id })) ?? { ok: false as const, why: "Not connected to your computer." };
+    // The computer only believes an answer the phone's hardware key signed (the demo has no computer to check).
+    let sig = "";
+    if (!this.state.demo) {
+      const room = this.rec?.room ?? "";
+      const reason = this.state.questions.find((q) => q.id === id)?.summary ?? "";
+      const signed = await signWithin(this.deps.approvalKey.sign(answerMessage(room, id, yes), reason), SIGN_MS);
+      if (!signed.ok) {
+        const error =
+          signed.error === "cancelled"
+            ? undefined
+            : signed.error === "invalidated"
+              ? "Your phone's security settings changed. Pair this phone again."
+              : "Your phone couldn't confirm it's you. Try again.";
+        mark({ busy: undefined, error });
+        return;
+      }
+      sig = signed.sig;
+    }
+    const a = (await this.client?.request(yes ? { type: "approve", id, sig } : { type: "decline", id, sig })) ?? {
+      ok: false as const,
+      why: "Not connected to your computer.",
+    };
     if (a.ok && (a.res.type === "done" || a.res.type === "pending")) {
       // The question_closed event normally removes it first; make sure.
       this.set({ questions: this.state.questions.filter((q) => q.id !== id) });

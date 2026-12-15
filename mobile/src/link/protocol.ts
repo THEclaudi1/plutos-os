@@ -10,8 +10,8 @@ export type Request =
   | { type: "stop" }
   | { type: "status" }
   | { type: "pending" }
-  | { type: "approve"; id: string }
-  | { type: "decline"; id: string }
+  | { type: "approve"; id: string; sig: string }
+  | { type: "decline"; id: string; sig: string }
   | { type: "history" }
   | { type: "subscribe" }
   | { type: "snapshot" };

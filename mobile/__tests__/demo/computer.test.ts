@@ -40,7 +40,7 @@ describe("the demo computer", () => {
     jest.advanceTimersByTime(3 * 1200);
     const q = events.find((e) => e.type === "question")!;
     const id = q.type === "question" ? q.data.id : "";
-    const a = await demo.request({ type: "approve", id });
+    const a = await demo.request({ type: "approve", id, sig: "" });
     expect(a.ok).toBe(true);
     expect(events.some((e) => e.type === "question_closed" && e.data.id === id && e.data.how === "approved")).toBe(true);
     const p = await demo.request({ type: "pending" });
@@ -52,7 +52,7 @@ describe("the demo computer", () => {
     await demo.request({ type: "do", goal: "x" });
     jest.advanceTimersByTime(3 * 1200);
     const q = events.find((e) => e.type === "question")!;
-    await demo.request({ type: "decline", id: q.type === "question" ? q.data.id : "" });
+    await demo.request({ type: "decline", id: q.type === "question" ? q.data.id : "", sig: "" });
     const last = events[events.length - 1]!;
     expect(last.type === "progress" && last.data.phase).toBe("stopped");
   });

@@ -8,7 +8,9 @@ import { LinkClient, type ConnState } from "../../src/link/client";
 import { pair } from "../../src/link/pairing";
 import { parseQr } from "../../src/link/qrlink";
 import type { Ev, Hello } from "../../src/link/protocol";
+import { answerMessage } from "../../src/native/approvalKey";
 import { Rig, waitFor } from "./rig";
+import { SoftApprovalKey } from "./softkey";
 
 let rig: Rig;
 beforeAll(async () => {
@@ -22,8 +24,9 @@ async function pairPhone(name: string) {
   const qr = parseQr(`https://phone.invalid/#${await rig.qrFragment()}`, { allowLocalWs: true });
   if (!qr.ok) throw new Error("the QR link did not parse");
   const key = rawStaticKey(randomSecret());
+  const approval = new SoftApprovalKey();
   let phoneCode = "";
-  const done = pair(qr.link, name, key, { onCode: (c) => (phoneCode = c) }, { WS: NodeWS });
+  const done = pair(qr.link, name, key, await approval.create(), { onCode: (c) => (phoneCode = c) }, { WS: NodeWS });
   // The computer shows the same name and the same code.
   let shown: Record<string, any> = {};
   await waitFor("the pairing request on the computer", async () => {
@@ -37,7 +40,7 @@ async function pairPhone(name: string) {
   expect((await rig.control({ cmd: "phones" })).phones).toHaveLength(0);
   expect(await rig.allow(phoneCode)).toBe(true);
   const paired = await done;
-  return { qr: qr.link, key, paired };
+  return { qr: qr.link, key, paired, approval };
 }
 
 function connect(p: Awaited<ReturnType<typeof pairPhone>>, over: Partial<ConstructorParameters<typeof LinkClient>[0]> = {}) {
@@ -80,8 +83,27 @@ describe("the phone app against the real link and relay", () => {
     const q = c.events.find((e) => e.type === "question");
     if (q?.type !== "question") throw new Error("no question");
     expect(q.data.summary).toBe("Delete 5 files?");
-    const ok = await c.client.request({ type: "approve", id: q.data.id });
+    // An approve whose signature covers a different question is refused, and never reaches agentd.
+    const room = phone.paired.room;
+    const other = "00000000-0000-4000-8000-000000000000";
+    const wrongId = await phone.approval.sign(answerMessage(room, other, true), "x");
+    const wrongAnswer = await phone.approval.sign(answerMessage(room, q.data.id, false), "x");
+    const seenBefore = rig.agentd.seen.length;
+    for (const bad of [wrongId, wrongAnswer]) {
+      if (!bad.ok) throw new Error("the rig key did not sign");
+      const refused = await c.client.request({ type: "approve", id: q.data.id, sig: bad.sig });
+      expect(refused.ok).toBe(false);
+      if (!refused.ok) expect(refused.why).toBe("That answer couldn't be checked. Try again.");
+    }
+    expect(rig.agentd.seen.length).toBe(seenBefore);
+    expect(c.events.some((e) => e.type === "question_closed")).toBe(false);
+
+    // The right signature goes through.
+    const good = await phone.approval.sign(answerMessage(room, q.data.id, true), "Delete 5 files?");
+    if (!good.ok) throw new Error("the rig key did not sign");
+    const ok = await c.client.request({ type: "approve", id: q.data.id, sig: good.sig });
     expect(ok.ok).toBe(true);
+    expect(rig.agentd.phoneRequests().some((r) => r.request.type === "approve" && r.request.id === q.data.id)).toBe(true);
     await waitFor("the question to close", () => c.events.some((e) => e.type === "question_closed"));
 
     // A request that is not on the allow-list is refused, and never reaches agentd.
@@ -125,7 +147,7 @@ describe("the phone app against the real link and relay", () => {
     const bad = { ...qr.link, secret: qr.link.secret.map((b) => (b + 1) % 256) };
     const key = rawStaticKey(randomSecret());
     // With the wrong secret, message 3 fails on the computer: it never shows a request.
-    const attempt = pair(bad, "Intruder", key, { onCode: () => {} }, { allowMs: 1500, WS: NodeWS });
+    const attempt = pair(bad, "Intruder", key, await new SoftApprovalKey().create(), { onCode: () => {} }, { allowMs: 1500, WS: NodeWS });
     await expect(attempt).rejects.toMatchObject({ reason: "denied" });
     expect((await rig.control({ cmd: "pair_status" })).state).not.toBe("request");
     expect((await rig.control({ cmd: "phones" })).phones).toHaveLength(0);

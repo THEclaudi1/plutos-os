@@ -162,3 +162,92 @@ describe("demo mode", () => {
     jest.useRealTimers();
   });
 });
+
+describe("answering with the approval key", () => {
+  const q = { id: "11111111-2222-3333-4444-555555555555", summary: "Delete 5 files?", expires_in_secs: 600 };
+  const rec = { version: 2, linkKey: "x", approvalKey: "AA==", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_and_approve", pairedAt: 0 } as const;
+  type Sign = (m: string, r: string) => Promise<{ ok: true; sig: string } | { ok: false; error: "cancelled" | "invalidated" | "unavailable" }>;
+  function setup(sign: Sign) {
+    const request = jest.fn(async () => ({ ok: true as const, res: { type: "done", data: { message: "ok" } } }));
+    const d = deps({ approvalKey: { create: async () => "", sign, remove: async () => {} } });
+    const app = new App(d);
+    (app as unknown as { rec: unknown }).rec = { ...rec };
+    (app as unknown as { client: unknown }).client = { request, start() {}, stop() {}, nudge() {}, state: "live" };
+    emit(app, { type: "question", data: q });
+    return { app, request };
+  }
+  it("signs the answer for this room and question, and sends the signature", async () => {
+    const sign = jest.fn<ReturnType<Sign>, Parameters<Sign>>(async () => ({ ok: true, sig: "SIG" }));
+    const { app, request } = setup(sign);
+    await app.answer(q.id, true);
+    expect(sign).toHaveBeenCalledWith(`plutos-answer:v2:${room}:${q.id}:approve`, "Delete 5 files?");
+    expect(request).toHaveBeenCalledWith({ type: "approve", id: q.id, sig: "SIG" });
+    emit(app, { type: "question", data: q });
+    await app.answer(q.id, false);
+    expect(sign).toHaveBeenLastCalledWith(`plutos-answer:v2:${room}:${q.id}:decline`, "Delete 5 files?");
+  });
+  it("sends nothing and shows no error when the person cancels the prompt", async () => {
+    const { app, request } = setup(async () => ({ ok: false, error: "cancelled" }));
+    await app.answer(q.id, true);
+    expect(request).not.toHaveBeenCalled();
+    const got = app.get().questions[0]!;
+    expect(got.busy).toBeUndefined();
+    expect(got.error).toBeUndefined();
+  });
+  it("says to pair again when the fingerprint or face settings changed", async () => {
+    const { app, request } = setup(async () => ({ ok: false, error: "invalidated" }));
+    await app.answer(q.id, true);
+    expect(request).not.toHaveBeenCalled();
+    expect(app.get().questions[0]).toMatchObject({ error: "Your phone's security settings changed. Pair this phone again." });
+    expect(app.get().questions[0]!.busy).toBeUndefined();
+  });
+  it("says to try again when the key is unavailable", async () => {
+    const { app } = setup(async () => ({ ok: false, error: "unavailable" }));
+    await app.answer(q.id, true);
+    expect(app.get().questions[0]).toMatchObject({ error: "Your phone couldn't confirm it's you. Try again." });
+  });
+  it("treats a prompt that never returns as unavailable after two minutes", async () => {
+    jest.useFakeTimers();
+    const { app, request } = setup(() => new Promise(() => {}));
+    const done = app.answer(q.id, true);
+    await jest.advanceTimersByTimeAsync(119_000);
+    expect(app.get().questions[0]!.busy).toBe("approve");
+    await jest.advanceTimersByTimeAsync(2_000);
+    await done;
+    expect(request).not.toHaveBeenCalled();
+    expect(app.get().questions[0]).toMatchObject({ error: "Your phone couldn't confirm it's you. Try again." });
+    jest.useRealTimers();
+  });
+});
+
+describe("forgetting", () => {
+  it("removes the approval key, and still forgets when that fails", async () => {
+    const forget = jest.fn(async () => {});
+    const remove = jest.fn(async () => {
+      throw new Error("keystore");
+    });
+    const app = new App(deps({ forget, approvalKey: { create: async () => "", sign: async () => ({ ok: false, error: "unavailable" }), remove } }));
+    await app.forget();
+    expect(remove).toHaveBeenCalled();
+    expect(forget).toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "welcome" });
+  });
+});
+
+describe("pairing", () => {
+  it("stores the key the approval key made", async () => {
+    // Pairing itself is covered by the interop rig; here the key must be made first and stored.
+    const create = jest.fn(async () => "BASE64POINT");
+    const app = new App(deps({ approvalKey: { create, sign: async () => ({ ok: false, error: "unavailable" }), remove: async () => {} } }));
+    app.useScannedLink(link);
+    await app.startPairing();
+    expect(create).toHaveBeenCalled();
+  });
+  it("tells the person when making the key fails", async () => {
+    const { ApprovalKeyError } = jest.requireActual("../../src/native/approvalKey");
+    const app = new App(deps({ approvalKey: { create: async () => { throw new ApprovalKeyError("unavailable"); }, sign: async () => ({ ok: false, error: "unavailable" }), remove: async () => {} } }));
+    app.useScannedLink(link);
+    await app.startPairing();
+    expect(app.get().boot).toMatchObject({ name: "pair-failed" });
+  });
+});
