@@ -11,6 +11,9 @@ jest.mock('react-native-vision-camera', () => ({
   Camera: () => null,
   useCameraDevice: () => ({ id: 'back' }),
   useCameraPermission: () => ({ hasPermission: true, canRequestPermission: false, requestPermission: async () => true }),
-  useObjectOutput: () => ({}),
+  VisionCamera: { createObjectOutput: () => ({ setOnObjectsScannedCallback: () => {} }) },
   isScannedCode: () => true,
+}));
+jest.mock('react-native-vision-camera-barcode-scanner', () => ({
+  createBarcodeScannerOutput: () => ({}),
 }));
