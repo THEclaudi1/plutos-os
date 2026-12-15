@@ -17,3 +17,5 @@ Run from this folder (`mobile/`):
 - `npm start`: Metro
 - `npm run android` / `npm run ios`: build and run on an emulator or simulator
   (iOS needs `cd ios && pod install` first)
+
+Building Android locally needs JDK 17 (newer JDKs fail Gradle).
