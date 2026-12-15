@@ -127,3 +127,38 @@ describe("questions", () => {
     jest.useRealTimers();
   });
 });
+
+describe("demo mode", () => {
+  it("starts with a pretend computer and leaves without storing anything", async () => {
+    const save = jest.fn(async () => {});
+    const app = new App(deps({ save }));
+    await app.init();
+    app.startDemo();
+    expect(app.get().demo).toBe(true);
+    expect(app.get().boot.name).toBe("main");
+    expect(app.get().computerName).toBe("Demo computer");
+    await app.leaveDemo();
+    expect(app.get().demo).toBe(false);
+    expect(app.get().boot).toEqual({ name: "welcome" });
+    expect(await app.deps.load()).toBeNull();
+    expect(save).not.toHaveBeenCalled();
+    app.dispose();
+  });
+  it("runs a demo task through to a question and shows the sample screen", async () => {
+    jest.useFakeTimers();
+    const app = new App(deps());
+    await app.init();
+    app.startDemo();
+    await app.sendTask("make my timetable", "do");
+    jest.advanceTimersByTime(3 * 1200);
+    expect(app.get().tasks[0]!.steps.length).toBe(3);
+    expect(app.get().questions[0]!.summary).toBe("Delete 5 files?");
+    await app.refreshScreen();
+    expect(app.get().shot.status).toBe("ready");
+    await app.answer(app.get().questions[0]!.id, true);
+    expect(app.get().questions).toEqual([]);
+    expect(app.get().tasks[0]!.status).toBe("done");
+    app.dispose();
+    jest.useRealTimers();
+  });
+});

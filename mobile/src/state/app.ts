@@ -12,6 +12,7 @@ import {
   type Level,
   type PairingRecord,
 } from "../link/keystore";
+import { DemoComputer, DEMO_NAME } from "../demo/computer";
 import { cleanName, pair } from "../link/pairing";
 import type { Ev, Hello, PendingQuestion, Request, Res, SessionPhase } from "../link/protocol";
 import { parseQr, type QrError, type QrLink } from "../link/qrlink";
@@ -363,6 +364,29 @@ export class App {
     this.set({ boot: this.rec ? { name: "main" } : { name: "welcome" } });
   }
 
+  /** Try every screen with a pretend computer. Nothing is stored and nothing touches the network. */
+  startDemo() {
+    this.client?.stop();
+    const client: Connection = new DemoComputer({
+      onState: (s) => client === this.client && this.set({ conn: s }),
+      onHello: (h) => client === this.client && this.set({ computerName: h.name, level: h.level, protocol: h.protocol }),
+      onEvent: (e) => client === this.client && this.onEvent(e),
+    });
+    this.client = client;
+    this.tasksReset();
+    this.set({ demo: true, boot: { name: "main" }, conn: "connecting", computerName: DEMO_NAME, level: "view_and_approve" });
+    client.start();
+    this.startTicks();
+  }
+
+  /** Leave the demo for the welcome screen. Stores nothing. */
+  leaveDemo() {
+    this.client?.stop();
+    this.client = null;
+    this.tasksReset();
+    this.set({ demo: false, boot: { name: "welcome" }, conn: "connecting", computerName: "" });
+  }
+
   /** Forget this computer: remove the key and the record from this phone. */
   async forget() {
     this.client?.stop();
@@ -556,7 +580,7 @@ export class App {
     const a = (await this.client?.request({ type: "snapshot" })) ?? { ok: false as const, why: "Not connected to your computer." };
     if (a.ok && a.res.type === "snapshot") {
       const d = a.res.data;
-      this.set({ shot: { status: "ready", url: `data:image/jpeg;base64,${d.jpeg_base64}`, at: this.deps.now(), width: d.width, height: d.height } });
+      this.set({ shot: { status: "ready", url: `data:image/${d.jpeg_base64.startsWith("iVBOR") ? "png" : "jpeg"};base64,${d.jpeg_base64}`, at: this.deps.now(), width: d.width, height: d.height } });
       return;
     }
     const message = a.ok ? (a.res.type === "refused" || a.res.type === "error" ? a.res.data.message : "The computer didn't send a picture.") : a.why;
