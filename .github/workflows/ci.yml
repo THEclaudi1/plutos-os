@@ -544,7 +544,9 @@ jobs:
   mobile-ios:
     needs: mobile-changes
     if: needs.mobile-changes.outputs.changed == 'true'
-    runs-on: macos-15
+    # The camera's Nitro modules need Swift 6.2 (Xcode 26); macos-15's
+    # Xcode 16.4 compiler crashes on them.
+    runs-on: macos-26
     timeout-minutes: 60
     defaults:
       run:
@@ -559,7 +561,7 @@ jobs:
       - run: npm ci
       - run: pod install
         working-directory: mobile/ios
-      - run: xcodebuild -workspace Plutos.xcworkspace -scheme Plutos -sdk iphonesimulator -configuration Debug build CODE_SIGNING_ALLOWED=NO
+      - run: xcodebuild -workspace Plutos.xcworkspace -scheme Plutos -sdk iphonesimulator -configuration Debug build CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO
         working-directory: mobile/ios
 
   # The phone app against the real pikko-linkd and plutos-relay (both built here).
