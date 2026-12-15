@@ -131,6 +131,8 @@ pub fn outline_line(change: Change, n: &Node, refname: &str) -> String {
 /// - Refs come from `refs` (built for `after`). A removed node keeps the
 ///   ref it had before unless that key now names another node; then it is
 ///   `[#id]`.
+/// - The window holding the focus (the root's child) comes first: its added,
+///   changed and removed lines, then the rest's.
 /// - `shape`'s budget applies (its other fields don't): at most
 ///   `max_children` lines for the children of one parent, then
 ///   `… <n> more changes in [#id]` (or `… <n> more removed from [#id]`), and
@@ -141,57 +143,82 @@ pub fn outline_diff(before: &Mirror, after: &Mirror, refs: &Refs, shape: &Shape)
     let (bt, at) = (before.tree(), after.tree());
     let before_refs = Refs::new(before);
     let mut out = Budget::new(cap(shape.max_lines));
-
-    let mut groups = Groups::new(cap(shape.max_children), "changes in");
+    let mut changed = Groups::new(cap(shape.max_children), "changes in");
+    let mut removed = Groups::new(cap(shape.max_children), "removed from");
     let mut hidden: HashSet<u64> = HashSet::new();
-    for (id, parent, depth) in at.walk() {
-        groups.close(depth, &mut out, refs);
-        // Nothing under a hidden node is shown.
-        if parent.is_some_and(|p| hidden.contains(&p)) {
-            hidden.insert(id);
-            continue;
-        }
-        let n = &at.nodes[&id];
-        if n.states.contains(States::HIDDEN) {
-            hidden.insert(id);
-        }
-        let refname = refs.name(id);
-        let line = match bt.nodes.get(&id) {
-            None => Some(outline_line(Change::Added, n, &refname)),
-            Some(b) if seen_key(b) != seen_key(n) || before_refs.name(id) != refname => {
-                let enabled_now = shows_enabled(n) && !shows_enabled(b);
-                let mut l = String::from("~ ");
-                write_line(&mut l, n, &refname, true, enabled_now);
-                Some(l)
-            }
-            Some(_) => None,
-        };
-        groups.place(id, parent, depth, line, &mut out);
-    }
-    groups.close(0, &mut out, refs);
 
-    let mut groups = Groups::new(cap(shape.max_children), "removed from");
-    for (id, parent, depth) in bt.walk() {
-        groups.close(depth, &mut out, refs);
-        if at.nodes.contains_key(&id) || !parent.is_none_or(|p| at.nodes.contains_key(&p)) {
-            continue;
+    // The focused window's lines first, so a busy background window can't
+    // use up the budget; then the rest in reading order.
+    let focus_window = focused_child_of_root(after);
+    let (at_first, at_rest) = split_subtree(at.walk(), focus_window);
+    let (bt_first, bt_rest) = split_subtree(bt.walk(), focus_window);
+    for (at_walk, bt_walk) in [(at_first, bt_first), (at_rest, bt_rest)] {
+        for (id, parent, depth) in at_walk {
+            changed.close(depth, &mut out, refs);
+            // Nothing under a hidden node is shown.
+            if parent.is_some_and(|p| hidden.contains(&p)) {
+                hidden.insert(id);
+                continue;
+            }
+            let n = &at.nodes[&id];
+            if n.states.contains(States::HIDDEN) {
+                hidden.insert(id);
+            }
+            let refname = refs.name(id);
+            let line = match bt.nodes.get(&id) {
+                None => Some(outline_line(Change::Added, n, &refname)),
+                Some(b) if seen_key(b) != seen_key(n) || before_refs.name(id) != refname => {
+                    let enabled_now = shows_enabled(n) && !shows_enabled(b);
+                    let mut l = String::from("~ ");
+                    write_line(&mut l, n, &refname, true, enabled_now);
+                    Some(l)
+                }
+                Some(_) => None,
+            };
+            changed.place(id, parent, depth, line, &mut out);
         }
-        let was = before_refs.name(id);
-        let refname = if !was.starts_with("[#") && refs.resolve(&was).is_some() {
-            format!("[#{id}]")
-        } else {
-            was
-        };
-        let line = outline_line(Change::Removed, &bt.nodes[&id], &refname);
-        groups.place(id, parent, depth, Some(line), &mut out);
+        changed.close(0, &mut out, refs);
+
+        for (id, parent, depth) in bt_walk {
+            removed.close(depth, &mut out, refs);
+            if at.nodes.contains_key(&id) || !parent.is_none_or(|p| at.nodes.contains_key(&p)) {
+                continue;
+            }
+            let was = before_refs.name(id);
+            let refname = if !was.starts_with("[#") && refs.resolve(&was).is_some() {
+                format!("[#{id}]")
+            } else {
+                was
+            };
+            let line = outline_line(Change::Removed, &bt.nodes[&id], &refname);
+            removed.place(id, parent, depth, Some(line), &mut out);
+        }
+        removed.close(0, &mut out, refs);
     }
-    groups.close(0, &mut out, refs);
 
     if out.over > 0 {
         let over = out.over;
         out.lines.push(format!("… {over} more changes not shown"));
     }
     out.lines.join("\n")
+}
+
+type Walk = Vec<(u64, Option<u64>, usize)>;
+
+/// Splits a pre-order walk into the subtree of `top` (contiguous in
+/// pre-order) and everything else, both still in pre-order.
+fn split_subtree(walk: Walk, top: Option<u64>) -> (Walk, Walk) {
+    let Some(i) = top.and_then(|t| walk.iter().position(|&(id, _, _)| id == t)) else {
+        return (Vec::new(), walk);
+    };
+    let top_depth = walk[i].2;
+    let j = walk[i + 1..]
+        .iter()
+        .position(|&(_, _, d)| d <= top_depth)
+        .map_or(walk.len(), |k| i + 1 + k);
+    let mut rest = walk;
+    let first: Walk = rest.drain(i..j).collect();
+    (first, rest)
 }
 
 /// Lines up to a global budget; past it, only a count.

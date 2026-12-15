@@ -553,3 +553,45 @@ fn outline_diff_shows_a_node_whose_ref_changed() {
         vec![r#"~ [#2] button "Save""#, r#"+ [#5] button "Save""#]
     );
 }
+
+#[test]
+fn outline_diff_puts_the_focused_window_first() {
+    // A background window (10) with a busy list comes before the focused
+    // window (20) in tree order.
+    let tree = |rows: u64, value: &str, with_dialog: bool| {
+        let ids: Vec<u64> = (1000..1000 + rows).collect();
+        let mut win: Vec<u64> = vec![21];
+        if with_dialog {
+            win.push(22);
+        }
+        let mut nodes = vec![
+            with_children(node(1, Role::Desktop, ""), &[10, 20]),
+            with_children(node(10, Role::Window, "Log"), &[11]),
+            with_children(node(11, Role::List, "Lines"), &ids),
+            with_children(node(20, Role::Window, "Mail"), &win),
+            Node {
+                states: States::ENABLED | States::FOCUSED,
+                value: Some(NodeValue::Text(value.into())),
+                ..node(21, Role::TextInput, "Subject")
+            },
+        ];
+        if with_dialog {
+            nodes.push(node(22, Role::Dialog, "Saved"));
+        }
+        nodes.extend(ids.iter().map(|&id| node(id, Role::ListItem, "line")));
+        Mirror::from_tree(1, 1, nodes, Some(21))
+    };
+    let before = tree(0, "", true);
+    let after = tree(500, "Hi", false);
+    let shape = Shape {
+        max_children: None,
+        ..Shape::default()
+    };
+    let out = outline_diff(&before, &after, &Refs::new(&after), &shape);
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l.len(), 401, "{out}");
+    assert_eq!(l[0], r#"~ [#21] text field "Subject" focused = "Hi""#);
+    assert_eq!(l[1], r#"- [#22] dialog "Saved""#);
+    assert!(l[2..400].iter().all(|l| l.starts_with("+ ")));
+    assert_eq!(l[400], "… 102 more changes not shown");
+}
