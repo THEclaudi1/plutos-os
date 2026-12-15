@@ -163,22 +163,26 @@ impl IdAlloc {
 /// The first desktop index an app verb gets (the standard verbs are 1-9).
 pub const FIRST_APP_VERB: u32 = 100;
 
-/// One app verb of one source: its serial, its index in the source's own
-/// space, and the verb's id (so a source that says an index is another verb
-/// now gets another desktop index).
-type VerbKey = (u64, u32, String);
-
 /// Hands out desktop-wide indices for the app verbs of every native source
-/// (F16), the way [`IdAlloc`] hands out node ids: the same verb of the same
-/// source keeps its index from read to read, an index is never handed out
-/// twice (they only count up), and a verb unseen for [`KEEP_READS`] reads,
-/// or whose source went, is forgotten. Standard verbs (1-9) aren't
-/// remapped: each source's are its own and are routed by their node.
+/// (F16), the way [`IdAlloc`] hands out node ids:
+/// - the same verb of the same source keeps its index from read to read;
+/// - an index is never handed out twice (they only count up);
+/// - an index stands for one verb only: when a source says its own index
+///   is another verb now, that verb gets a new desktop index and the old
+///   one routes nowhere from then on;
+/// - a verb unseen for [`KEEP_READS`] reads, or whose source went, is
+///   forgotten.
+///
+/// Standard verbs (1-9) aren't remapped: each source's are its own and are
+/// routed by their node.
 #[derive(Debug)]
 pub struct VerbAlloc {
     next: u32,
-    verbs: HashMap<VerbKey, (u32, u64)>,
-    by_index: HashMap<u32, (u64, u32)>,
+    /// (serial, the source's own index) -> its verb now: (id, desktop
+    /// index, the read that last saw it).
+    verbs: HashMap<(u64, u32), (String, u32, u64)>,
+    /// Desktop index -> (serial, the source's own index, verb id).
+    by_index: HashMap<u32, (u64, u32, String)>,
     read: u64,
 }
 
@@ -199,37 +203,47 @@ impl VerbAlloc {
     }
 
     /// The desktop index of app verb `index` (named `id`) of the source
-    /// `serial`; a new one if it has none. None once every index has been
-    /// handed out (the verb is then left out: none is ever handed out twice).
+    /// `serial`; a new one if it has none, or if that index was another verb
+    /// (whose desktop index then routes nowhere). None once every index has
+    /// been handed out (the verb is then left out: none is ever handed out
+    /// twice).
     pub fn index_for(&mut self, serial: u64, index: u32, id: &str) -> Option<u32> {
         let read = self.read;
-        if let Some((d, seen)) = self.verbs.get_mut(&(serial, index, id.to_owned())) {
-            *seen = read;
-            return Some(*d);
+        if let Some((was, d, seen)) = self.verbs.get_mut(&(serial, index)) {
+            if was == id {
+                *seen = read;
+                return Some(*d);
+            }
+            let old = *d;
+            self.by_index.remove(&old);
+            self.verbs.remove(&(serial, index));
         }
         let d = self.next;
         self.next = d.checked_add(1)?;
-        self.verbs.insert((serial, index, id.to_owned()), (d, read));
-        self.by_index.insert(d, (serial, index));
+        self.verbs.insert((serial, index), (id.to_owned(), d, read));
+        self.by_index.insert(d, (serial, index, id.to_owned()));
         Some(d)
     }
 
-    /// The source serial and the source's own index of desktop index `d`.
-    pub fn route(&self, d: u32) -> Option<(u64, u32)> {
-        self.by_index.get(&d).copied()
+    /// Desktop index `d` as (source serial, the source's own index, the
+    /// verb's id when it was handed out).
+    pub fn route(&self, d: u32) -> Option<(u64, u32, &str)> {
+        self.by_index
+            .get(&d)
+            .map(|(serial, index, id)| (*serial, *index, id.as_str()))
     }
 
     /// Forgets the verbs of every source `live` doesn't hold.
     pub fn forget_sources(&mut self, live: impl Fn(u64) -> bool) {
-        self.verbs.retain(|(serial, _, _), _| live(*serial));
-        self.by_index.retain(|_, (serial, _)| live(*serial));
+        self.verbs.retain(|(serial, _), _| live(*serial));
+        self.by_index.retain(|_, (serial, _, _)| live(*serial));
     }
 
     /// A read is over: verbs unseen for `KEEP_READS` reads are forgotten.
     pub fn end_read(&mut self) {
         let read = self.read;
         let by_index = &mut self.by_index;
-        self.verbs.retain(|_, (d, seen)| {
+        self.verbs.retain(|_, (_, d, seen)| {
             let keep = read - *seen < KEEP_READS;
             if !keep {
                 by_index.remove(d);
@@ -290,21 +304,28 @@ mod tests {
         let b = v.index_for(2, 100, "sheet.insert_row").unwrap();
         assert_eq!((a, b), (FIRST_APP_VERB, FIRST_APP_VERB + 1));
         assert_eq!(v.index_for(1, 100, "notes.new"), Some(a));
+        assert_eq!(v.route(a), Some((1, 100, "notes.new")));
+        // Source 1 says its 100 is another verb now: a new index, and the
+        // old one routes nowhere (a model holding it never runs the new verb).
         let c = v.index_for(1, 100, "notes.delete").unwrap();
         assert!(c != a && c != b);
-        assert_eq!(v.route(a), Some((1, 100)));
-        assert_eq!(v.route(c), Some((1, 100)));
-        v.forget_sources(|s| s != 1);
+        assert_eq!(v.route(a), None);
+        assert_eq!(v.route(c), Some((1, 100, "notes.delete")));
+        // And back again: yet another index, never `a`.
+        let e = v.index_for(1, 100, "notes.new").unwrap();
+        assert!(e > c);
         assert_eq!((v.route(a), v.route(c)), (None, None));
-        assert_eq!(v.route(b), Some((2, 100)));
+        v.forget_sources(|s| s != 1);
+        assert_eq!(v.route(e), None);
+        assert_eq!(v.route(b), Some((2, 100, "sheet.insert_row")));
         // Gone verbs' indices are never handed out again.
-        assert!(v.index_for(1, 100, "notes.new").unwrap() > c);
+        assert!(v.index_for(1, 100, "notes.new").unwrap() > e);
         for _ in 0..KEEP_READS {
             v.end_read();
         }
         assert_eq!(
             v.route(b),
-            Some((2, 100)),
+            Some((2, 100, "sheet.insert_row")),
             "kept KEEP_READS - 1 reads after"
         );
         v.end_read();

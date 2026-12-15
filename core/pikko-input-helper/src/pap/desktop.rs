@@ -125,6 +125,15 @@ pub struct Desktop {
     caps: Caps,
 }
 
+/// Where a desktop app-verb index goes: the source, its own index, and the
+/// verb's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerbRoute {
+    pub source: SourceRef,
+    pub index: u32,
+    pub id: String,
+}
+
 /// A window's (or shell surface's) native source, as matched before the
 /// read: the source and its root's id then.
 #[derive(Clone)]
@@ -190,13 +199,34 @@ impl Desktop {
         }
     }
 
-    /// The source of app verb `index` (a desktop index, 100 and up) and the
-    /// source's own index for it (F16). None for a standard verb (1-9: each
-    /// source's own, routed by the node), an index never handed out, and
-    /// once its source has gone.
-    pub fn action_source(&self, index: u32) -> Option<(SourceRef, u32)> {
-        let (serial, own) = self.verbs.route(index)?;
-        Some((self.source_ref(serial)?, own))
+    /// The source of app verb `index` (a desktop index, 100 and up), the
+    /// source's own index for it and the verb's id (F16). None for a
+    /// standard verb (1-9: each source's own, routed by the node), an index
+    /// never handed out, one whose source index has become another verb
+    /// since a read, and once its source has gone.
+    ///
+    /// Contract for invokes: between reads a source may say its index is
+    /// another verb, so this alone doesn't make an invoke safe. Use
+    /// [`Desktop::live_verb`], which also checks the source's descriptor
+    /// now.
+    pub fn action_source(&self, index: u32) -> Option<VerbRoute> {
+        let (serial, own, id) = self.verbs.route(index)?;
+        Some(VerbRoute {
+            source: self.source_ref(serial)?,
+            index: own,
+            id: id.to_owned(),
+        })
+    }
+
+    /// As [`Desktop::action_source`], only while it is still true in
+    /// `sources`: the same source (serial) is connected, and its descriptor
+    /// at that index is the same verb. What an invoke sends to.
+    pub fn live_verb(&self, index: u32, sources: &Sources) -> Option<VerbRoute> {
+        let r = self.action_source(index)?;
+        let s = sources
+            .get(r.source.pid, r.source.tag)
+            .filter(|s| s.serial == r.source.serial)?;
+        (s.mirror.action(r.index)?.id == r.id).then_some(r)
     }
 
     fn source_ref(&self, serial: u64) -> Option<SourceRef> {
@@ -644,7 +674,33 @@ impl Native<'_, '_> {
                 (clip, (b.x, b.y), key)
             }
         };
-        // App verbs: fresh desktop indices. A shell surface has none.
+        let mut out: Vec<Node> = Vec::new();
+        // Per node: its native children, and whether one was left out.
+        let mut kids: Vec<(usize, bool)> = Vec::new();
+        let mut map: HashMap<u64, u64> = HashMap::new();
+        let mut seen: HashSet<u64> = HashSet::new();
+        // The root first: if not even it fits, nothing of the source's
+        // (verbs included) takes any of the response's room.
+        let mut n = self.copy(m, root, origin, clip, shell, &HashMap::new());
+        n.role = if shell { Role::Pane } else { Role::Window };
+        if let Some(t) = title {
+            n.name = t;
+        }
+        n.key = None;
+        n.bounds = Some(clip);
+        n.states.remove(States::OFFSCREEN);
+        // Its app verbs are mapped below; cost them now.
+        let root_verbs = 4 * root
+            .actions
+            .iter()
+            .filter(|a| **a >= FIRST_APP_VERB)
+            .count();
+        if !self.cx.admit_costing(&n, 0, node_extra(&n) + root_verbs) {
+            return None;
+        }
+        // App verbs: each descriptor the response takes gets a desktop index
+        // (they are the helper's for good, so only then). A shell surface
+        // has none.
         let mut verb_map: HashMap<u32, u32> = HashMap::new();
         let mut actions = Vec::new();
         if !shell {
@@ -655,64 +711,55 @@ impl Native<'_, '_> {
                 .iter()
                 .filter(|a| a.index >= FIRST_APP_VERB && a.id.contains('.'));
             for a in app_verbs {
-                let Some(d) = self.verbs.index_for(s.serial, a.index, &a.id) else {
-                    continue;
-                };
-                let desc = Action {
-                    index: d,
+                let mut desc = Action {
+                    index: 0,
                     label: label(&a.label),
                     ..a.clone()
                 };
-                if self.cx.admit_action(&desc) {
-                    verb_map.insert(a.index, d);
-                    actions.push(desc);
+                if !self.cx.admit_action(&desc) {
+                    continue;
                 }
+                let Some(d) = self.verbs.index_for(s.serial, a.index, &a.id) else {
+                    continue;
+                };
+                desc.index = d;
+                verb_map.insert(a.index, d);
+                actions.push(desc);
             }
         }
-        let mut out: Vec<Node> = Vec::new();
-        // Per node: its native children, and whether one was left out.
-        let mut kids: Vec<(usize, bool)> = Vec::new();
-        let mut map: HashMap<u64, u64> = HashMap::new();
-        let mut seen: HashSet<u64> = HashSet::new();
-        let mut queue: VecDeque<(u64, Option<usize>)> = VecDeque::from([(m.root_id(), None)]);
-        while let Some((nid, parent)) = queue.pop_front() {
+        n.actions = map_actions(root, shell, &verb_map);
+        let root_id = m.root_id();
+        seen.insert(root_id);
+        n.id = self.ids.id_for(SourceKey::Native {
+            serial: s.serial,
+            id: root_id,
+        });
+        map.insert(root_id, n.id);
+        kids.push((root.children.len(), false));
+        out.push(n);
+        let mut queue: VecDeque<(u64, usize)> = VecDeque::new();
+        // Nothing under a secure node is sent.
+        if !root.is_secure() {
+            queue.extend(root.children.iter().map(|c| (*c, 0)));
+        }
+        while let Some((nid, p)) = queue.pop_front() {
             let Some(src) = m.node(nid).filter(|_| seen.insert(nid)) else {
                 continue;
             };
             let mut n = self.copy(m, src, origin, clip, shell, &verb_map);
-            if parent.is_none() {
-                n.role = if shell { Role::Pane } else { Role::Window };
-                if let Some(t) = title.take() {
-                    n.name = t;
-                }
-                n.key = None;
-                n.bounds = Some(clip);
-                n.states.remove(States::OFFSCREEN);
-            }
-            let extra = 32 * n.relations.len()
-                + 8 * n.relations.iter().map(|r| r.targets.len()).sum::<usize>()
-                + n.text.as_ref().map_or(0, |t| 4 * t.line_starts.len());
-            if !self.cx.admit_costing(&n, out.len(), extra) {
-                match parent {
-                    Some(p) => {
-                        kids[p].1 = true;
-                        continue;
-                    }
-                    None => return None,
-                }
+            if !self.cx.admit_costing(&n, out.len(), node_extra(&n)) {
+                kids[p].1 = true;
+                continue;
             }
             n.id = self.ids.id_for(SourceKey::Native {
                 serial: s.serial,
                 id: nid,
             });
             map.insert(nid, n.id);
-            if let Some(p) = parent {
-                out[p].children.push(n.id);
-            }
+            out[p].children.push(n.id);
             let at = out.len();
-            // Nothing under a secure node is sent.
             if !src.is_secure() {
-                queue.extend(src.children.iter().map(|c| (*c, Some(at))));
+                queue.extend(src.children.iter().map(|c| (*c, at)));
             }
             kids.push((src.children.len(), false));
             out.push(n);
@@ -770,19 +817,7 @@ impl Native<'_, '_> {
             }
             None => None,
         };
-        let mut actions: Vec<u32> = if shell {
-            Vec::new()
-        } else {
-            src.actions
-                .iter()
-                .filter_map(|a| match *a {
-                    1..=9 => Some(*a),
-                    i => verb_map.get(&i).copied(),
-                })
-                .collect()
-        };
-        actions.sort_unstable();
-        actions.dedup();
+        let actions = map_actions(src, shell, verb_map);
         let mut n = Node {
             id: 0,
             key: src.key.as_deref().map(label).filter(|k| !helpers_key(k)),
@@ -815,6 +850,34 @@ impl Native<'_, '_> {
         }
         n
     }
+}
+
+/// A provider node's actions in the desktop's space: standard verbs as
+/// they are, app verbs through `verb_map` (one the response didn't take is
+/// left out), anything else left out; none at all on a shell surface.
+fn map_actions(src: &Node, shell: bool, verb_map: &HashMap<u32, u32>) -> Vec<u32> {
+    if shell {
+        return Vec::new();
+    }
+    let mut actions: Vec<u32> = src
+        .actions
+        .iter()
+        .filter_map(|a| match *a {
+            1..=9 => Some(*a),
+            i => verb_map.get(&i).copied(),
+        })
+        .collect();
+    actions.sort_unstable();
+    actions.dedup();
+    actions
+}
+
+/// What a native node costs the response besides what `admit` counts: its
+/// relations and line starts.
+fn node_extra(n: &Node) -> usize {
+    32 * n.relations.len()
+        + 8 * n.relations.iter().map(|r| r.targets.len()).sum::<usize>()
+        + n.text.as_ref().map_or(0, |t| 4 * t.line_starts.len())
 }
 
 /// True for a key the desktop tree gives its own nodes (`desktop`,

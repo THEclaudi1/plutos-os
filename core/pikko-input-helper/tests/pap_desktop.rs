@@ -17,7 +17,8 @@ use std::collections::{HashMap, HashSet};
 
 use pap::bridge::Caps;
 use pap::desktop::{
-    Desktop, PROTECTED_NAME, SYSTEM_PROMPT_NAME, SourceRef, View, ref_element, strings_fit,
+    Desktop, PROTECTED_NAME, SYSTEM_PROMPT_NAME, SourceRef, VerbRoute, View, ref_element,
+    strings_fit,
 };
 use pap::interim::{NativeSource, SharedSources, SurfaceName, Taken};
 use pap::serve::serve;
@@ -1578,8 +1579,11 @@ fn app_verb_indices_are_remapped_and_route_back() {
     assert_eq!(m.action(ds).unwrap().id, "sheet.insert_row");
     assert_eq!(m.action(ds).unwrap().label, "Insert row");
     let (notes, sheets) = (source_ref(&native, 10, 1), source_ref(&native, 11, 1));
-    assert_eq!(d.action_source(dn), Some((notes.clone(), 100)));
-    assert_eq!(d.action_source(ds), Some((sheets, 100)));
+    assert_eq!(d.action_source(dn), Some(route(&notes, 100, "notes.new")));
+    assert_eq!(
+        d.action_source(ds),
+        Some(route(&sheets, 100, "sheet.insert_row"))
+    );
     assert_eq!(
         d.action_source(1),
         None,
@@ -1622,8 +1626,111 @@ fn app_verb_indices_are_remapped_and_route_back() {
     );
     assert_eq!(
         d.action_source(now),
-        Some((source_ref(&native, 10, 1), 100))
+        Some(route(&source_ref(&native, 10, 1), 100, "notes.delete"))
     );
+}
+
+fn route(source: &SourceRef, index: u32, id: &str) -> VerbRoute {
+    VerbRoute {
+        source: source.clone(),
+        index,
+        id: id.into(),
+    }
+}
+
+#[test]
+fn a_redescribed_verb_index_never_routes_to_the_new_verb() {
+    let mut d = Desktop::new();
+    let tree = vec![root("Notes", vec![2]), new_note(2, vec![100])];
+    let mut p = Provider::new();
+    let (tx, _rx) = tokio::sync::mpsc::channel(4);
+    let mut s = NativeSource::new(10, SurfaceName::App(NOTES.into()), tx);
+    feed(
+        &mut s,
+        &p.snapshot(tree.clone(), vec![verb(100, "notes.new", "New note")]),
+    );
+    let native = shared(vec![(1, s)]);
+    let windows = [notes_window()];
+    let (u, _) = read_native(&mut d, &windows, &native, &req(None, PapScope::All));
+    let old = keyed(&mirror_of(&u), "notes.new").actions[0];
+    let me = source_ref(&native, 10, 1);
+    assert_eq!(
+        d.live_verb(old, &native.lock().unwrap()),
+        Some(route(&me, 100, "notes.new"))
+    );
+
+    // The same source says its 100 is "delete note" now.
+    let change = p.change(tree, vec![verb(100, "notes.delete", "Delete note")]);
+    feed(
+        native.lock().unwrap().get_mut(10, 1).unwrap(),
+        std::slice::from_ref(&change),
+    );
+    // Before the next read the old index still names "new note", and an
+    // invoke checking the source now finds another verb there: refused.
+    assert_eq!(d.action_source(old).map(|r| r.id), Some("notes.new".into()));
+    assert_eq!(d.live_verb(old, &native.lock().unwrap()), None);
+
+    // After it, the old index routes nowhere, and the new verb has its own.
+    let (u, _) = read_native(&mut d, &windows, &native, &req(None, PapScope::All));
+    let m = mirror_of(&u);
+    let new = keyed(&m, "notes.new").actions[0];
+    assert_ne!(new, old);
+    assert_eq!(m.action(new).unwrap().id, "notes.delete");
+    assert_eq!(d.action_source(old), None);
+    assert_eq!(d.live_verb(old, &native.lock().unwrap()), None);
+    assert_eq!(
+        d.live_verb(new, &native.lock().unwrap()),
+        Some(route(&me, 100, "notes.delete"))
+    );
+    // A source that went answers nothing.
+    native.lock().unwrap().remove(10, 1);
+    assert_eq!(d.live_verb(new, &native.lock().unwrap()), None);
+}
+
+#[test]
+fn a_root_that_doesnt_fit_takes_no_verb_room() {
+    // 3,000 bytes of room. Notes (in front) has a title too long for it, and
+    // a verb with a long label; Sheets (behind) fits with its own such verb
+    // only if Notes's refused window left its verb's room unused.
+    let caps = Caps {
+        nodes: 100,
+        window_nodes: 40,
+        bytes: 3_000,
+        strings: 1_000,
+        string_bytes: 1 << 20,
+    };
+    let mut d = Desktop::new().with_caps(caps);
+    let long = "L".repeat(1_500);
+    let native = shared(vec![
+        (
+            1,
+            app_source(
+                10,
+                NOTES,
+                vec![root("Notes", vec![])],
+                vec![verb(100, "notes.new", &format!("{long}n"))],
+            ),
+        ),
+        (
+            1,
+            app_source(
+                11,
+                SHEETS,
+                vec![root("Marks", vec![])],
+                vec![verb(100, "sheet.insert_row", &format!("{long}s"))],
+            ),
+        ),
+    ]);
+    let mut notes = notes_window();
+    notes.title = "N".repeat(3_500);
+    let windows = [notes, sheets_window()];
+    let (u, _) = read_native(&mut d, &windows, &native, &req(None, PapScope::All));
+    let m = mirror_of(&u);
+    let kids = root_children(&m);
+    assert!(kids[0].states.contains(States::HIDDEN), "Notes didn't fit");
+    assert!(!kids[1].states.contains(States::HIDDEN), "Marks did");
+    let ids: Vec<&str> = m.actions().iter().map(|a| a.id.as_str()).collect();
+    assert_eq!(ids, ["sheet.insert_row"], "only the shown window's verb");
 }
 
 #[test]
