@@ -322,7 +322,10 @@ function Docs({ app }: { app: AppApi }) {
   /** `doc.export_pdf`: as Export PDF, but never asks where to save (an
    * unsaved new document is refused) and says how it went. */
   const exportPdf = async (): Promise<VerbResult> => {
-    if (!cur.current.hasFile) return refused("Save the document first, then it can be exported.");
+    // Without its token Plutos can't keep a copy of the file to undo with.
+    if (!cur.current.hasFile || fileToken.current === null) {
+      return refused("I can only export a document that was opened from a file, so it can be undone. Export it with the Export PDF button.");
+    }
     if (cur.current.dirty && !(await save(false))) return failed("The document couldn't be saved, so it wasn't exported.");
     setBusy(true);
     try {

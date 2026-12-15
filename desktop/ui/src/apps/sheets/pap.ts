@@ -5,11 +5,13 @@
 // formulas that point there, as a spreadsheet does; the plan is the edits
 // that do it and the edits that take it back, one step either way.
 //
-// What a plan does not move: references to this sheet from other sheets, and
-// whole-row ranges (5:7), both rare in a student's sheet; and a cell's number
-// format and bold, which stay with the place, not the text. So a plan that
-// would leave a moved cell under another cell's format is refused rather
-// than made: a host-side row insert would cover all three.
+// What a plan cannot move: references to this sheet from other sheets,
+// whole-row ranges (5:7), charts, and a cell's number format and bold (they
+// stay with the place, not the text). The page refuses an insert that would
+// need any of them moved (namesSheet, hasRowRange, the sheet's charts), and
+// the plan refuses one that would leave a moved cell under another cell's
+// format, rather than corrupt the sheet: a host-side row insert would cover
+// them all.
 import { MAX_COLS, MAX_ROWS } from "./types";
 
 export interface CellInput {
@@ -34,6 +36,40 @@ export function parseA1(name: string): { row: number; col: number } | null {
   return { row: row - 1, col: col - 1 };
 }
 
+/** The formula parts of `input` outside quoted text, or none when it is not a
+ * formula. */
+function formulaParts(input: string): string[] {
+  if (!input.startsWith("=")) return [];
+  return input.split(/("(?:[^"]|"")*")/).filter((_, i) => i % 2 === 0);
+}
+
+/** A sheet name before `!`, quoted or not. */
+const QUALIFIER = /(?:^|[^A-Za-z0-9_.$'])('(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!/g;
+
+/** Whether formula `input` refers to sheet `sheet` by name. */
+export function namesSheet(input: string, sheet: string): boolean {
+  for (const part of formulaParts(input)) {
+    for (const m of part.matchAll(QUALIFIER)) {
+      const name = m[1]!;
+      const plain = name.startsWith("'") ? name.slice(1, -1).replace(/''/g, "'") : name;
+      if (plain.toLowerCase() === sheet.toLowerCase()) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether formula `input` has a whole-row range such as 5:7 or $5:$7. */
+export function hasRowRange(input: string): boolean {
+  return formulaParts(input).some((part) => /(^|[^A-Za-z0-9_.$])\$?\d{1,7}:\$?\d{1,7}(?![0-9.])/.test(part));
+}
+
+/** The column number (1-based) of column letters, as A1 names count them. */
+function colNumber(letters: string): number {
+  let col = 0;
+  for (const ch of letters.toUpperCase()) col = col * 26 + (ch.charCodeAt(0) - 64);
+  return col;
+}
+
 /** A reference: an optional sheet name (`Sheet2!`, `'My marks'!`), then the
  * cell, not part of a longer name and not a function's name. */
 const REF = /(^|[^A-Za-z0-9_.$!'])((?:'(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!)?(\$?[A-Za-z]{1,3}\$?)(\d{1,7})(?![A-Za-z0-9_(.!])/g;
@@ -51,6 +87,8 @@ export function shiftRefs(input: string, at: number, sheet: string): string | nu
   const out = parts.map((part, i) => {
     if (i % 2 === 1) return part;
     return part.replace(REF, (all, lead: string, qual: string | undefined, col: string, digits: string) => {
+      // Past the sheet's last column or row it is a name, not a cell.
+      if (colNumber(col.replace(/\$/g, "")) > MAX_COLS || Number(digits) < 1 || Number(digits) > MAX_ROWS) return all;
       if (qual !== undefined) {
         const name = qual.slice(0, -1);
         const plain = name.startsWith("'") ? name.slice(1, -1).replace(/''/g, "'") : name;
@@ -83,12 +121,17 @@ export interface RowPlan {
 export function insertRowPlan(cells: readonly CellInput[], at: number, sheet: string): RowPlan | { error: string } {
   const key = (row: number, col: number) => `${row},${col}`;
   const before = new Map<string, CellInput>();
-  for (const c of cells) if (c.input !== "") before.set(key(c.row, c.col), c);
+  // Formats of every cell the module sent, the empty ones too.
+  const styles = new Map<string, string>();
+  for (const c of cells) {
+    styles.set(key(c.row, c.col), c.style ?? PLAIN);
+    if (c.input !== "") before.set(key(c.row, c.col), c);
+  }
   const after = new Map<string, CellInput>();
   for (const c of before.values()) {
     const row = c.row >= at ? c.row + 1 : c.row;
     if (row >= MAX_ROWS) return { error: "The sheet's last row isn't empty, so there is no room for a new row." };
-    if (row !== c.row && (c.style ?? PLAIN) !== (before.get(key(row, c.col))?.style ?? PLAIN)) {
+    if (row !== c.row && (c.style ?? PLAIN) !== (styles.get(key(row, c.col)) ?? PLAIN)) {
       return { error: "Cells below that row have their own formatting, which would end up on the wrong rows. Insert this row by hand." };
     }
     const input = shiftRefs(c.input, at, sheet);

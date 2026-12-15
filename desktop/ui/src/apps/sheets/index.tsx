@@ -21,9 +21,9 @@ import { AskPanel, type AskResult } from "./Ask";
 import { Charts } from "./Charts";
 import { FormulaBar } from "./FormulaBar";
 import { Grid, type View } from "./Grid";
-import { type CellInput, insertRowPlan, parseA1 } from "./pap";
+import { type CellInput, hasRowRange, insertRowPlan, namesSheet, parseA1 } from "./pap";
 import "./sheets.css";
-import { type BookInfo, type CellData, type ChartData, type Edit, keyOf, MAX_COLS, MAX_ROWS, words } from "./types";
+import { type BookInfo, type CellData, type ChartData, type Edit, keyOf, MAX_COLS, MAX_ROWS, type SheetInfo, words } from "./types";
 
 export const AUTOSAVE_MS = 5000;
 /** Block sizes the page fetches (inside the host's 60 x 30 limit). */
@@ -65,6 +65,10 @@ interface AgentChange {
 }
 
 const BUSY_TYPING = "A cell is being typed in. Try again once it's done.";
+const TOO_BIG = "This workbook is too big to change that way here.";
+const NO_FILE_EXPORT = "I can only export a workbook that was opened from a file, so it can be undone. Export it with the Export PDF button.";
+/** The most a cell holds, in characters (the module's limit). */
+const MAX_INPUT_CHARS = 32_767;
 
 /** How often a visible window compares its file with the disk. */
 export const LOOK_MS = 2000;
@@ -105,7 +109,14 @@ function Sheets({ app }: { app: AppApi }) {
   const gridRef = useRef<HTMLDivElement | null>(null);
   const view = useRef<View>({ row0: 0, rows: 0, col0: 0, cols: 0 });
   // What handlers must see now, not as of the render that made them.
-  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false, goneSaid: false });
+  // `changes` counts every change to what the page shows (an edit, another
+  // workbook or sheet): a verb that read the sheet checks it before writing.
+  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false, goneSaid: false, changes: 0 });
+  /** Changes made for the agent, kept for `sheet.undo` (one workbook's). */
+  const tokens = useRef(new UndoTokens<AgentChange>("sheet")).current;
+  /** The token of the workbook shown, when it was opened by one (the agent's
+   * snapshot names it); a new or saved-as workbook has none. */
+  const fileToken = useRef<string | null>(null);
   cur.current.sheet = sheet;
   cur.current.row = sel.row;
   cur.current.col = sel.col;
@@ -113,6 +124,7 @@ function Sheets({ app }: { app: AppApi }) {
 
   const bump = () => setVersion((v) => v + 1);
   const markChanged = () => {
+    cur.current.changes++;
     cur.current.dirty = true;
     cur.current.changed = true;
     setDirty(true);
@@ -192,6 +204,9 @@ function Sheets({ app }: { app: AppApi }) {
     cells.current = new Map();
     fetched.current = new Set();
     undo.current = [];
+    // Another workbook: the agent's changes to the last one can't be taken back here.
+    tokens.clear();
+    cur.current.changes++;
     cur.current.sheet = 0;
     cur.current.dirty = r.dirty === true;
     cur.current.changed = r.dirty === true;
@@ -341,6 +356,7 @@ function Sheets({ app }: { app: AppApi }) {
     cells.current = new Map();
     fetched.current = new Set();
     undo.current = [];
+    cur.current.changes++;
     cur.current.sheet = i;
     setSheet(i);
     setSel({ row: 0, col: 0 });
@@ -447,10 +463,6 @@ function Sheets({ app }: { app: AppApi }) {
 
   // ---- the agent's verbs (PAP) ----------------------------------------------------------
 
-  const tokens = useRef(new UndoTokens<AgentChange>("sheet")).current;
-  /** The token of the workbook shown, when it was opened by one (the agent's
-   * snapshot names it); a new or saved-as workbook has none. */
-  const fileToken = useRef<string | null>(null);
   function setFileToken(t: string | null) {
     if (fileToken.current === t) return;
     fileToken.current = t;
@@ -466,17 +478,16 @@ function Sheets({ app }: { app: AppApi }) {
       .map((c) => ({ row: c.row, col: c.col, input: c.input, style: c.bold ? `${c.fmt}+bold` : c.fmt }));
   };
 
-  /** Every non-empty cell of sheet `sh` (its used rows and columns), and its name. */
-  const readUsed = async (sh: number): Promise<{ cells: CellInput[]; name: string } | { error: string }> => {
-    const book = (await appCall({ call: "sheets_current" })) as BookInfo;
-    const s = book.sheets?.[sh];
-    if (!book.open || !s) return { error: "The workbook isn't open." };
-    const across = Math.ceil(s.rows / WINDOW_ROWS);
-    const down = Math.ceil(s.cols / WINDOW_COLS);
-    if (across * down > MAX_WINDOWS) return { error: "This sheet is too big to change that way here." };
+  /** Every cell the module sends of sheet `sh` (its used rows and columns),
+   * reading at most `budget.windows` more windows; null past that. */
+  const readSheet = async (sh: number, s: SheetInfo, budget: { windows: number }): Promise<CellInput[] | null> => {
+    const down = Math.ceil(s.rows / WINDOW_ROWS);
+    const across = Math.ceil(s.cols / WINDOW_COLS);
+    budget.windows -= down * across;
+    if (budget.windows < 0) return null;
     const cells: CellInput[] = [];
-    for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) cells.push(...(await readWindow(sh, i * WINDOW_ROWS, j * WINDOW_COLS)));
-    return { cells, name: s.name };
+    for (let i = 0; i < down; i++) for (let j = 0; j < across; j++) cells.push(...(await readWindow(sh, i * WINDOW_ROWS, j * WINDOW_COLS)));
+    return cells;
   };
 
   /** What the cells at `at` hold now, by keyOf (an empty cell is absent). */
@@ -515,14 +526,34 @@ function Sheets({ app }: { app: AppApi }) {
     if (!Number.isInteger(above) || above < 1 || above > MAX_ROWS) return refused(`Give a row number from 1 to ${MAX_ROWS}.`);
     if (cur.current.draft !== null) return refused(BUSY_TYPING);
     const sh = cur.current.sheet;
+    const stamp = cur.current.changes;
     try {
-      const used = await readUsed(sh);
-      if ("error" in used) return refused(used.error);
-      const plan = insertRowPlan(used.cells, above - 1, used.name);
+      const book = (await appCall({ call: "sheets_current" })) as BookInfo;
+      const sheets = book.sheets ?? [];
+      const s = sheets[sh];
+      if (!book.open || !s) return refused("The workbook isn't open.");
+      const budget = { windows: MAX_WINDOWS };
+      const cells = await readSheet(sh, s, budget);
+      if (!cells) return refused(TOO_BIG);
+      // What a row insert made of cell edits can't move: refused, never half done.
+      if (cells.some((c) => hasRowRange(c.input))) return refused("A formula in this sheet uses whole rows (like 5:7), so I can't insert rows safely yet.");
+      const charts = ((await appCall({ call: "sheets_charts", args: { sheet: sh } })) as { charts?: unknown[] }).charts ?? [];
+      if (charts.length > 0) return refused("This sheet has a chart, so I can't insert rows safely yet.");
+      for (let i = 0; i < sheets.length; i++) {
+        if (i === sh) continue;
+        const other = await readSheet(i, sheets[i]!, budget);
+        if (!other) return refused(TOO_BIG);
+        if (other.some((c) => namesSheet(c.input, s.name))) return refused("Another sheet's formulas use this sheet, so I can't insert rows safely yet.");
+      }
+      const plan = insertRowPlan(cells, above - 1, s.name);
       if ("error" in plan) return refused(plan.error);
       // Below the last row in use with nothing pointing there: nothing moves.
       if (plan.edits.length === 0) return done();
       if (plan.edits.length > MAX_EDITS) return refused(`That would change more than ${MAX_EDITS} cells at once, so insert this row by hand.`);
+      // The plan is of the sheet as it was read: not if the student changed it since.
+      if (cur.current.draft !== null || cur.current.changes !== stamp || cur.current.sheet !== sh) {
+        return refused("The sheet changed while I was reading it, so I didn't insert the row. Try again.");
+      }
       const applied = await writeStep(sh, plan.edits, plan.back, true);
       return done(tokens.issue({ sheet: sh, applied, back: plan.back }));
     } catch (e) {
@@ -535,6 +566,7 @@ function Sheets({ app }: { app: AppApi }) {
   const setCellVerb = async (cell: string, value: string): Promise<VerbResult> => {
     const at = parseA1(cell);
     if (!at) return refused("Name a cell the way the sheet does, such as B7.");
+    if ([...value].length > MAX_INPUT_CHARS) return refused(`That is longer than a cell can hold (${MAX_INPUT_CHARS.toLocaleString("en")} characters).`);
     if (cur.current.draft !== null) return refused(BUSY_TYPING);
     const sh = cur.current.sheet;
     try {
@@ -553,7 +585,8 @@ function Sheets({ app }: { app: AppApi }) {
    * unsaved new workbook is refused) and says how it went. */
   const exportPdf = async (): Promise<VerbResult> => {
     if (cur.current.draft !== null) return refused(BUSY_TYPING);
-    if (!cur.current.hasFile) return refused("Save the workbook first, then it can be exported.");
+    // Without its token Plutos can't keep a copy of the file to undo with.
+    if (!cur.current.hasFile || fileToken.current === null) return refused(NO_FILE_EXPORT);
     if (cur.current.dirty && !(await save(false))) return failed("The workbook couldn't be saved, so it wasn't exported.");
     setBusy(true);
     try {

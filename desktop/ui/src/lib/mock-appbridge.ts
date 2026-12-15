@@ -25,12 +25,21 @@ export interface MockNote {
   backup?: string;
 }
 
-/** Sheets: one workbook the host holds (sheet 0 only), for the PAP tests. */
+/** Sheets: one workbook the host holds, for the PAP tests. */
 export interface MockBook {
   /** The file's name, e.g. "Marks.pikkosheet". */
   name: string;
-  /** What was typed in each cell of sheet 0, by A1 name; an empty cell has none. */
+  /** What was typed in each cell of sheet 0 ("Sheet1"), by A1 name; an empty cell has none. */
   cells: Record<string, string>;
+  /** Sheet 0's number formats by A1 name (a cell without one is "general";
+   * a formatted cell is sent even when empty). */
+  formats?: Record<string, string>;
+  /** The sheets after sheet 0. */
+  others?: { name: string; cells: Record<string, string> }[];
+  /** How many charts sheet 0 has. */
+  charts?: number;
+  /** How long each `sheets_window` takes to answer, in ms. */
+  windowDelayMs?: number;
 }
 
 export interface MockApp {
@@ -233,25 +242,34 @@ function noteOf(id: string): MockNote {
 const A1 = /^([A-Z]+)(\d+)$/;
 
 /** A cell of the mock workbook as the module sends it (shown as typed). */
-function cellData(row: number, col: number, input: string) {
+function cellData(sheet: number, row: number, col: number, input: string, fmt = "general") {
   const kind = input === "" ? "empty" : /^-?\d+(\.\d+)?$/.test(input) ? "num" : "text";
-  return { sheet: 0, row, col, shown: input, input, fmt: "general", bold: false, kind };
+  return { sheet, row, col, shown: input, input, fmt, bold: false, kind };
 }
 
-function bookCells(book: MockBook): { row: number; col: number; input: string }[] {
-  return Object.entries(book.cells).map(([name, input]) => {
+function sheetCells(book: MockBook, sheet: number): Record<string, string> {
+  return sheet === 0 ? book.cells : (book.others?.[sheet - 1]?.cells ?? {});
+}
+
+/** The cells of a sheet the module has: typed in, or (sheet 0) formatted. */
+function bookCells(book: MockBook, sheet: number): { row: number; col: number; input: string; fmt: string }[] {
+  const cells = sheetCells(book, sheet);
+  const formats = sheet === 0 ? (book.formats ?? {}) : {};
+  const names = new Set([...Object.keys(cells), ...Object.keys(formats)]);
+  return [...names].map((name) => {
     const m = A1.exec(name)!;
     let col = 0;
     for (const ch of m[1]!) col = col * 26 + (ch.charCodeAt(0) - 64);
-    return { row: Number(m[2]) - 1, col: col - 1, input };
+    return { row: Number(m[2]) - 1, col: col - 1, input: cells[name] ?? "", fmt: formats[name] ?? "general" };
   });
 }
 
-function setCell(book: MockBook, row: number, col: number, input: string) {
+function setCell(book: MockBook, sheet: number, row: number, col: number, input: string) {
   const name = cellRef(row, col);
-  if (input === "") delete book.cells[name];
-  else book.cells[name] = input;
-  return cellData(row, col, input);
+  const cells = sheetCells(book, sheet);
+  if (input === "") delete cells[name];
+  else cells[name] = input;
+  return cellData(sheet, row, col, input, sheet === 0 ? (book.formats?.[name] ?? "general") : "general");
 }
 
 /** The Sheets calls, answered from `mock.book` (null: not a Sheets call). */
@@ -260,23 +278,25 @@ function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
   switch (body.call) {
     case "sheets_current":
     case "sheets_open": {
-      const cells = bookCells(book);
-      const rows = Math.max(0, ...cells.map((c) => c.row + 1));
-      const cols = Math.max(0, ...cells.map((c) => c.col + 1));
-      return { ok: { open: true, name: book.name, saved: true, dirty: false, sheets: [{ name: "Sheet1", rows, cols }] } };
+      const names = ["Sheet1", ...(book.others ?? []).map((o) => o.name)];
+      const sheets = names.map((name, i) => {
+        const cells = bookCells(book, i);
+        return { name, rows: Math.max(0, ...cells.map((c) => c.row + 1)), cols: Math.max(0, ...cells.map((c) => c.col + 1)) };
+      });
+      return { ok: { open: true, name: book.name, saved: true, dirty: false, sheets } };
     }
     case "sheets_window": {
       const a = body.args;
-      const cells = bookCells(book)
+      const cells = bookCells(book, a.sheet)
         .filter((c) => c.row >= a.row0 && c.row < a.row0 + Math.min(a.rows, 60) && c.col >= a.col0 && c.col < a.col0 + Math.min(a.cols, 30))
-        .map((c) => cellData(c.row, c.col, c.input));
-      return { ok: { sheet: 0, row0: a.row0, col0: a.col0, cells } };
+        .map((c) => cellData(a.sheet, c.row, c.col, c.input, c.fmt));
+      return { ok: { sheet: a.sheet, row0: a.row0, col0: a.col0, cells } };
     }
     case "sheets_set_cell":
-      return { ok: { cells: [setCell(book, body.args.row, body.args.col, body.args.input)] } };
+      return { ok: { cells: [setCell(book, body.args.sheet, body.args.row, body.args.col, body.args.input)] } };
     case "sheets_apply":
       if (body.args.edits.length > 500) throw new HostErr("That is too many changes at once.");
-      return { ok: { cells: body.args.edits.map((e) => setCell(book, e.row, e.col, e.input)) } };
+      return { ok: { cells: body.args.edits.map((e) => setCell(book, body.args.sheet, e.row, e.col, e.input)) } };
     case "sheets_save":
       return { ok: { name: book.name } };
     case "sheets_export":
@@ -287,7 +307,7 @@ function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
     case "sheets_recover_find":
       return { ok: { found: false } };
     case "sheets_charts":
-      return { ok: { charts: [] } };
+      return { ok: { charts: body.args.sheet === 0 ? Array.from({ length: book.charts ?? 0 }, (_, i) => ({ id: i + 1 })) : [] } };
     case "sheets_autosave":
       return { ok: null };
   }
@@ -409,7 +429,10 @@ window.webkit = {
         mock.calls.push(env.body);
         mock.tabs.push(env.tab);
         try {
-          return Promise.resolve({ id: env.id, ok: answer(env.body), err: null });
+          const ok = answer(env.body);
+          const delay = env.body.call === "sheets_window" ? (mock.book?.windowDelayMs ?? 0) : 0;
+          if (delay > 0) return new Promise((resolve) => setTimeout(() => resolve({ id: env.id, ok, err: null }), delay));
+          return Promise.resolve({ id: env.id, ok, err: null });
         } catch (e) {
           if (e instanceof HostErr) return Promise.resolve({ id: env.id, ok: null, err: e.message });
           throw e;

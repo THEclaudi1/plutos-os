@@ -8,7 +8,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { appCalls, emitApp, mountApp, type MockBook } from "./harness";
 import type { PapPageFrame, PapPageNode, PapPageResult } from "../src/lib/pap/types";
-import { insertRowPlan, parseA1, shiftRefs } from "../src/apps/sheets/pap";
+import { hasRowRange, insertRowPlan, namesSheet, parseA1, shiftRefs } from "../src/apps/sheets/pap";
 
 const DOC_KEYS = ["save", "undo", "redo", "bold", "italic", "export", "export.pdf"];
 const SHEET_KEYS = ["save", "export", "export.pdf"];
@@ -40,6 +40,13 @@ async function mount(page: Page, book: MockBook = marks()) {
   );
   await mountApp(page, "office", { replies, book });
   await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "office_dirty")).toBe(true);
+}
+
+/** Opens the workbook by its token, as the host does when the student opens
+ * a file (so the page knows the file it shows); its tab is the next number. */
+async function openBook(page: Page, token = "tok-marks") {
+  await emitApp(page, { event: "office_open", data: { open: [{ kind: "sheet", token, name: "Marks.pikkosheet" }] } });
+  await expect(page.getByRole("tab", { name: /Marks/ })).toBeVisible();
 }
 
 /** Opens a new file of `kind` from Home; its tab is the next number. */
@@ -239,7 +246,7 @@ test("undo_token_reverts_insert_row", async ({ page }) => {
 
 test("export_pdf_verb_returns_done_and_file_exists", async ({ page }) => {
   await mount(page);
-  await newTab(page, "spreadsheet");
+  await openBook(page);
   const exportPdf = await verb(page, 0, "sheet.export_pdf");
   const r = await invoke(page, 0, exportPdf, {});
   expect(r.status).toBe("done");
@@ -370,4 +377,146 @@ test("an inserted row moves the references below it, and never a format", () => 
     "Sheet1",
   );
   expect(bold).toHaveProperty("error");
+});
+
+test("export_pdf_is_refused_for_a_file_without_its_token", async ({ page }) => {
+  // A new workbook or document (or one saved under a new name) has no token,
+  // so its PDF couldn't be undone: the verb says so and makes nothing.
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  await newTab(page, "document");
+  const sheetPdf = await verb(page, 0, "sheet.export_pdf");
+  const docPdf = await verb(page, 1, "doc.export_pdf");
+  const s = await invoke(page, 0, sheetPdf, {});
+  expect(s.status).toBe("refused");
+  expect(s.message).toContain("opened from a file");
+  expect((await invoke(page, 1, docPdf, {})).status).toBe("refused");
+  expect(await page.evaluate(() => window.__mockApp!.made)).toEqual([]);
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_export" || c.call === "docs_export")).toEqual([]);
+});
+
+test("a_sheet_token_is_refused_once_another_workbook_is_shown", async ({ page }) => {
+  await mount(page);
+  await openBook(page);
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const undo = await verb(page, 0, "sheet.undo");
+  const r = await invoke(page, 0, insertRow, { above: 2 });
+  expect(r.status).toBe("done");
+  // The student opens another workbook in the same window.
+  await page.evaluate(() => {
+    window.__mockApp!.replies.sheets_pick_open = { token: "tok-other" };
+  });
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await frame.getByRole("button", { name: "Open", exact: true }).click();
+  await frame.getByRole("button", { name: "Don't save" }).click();
+  await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "sheets_open" && c.args.token === "tok-other")).toBe(true);
+  const before = await book(page);
+  const u = await invoke(page, 0, undo, { token: r.undoToken! });
+  expect(u.status).toBe("refused");
+  expect(await book(page)).toEqual(before);
+});
+
+/** Marks, plus `more`. */
+const marksWith = (more: Partial<MockBook>): MockBook => ({ ...marks(), ...more });
+
+test("insert_row_refuses_what_it_cannot_move", async ({ page }) => {
+  // Each case: the book, and what the refusal tells the agent.
+  const cases: [string, MockBook, string][] = [
+    ["chart", marksWith({ charts: 1 }), "This sheet has a chart, so I can't insert rows safely yet."],
+    [
+      "other sheet",
+      marksWith({ others: [{ name: "Totals", cells: { A1: "=Sheet1!B2*2" } }] }),
+      "Another sheet's formulas use this sheet, so I can't insert rows safely yet.",
+    ],
+    [
+      "whole rows",
+      marksWith({ cells: { ...marks().cells, C1: "=SUM(2:3)" } }),
+      "A formula in this sheet uses whole rows (like 5:7), so I can't insert rows safely yet.",
+    ],
+    // B4's total would move onto B5, an empty cell formatted as a percent.
+    ["format of an empty cell", marksWith({ formats: { B5: "percent" } }), "format"],
+  ];
+  for (const [name, b, message] of cases) {
+    await mount(page, b);
+    await newTab(page, "spreadsheet");
+    const insertRow = await verb(page, 0, "sheet.insert_row");
+    const before = await book(page);
+    const r = await invoke(page, 0, insertRow, { above: 3 });
+    expect(r.status, name).toBe("refused");
+    expect(r.message, name).toContain(message);
+    expect(r.undoToken, name).toBeUndefined();
+    expect(await book(page), name).toEqual(before);
+    expect((await appCalls(page)).filter((c) => c.call === "sheets_apply"), name).toEqual([]);
+  }
+});
+
+test("insert_row_is_refused_when_the_sheet_changed_while_it_was_read", async ({ page }) => {
+  // Reading the sheet takes a while; the student commits a cell meanwhile,
+  // so the plan made from what was read is not written over it.
+  await mount(page, marksWith({ windowDelayMs: 1500 }));
+  await newTab(page, "spreadsheet");
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await expect(frame.locator('[data-cell="A3"]')).toHaveText("Ravi");
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const requestId = nextRequest++;
+  await emitApp(page, { event: "pap_invoke", tab: 0, data: { requestId, action: insertRow, params: { above: 3 }, deadlineUnixMs: String(Date.now() + 20_000) } });
+  await expect.poll(async () => (await appCalls(page)).filter((c) => c.call === "sheets_window").length).toBeGreaterThan(0);
+  await frame.locator('[data-cell="C3"]').click();
+  await page.keyboard.type("late");
+  await page.keyboard.press("Enter");
+  let result: PapPageResult | undefined;
+  await expect
+    .poll(async () => {
+      const r = (await appCalls(page)).find((c) => c.call === "pap_result" && c.args.result.requestId === requestId);
+      result = r?.call === "pap_result" ? r.args.result : undefined;
+      return result !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  expect(result!.status).toBe("refused");
+  expect(result!.message).toContain("changed while I was reading it");
+  expect(await book(page)).toEqual({ ...marks().cells, C3: "late" });
+});
+
+test("set_cell_refuses_a_value_longer_than_a_cell_holds", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  const setCell = await verb(page, 0, "sheet.set_cell");
+  const r = await invoke(page, 0, setCell, { cell: "C1", value: "x".repeat(32_768) });
+  expect(r.status).toBe("refused");
+  expect(r.message).toContain("32,767");
+  expect((await book(page)).C1).toBeUndefined();
+  expect((await invoke(page, 0, setCell, { cell: "C1", value: "x".repeat(32_767) })).status).toBe("done");
+});
+
+test("names_past_the_last_column_and_other_refusal_checks", () => {
+  // XYZ is past XFD, the last column, so XYZ2023 is a name and stays; TAX
+  // is a real column, so TAX2023 is a cell and moves, as a spreadsheet reads it.
+  expect(shiftRefs("=XYZ2023+A5", 2, "Sheet1")).toBe("=XYZ2023+A6");
+  expect(shiftRefs("=TAX2023", 2, "Sheet1")).toBe("=TAX2024");
+  expect(shiftRefs("=A9999999", 0, "Sheet1")).toBe("=A9999999");
+
+  expect(namesSheet("=Sheet1!B2*2", "Sheet1")).toBe(true);
+  expect(namesSheet("='My marks'!B2", "My marks")).toBe(true);
+  expect(namesSheet("=sheet1!B2", "Sheet1")).toBe(true);
+  expect(namesSheet('="Sheet1!B2"', "Sheet1")).toBe(false);
+  expect(namesSheet("=Other!B2", "Sheet1")).toBe(false);
+  expect(namesSheet("Sheet1!B2", "Sheet1")).toBe(false);
+
+  expect(hasRowRange("=SUM(5:7)")).toBe(true);
+  expect(hasRowRange("=SUM($5:$7)")).toBe(true);
+  expect(hasRowRange("=SUM(Other!5:7)")).toBe(true);
+  expect(hasRowRange("=SUM(A5:B7)")).toBe(false);
+  expect(hasRowRange('=IF(A1="5:7",1,0)')).toBe(false);
+  expect(hasRowRange("5:7")).toBe(false);
+
+  // A formatted cell is sent even when empty; a moved cell may not land on it.
+  const onFormat = insertRowPlan(
+    [
+      { row: 1, col: 0, input: "Rent", style: "general" },
+      { row: 2, col: 0, input: "", style: "percent" },
+    ],
+    1,
+    "Sheet1",
+  );
+  expect(onFormat).toHaveProperty("error");
 });
