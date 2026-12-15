@@ -685,6 +685,116 @@ fn a_set_row_count_is_kept_when_children_are_cut() {
 }
 
 #[test]
+fn a_cut_leaves_no_dangling_focus_or_relations() {
+    // Node 1 (root) holds a label (2) and a huge list (3). The list's
+    // children are cut; focus sits on a grandchild in the cut part, and the
+    // label has a relation to a cut row and to the list.
+    let rows: Vec<u64> = (1_000_000..1_100_000).collect();
+    let last_row = *rows.last().unwrap();
+    let focused = last_row + 5_000_000;
+    let mut nodes = vec![
+        pb::Node {
+            id: 1,
+            children: Some(pb::IdList { ids: vec![2, 3] }),
+            ..Default::default()
+        },
+        pb::Node {
+            id: 2,
+            relations: Some(pb::RelationList {
+                relations: vec![
+                    pb::Relation {
+                        kind: pb::RelationKind::Controls as i32,
+                        targets: vec![3, last_row],
+                    },
+                    pb::Relation {
+                        kind: pb::RelationKind::LabelledBy as i32,
+                        targets: vec![focused],
+                    },
+                ],
+            }),
+            ..Default::default()
+        },
+        pb::Node {
+            id: 3,
+            children: Some(pb::IdList { ids: rows.clone() }),
+            ..Default::default()
+        },
+        pb::Node {
+            id: last_row,
+            children: Some(pb::IdList { ids: vec![focused] }),
+            ..Default::default()
+        },
+        pb::Node {
+            id: focused,
+            ..Default::default()
+        },
+    ];
+    nodes.push(pb::Node {
+        id: rows[0],
+        ..Default::default()
+    });
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes,
+        focus: Some(focused),
+        ..Default::default()
+    };
+    let parts = split_snapshot(snap, MAX_PART_BYTES, MAX_PART_NODES);
+    let mut all = Vec::new();
+    for p in &parts {
+        assert!(encode_body(p).len() <= MAX_PART_BYTES);
+        if let Body::Snapshot(s) = p {
+            all.extend(s.nodes.iter().cloned());
+        }
+    }
+    let ids: std::collections::HashSet<u64> = all.iter().map(|n| n.id).collect();
+    assert!(!ids.contains(&last_row) && !ids.contains(&focused));
+    assert!(ids.contains(&rows[0]), "kept rows stay");
+    let Some(Body::Snapshot(last)) = parts.last() else {
+        unreachable!()
+    };
+    assert_eq!(last.focus, Some(3), "focus moves to the cut node");
+    let label = all.iter().find(|n| n.id == 2).unwrap();
+    let rels = &label.relations.as_ref().unwrap().relations;
+    assert_eq!(rels.len(), 1, "a relation left with no targets goes");
+    assert_eq!(rels[0].targets, vec![3]);
+    for n in &all {
+        for r in n.relations.iter().flat_map(|r| &r.relations) {
+            for t in &r.targets {
+                assert!(ids.contains(t), "dangling relation target {t}");
+            }
+        }
+    }
+}
+
+#[test]
+fn focus_outside_a_cut_is_left_alone() {
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![
+            pb::Node {
+                id: 1,
+                children: Some(pb::IdList {
+                    ids: (1_000_000..1_100_000).collect(),
+                }),
+                ..Default::default()
+            },
+            pb::Node {
+                id: 1_000_000,
+                ..Default::default()
+            },
+        ],
+        focus: Some(1_000_000),
+        ..Default::default()
+    };
+    let parts = split_snapshot(snap, MAX_PART_BYTES, MAX_PART_NODES);
+    let Some(Body::Snapshot(last)) = parts.last() else {
+        unreachable!()
+    };
+    assert_eq!(last.focus, Some(1_000_000));
+}
+
+#[test]
 fn huge_choices_list_is_cut_to_fit_a_part() {
     let choices: Vec<String> = (0..7_000).map(|i| format!("choice{i:04}")).collect();
     let snap = pb::Snapshot {
