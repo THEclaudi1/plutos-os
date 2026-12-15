@@ -1,0 +1,630 @@
+// DOM and ARIA -> PAP nodes. One walk of the provider's root builds the whole
+// tree as the page shows it now; observe.ts compares two walks field by
+// field. What becomes a node:
+//
+// - the root, every element with a role (ARIA or its tag's), a data-pap-key,
+//   a label or focus, and a plain element with text of its own (a "Label")
+//   unless a node around it already takes its name from its content;
+// - not: hidden, aria-hidden, display:none, and decorative images and SVGs.
+//   Plain wrappers pass their children up to the nearest node.
+//
+// Controls (buttons, fields, images…) are leaves. A list, grid or table with
+// more than `viewportRows` rows sends only the rows that show, plus the total
+// in rowCount. A secure field (a password) never carries its value or caret,
+// and stays secure for its element's lifetime.
+import {
+  LEAF,
+  NAME_FROM_CONTENT,
+  PRESSABLE,
+  SELECTABLE,
+  TEXT_ENTRY,
+  VIEWPORT_ROWS,
+  isEditableRoot,
+  roleOf,
+  type RoleInfo,
+} from "./roles";
+import { cpToUtf16, editableText, isBlock, utf16ToCp } from "./text";
+import {
+  STANDARD_VERBS as V,
+  STATE,
+  type PapRect,
+  type PapRelationJson,
+  type PapRole,
+  type PapTextInfoJson,
+  type PapValueJson,
+  type RelationKind,
+} from "./types";
+
+/** A node with every field present, defaults included. */
+export interface FullNode {
+  id: number;
+  key: string;
+  role: PapRole;
+  roleRaw: string;
+  name: string;
+  description: string;
+  value?: PapValueJson;
+  states: number;
+  bounds: PapRect;
+  children: number[];
+  actions: number[];
+  relations: PapRelationJson[];
+  text?: PapTextInfoJson;
+  rowCount: number;
+}
+
+/** One walk's tree. */
+export interface Tree {
+  root: number;
+  /** Every node, parents before children, children in reading order. */
+  order: FullNode[];
+  byId: Map<number, FullNode>;
+  parent: Map<number, number>;
+  els: Map<number, Element>;
+  /** The focused node's id, 0 when none. */
+  focus: number;
+}
+
+export interface Limits {
+  /** Lists, grids and tables with more rows are sent viewport-only. */
+  viewportRows: number;
+  /** The walk stops adding nodes past this many (a huge DOM). */
+  maxNodes: number;
+  /** ... and descending past this depth. */
+  maxDepth: number;
+}
+
+/** Names, descriptions and keys are cut to this many code points (at most
+ * 4 KB as UTF-8, the string table's limit). */
+const TEXT_MAX = 1000;
+/** Text deeper than this under a node is not read (no unbounded recursion). */
+const TEXT_DEPTH = 256;
+/** Targets kept per relation. */
+const TARGETS_MAX = 64;
+const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD", "META", "LINK", "TITLE", "BR", "WBR"]);
+const RELATIONS: [attr: string, kind: RelationKind][] = [
+  ["aria-labelledby", "labelled_by"],
+  ["aria-controls", "controls"],
+  ["aria-errormessage", "error_message"],
+];
+const VALUE_NOW_ROLES = new Set<PapRole>(["Slider", "SpinButton", "ScrollBar", "ProgressIndicator", "Meter", "Splitter"]);
+const SECURE_AUTOCOMPLETE = /\b(current-password|new-password|one-time-code)\b/i;
+
+interface Box {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+interface Ctx {
+  /** Inside a viewport-only container: its rows, and where they show. */
+  rows?: Set<Element>;
+  rowClip?: Box;
+  /** A node around takes its name from its content. */
+  named: boolean;
+  inert: boolean;
+}
+
+/** Keeps ids for elements across walks: from 1, never reused. */
+export class TreeBuilder {
+  private ids = new WeakMap<Element, number>();
+  private next = 1;
+  private secure = new WeakSet<Element>();
+
+  idOf(el: Element): number {
+    let id = this.ids.get(el);
+    if (id === undefined) {
+      id = this.next++;
+      this.ids.set(el, id);
+    }
+    return id;
+  }
+
+  /** The id of an element in the last walk, if it has one. */
+  peek(el: Element): number | undefined {
+    return this.ids.get(el);
+  }
+
+  /** An element left the tree: if it comes back, it gets a new id. */
+  retire(el: Element) {
+    this.ids.delete(el);
+  }
+
+  /** The consumer lost the tree (not observed): every element gets a new id
+   * when next seen. */
+  forgetAll() {
+    this.ids = new WeakMap();
+  }
+
+  /** Secure for the element's lifetime: a password field shown as text
+   * ("show password") still never sends its value. */
+  isSecure(el: Element): boolean {
+    if (this.secure.has(el)) return true;
+    const input = el instanceof HTMLInputElement;
+    if (
+      el.hasAttribute("data-pap-secure") ||
+      (input && (el.type === "password" || SECURE_AUTOCOMPLETE.test(el.autocomplete)))
+    ) {
+      this.secure.add(el);
+      return true;
+    }
+    return false;
+  }
+
+  build(root: Element, limits: Limits): Tree {
+    return new Walk(this, root, limits).run();
+  }
+}
+
+class Walk {
+  private tree: Tree;
+  private count = 0;
+  private cut = false;
+  private cutMarked = false;
+  private readonly active: Element | null;
+  private readonly sel: Selection | null;
+  private readonly dpr: number;
+  private readonly pending: [FullNode, RelationKind, Element[]][] = [];
+
+  constructor(
+    private b: TreeBuilder,
+    private root: Element,
+    private limits: Limits,
+  ) {
+    this.tree = { root: 0, order: [], byId: new Map(), parent: new Map(), els: new Map(), focus: 0 };
+    this.active = document.activeElement;
+    this.sel = document.getSelection();
+    this.dpr = window.devicePixelRatio || 1;
+  }
+
+  run(): Tree {
+    const viewport: Box = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    const top: number[] = [];
+    this.visit(this.root, viewport, { named: false, inert: false }, 0, top);
+    const t = this.tree;
+    t.root = top[0] ?? 0;
+    for (const [node, kind, els] of this.pending) {
+      const targets = els.flatMap((e) => {
+        const id = this.b.peek(e);
+        return id !== undefined && t.byId.has(id) ? [id] : [];
+      });
+      if (targets.length) node.relations.push({ kind, targets });
+    }
+    const focus = this.active ? this.b.peek(this.active) : undefined;
+    t.focus = focus !== undefined && t.byId.has(focus) ? focus : 0;
+    return t;
+  }
+
+  /** Adds the ids of `el`'s nodes (itself, or its children's when it is a
+   * plain wrapper) to `out`. */
+  private visit(el: Element, clip: Box, ctx: Ctx, depth: number, out: number[]) {
+    if (this.count >= this.limits.maxNodes) {
+      this.cut = true;
+      return;
+    }
+    const isRoot = el === this.root;
+    if (!isRoot) {
+      if (SKIP_TAGS.has(el.tagName.toUpperCase())) return;
+      if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return;
+      if (el instanceof HTMLInputElement && el.type === "hidden") return;
+      // A row of a viewport-only container counts only where it shows.
+      if (ctx.rows?.has(el) && !meets(el.getBoundingClientRect(), ctx.rowClip!)) return;
+    }
+    const shown = rendered(el);
+    if (shown === "none" && !isRoot) return;
+    const inert = ctx.inert || el.hasAttribute("inert");
+    const info = roleOf(el);
+    const ownText = hasOwnText(el);
+    const rect = el.getBoundingClientRect();
+    const sb = scrollBox(el);
+    const inner = sb === "none" ? clip : intersect(clip, paddingBox(el, rect));
+    const include = isRoot || (shown === "box" && wanted(el, info, ownText, ctx));
+    if (!include) {
+      if (depth < this.limits.maxDepth) this.kids(el, inner, { ...ctx, inert }, depth + 1, out);
+      return;
+    }
+
+    const node = this.node(el, info, ownText, rect, clip, sb === "scroll", inert, isRoot);
+    out.push(node.id);
+    if (LEAF.has(node.role) || depth >= this.limits.maxDepth) return;
+
+    const kidCtx: Ctx = { named: ctx.named || NAME_FROM_CONTENT.has(node.role), inert, rows: ctx.rows, rowClip: ctx.rowClip };
+    const rowRoles = VIEWPORT_ROWS[node.role];
+    if (rowRoles) {
+      const rows = rowsOf(el, rowRoles);
+      const declared = Number.parseInt(el.getAttribute("aria-rowcount") ?? "", 10);
+      const total = Math.max(rows.length, Number.isFinite(declared) ? declared : 0);
+      if (total > this.limits.viewportRows) {
+        node.rowCount = total;
+        kidCtx.rows = new Set(rows);
+        kidCtx.rowClip = intersect(inner, paddingBox(el, rect));
+      } else {
+        kidCtx.rows = undefined;
+        kidCtx.rowClip = undefined;
+      }
+    }
+    this.kids(el, inner, kidCtx, depth + 1, node.children);
+    for (const c of node.children) this.tree.parent.set(c, node.id);
+    if (this.cut && !this.cutMarked) {
+      // The innermost node whose children the cap cut.
+      this.cutMarked = true;
+      if (!node.rowCount) node.rowCount = el.childElementCount;
+    }
+  }
+
+  private kids(el: Element, clip: Box, ctx: Ctx, depth: number, out: number[]) {
+    for (let c = el.firstElementChild; c; c = c.nextElementSibling) this.visit(c, clip, ctx, depth, out);
+  }
+
+  private node(
+    el: Element,
+    info: RoleInfo,
+    ownText: boolean,
+    rect: DOMRect,
+    clip: Box,
+    scrollable: boolean,
+    inert: boolean,
+    isRoot: boolean,
+  ): FullNode {
+    const id = this.b.idOf(el);
+    const secure = this.b.isSecure(el);
+    let role = info.role;
+    if (role === "GenericContainer" && ownText) role = "Label";
+    if (secure && TEXT_ENTRY.has(role)) role = "PasswordInput";
+    const focused = el === this.active;
+    const name = nameOf(el, role, isRoot);
+    const node: FullNode = {
+      id,
+      key: clean(el.getAttribute("data-pap-key") ?? ""),
+      role,
+      roleRaw: info.raw ?? "",
+      name,
+      description: descriptionOf(el, name),
+      states: statesOf(el, focused, secure, inert, meets(rect, clip)),
+      bounds: toRect(rect, this.dpr),
+      children: [],
+      actions: actionsOf(el, role, secure, scrollable),
+      relations: [],
+      rowCount: 0,
+    };
+    if (!secure) {
+      if (isEditableRoot(el)) {
+        const et = editableText(el, focused || el.contains(this.active) ? this.sel : null);
+        node.value = { text: et.text };
+        if (et.caret !== undefined) node.text = textInfo(et.caret, et.selectionStart, et.selectionEnd);
+      } else {
+        node.value = valueOf(el, role);
+        if (focused) node.text = fieldText(el);
+      }
+    }
+    for (const [attr, kind] of RELATIONS) {
+      const els = idrefs(el, attr);
+      if (els.length) this.pending.push([node, kind, els.slice(0, TARGETS_MAX)]);
+    }
+    this.count++;
+    this.tree.order.push(node);
+    this.tree.byId.set(id, node);
+    this.tree.els.set(id, el);
+    return node;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// What is a node
+// ---------------------------------------------------------------------------
+
+function wanted(el: Element, info: RoleInfo, ownText: boolean, ctx: Ctx): boolean {
+  if (el.hasAttribute("data-pap-key")) return true;
+  if (info.presentational) return focusable(el);
+  if (info.explicit) return true;
+  if (info.role === "SvgRoot") return hasLabel(el) || el.querySelector(":scope > title") !== null;
+  if (info.role !== "GenericContainer") return true;
+  if (focusable(el) || hasLabel(el)) return true;
+  return ownText && !ctx.named;
+}
+
+function hasLabel(el: Element): boolean {
+  return (
+    (el.getAttribute("aria-label") ?? "").trim() !== "" ||
+    (el.getAttribute("aria-labelledby") ?? "").trim() !== "" ||
+    (el.getAttribute("title") ?? "").trim() !== ""
+  );
+}
+
+function hasOwnText(el: Element): boolean {
+  for (let c = el.firstChild; c; c = c.nextSibling) {
+    if (c.nodeType === Node.TEXT_NODE && /\S/.test((c as Text).data)) return true;
+  }
+  return false;
+}
+
+/** "box": shown; "contents": not drawn itself, but its children may be
+ * (display: contents, visibility: hidden); "none": nothing in it shows. */
+function rendered(el: Element): "box" | "contents" | "none" {
+  if (typeof el.checkVisibility === "function") {
+    if (el.checkVisibility({ visibilityProperty: true })) return "box";
+    if (el.checkVisibility()) return "contents";
+  } else if (el.getClientRects().length > 0) {
+    return "box";
+  }
+  return getComputedStyle(el).display === "contents" ? "contents" : "none";
+}
+
+function focusable(el: Element): boolean {
+  if (el.hasAttribute("tabindex") || isEditableRoot(el)) return true;
+  switch (el.tagName) {
+    case "A":
+    case "AREA":
+      return el.hasAttribute("href");
+    case "INPUT":
+      return (el as HTMLInputElement).type !== "hidden";
+    case "BUTTON":
+    case "SELECT":
+    case "TEXTAREA":
+    case "SUMMARY":
+    case "IFRAME":
+      return true;
+  }
+  return false;
+}
+
+/** The rows of a viewport-only container: its own, not a nested one's. */
+function rowsOf(container: Element, rowRoles: ReadonlySet<PapRole>): Element[] {
+  const out: Element[] = [];
+  const candidates = container.querySelectorAll("[role], tr, li, option");
+  for (const r of candidates) {
+    if (!rowRoles.has(roleOf(r).role)) continue;
+    let p = r.parentElement;
+    while (p && p !== container && !VIEWPORT_ROWS[roleOf(p).role]) p = p.parentElement;
+    if (p === container) out.push(r);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Fields
+// ---------------------------------------------------------------------------
+
+/** Whitespace and control characters as single spaces, trimmed, cut to
+ * TEXT_MAX code points. */
+function clean(s: string): string {
+  const t = s.replace(/[\s\u0000-\u001f\u007f]+/g, " ").trim();
+  return t.length > TEXT_MAX ? t.slice(0, cpToUtf16(t, TEXT_MAX)) : t;
+}
+
+/** The visible text in `el`, words of separate blocks apart, stopping once
+ * there is more than a name needs (a huge subtree costs no more). */
+function textIn(el: Element): string {
+  const parts: string[] = [];
+  let size = 0;
+  const walk = (n: Node, depth = 0): boolean => {
+    if (depth > TEXT_DEPTH) return true;
+    if (n.nodeType === Node.TEXT_NODE) {
+      const d = (n as Text).data;
+      parts.push(d);
+      size += d.length;
+      return size < TEXT_MAX * 2;
+    }
+    if (n.nodeType !== Node.ELEMENT_NODE) return true;
+    const e = n as Element;
+    if (SKIP_TAGS.has(e.tagName.toUpperCase()) || e.hasAttribute("hidden") || e.getAttribute("aria-hidden") === "true") {
+      return true;
+    }
+    if (e.tagName === "IMG") {
+      parts.push(` ${e.getAttribute("alt") ?? ""} `);
+      return true;
+    }
+    if (e instanceof HTMLInputElement || e instanceof HTMLTextAreaElement || e instanceof HTMLSelectElement) return true;
+    const block = e !== el && (isBlock(e) || e.hasAttribute("role"));
+    if (block) parts.push(" ");
+    for (let c = e.firstChild; c; c = c.nextSibling) if (!walk(c, depth + 1)) return false;
+    if (block) parts.push(" ");
+    return true;
+  };
+  walk(el);
+  return clean(parts.join(""));
+}
+
+function idrefs(el: Element, attr: string): Element[] {
+  const v = el.getAttribute(attr);
+  if (!v) return [];
+  const doc = el.ownerDocument;
+  return v
+    .trim()
+    .split(/\s+/)
+    .slice(0, TARGETS_MAX)
+    .flatMap((id) => {
+      const t = doc.getElementById(id);
+      return t ? [t] : [];
+    });
+}
+
+function refText(el: Element, attr: string): string {
+  return clean(
+    idrefs(el, attr)
+      .map((t) => clean(t.getAttribute("aria-label") ?? "") || textIn(t))
+      .join(" "),
+  );
+}
+
+function nameOf(el: Element, role: PapRole, isRoot: boolean): string {
+  const by = refText(el, "aria-labelledby");
+  if (by) return by;
+  const label = clean(el.getAttribute("aria-label") ?? "");
+  if (label) return label;
+  if (isRoot) {
+    const title = clean(document.title);
+    if (title) return title;
+  }
+  if (el instanceof HTMLInputElement && ["button", "submit", "reset"].includes(el.type)) {
+    const v = clean(el.value);
+    if (v) return v;
+  }
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
+    const labels = [...(el.labels ?? [])].map(textIn).filter(Boolean).join(" ");
+    if (labels) return clean(labels);
+    const ph = clean(el.getAttribute("placeholder") ?? "");
+    if (ph) return ph;
+  }
+  if (el.tagName === "IMG" || el.tagName === "AREA" || (el instanceof HTMLInputElement && el.type === "image")) {
+    const alt = clean(el.getAttribute("alt") ?? "");
+    if (alt) return alt;
+  }
+  const caption = { FIELDSET: "legend", FIGURE: "figcaption", TABLE: "caption" }[el.tagName];
+  if (caption) {
+    const c = el.querySelector(`:scope > ${caption}`);
+    if (c) {
+      const t = textIn(c);
+      if (t) return t;
+    }
+  }
+  if (el.tagName === "svg") {
+    const t = el.querySelector(":scope > title");
+    if (t) return clean(t.textContent ?? "");
+  }
+  if (NAME_FROM_CONTENT.has(role)) {
+    const t = textIn(el);
+    if (t) return t;
+  }
+  return clean(el.getAttribute("title") ?? "");
+}
+
+function descriptionOf(el: Element, name: string): string {
+  const by = refText(el, "aria-describedby");
+  if (by) return by;
+  const d = clean(el.getAttribute("aria-description") ?? "");
+  if (d) return d;
+  const title = clean(el.getAttribute("title") ?? "");
+  return title !== name ? title : "";
+}
+
+function statesOf(el: Element, focused: boolean, secure: boolean, inert: boolean, shows: boolean): number {
+  let s = 0;
+  const disabled = inert || el.getAttribute("aria-disabled") === "true" || safeMatches(el, ":disabled");
+  if (!disabled) s |= STATE.ENABLED;
+  if (focused) s |= STATE.FOCUSED;
+  if (el.getAttribute("aria-selected") === "true" || (el instanceof HTMLOptionElement && el.selected)) s |= STATE.SELECTED;
+  if (
+    el.getAttribute("aria-checked") === "true" ||
+    el.getAttribute("aria-pressed") === "true" ||
+    (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio") && el.checked)
+  ) {
+    s |= STATE.CHECKED;
+  }
+  const details = el instanceof HTMLDetailsElement ? el : el.tagName === "SUMMARY" ? el.parentElement : null;
+  if (el.getAttribute("aria-expanded") === "true" || (details instanceof HTMLDetailsElement && details.open)) {
+    s |= STATE.EXPANDED;
+  }
+  if (el.getAttribute("aria-busy") === "true") s |= STATE.BUSY;
+  if (!shows) s |= STATE.OFFSCREEN;
+  if (secure) s |= STATE.SECURE;
+  if (el.getAttribute("aria-required") === "true" || (el as { required?: unknown }).required === true) s |= STATE.REQUIRED;
+  const invalid = el.getAttribute("aria-invalid");
+  if (invalid !== null && invalid !== "false") s |= STATE.INVALID;
+  return s;
+}
+
+function safeMatches(el: Element, sel: string): boolean {
+  try {
+    return el.matches(sel);
+  } catch {
+    return false;
+  }
+}
+
+function valueOf(el: Element, role: PapRole): PapValueJson | undefined {
+  const num = (n: number): PapValueJson | undefined => (Number.isFinite(n) ? { number: n } : undefined);
+  if (el instanceof HTMLInputElement) {
+    if (el.type === "range") return num(el.valueAsNumber);
+    if (["checkbox", "radio", "button", "submit", "reset", "image", "file", "hidden"].includes(el.type)) return undefined;
+    return { text: el.value };
+  }
+  if (el instanceof HTMLTextAreaElement) return { text: el.value };
+  if (el instanceof HTMLSelectElement) {
+    return { text: [...el.selectedOptions].map((o) => clean(o.label || o.text)).join(", ") };
+  }
+  if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) return num(el.value);
+  const now = el.getAttribute("aria-valuenow");
+  if (now !== null && VALUE_NOW_ROLES.has(role)) return num(Number.parseFloat(now));
+  return undefined;
+}
+
+function textInfo(caret: number, start?: number, end?: number): PapTextInfoJson {
+  return start === undefined || end === undefined || start === end ? { caret } : { caret, selectionStart: start, selectionEnd: end };
+}
+
+/** Caret and selection of a focused input or textarea, in code points. */
+function fieldText(el: Element): PapTextInfoJson | undefined {
+  if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return undefined;
+  try {
+    const { selectionStart: s, selectionEnd: e, value } = el;
+    if (s === null || e === null) return undefined;
+    const start = utf16ToCp(value, s);
+    const end = utf16ToCp(value, e);
+    return textInfo(el.selectionDirection === "backward" ? start : end, start, end);
+  } catch {
+    return undefined;
+  }
+}
+
+function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: boolean): number[] {
+  const a: number[] = [];
+  if (PRESSABLE.has(role)) a.push(V.press);
+  if (focusable(el)) a.push(V.focus);
+  const readOnly =
+    el.getAttribute("aria-readonly") === "true" ||
+    ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.readOnly);
+  const settable =
+    TEXT_ENTRY.has(role) || isEditableRoot(el) || ["Slider", "SpinButton", "ComboBox", "ColorWell"].includes(role);
+  if (!secure && !readOnly && settable) a.push(V.set_value);
+  if (SELECTABLE.has(role) || (el.hasAttribute("aria-selected") && ["Row", "Cell", "GridCell"].includes(role))) {
+    a.push(V.select);
+  }
+  if (el.hasAttribute("aria-expanded") || el.tagName === "DETAILS" || el.tagName === "SUMMARY") a.push(V.expand, V.collapse);
+  if (a.length) a.push(V.scroll_into_view);
+  if (scrollable && !LEAF.has(role)) a.push(V.scroll_by);
+  return a;
+}
+
+// ---------------------------------------------------------------------------
+// Geometry
+// ---------------------------------------------------------------------------
+
+const I32 = 2 ** 31 - 1;
+const i32 = (n: number) => Math.max(-I32, Math.min(I32, Math.round(n)));
+
+/** CSS px x devicePixelRatio, relative to the viewport (the surface). */
+function toRect(r: DOMRect, dpr: number): PapRect {
+  return { x: i32(r.left * dpr), y: i32(r.top * dpr), w: Math.max(0, i32(r.width * dpr)), h: Math.max(0, i32(r.height * dpr)) };
+}
+
+function meets(r: DOMRect | Box, clip: Box): boolean {
+  return !(r.right <= clip.left || r.left >= clip.right || r.bottom <= clip.top || r.top >= clip.bottom);
+}
+
+function intersect(a: Box, b: Box): Box {
+  return {
+    left: Math.max(a.left, b.left),
+    top: Math.max(a.top, b.top),
+    right: Math.min(a.right, b.right),
+    bottom: Math.min(a.bottom, b.bottom),
+  };
+}
+
+function paddingBox(el: Element, r: DOMRect): Box {
+  const left = r.left + el.clientLeft;
+  const top = r.top + el.clientTop;
+  return { left, top, right: left + el.clientWidth, bottom: top + el.clientHeight };
+}
+
+/** Whether `el` clips its overflowing content, and whether one can scroll
+ * it. Reads the style only when something overflows. */
+function scrollBox(el: Element): "none" | "clip" | "scroll" {
+  if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) return "none";
+  const s = getComputedStyle(el);
+  const scroll = (v: string) => v === "auto" || v === "scroll";
+  if (scroll(s.overflowX) || scroll(s.overflowY)) return "scroll";
+  const clips = (v: string) => v === "hidden" || v === "clip";
+  return clips(s.overflowX) || clips(s.overflowY) ? "clip" : "none";
+}

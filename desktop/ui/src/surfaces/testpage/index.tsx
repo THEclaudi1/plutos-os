@@ -3,16 +3,24 @@
 // With ?probe=noload it then tries to load things from outside pikko://, all
 // of which the host and the CSP must refuse. With ?probe=slot it asks the
 // host for a native password entry at a fixed rectangle (the rig checks the
-// entry is there and that this page's DOM has no password input).
+// entry is there and that this page's DOM has no password input). With
+// ?probe=pap&fixture=<name> it builds a PAP provider fixture page
+// (pap/fixture.ts, tests/pap-provider.spec.ts).
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import "../../lib/base.css";
 import "./testpage.css";
 import { call } from "../../lib/bridge";
+import { mountPapFixture } from "./pap/fixture";
 
 type State = "waiting" | "ready" | "failed";
 
-const probe = new URLSearchParams(location.search).get("probe");
+const params = new URLSearchParams(location.search);
+const probe = params.get("probe");
+
+if (probe === "pap") {
+  mountPapFixture(params.get("fixture") ?? "basic", params.get("observe") !== "0");
+}
 
 function runNoloadProbes(): void {
   fetch("https://example.com").catch(() => undefined);
