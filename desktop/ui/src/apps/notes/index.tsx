@@ -380,6 +380,9 @@ function Notes({ boot, app }: { boot: Boot; app: AppApi }) {
    */
   const rewrite = async (id: string, make: (body: string) => string | { refused: string }): Promise<VerbResult> => {
     if (cur.current.id !== id) {
+      // A note in the trash is never written into (a save would bring it back).
+      const listed = await refresh();
+      if (!listed.some((n) => n.id === id)) return refused("That note is in the trash or gone, so I left it.");
       try {
         const v = (await appCall({ call: "notes_get", args: { id } })) as NoteView;
         const body = make(v.body);

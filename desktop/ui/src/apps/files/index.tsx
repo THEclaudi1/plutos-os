@@ -14,7 +14,8 @@
 // and files.rename, each on one row shown now. Their undo is Plutos's file
 // snapshot (the folder shown is the page's document), not a token. Cards
 // (the assistant's own approvals, Delete forever, Empty Bin) are see-only: the
-// agent may read them, never answer them.
+// agent may read them, never answer them. So are Connect to a server and
+// Eject/Disconnect: joining or leaving a network server is the student's to do.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -1161,7 +1162,8 @@ function Files({ app }: { app: AppApi }) {
     const file = { name: "file", kind: "file_token" } as const;
     const name = { name: "name", kind: "string" } as const;
     const off = [
-      registerVerb({ id: "files.open", label: "Open", params: [file], risk: "read", undo: "none" }, (p) => verbs.current.openVerb(p.file as string)),
+      // Opening a file starts a program, so it is a change (asked first), not a read.
+      registerVerb({ id: "files.open", label: "Open", params: [file], risk: "change", undo: "none" }, (p) => verbs.current.openVerb(p.file as string)),
       registerVerb({ id: "files.new_folder", label: "New folder", params: [name], risk: "change", undo: "files" }, (p) =>
         verbs.current.newFolderVerb(p.name as string),
       ),
@@ -1498,7 +1500,12 @@ function Files({ app }: { app: AppApi }) {
                 <span class="place-name">{d.label}</span>
               </button>
               {(d.removable || d.network) && d.mounted && (
-                <button type="button" class="eject" data-pap-key={`files.eject.${d.token}`} aria-label={d.network ? `Disconnect ${d.label}` : `Eject ${d.label}`} onClick={() => void eject(d)}>
+                <button
+                  type="button"
+                  class="eject"
+                  data-pap-key={`files.eject.${d.token}`}
+                  data-pap-see-only=""
+                  aria-label={d.network ? `Disconnect ${d.label}` : `Eject ${d.label}`} onClick={() => void eject(d)}>
                   ⏏
                 </button>
               )}
@@ -1507,12 +1514,14 @@ function Files({ app }: { app: AppApi }) {
           {drives.length === 0 && <li class="none">No drives</li>}
         </ul>
         {connecting === null ? (
-          <button type="button" class="place quiet-place" data-pap-key="files.connect" onClick={() => setConnecting("")}>
+          <button type="button" class="place quiet-place" data-pap-key="files.connect" data-pap-see-only="" onClick={() => setConnecting("")}>
             Connect to a server…
           </button>
         ) : (
           <form
             class="connect"
+            data-pap-key="files.connect_form"
+            data-pap-see-only=""
             onSubmit={(e) => {
               e.preventDefault();
               void connect();

@@ -63,6 +63,8 @@ export interface MockFs {
   bin: MockItem[];
   /** The tokens `files_open` opened in another program. */
   opened: string[];
+  /** What `files_drives` lists (none when unset). */
+  drives?: { label: string; token: string; mounted: boolean; removable: boolean; network: boolean }[];
 }
 
 export interface MockApp {
@@ -381,7 +383,7 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
     case "files_places":
       return { ok: fs.places.map((p) => ({ ...p, kind: p.id === "home" ? "home" : "documents" })) };
     case "files_drives":
-      return { ok: [] };
+      return { ok: fs.drives ?? [] };
     case "files_bin_list":
       return { ok: { items: fs.bin.map((b) => ({ token: b.token, name: b.name, original_dir: "~", deleted_at: null, goes_in_days: 30 })), moved: [] } };
     case "files_list": {

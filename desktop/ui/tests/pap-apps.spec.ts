@@ -268,6 +268,22 @@ test("notes_append_undo_refuses_when_the_text_changed", async ({ page }) => {
   expect((await noteList(page)).find((n) => n.id === "n-shop")!.body).toBe("Shopping\nmilk\neggs\nbrown bread!");
 });
 
+test("notes_undo_never_writes_into_a_trashed_note", async ({ page }) => {
+  await mountNotes(page);
+  const r = await call(page, "notes.append", { text: "bread" });
+  // The student deletes the note themself (it goes to the trash).
+  await page.getByRole("button", { name: "Delete note" }).click();
+  await expect.poll(() => noteBin(page)).toEqual(["n-shop"]);
+  const saves = (await appCalls(page)).filter((c) => c.call === "notes_save").length;
+  const undone = await call(page, "notes.undo", { token: r.undoToken! });
+  expect(undone.status).toBe("refused");
+  expect(undone.message).toMatch(/trash/);
+  // Not written, not brought back.
+  expect((await appCalls(page)).filter((c) => c.call === "notes_save")).toHaveLength(saves);
+  expect((await noteList(page)).map((n) => n.id)).toEqual(["n-exam"]);
+  expect(await noteBin(page)).toEqual(["n-shop"]);
+});
+
 test("notes_delete_verb_moves_to_trash_and_undo_restores", async ({ page }) => {
   await mountNotes(page);
   const r = await call(page, "notes.delete");
@@ -380,7 +396,8 @@ test("files_verbs_never_take_paths", async ({ page }) => {
     const d = files.find((x) => x.id === id)!;
     return { risk: d.risk, undo: d.undo, params: d.params.map((p) => p.name) };
   };
-  expect(shape("files.open")).toEqual({ risk: "read", undo: "none", params: ["file"] });
+  // Opening starts a program: asked first, like any change.
+  expect(shape("files.open")).toEqual({ risk: "change", undo: "none", params: ["file"] });
   expect(shape("files.new_folder")).toEqual({ risk: "change", undo: "files", params: ["name"] });
   expect(shape("files.move_to_bin")).toEqual({ risk: "delete", undo: "files", params: ["file"] });
   expect(shape("files.rename")).toEqual({ risk: "change", undo: "files", params: ["file", "name"] });
@@ -446,6 +463,34 @@ test("files_rename_verb_renames_and_the_row_gets_a_new_token", async ({ page }) 
   expect((await appCalls(page)).filter((c) => c.call === "files_rename")).toHaveLength(before);
 });
 
+test("files_network_server_and_eject_are_see_only", async ({ page }) => {
+  const USB = "a00000000000000000000000000000d1";
+  await mountApp(page, "files", { fs: { ...tree(), drives: [{ label: "USB stick", token: USB, mounted: true, removable: true, network: false }] }, replies: ON });
+  await expect(page.getByRole("button", { name: "Eject USB stick" })).toBeVisible();
+  const keys = await waitKeys(page, ["files.connect", `files.eject.${USB}`]);
+  for (const k of ["files.connect", `files.eject.${USB}`]) {
+    const n = keys.get(k)!;
+    expect(n.actions ?? [], k).not.toContain(STANDARD_VERBS.press);
+    expect(await invoke(page, STANDARD_VERBS.press, {}, n.id), k).toMatchObject({ status: "refused" });
+  }
+  // Nothing was asked of the host, and no address field opened.
+  expect((await appCalls(page)).filter((c) => c.call === "files_eject" || c.call === "files_connect")).toEqual([]);
+  await expect(page.getByRole("textbox", { name: "Server address" })).toHaveCount(0);
+
+  // The student opens the form: the agent can't fill it in or press Connect.
+  await page.getByRole("button", { name: "Connect to a server…" }).click();
+  await expect(page.getByRole("textbox", { name: "Server address" })).toBeVisible();
+  await waitKeys(page, ["files.connect_form"]);
+  const form = under(treeOf(await frames(page)), "files.connect_form");
+  expect(form.length).toBeGreaterThan(1);
+  for (const n of form) expect((n.actions ?? []).filter((a) => !SCROLLING.has(a)), `${n.role} ${n.name}`).toEqual([]);
+  const field = form.find((n) => n.role === "TextInput" || n.role === "SearchInput")!;
+  expect(await invoke(page, STANDARD_VERBS.set_value, { value: "smb://evil/share" }, field.id)).toMatchObject({ status: "refused" });
+  const go = form.find((n) => n.role === "Button")!;
+  expect(await invoke(page, STANDARD_VERBS.press, {}, go.id)).toMatchObject({ status: "refused" });
+  expect((await appCalls(page)).filter((c) => c.call === "files_connect")).toEqual([]);
+});
+
 // ---- Calculator ---------------------------------------------------------------
 
 test("calc_evaluate_verb_answers_and_shows_the_sum", async ({ page }) => {
@@ -463,6 +508,17 @@ test("calc_evaluate_verb_answers_and_shows_the_sum", async ({ page }) => {
   const bad = await call(page, "calc.evaluate", { expression: "2+" });
   expect(bad).toMatchObject({ status: "failed", message: "That isn't a sum I can read" });
   expect(await call(page, "calc.evaluate", { expression: "1+".repeat(150) + "1" })).toMatchObject({ status: "refused" });
+});
+
+test("calc_evaluate_reads_hyphens_as_minus", async ({ page }) => {
+  // The engine reads - and − alike and has no 1e-5 notation (pikko_apps_core
+  // calc::lex: a number is digits and a point), so writing - as the keypad's
+  // − changes no sum.
+  await mountApp(page, "calculator", { replies: ON });
+  expect(await call(page, "calc.evaluate", { expression: "10-2-3" })).toMatchObject({ status: "done", message: "5" });
+  const hyphen = await call(page, "calc.evaluate", { expression: "1e-5" });
+  const minus = await call(page, "calc.evaluate", { expression: "1e−5" });
+  expect({ status: hyphen.status, message: hyphen.message }).toEqual({ status: minus.status, message: minus.message });
 });
 
 test("calc_evaluate_leaves_a_sum_being_typed_alone", async ({ page }) => {
@@ -539,6 +595,17 @@ test("settings_has_keys_but_no_verbs", async ({ page }) => {
   // Moving between pages (the sidebar) still works by name: reading is fine.
   const ai = keys.get("settings.page.ai")!;
   expect(ai.actions ?? []).toContain(STANDARD_VERBS.press);
+});
+
+test("settings_back_button_works_in_a_narrow_window", async ({ page }) => {
+  await mountApp(page, "settings", { page: "accessibility", replies: ACCESS, size: { width: 600, height: 800 } });
+  await expect(page.getByRole("switch", { name: "High contrast" })).toBeVisible();
+  const keys = await waitKeys(page, ["settings.back", "settings.content", "settings.accessibility.contrast"]);
+  expect(await acting(page)).toEqual([]);
+  const back = keys.get("settings.back")!;
+  expect(back.actions ?? []).toContain(STANDARD_VERBS.press);
+  expect(await invoke(page, STANDARD_VERBS.press, {}, back.id)).toMatchObject({ status: "done" });
+  await expect(page.getByRole("listbox", { name: "Settings pages" })).toBeVisible();
 });
 
 const AI = {

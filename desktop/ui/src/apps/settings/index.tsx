@@ -295,22 +295,24 @@ function SettingsApp({ launch }: { launch: unknown }) {
       </nav>
       <div class="settings-content" hidden={showList}>
         {info && Body ? (
-          // The page is published to be read, never acted on: every change
-          // in Settings goes through agentd's set_pref tiers (Task 14), so the
-          // agent can't switch on its own rights here.
-          <div class="settings-column" data-pap-key="settings.content" data-pap-see-only="">
+          <div class="settings-column">
             {narrow ? (
-              <button type="button" class="settings-back" onClick={() => { moved.current = true; go(null); }}>
+              <button type="button" class="settings-back" data-pap-key="settings.back" onClick={() => { moved.current = true; go(null); }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M15 5l-7 7 7 7" />
                 </svg>
                 Settings
               </button>
             ) : null}
-            <h1 ref={heading} tabIndex={-1}>
-              {info.label}
-            </h1>
-            <Body key={info.id} />
+            {/* The page is published to be read, never acted on: every change in
+                Settings goes through agentd's set_pref tiers, so the tree offers
+                nothing here but scrolling. The back button above stays usable. */}
+            <div class="settings-page" data-pap-key="settings.content" data-pap-see-only="">
+              <h1 ref={heading} tabIndex={-1}>
+                {info.label}
+              </h1>
+              <Body key={info.id} />
+            </div>
           </div>
         ) : null}
       </div>
