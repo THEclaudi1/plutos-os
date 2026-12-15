@@ -489,6 +489,66 @@ fn secure_state_hides_the_value_of_any_role() {
 }
 
 #[test]
+fn a_text_field_around_a_password_field_is_secure_too() {
+    // If a toolkit wraps its password field in an outer text field (GTK 4's
+    // GtkPasswordEntry may), the outer one's text never leaves the helper.
+    let mut ids = IdAlloc::new();
+    let inner = node("password text", "", &["editable", "sensitive"], 10);
+    let mut outer = node("text", "Password", &["editable", "sensitive"], 10);
+    outer["value"] = json!("hunter2");
+    outer["children"] = json!([inner]);
+    let (out, reader) = bridge_with(
+        &made_up(json!([outer])),
+        &[made_up_window()],
+        &mut ids,
+        Caps::desktop(),
+    );
+    let (nodes, _) = only_read(out);
+    let outer = named(&nodes, Role::TextInput, "Password");
+    assert!(outer.states.contains(States::SECURE));
+    assert_eq!(outer.value, None);
+    assert!(
+        !reader
+            .detail_calls
+            .iter()
+            .any(|(call, _)| *call == "Text.GetText"),
+        "its text is never asked for: {:?}",
+        reader.detail_calls
+    );
+}
+
+#[test]
+fn a_text_field_two_levels_above_a_password_field_is_secure_too() {
+    let mut ids = IdAlloc::new();
+    let inner = node("password text", "", &["editable", "sensitive"], 10);
+    let mut middle = node("panel", "", &["sensitive"], 10);
+    middle["children"] = json!([inner]);
+    let mut outer = node("text", "Password", &["editable", "sensitive"], 10);
+    outer["value"] = json!("hunter2");
+    outer["children"] = json!([middle]);
+    let (out, reader) = bridge_with(
+        &made_up(json!([outer])),
+        &[made_up_window()],
+        &mut ids,
+        Caps::desktop(),
+    );
+    let (nodes, _) = only_read(out);
+    let outer = named(&nodes, Role::TextInput, "Password");
+    assert!(outer.states.contains(States::SECURE));
+    assert_eq!(outer.value, None);
+    assert!(
+        !reader
+            .detail_calls
+            .iter()
+            .any(|(call, _)| *call == "Text.GetText"),
+        "its text is never asked for: {:?}",
+        reader.detail_calls
+    );
+    // Counted, for the read's log line (only this test takes the count).
+    assert!(pikko::atspi::take_wrapped_passwords() >= 1);
+}
+
+#[test]
 fn roles_states_values_and_verbs_map_to_pap() {
     let mut ids = IdAlloc::new();
     let mut slider = node("slider", "Volume", &["sensitive"], 10);

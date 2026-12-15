@@ -17,7 +17,10 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::helper_protocol::{Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response};
+use super::helper_protocol::{
+    BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
+};
+use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapSettings, PapUpdate};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -78,6 +81,21 @@ impl ChildLauncher {
             remove_env: remove,
             ..self
         }
+    }
+
+    /// Sets what `[pap]` asks of the helper's environment: with `interim`
+    /// on, `PIKKO_PAP_INTERIM=1` (the stage 2 PAP socket); off, the variable
+    /// is removed, whatever this program's own environment says.
+    pub fn with_pap(mut self, pap: &PapSettings) -> Self {
+        const INTERIM: &str = "PIKKO_PAP_INTERIM";
+        self.env.retain(|(k, _)| k != INTERIM);
+        self.remove_env.retain(|k| k != INTERIM);
+        if pap.interim {
+            self.env.push((INTERIM.into(), "1".into()));
+        } else {
+            self.remove_env.push(INTERIM.into());
+        }
+        self
     }
 
     pub fn program(&self) -> &Path {
@@ -162,7 +180,10 @@ fn trusted_display(runtime_dir: &Path) -> std::io::Result<String> {
 /// the child only. Nothing else is removed or added.
 pub fn trusted_launcher(base: ChildLauncher, runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
     let display = trusted_display(runtime_dir)?;
-    Ok(base.with_env(vec![("WAYLAND_DISPLAY".into(), display)], Vec::new()))
+    let mut launcher = base;
+    launcher.env.retain(|(k, _)| k != "WAYLAND_DISPLAY");
+    launcher.env.push(("WAYLAND_DISPLAY".into(), display));
+    Ok(launcher)
 }
 
 /// The helper next to agentd, given the trusted display (R8).
@@ -357,8 +378,18 @@ impl InputHelper for RemoteHelper {
         .await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        self.ask(&Request::Perform { action: a.clone() }, done)
-            .await
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let req = Request::Perform {
+            action: a.clone(),
+            pap_seq,
+        };
+        self.ask(&req, done).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let window_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -390,6 +421,35 @@ impl InputHelper for RemoteHelper {
             _ => None,
         })
         .await
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let req = Request::PapRead {
+            since: req.since,
+            scope: req.scope,
+            shape: req.shape,
+        };
+        // Frames that aren't base64 are a garbled answer: the helper is replaced.
+        old_helper(
+            self.ask(&req, |r| match r {
+                Response::PapFrames { frames } => PapUpdate::from_base64(&frames),
+                _ => None,
+            })
+            .await,
+        )
+    }
+    async fn pap_config(&self, config: PapConfig) -> Result<(), HelperError> {
+        old_helper(self.ask(&Request::PapConfig { config }, done).await)
+    }
+}
+
+/// A helper from before PAP doesn't know the PAP requests: it answers them
+/// with its "didn't understand" error, which here says what it means.
+fn old_helper<T>(r: Result<T, HelperError>) -> Result<T, HelperError> {
+    match r {
+        Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+            Err(HelperError::Failed(CANT_READ_TREES.into()))
+        }
+        other => other,
     }
 }
 

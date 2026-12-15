@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 use clap::Parser;
 use pikko_agent::computer::consent::GsettingsAccess;
+use pikko_agent::computer::pap::PapSettings;
 use pikko_agent::computer::service::{
     ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource,
 };
@@ -142,8 +143,9 @@ fn system_lock() -> Arc<dyn LockWatch> {
 
 /// Screen looking for this service. The switch is always read through
 /// `gsettings`, in the rig too (R9). The helper is `pikko-input-helper` beside
-/// agentd, started with the trusted display from `trusted.env` (R8).
-fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
+/// agentd, started with the trusted display from `trusted.env` (R8), and
+/// with what `[pap]` in `config_file` asks of it (read once, at start).
+fn with_computer(service: Service, args: &Args, config_file: &Path) -> std::io::Result<Service> {
     let _ = args;
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -201,7 +203,7 @@ fn with_computer(service: Service, args: &Args) -> std::io::Result<Service> {
         service.events.clone(),
         vision,
         Arc::new(RemoteHelperFactory::new(
-            ChildLauncher::beside_this_program()?,
+            ChildLauncher::beside_this_program()?.with_pap(&PapSettings::load(config_file)),
             runtime,
         )),
         Arc::new(SystemClock),
@@ -346,7 +348,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
                 std::fs::read_to_string(file)?,
             )));
         }
-        return Ok((with_computer(service, args)?, None));
+        return Ok((
+            with_computer(service, args, &base.join("config.toml"))?,
+            None,
+        ));
     }
 
     let config = base_dir("XDG_CONFIG_HOME", ".config");
@@ -473,7 +478,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         None => service,
     };
     late.set(service.chooser.clone());
-    Ok((with_computer(service, args)?, Some(staging)))
+    Ok((
+        with_computer(service, args, &config.join("config.toml"))?,
+        Some(staging),
+    ))
 }
 
 /// The bytes one request line may take.

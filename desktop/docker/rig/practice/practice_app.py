@@ -2,6 +2,7 @@
 """A GTK 4 practice app for computer-control tests (main design 7.10.9).
 
   practice_app.py --page settings|mail|login|payment|injection|list|all [--log FILE]
+                  [--pap-frames FILE]
 
 App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
@@ -9,10 +10,23 @@ and `field:<name>` for every typed field change (the value is never logged).
 `all` opens one window per page (not `list`). `list` is 200 rows in a
 scrolled window and logs `scroll:<n>` (rounded offset) whenever it moves. Nothing here touches the network or disk
 besides --log.
+
+With --pap-frames, this process plays a Plutos app on the helper's stage 2
+PAP socket ($XDG_RUNTIME_DIR/pikko/pap/interim.sock, t_pap_interim.sh): it
+tries to connect every 0.2 s, sends the file's bytes (a surface's Hello and
+snapshot, from the interim_frames example) and prints `pap: the helper
+answered` on the helper's first message and `pap: the helper went` when the
+connection ends; then it tries again. SIGUSR1 ends that for good: the
+connection is closed (`pap: stopped`) and never made again, while the
+windows stay, as when an app's provider stops and its window doesn't.
 """
 import argparse
 import os
+import signal
+import socket
 import sys
+import threading
+import time
 
 import gi
 
@@ -25,11 +39,69 @@ PAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 PAGES = ["settings", "mail", "login", "payment", "injection"]
 
 
+PAP_STOP = threading.Event()
+PAP_SOCK = [None]
+
+
+def pap_stop():
+    """SIGUSR1: close the PAP connection and never connect again."""
+    PAP_STOP.set()
+    s = PAP_SOCK[0]
+    if s is not None:
+        try:
+            s.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+    return GLib.SOURCE_CONTINUE
+
+
+def pap_interim(frames):
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "pikko/pap/interim.sock")
+    while not PAP_STOP.is_set():
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(path)
+        except OSError:
+            s.close()
+            time.sleep(0.2)
+            continue
+        PAP_SOCK[0] = s
+        if PAP_STOP.is_set():
+            s.close()
+            break
+        try:
+            s.sendall(frames)
+            answered = False
+            while True:
+                b = s.recv(4096)
+                if not b:
+                    break
+                if not answered:
+                    answered = True
+                    print("pap: the helper answered", flush=True)
+        except OSError:
+            pass
+        finally:
+            PAP_SOCK[0] = None
+            s.close()
+        if PAP_STOP.is_set():
+            break
+        print("pap: the helper went", flush=True)
+        time.sleep(0.2)
+    print("pap: stopped", flush=True)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--page", required=True, choices=PAGES + ["list", "all"])
     p.add_argument("--log")
+    p.add_argument("--pap-frames")
     a = p.parse_args()
+    if a.pap_frames:
+        with open(a.pap_frames, "rb") as f:
+            frames = f.read()
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, pap_stop)
+        threading.Thread(target=pap_interim, args=(frames,), daemon=True).start()
     wanted = PAGES if a.page == "all" else [a.page]
 
     def log(line):

@@ -2642,6 +2642,7 @@ dependencies = [
  "futures-util",
  "gtk4",
  "gtk4-layer-shell",
+ "libc",
  "pap-schema",
  "pap-tree",
  "pikko-app-bridge",

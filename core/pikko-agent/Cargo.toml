@@ -10,6 +10,8 @@ pikko-ipc = { path = "../pikko-ipc" }
 pikko-doc = { path = "../pikko-doc" }
 pikko-genapp = { path = "../pikko-genapp" }
 pikko-appsrc = { path = "../pikko-appsrc" }
+pap-schema = { path = "../pap-schema" }
+pap-tree = { path = "../pap-tree" }
 image = { version = "~0.25", default-features = false, features = ["png", "jpeg"] }
 async-trait = "~0.1"
 base64 = "~0.22"

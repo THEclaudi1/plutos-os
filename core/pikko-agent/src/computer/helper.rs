@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
 use super::action::{ComputerAction, Element, Point, Rect};
+use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapUpdate};
 
 /// A screen image. `scale` is pixels per point; a point `p` lands on pixel
 /// `(p - origin) * scale`.
@@ -128,6 +129,19 @@ pub trait InputHelper: Send + Sync {
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError>;
     async fn focused(&self) -> Result<Option<Element>, HelperError>;
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError>;
+    /// `perform`, for an action that may name a node by a PAP key
+    /// (`[save]`): `pap_seq` is the seq of the last `PapUpdate` shown to the
+    /// model (the tree it saw), and a key is resolved in that tree. None (or
+    /// a seq the helper no longer keeps) means the key must be unique on the
+    /// whole desktop. A helper without PAP ignores it.
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let _ = pap_seq;
+        self.perform(a).await
+    }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError>;
     async fn bar(&self, state: BarState) -> Result<(), HelperError>;
     /// Stop, pause and resume requests since the last call.
@@ -151,6 +165,17 @@ pub trait InputHelper: Send + Sync {
         let _ = which;
         Err(HelperError::Failed(CANT_OPEN_SETTINGS.into()))
     }
+    /// One read of the merged desktop tree as PAP frames (Task 4). A helper
+    /// without PAP says it can't, and agentd keeps today's screenshot loop.
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let _ = req;
+        Err(HelperError::Failed(CANT_READ_TREES.into()))
+    }
+    /// agentd's `[pap]` values, sent once at session start (F28).
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        let _ = c;
+        Err(HelperError::Failed(CANT_READ_TREES.into()))
+    }
 }
 
 const CANT_OPEN_SETTINGS: &str = "I can't open System Settings from here.";
@@ -168,10 +193,16 @@ struct State {
     fail: Option<HelperError>,
     perform_fail: Option<HelperError>,
     performed: Vec<ComputerAction>,
+    /// The `pap_seq` each `perform_seen` call carried (None for `perform`).
+    perform_seqs: Vec<Option<u64>>,
     bars: Vec<BarState>,
     captures: usize,
     shared: bool,
     allow_shared: Vec<bool>,
+    pap: VecDeque<Vec<Vec<u8>>>,
+    pap_last: Option<Vec<Vec<u8>>>,
+    pap_reads: Vec<PapRead>,
+    pap_configs: Vec<PapConfig>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -253,6 +284,20 @@ impl FakeHelper {
     pub fn fail_with(&self, e: HelperError) {
         self.st().fail = Some(e);
     }
+    /// Queues the frames one `pap_read` answers. Reads take them in order;
+    /// past the last, the last repeats. With none pushed, `pap_read` says
+    /// the helper can't read app trees, as an old helper does.
+    pub fn push_pap(&self, frames: Vec<Vec<u8>>) {
+        self.st().pap.push_back(frames);
+    }
+    /// What `pap_read` was asked, in order.
+    pub fn pap_reads(&self) -> Vec<PapRead> {
+        self.st().pap_reads.clone()
+    }
+    /// What `pap_config` was told, in order.
+    pub fn pap_configs(&self) -> Vec<PapConfig> {
+        self.st().pap_configs.clone()
+    }
     /// What `allow_shared` was told, in order.
     pub fn allow_shared_calls(&self) -> Vec<bool> {
         self.st().allow_shared.clone()
@@ -262,6 +307,10 @@ impl FakeHelper {
     }
     pub fn performed(&self) -> Vec<ComputerAction> {
         self.st().performed.clone()
+    }
+    /// The `pap_seq` of each action in `performed`, in order.
+    pub fn perform_seqs(&self) -> Vec<Option<u64>> {
+        self.st().perform_seqs.clone()
     }
     pub fn bar_states(&self) -> Vec<BarState> {
         self.st().bars.clone()
@@ -315,11 +364,19 @@ impl InputHelper for FakeHelper {
         Ok(self.st().focused.clone())
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
         self.check()?;
         if let Some(e) = self.st().perform_fail.take() {
             return Err(e);
         }
         self.st().performed.push(a.clone());
+        self.st().perform_seqs.push(pap_seq);
         Ok(())
     }
     async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {
@@ -346,6 +403,25 @@ impl InputHelper for FakeHelper {
     async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
         self.check()?;
         self.st().allow_shared.push(allow);
+        Ok(())
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        self.check()?;
+        let mut s = self.st();
+        s.pap_reads.push(req);
+        if let Some(next) = s.pap.pop_front() {
+            s.pap_last = Some(next);
+        }
+        match &s.pap_last {
+            Some(frames) => Ok(PapUpdate {
+                frames: frames.clone(),
+            }),
+            None => Err(HelperError::Failed(CANT_READ_TREES.into())),
+        }
+    }
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        self.check()?;
+        self.st().pap_configs.push(c);
         Ok(())
     }
 }

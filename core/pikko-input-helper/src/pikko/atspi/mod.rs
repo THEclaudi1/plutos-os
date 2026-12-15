@@ -58,6 +58,22 @@ pub struct Raw {
     pub actions: Vec<String>,
 }
 
+static WRAPPED_PASSWORDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A text field around a password field was found and its text left
+/// unread. Counted; each PAP read logs and resets the count
+/// (`take_wrapped_passwords`), so the live test can tell which layer marked
+/// the field.
+pub fn note_wrapped_password() {
+    WRAPPED_PASSWORDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many text fields around a password field were found since the last
+/// call.
+pub fn take_wrapped_passwords() -> usize {
+    WRAPPED_PASSWORDS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A password field (by role) or anything in the `secure` state: its text is
 /// never read.
 pub fn is_secure(role: &str, states: &[String]) -> bool {
@@ -136,6 +152,30 @@ fn rect_of(v: &Value) -> Option<Rect> {
 }
 
 impl FixtureAtspi {
+    /// As the real reader: is a password field among `n`'s first 8 children
+    /// on its bus, or among the first 8 of theirs?
+    fn wraps_password(&self, n: &NodeRef, raw: &Raw) -> bool {
+        let secure = |k: &NodeRef| {
+            self.nodes
+                .get(k)
+                .is_some_and(|c| crate::pikko::atspi_roles::is_secure_role(&c.raw.role))
+        };
+        let kids: Vec<&NodeRef> = raw
+            .children
+            .iter()
+            .filter(|k| k.bus == n.bus)
+            .take(8)
+            .collect();
+        kids.iter().any(|k| secure(k))
+            || kids
+                .iter()
+                .filter_map(|k| self.nodes.get(*k))
+                .flat_map(|c| c.raw.children.iter())
+                .filter(|g| g.bus == n.bus)
+                .take(8)
+                .any(secure)
+    }
+
     pub fn from_json(s: &str) -> Result<Self, String> {
         let v: Value = serde_json::from_str(s).map_err(|e| format!("fixture is not JSON: {e}"))?;
         let apps = v
@@ -293,6 +333,13 @@ impl AtspiRead for FixtureAtspi {
         }
         // As the real reader does: the text only when it may be read, the
         // other interfaces only when the object has them.
+        // As the real reader: a text field around a password field is
+        // secure, and its text is never asked for.
+        let wraps = may_read_text(&raw.role, &raw.states) && self.wraps_password(n, &raw);
+        if wraps {
+            raw.states.push("secure".into());
+            note_wrapped_password();
+        }
         if may_read_text(&raw.role, &raw.states) {
             self.detail_calls.push(("Text.GetText", n.clone()));
         } else {

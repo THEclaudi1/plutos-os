@@ -1,0 +1,1221 @@
+//! The merged desktop tree (Task 4): every window the read covers, as one
+//! PAP tree for agentd, and the trees the helper sent lately.
+//!
+//! The tree:
+//! - The root is a `Desktop` node with key `desktop` and the screens'
+//!   bounds. Its children are the protected Plutos surfaces (role `Pane`,
+//!   named "Plutos", no actions, in front), then the windows, front to back.
+//! - A window node's key is `window.<app_id>` and its bounds are the
+//!   compositor's rectangle in screen points. Every node under it has screen
+//!   bounds too (the window's origin is added to the bridge's).
+//! - A window hidden whole is one window node with `HIDDEN`, no children,
+//!   and today's name: `""` for never-show (and then no key either, so not
+//!   even its app id is sent), else `UNANSWERED_NAME`. Its title never
+//!   leaves the helper (F9).
+//! - While a system prompt is open, the root has one child: a window node
+//!   named "A system prompt is open", `HIDDEN`, with no children. Nothing
+//!   is read.
+//!
+//! Sources (Task 16). Each window is read from one source: its app's own
+//! tree (a native source, matched by pid and app id, `interim`), else the
+//! AT-SPI bridge, else it is hidden whole. A never-show window is hidden
+//! whole whatever its source. The shell's surfaces sit under the root
+//! itself, after the protected panes, with key `shell.<surface>`, their own
+//! screen bounds and no actions (F15); only a read of the whole desktop has
+//! them. A native tree is the helper's to trust in nothing:
+//! - its window node is the compositor's window (title, key, rectangle);
+//! - its ids are the helper's (`SourceKey::Native`, one serial per
+//!   connection), so a provider can't name or reuse another node, and when
+//!   its source goes its nodes go with it: the bridge reads the window on
+//!   the next read, and a ref into the gone tree names nothing;
+//! - its bounds are the surface's: the window's origin is added, and they
+//!   are cut to the window (a node wholly outside it is `OFFSCREEN`, with
+//!   no bounds);
+//! - `HIDDEN` is cleared; a secure node (or a password field) has no value
+//!   and nothing under it, a field around one has no value, and with `see
+//!   text` off for its app no node has one;
+//! - each source's standard verbs (1-9) stay 1-9; its app verbs get fresh
+//!   desktop indices from 100 (`VerbAlloc`), and [`Desktop::action_source`]
+//!   and [`Desktop::node_source`] turn them back into the source's own (F16);
+//! - it counts against the same response caps as the bridge's nodes.
+//!
+//! The helper keeps the last [`KEEP_MIRRORS`] trees it sent, keyed by the
+//! seq of their last frame, so a `PapRead` from any of them gets a diff
+//! (`serve`).
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::Instant;
+
+use pap_tree::{Mirror, Node, NodeValue, RectI, Refs, Role, Shape, States};
+use pikko_agent::computer::pap::PapScope;
+use pikko_agent::computer::{Element, ElementId, NeverShow, Rect};
+
+use super::bridge::{
+    BridgeCtx, BridgeRead, Caps, Hidden, RESERVED_STRING_BYTES, RESERVED_STRINGS, WRAP_DEPTH,
+    bridge_windows, label, rect_i,
+};
+use super::ids::{FIRST_APP_VERB, IdAlloc, KEEP_READS, SourceKey, VerbAlloc};
+pub use super::interim::SourceRef;
+use super::interim::{NativeSource, SharedSources, Sources, shell_sources, window_sources};
+use crate::pikko::atspi::{AtspiRead, AtspiTree};
+use crate::pikko::read_plan::private;
+use crate::pikko::windows::CompWindow;
+use pap_tree::Action;
+
+/// How many sent trees are kept for diffs (the ids of the same reads are
+/// kept too, `ids::KEEP_READS`).
+pub const KEEP_MIRRORS: usize = KEEP_READS as usize;
+/// Kept trees cost at most about this much memory, the newest one aside:
+/// older ones are dropped first, and a `since` naming one gets a snapshot.
+pub const KEPT_BYTES: usize = 96 * 1024 * 1024;
+
+pub const DESKTOP_KEY: &str = "desktop";
+pub const SYSTEM_PROMPT_NAME: &str = "A system prompt is open";
+pub const PROTECTED_NAME: &str = "Plutos";
+const WINDOW_KEY: &str = "window.";
+
+/// What a mirror node costs in memory: about `pap_tree`'s own estimate.
+const NODE_COST: usize = 320 + 8;
+
+/// What one read sees besides the accessibility tree.
+pub struct View<'a> {
+    /// The compositor's windows (any order; minimised ones are left out).
+    pub windows: &'a [CompWindow],
+    pub screens: &'a [Rect],
+    pub never_show: &'a NeverShow,
+    /// The app id a process's systemd or Snap scope names.
+    pub scope_of: &'a dyn Fn(i32) -> Option<String>,
+    /// The shell's guard: a system prompt is open.
+    pub system_prompt: bool,
+    /// The shell's guard: Plutos's own surfaces, in screen points.
+    pub protected: &'a [Rect],
+    /// Trees from Plutos's own apps and shell (`interim`, stage 2); None
+    /// reads every window through the bridge.
+    pub native: Option<&'a SharedSources>,
+}
+
+/// One read's tree, before it is sent.
+pub struct Built {
+    pub mirror: Mirror,
+    /// Windows hidden whole because they weren't read completely (or the
+    /// response was full). Counted for the log (Task 8), never named.
+    pub hidden_unread: usize,
+    /// The walker's budget (nodes or time) ran out during the read.
+    pub budget_spent: bool,
+}
+
+struct Kept {
+    seq: u64,
+    mirror: Mirror,
+    bytes: usize,
+}
+
+/// The helper's desktop: node ids for the session, the trees it sent, and
+/// the next frame seq.
+pub struct Desktop {
+    ids: IdAlloc,
+    /// Native sources' app verbs, as desktop indices.
+    verbs: VerbAlloc,
+    /// The native sources at the last read: serial -> (pid, tag).
+    live: HashMap<u64, (i32, u32)>,
+    /// Apps whose `see text` right is off: no value of theirs is sent.
+    no_text: HashSet<String>,
+    kept: VecDeque<Kept>,
+    next_seq: u64,
+    caps: Caps,
+}
+
+/// Where a desktop app-verb index goes: the source, its own index, and the
+/// verb's id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerbRoute {
+    pub source: SourceRef,
+    pub index: u32,
+    pub id: String,
+}
+
+/// A window's (or shell surface's) native source, as matched before the
+/// read: the source and its root's id then.
+#[derive(Clone)]
+struct Claim {
+    src: SourceRef,
+    root: u64,
+}
+
+/// The native sources one read uses.
+#[derive(Default)]
+struct Claims {
+    /// By compositor window id.
+    windows: HashMap<u32, Claim>,
+    /// Shell surfaces, by key (`shell.<surface>`).
+    shell: Vec<(String, Claim)>,
+}
+
+impl Default for Desktop {
+    fn default() -> Self {
+        Desktop::new()
+    }
+}
+
+impl Desktop {
+    /// Frame seqs start at a random value each time the helper starts, so an
+    /// agentd mirror left from a helper that was restarted never names a seq
+    /// this one sent (it would get a diff against the wrong tree).
+    pub fn new() -> Desktop {
+        Desktop::starting_at(boot_seq())
+    }
+
+    /// Frame seqs start at `seq` (tests).
+    pub fn starting_at(seq: u64) -> Desktop {
+        Desktop {
+            ids: IdAlloc::new(),
+            verbs: VerbAlloc::new(),
+            live: HashMap::new(),
+            no_text: HashSet::new(),
+            kept: VecDeque::new(),
+            next_seq: seq.max(1),
+            caps: Caps::desktop(),
+        }
+    }
+
+    /// Turns `see text` for `app_id` on or off: while it is off no value of
+    /// that app's (native or bridge) is sent. In stage 2 it is on for every
+    /// built-in app.
+    pub fn set_see_text(&mut self, app_id: &str, on: bool) {
+        if on {
+            self.no_text.remove(app_id);
+        } else {
+            self.no_text.insert(app_id.to_owned());
+        }
+    }
+
+    /// The native source of node `id` and the provider's own id for it, for
+    /// an invoke (Task 17). None for a node the bridge read, a helper node,
+    /// an id no longer remembered, and once its source has gone.
+    pub fn node_source(&self, id: u64) -> Option<(SourceRef, u64)> {
+        match self.ids.source_of(id)? {
+            SourceKey::Native { serial, id } => Some((self.source_ref(*serial)?, *id)),
+            _ => None,
+        }
+    }
+
+    /// The source of app verb `index` (a desktop index, 100 and up), the
+    /// source's own index for it and the verb's id (F16). None for a
+    /// standard verb (1-9: each source's own, routed by the node), an index
+    /// never handed out, one whose source index has become another verb
+    /// since a read, and once its source has gone.
+    ///
+    /// Contract for invokes: between reads a source may say its index is
+    /// another verb, so this alone doesn't make an invoke safe. Use
+    /// [`Desktop::live_verb`], which also checks the source's descriptor
+    /// now.
+    pub fn action_source(&self, index: u32) -> Option<VerbRoute> {
+        let (serial, own, id) = self.verbs.route(index)?;
+        Some(VerbRoute {
+            source: self.source_ref(serial)?,
+            index: own,
+            id: id.to_owned(),
+        })
+    }
+
+    /// As [`Desktop::action_source`], only while it is still true in
+    /// `sources`: the same source (serial) is connected, and its descriptor
+    /// at that index is the same verb. What an invoke sends to.
+    pub fn live_verb(&self, index: u32, sources: &Sources) -> Option<VerbRoute> {
+        let r = self.action_source(index)?;
+        let s = sources
+            .get(r.source.pid, r.source.tag)
+            .filter(|s| s.serial == r.source.serial)?;
+        (s.mirror.action(r.index)?.id == r.id).then_some(r)
+    }
+
+    fn source_ref(&self, serial: u64) -> Option<SourceRef> {
+        let (pid, tag) = *self.live.get(&serial)?;
+        Some(SourceRef { pid, tag, serial })
+    }
+
+    /// Which windows and shell surfaces have a native tree now (the sources
+    /// are held only for this). Forgets the ids and verbs of sources that
+    /// went.
+    fn claims(&mut self, view: &View) -> Claims {
+        let mut out = Claims::default();
+        self.live.clear();
+        if let Some(shared) = view.native {
+            let sources = lock(shared);
+            self.live = sources
+                .iter()
+                .map(|(&(pid, tag), s)| (s.serial, (pid, tag)))
+                .collect();
+            let claim = |(pid, tag): (i32, u32)| {
+                sources.get(pid, tag).map(|s| Claim {
+                    src: SourceRef {
+                        pid,
+                        tag,
+                        serial: s.serial,
+                    },
+                    root: s.mirror.root_id(),
+                })
+            };
+            out.windows = window_sources(&sources, view.windows)
+                .into_iter()
+                .filter_map(|(w, key)| Some((w, claim(key)?)))
+                .collect();
+            // A surface two sources claim is neither's.
+            let all = shell_sources(&sources);
+            let mut count: HashMap<&str, usize> = HashMap::new();
+            for (key, _) in &all {
+                *count.entry(key.as_str()).or_default() += 1;
+            }
+            let mut shell: Vec<(String, Claim)> = all
+                .iter()
+                .filter(|(key, _)| count[key.as_str()] == 1)
+                .filter_map(|(key, src)| Some((key.clone(), claim(*src)?)))
+                .collect();
+            shell.sort_by(|a, b| a.0.cmp(&b.0));
+            out.shell = shell;
+        }
+        let live = &self.live;
+        self.ids.forget_native(|s| live.contains_key(&s));
+        self.verbs.forget_sources(|s| live.contains_key(&s));
+        out
+    }
+
+    /// The element a PAP ref names now (see `ref_element_seen`): the
+    /// desktop is read again (All scope), so a window that moved since the
+    /// last answer is clicked where it is. A key is resolved in the tree
+    /// kept under `pap_seq`, the one the model saw; with no seq, or one no
+    /// longer kept, it must be unique on the whole desktop. The newest tree
+    /// answered is never assumed: another reader (`pikko pap dump`, or a
+    /// read after focus moved) may have been answered since.
+    pub fn ref_now<R: AtspiRead>(
+        &mut self,
+        tree: Option<&mut AtspiTree<R>>,
+        view: &View,
+        r: &str,
+        pap_seq: Option<u64>,
+    ) -> Option<Element> {
+        let now = self
+            .build(tree, view, &PapScope::All, &Shape::default())
+            .mirror;
+        let seen = pap_seq.and_then(|seq| self.kept(seq));
+        ref_element_seen(&now, seen, r)
+    }
+
+    /// Node ids start at `first` (tests; they start at a random value
+    /// otherwise, see `IdAlloc::new`).
+    pub fn ids_from(self, first: u64) -> Desktop {
+        Desktop {
+            ids: IdAlloc::starting_at(first),
+            ..self
+        }
+    }
+
+    pub fn with_caps(self, caps: Caps) -> Desktop {
+        Desktop { caps, ..self }
+    }
+
+    /// Reads the windows `scope` covers into one desktop tree (see the
+    /// module docs). `tree` is None when the accessibility bus can't be
+    /// reached: every window is then hidden whole.
+    ///
+    /// In `Focused` scope every on-screen window of the focused window's app
+    /// is read (two windows the accessibility tree can't tell apart are
+    /// both hidden), and only the focused one is kept. No other app is
+    /// asked anything.
+    pub fn build<R: AtspiRead>(
+        &mut self,
+        tree: Option<&mut AtspiTree<R>>,
+        view: &View,
+        scope: &PapScope,
+        shape: &Shape,
+    ) -> Built {
+        let root = self.ids.id_for(SourceKey::Desktop);
+        let screen = union(view.screens);
+        let mut top = Node {
+            key: Some(DESKTOP_KEY.into()),
+            bounds: screen,
+            ..Node::new(root, Role::Desktop)
+        };
+        let mut nodes: Vec<Node> = Vec::new();
+        let mut focus = None;
+        let mut out = Built {
+            mirror: Mirror::new(),
+            hidden_unread: 0,
+            budget_spent: false,
+        };
+        let claims = self.claims(view);
+        let mut actions: Vec<Action> = Vec::new();
+        if view.system_prompt {
+            let id = self.ids.id_for(SourceKey::SystemPrompt);
+            top.children.push(id);
+            nodes.push(Node {
+                name: SYSTEM_PROMPT_NAME.into(),
+                states: States::HIDDEN,
+                bounds: screen,
+                ..Node::new(id, Role::Window)
+            });
+            focus = Some(id);
+        } else {
+            for (index, r) in view.protected.iter().enumerate() {
+                let id = self.ids.id_for(SourceKey::Protected { index });
+                top.children.push(id);
+                nodes.push(Node {
+                    name: PROTECTED_NAME.into(),
+                    bounds: rect_i(*r),
+                    ..Node::new(id, Role::Pane)
+                });
+            }
+            let on_screen = front_to_back(view.windows);
+            let chosen = choose(&on_screen, scope);
+            // A never-show window is hidden whole whatever its source.
+            let native: HashMap<u32, Claim> = claims
+                .windows
+                .iter()
+                .filter(|(id, _)| {
+                    on_screen
+                        .iter()
+                        .any(|w| w.id == **id && !private(w, view.never_show))
+                })
+                .map(|(id, c)| (*id, c.clone()))
+                .collect();
+            // Window ids first, front to back, so they are small and stay put.
+            for w in &chosen {
+                self.ids.id_for(window_key(w, &native));
+            }
+            let to_read = without_native(to_read(&on_screen, &chosen, scope), &native);
+            let mut cx = BridgeCtx::new(view.never_show, view.screens).with_caps(self.caps.clone());
+            let mut answers: HashMap<u32, BridgeRead> = if to_read.is_empty() {
+                HashMap::new()
+            } else {
+                bridge_windows(tree, &to_read, view.scope_of, &mut self.ids, &mut cx)
+                    .into_iter()
+                    .collect()
+            };
+            out.budget_spent = cx.budget.nodes_left == 0
+                || cx.budget.deadline.is_some_and(|d| Instant::now() >= d);
+            let mut keys = OwnStrings::default();
+            // The sources are held from here to the end of the read only:
+            // copying their trees is quick, the bridge's read was not.
+            let sources = view.native.map(lock);
+            let source = |c: &Claim| {
+                sources
+                    .as_deref()
+                    .and_then(|s| s.get(c.src.pid, c.src.tag))
+                    .filter(|s| s.serial == c.src.serial)
+            };
+            if matches!(scope, PapScope::All) {
+                let screen_rect = screen;
+                for (key, c) in &claims.shell {
+                    let Some(s) = source(c) else { continue };
+                    let place = Place::Shell {
+                        key: keys.key(key),
+                        screen: screen_rect,
+                    };
+                    let mut nat = Native {
+                        ids: &mut self.ids,
+                        verbs: &mut self.verbs,
+                        cx: &mut cx,
+                        see_text: true,
+                    };
+                    if let Some(read) = nat.read(s, place, shape) {
+                        top.children.push(read.nodes[0].id);
+                        nodes.extend(read.nodes);
+                    }
+                }
+            }
+            for w in chosen {
+                let mut inside_focus = None;
+                let mut theirs = if let Some(c) = native.get(&w.id) {
+                    let place = Place::Window {
+                        w,
+                        key: keys.window_key(&w.app_id),
+                    };
+                    let mut nat = Native {
+                        ids: &mut self.ids,
+                        verbs: &mut self.verbs,
+                        cx: &mut cx,
+                        see_text: !self.no_text.contains(&w.app_id),
+                    };
+                    match source(c).and_then(|s| nat.read(s, place, shape)) {
+                        Some(read) => {
+                            actions.extend(read.actions);
+                            inside_focus = read.focus;
+                            read.nodes
+                        }
+                        // Its source went during the read (the bridge reads
+                        // it next time), or not even its window node fits.
+                        None => {
+                            out.hidden_unread += 1;
+                            vec![Node {
+                                key: keys.window_key(&w.app_id),
+                                name: Hidden::Unread.name().into(),
+                                states: States::HIDDEN,
+                                bounds: rect_i(w.rect),
+                                ..Node::new(self.ids.id_for(window_key(w, &native)), Role::Window)
+                            }]
+                        }
+                    }
+                } else {
+                    let answer = answers.remove(&w.id).unwrap_or(BridgeRead::HiddenWhole {
+                        reason: Hidden::Unread,
+                    });
+                    match answer {
+                        BridgeRead::Read(read, _) => window_nodes(
+                            read,
+                            w,
+                            shape,
+                            keys.window_key(&w.app_id),
+                            !self.no_text.contains(&w.app_id),
+                        ),
+                        BridgeRead::HiddenWhole { reason } => {
+                            if reason == Hidden::Unread {
+                                out.hidden_unread += 1;
+                            }
+                            let key = match reason {
+                                Hidden::NeverShow => None,
+                                Hidden::Unmatched | Hidden::Unread => keys.window_key(&w.app_id),
+                            };
+                            vec![Node {
+                                key,
+                                name: reason.name().into(),
+                                states: States::HIDDEN,
+                                bounds: rect_i(w.rect),
+                                ..Node::new(
+                                    self.ids.id_for(SourceKey::Window { id: w.id }),
+                                    Role::Window,
+                                )
+                            }]
+                        }
+                    }
+                };
+                let window = theirs[0].id;
+                if w.focused() && focus.is_none() {
+                    let inside = inside_focus.or_else(|| {
+                        theirs
+                            .iter()
+                            .skip(1)
+                            .find(|n| n.states.contains(States::FOCUSED))
+                            .map(|n| n.id)
+                    });
+                    focus = Some(inside.unwrap_or(window));
+                }
+                top.children.push(window);
+                nodes.append(&mut theirs);
+            }
+        }
+        self.ids.end_read();
+        self.verbs.end_read();
+        nodes.insert(0, top);
+        out.mirror = Mirror::from_tree(0, root, nodes, focus);
+        out.mirror.set_actions(actions);
+        out
+    }
+
+    /// The tree sent with `seq` as its last frame's seq, if still kept.
+    pub fn kept(&self, seq: u64) -> Option<&Mirror> {
+        self.kept.iter().find(|k| k.seq == seq).map(|k| &k.mirror)
+    }
+
+    /// The seqs of the kept trees, oldest first.
+    pub fn kept_seqs(&self) -> Vec<u64> {
+        self.kept.iter().map(|k| k.seq).collect()
+    }
+
+    /// Takes `n` frame seqs; returns the first.
+    pub fn take_seqs(&mut self, n: usize) -> u64 {
+        let first = self.next_seq;
+        self.next_seq = self.next_seq.wrapping_add(n as u64).max(1);
+        first
+    }
+
+    /// Keeps `mirror`, sent with `seq` as its last frame's seq. At most
+    /// [`KEEP_MIRRORS`] trees and [`KEPT_BYTES`] are kept, the newest always.
+    pub fn keep(&mut self, seq: u64, mirror: Mirror) {
+        let bytes = cost(&mirror);
+        self.kept.push_back(Kept { seq, mirror, bytes });
+        while self.kept.len() > KEEP_MIRRORS {
+            self.kept.pop_front();
+        }
+        while self.kept.len() > 1 && self.kept.iter().map(|k| k.bytes).sum::<usize>() > KEPT_BYTES {
+            self.kept.pop_front();
+        }
+    }
+}
+
+/// A seq to start at, different each time the helper starts.
+fn boot_seq() -> u64 {
+    // Room to count up for ever; never 0.
+    (super::ids::boot_random() >> 16) + 1
+}
+
+/// The windows on screen, front to back.
+fn front_to_back(windows: &[CompWindow]) -> Vec<CompWindow> {
+    let mut on: Vec<CompWindow> = windows.iter().filter(|w| !w.minimised()).cloned().collect();
+    on.sort_by_key(|w| w.stacking);
+    on
+}
+
+/// The windows the tree shows, front to back.
+fn choose<'a>(on_screen: &'a [CompWindow], scope: &PapScope) -> Vec<&'a CompWindow> {
+    match scope {
+        PapScope::All => on_screen.iter().collect(),
+        PapScope::App(id) => on_screen.iter().filter(|w| w.app_id == *id).collect(),
+        PapScope::Focused => on_screen
+            .iter()
+            .find(|w| w.focused())
+            .or(on_screen.first())
+            .into_iter()
+            .collect(),
+    }
+}
+
+/// The windows the bridge reads: the chosen ones, plus, in `Focused` scope,
+/// the other windows of the focused window's app.
+fn to_read(on_screen: &[CompWindow], chosen: &[&CompWindow], scope: &PapScope) -> Vec<CompWindow> {
+    match (scope, chosen.first()) {
+        (PapScope::Focused, Some(f)) => on_screen
+            .iter()
+            .filter(|w| {
+                w.id == f.id || w.pid == f.pid || (!w.app_id.is_empty() && w.app_id == f.app_id)
+            })
+            .cloned()
+            .collect(),
+        _ => chosen.iter().map(|w| (*w).clone()).collect(),
+    }
+}
+
+/// The id key of a chosen window's node: its native tree's root, or the
+/// compositor window. A native window's node is not the bridge's, so a ref
+/// to it names nothing once its source goes.
+fn window_key(w: &CompWindow, native: &HashMap<u32, Claim>) -> SourceKey {
+    match native.get(&w.id) {
+        Some(c) => SourceKey::Native {
+            serial: c.src.serial,
+            id: c.root,
+        },
+        None => SourceKey::Window { id: w.id },
+    }
+}
+
+/// The windows the bridge reads, without those a native tree shows. A
+/// process with a window the bridge does read has all its windows read, so
+/// the bridge's rules that need them all (two windows it can't tell apart)
+/// still hold; the native ones' answers are not used.
+fn without_native(mut to_read: Vec<CompWindow>, native: &HashMap<u32, Claim>) -> Vec<CompWindow> {
+    let mixed: HashSet<i32> = to_read
+        .iter()
+        .filter(|w| !native.contains_key(&w.id))
+        .map(|w| w.pid)
+        .collect();
+    to_read.retain(|w| !native.contains_key(&w.id) || mixed.contains(&w.pid));
+    to_read
+}
+
+fn lock(s: &SharedSources) -> std::sync::MutexGuard<'_, Sources> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Where a native tree goes.
+enum Place<'a> {
+    /// In a compositor window, with the window's key.
+    Window {
+        w: &'a CompWindow,
+        key: Option<String>,
+    },
+    /// Under the desktop root (a shell surface), with its key; `screen` is
+    /// every screen's union.
+    Shell {
+        key: Option<String>,
+        screen: Option<RectI>,
+    },
+}
+
+/// One native tree as desktop nodes.
+struct NativeRead {
+    /// The root (the window or shell node) first, then breadth first.
+    nodes: Vec<Node>,
+    /// Its app verbs' descriptors, with desktop indices.
+    actions: Vec<Action>,
+    /// The provider's focus, if it is among `nodes`.
+    focus: Option<u64>,
+}
+
+/// What reading native trees into one response shares.
+struct Native<'r, 'c> {
+    ids: &'r mut IdAlloc,
+    verbs: &'r mut VerbAlloc,
+    cx: &'r mut BridgeCtx<'c>,
+    see_text: bool,
+}
+
+impl Native<'_, '_> {
+    /// `s`'s tree, at `place` (see the module docs). None if it has no tree
+    /// or not even its root fits the response.
+    fn read(&mut self, s: &NativeSource, place: Place, shape: &Shape) -> Option<NativeRead> {
+        let m = &s.mirror;
+        let root = m.root()?;
+        let shell = matches!(place, Place::Shell { .. });
+        // Bounds are the surface's: add its origin, then cut them to it.
+        // A window's name is the compositor's title, not what the app says.
+        let mut title = None;
+        let (clip, origin, key) = match place {
+            Place::Window { w, key } => {
+                let r = rect_i(w.rect)?;
+                title = Some(label(&w.title));
+                (r, (r.x, r.y), key)
+            }
+            // A shell surface's root carries its screen bounds (F15).
+            Place::Shell { key, screen } => {
+                let b = root.bounds.or(screen)?;
+                let clip = match screen {
+                    Some(sc) => place_rect(b, (0, 0), sc)?,
+                    None => b,
+                };
+                (clip, (b.x, b.y), key)
+            }
+        };
+        let mut out: Vec<Node> = Vec::new();
+        // Per node: its native children, and whether one was left out.
+        let mut kids: Vec<(usize, bool)> = Vec::new();
+        let mut map: HashMap<u64, u64> = HashMap::new();
+        let mut seen: HashSet<u64> = HashSet::new();
+        // The root first: if not even it fits, nothing of the source's
+        // (verbs included) takes any of the response's room.
+        let mut n = self.copy(m, root, origin, clip, shell, &HashMap::new());
+        n.role = if shell { Role::Pane } else { Role::Window };
+        if let Some(t) = title {
+            n.name = t;
+        }
+        n.key = None;
+        n.bounds = Some(clip);
+        n.states.remove(States::OFFSCREEN);
+        // Its app verbs are mapped below; cost them now.
+        let root_verbs = 4 * root
+            .actions
+            .iter()
+            .filter(|a| **a >= FIRST_APP_VERB)
+            .count();
+        if !self.cx.admit_costing(&n, 0, node_extra(&n) + root_verbs) {
+            return None;
+        }
+        // App verbs: each descriptor the response takes gets a desktop index
+        // (they are the helper's for good, so only then). A shell surface
+        // has none.
+        let mut verb_map: HashMap<u32, u32> = HashMap::new();
+        let mut actions = Vec::new();
+        if !shell {
+            // App verbs are dotted names: one that isn't can't pass for a
+            // standard verb ("press").
+            let app_verbs = m
+                .actions()
+                .iter()
+                .filter(|a| a.index >= FIRST_APP_VERB && a.id.contains('.'));
+            for a in app_verbs {
+                let mut desc = Action {
+                    index: 0,
+                    label: label(&a.label),
+                    ..a.clone()
+                };
+                if !self.cx.admit_action(&desc) {
+                    continue;
+                }
+                let Some(d) = self.verbs.index_for(s.serial, a.index, &a.id) else {
+                    continue;
+                };
+                desc.index = d;
+                verb_map.insert(a.index, d);
+                actions.push(desc);
+            }
+        }
+        n.actions = map_actions(root, shell, &verb_map);
+        let root_id = m.root_id();
+        seen.insert(root_id);
+        n.id = self.ids.id_for(SourceKey::Native {
+            serial: s.serial,
+            id: root_id,
+        });
+        map.insert(root_id, n.id);
+        kids.push((root.children.len(), false));
+        out.push(n);
+        let mut queue: VecDeque<(u64, usize)> = VecDeque::new();
+        // Nothing under a secure node is sent.
+        if !root.is_secure() {
+            queue.extend(root.children.iter().map(|c| (*c, 0)));
+        }
+        while let Some((nid, p)) = queue.pop_front() {
+            let Some(src) = m.node(nid).filter(|_| seen.insert(nid)) else {
+                continue;
+            };
+            let mut n = self.copy(m, src, origin, clip, shell, &verb_map);
+            if !self.cx.admit_costing(&n, out.len(), node_extra(&n)) {
+                kids[p].1 = true;
+                continue;
+            }
+            n.id = self.ids.id_for(SourceKey::Native {
+                serial: s.serial,
+                id: nid,
+            });
+            map.insert(nid, n.id);
+            out[p].children.push(n.id);
+            let at = out.len();
+            if !src.is_secure() {
+                queue.extend(src.children.iter().map(|c| (*c, at)));
+            }
+            kids.push((src.children.len(), false));
+            out.push(n);
+        }
+        for (n, (count, cut)) in out.iter_mut().zip(kids) {
+            if cut && n.row_count.is_none() {
+                n.row_count = Some(u32::try_from(count).unwrap_or(u32::MAX));
+            }
+            // Relations only to this tree's nodes in the response.
+            for r in &mut n.relations {
+                r.targets = r
+                    .targets
+                    .iter()
+                    .filter_map(|t| map.get(t).copied())
+                    .collect();
+            }
+            n.relations.retain(|r| !r.targets.is_empty());
+        }
+        out[0].key = key;
+        let focus = m.focus().and_then(|f| map.get(&f).copied());
+        let nodes = if shape.viewport_only {
+            drop_offscreen(out)
+        } else {
+            out
+        };
+        let focus = focus.filter(|f| nodes.iter().any(|n| n.id == *f));
+        Some(NativeRead {
+            nodes,
+            actions,
+            focus,
+        })
+    }
+
+    /// One provider node as a desktop node (id 0, no children yet;
+    /// relation targets are still the provider's).
+    fn copy(
+        &self,
+        m: &Mirror,
+        src: &Node,
+        origin: (i32, i32),
+        clip: RectI,
+        shell: bool,
+        verb_map: &HashMap<u32, u32>,
+    ) -> Node {
+        let mut states = src.states;
+        // Only the helper says hidden (F9).
+        states.remove(States::HIDDEN);
+        let bounds = match src.bounds {
+            Some(b) => {
+                let placed = place_rect(b, origin, clip);
+                if placed.is_none() {
+                    states.insert(States::OFFSCREEN);
+                }
+                placed
+            }
+            None => None,
+        };
+        let actions = map_actions(src, shell, verb_map);
+        let mut n = Node {
+            id: 0,
+            key: src.key.as_deref().map(label).filter(|k| !helpers_key(k)),
+            role: src.role,
+            role_raw: src.role_raw.as_deref().map(label).filter(|k| !k.is_empty()),
+            name: label(&src.name),
+            description: label(&src.description),
+            value: src.value.clone(),
+            states,
+            bounds,
+            children: Vec::new(),
+            actions,
+            relations: src.relations.clone(),
+            text: src.text.clone(),
+            row_count: src.row_count,
+        };
+        // Whatever the provider says: a secure node, a password field, a
+        // field around one, and every node of an app without `see text`
+        // carry no value.
+        if n.value.is_some() || n.text.is_some() {
+            let hide = n.is_secure() || !self.see_text || wraps_secure(m, src, WRAP_DEPTH);
+            if hide {
+                n.value = None;
+                n.text = None;
+            } else if let Some(NodeValue::Text(t)) = &mut n.value
+                && t.len() > pap_tree::MAX_VALUE_BYTES
+            {
+                *t = cut(t, pap_tree::MAX_VALUE_BYTES).to_string();
+            }
+        }
+        n
+    }
+}
+
+/// A provider node's actions in the desktop's space: standard verbs as
+/// they are, app verbs through `verb_map` (one the response didn't take is
+/// left out), anything else left out; none at all on a shell surface.
+fn map_actions(src: &Node, shell: bool, verb_map: &HashMap<u32, u32>) -> Vec<u32> {
+    if shell {
+        return Vec::new();
+    }
+    let mut actions: Vec<u32> = src
+        .actions
+        .iter()
+        .filter_map(|a| match *a {
+            1..=9 => Some(*a),
+            i => verb_map.get(&i).copied(),
+        })
+        .collect();
+    actions.sort_unstable();
+    actions.dedup();
+    actions
+}
+
+/// What a native node costs the response besides what `admit` counts: its
+/// relations and line starts.
+fn node_extra(n: &Node) -> usize {
+    32 * n.relations.len()
+        + 8 * n.relations.iter().map(|r| r.targets.len()).sum::<usize>()
+        + n.text.as_ref().map_or(0, |t| 4 * t.line_starts.len())
+}
+
+/// True for a key the desktop tree gives its own nodes (`desktop`,
+/// `window.<app>`, `shell.<surface>`) or an empty one: a source's node
+/// never carries one, so a key ref can't take it for a window or a shell
+/// surface.
+fn helpers_key(k: &str) -> bool {
+    k.is_empty()
+        || k == DESKTOP_KEY
+        || k.starts_with(WINDOW_KEY)
+        || k.starts_with(super::interim::SHELL_KEY)
+}
+
+/// True when a node down to `depth` levels under `n` is secure.
+fn wraps_secure(m: &Mirror, n: &Node, depth: usize) -> bool {
+    depth > 0
+        && n.children.iter().any(|c| {
+            m.node(*c)
+                .is_some_and(|k| k.is_secure() || wraps_secure(m, k, depth - 1))
+        })
+}
+
+/// `b` moved by `origin` and cut to `clip`. None when nothing of it is
+/// inside `clip` (a rectangle with no area is kept if its corner is).
+fn place_rect(b: RectI, origin: (i32, i32), clip: RectI) -> Option<RectI> {
+    let (l, t) = (
+        i64::from(b.x) + i64::from(origin.0),
+        i64::from(b.y) + i64::from(origin.1),
+    );
+    let (r, bt) = (l + i64::from(b.w), t + i64::from(b.h));
+    let (cl, ct) = (i64::from(clip.x), i64::from(clip.y));
+    let (cr, cb) = (cl + i64::from(clip.w), ct + i64::from(clip.h));
+    let (l2, t2, r2, b2) = (l.max(cl), t.max(ct), r.min(cr), bt.min(cb));
+    let empty = b.w == 0 || b.h == 0;
+    if empty {
+        if l < cl || t < ct || l > cr || t > cb {
+            return None;
+        }
+    } else if r2 <= l2 || b2 <= t2 {
+        return None;
+    }
+    let (r2, b2) = if empty { (l2, t2) } else { (r2, b2) };
+    Some(RectI {
+        x: i32::try_from(l2).ok()?,
+        y: i32::try_from(t2).ok()?,
+        w: i32::try_from(r2 - l2).ok()?,
+        h: i32::try_from(b2 - t2).ok()?,
+    })
+}
+
+/// One read window's nodes for the desktop tree: screen bounds, the window
+/// key, no `HIDDEN` (only the helper sets it, and only on a window hidden
+/// whole), no values without `see_text`, and with `viewport_only`, no
+/// offscreen node.
+fn window_nodes(
+    mut read: Vec<Node>,
+    w: &CompWindow,
+    shape: &Shape,
+    key: Option<String>,
+    see_text: bool,
+) -> Vec<Node> {
+    let (ox, oy) = origin(&w.rect);
+    for n in &mut read {
+        n.states.remove(States::HIDDEN);
+        if n.key.as_deref().is_some_and(helpers_key) {
+            n.key = None;
+        }
+        if !see_text {
+            n.value = None;
+            n.text = None;
+        }
+        if let Some(b) = &mut n.bounds {
+            b.x = b.x.saturating_add(ox);
+            b.y = b.y.saturating_add(oy);
+        }
+    }
+    let window = &mut read[0];
+    window.key = key;
+    window.bounds = rect_i(w.rect);
+    if shape.viewport_only {
+        read = drop_offscreen(read);
+    }
+    read
+}
+
+/// Leaves out offscreen nodes (the window node aside) and everything under
+/// them. A node that lost a child says how many it has (`row_count`), as a
+/// cut does. `read` is in breadth-first order, the window node first.
+fn drop_offscreen(read: Vec<Node>) -> Vec<Node> {
+    let mut gone: HashSet<u64> = HashSet::new();
+    for (i, n) in read.iter().enumerate() {
+        if i > 0 && n.states.contains(States::OFFSCREEN) {
+            gone.insert(n.id);
+        }
+        if gone.contains(&n.id) {
+            gone.extend(n.children.iter().copied());
+        }
+    }
+    read.into_iter()
+        .filter(|n| !gone.contains(&n.id))
+        .map(|mut n| {
+            if n.children.iter().any(|c| gone.contains(c)) {
+                if n.row_count.is_none() {
+                    n.row_count = Some(u32::try_from(n.children.len()).unwrap_or(u32::MAX));
+                }
+                n.children.retain(|c| !gone.contains(c));
+            }
+            n
+        })
+        .collect()
+}
+
+/// A window's origin in whole points.
+fn origin(r: &Rect) -> (i32, i32) {
+    rect_i(*r).map_or((0, 0), |b| (b.x, b.y))
+}
+
+/// The smallest rectangle holding every screen.
+fn union(screens: &[Rect]) -> Option<RectI> {
+    let first = screens.first()?;
+    let (mut l, mut t) = (first.x, first.y);
+    let (mut r, mut b) = (first.x + first.width, first.y + first.height);
+    for s in screens {
+        l = l.min(s.x);
+        t = t.min(s.y);
+        r = r.max(s.x + s.width);
+        b = b.max(s.y + s.height);
+    }
+    rect_i(Rect {
+        x: l,
+        y: t,
+        width: r - l,
+        height: b - t,
+    })
+}
+
+/// The strings the desktop adds beside what the bridge read: the window
+/// keys. The bridge leaves `RESERVED_STRINGS` and `RESERVED_STRING_BYTES`
+/// for them; a key that won't fit is left off (a window may have none).
+#[derive(Default)]
+struct OwnStrings {
+    keys: HashSet<String>,
+    bytes: usize,
+}
+
+/// Room kept inside the reserve for the desktop's fixed names.
+const FIXED_STRINGS: usize = 8;
+const FIXED_STRING_BYTES: usize = 1024;
+
+impl OwnStrings {
+    fn window_key(&mut self, app_id: &str) -> Option<String> {
+        if app_id.is_empty() {
+            return None;
+        }
+        self.key(&format!("{WINDOW_KEY}{app_id}"))
+    }
+
+    /// `key` if it fits the reserve (a shell surface's `shell.<surface>`).
+    fn key(&mut self, key: &str) -> Option<String> {
+        let key = label(key);
+        if self.keys.contains(&key) {
+            return Some(key);
+        }
+        if self.keys.len() + 1 > RESERVED_STRINGS - FIXED_STRINGS
+            || self.bytes + key.len() > RESERVED_STRING_BYTES - FIXED_STRING_BYTES
+        {
+            return None;
+        }
+        self.bytes += key.len();
+        self.keys.insert(key.clone());
+        Some(key)
+    }
+}
+
+/// About what a tree costs to keep.
+fn cost(m: &Mirror) -> usize {
+    m.iter()
+        .map(|n| {
+            NODE_COST
+                + n.name.len()
+                + n.description.len()
+                + n.key.as_ref().map_or(0, String::len)
+                + n.role_raw.as_ref().map_or(0, String::len)
+                + match &n.value {
+                    Some(NodeValue::Text(t)) => t.len(),
+                    _ => 0,
+                }
+                + 4 * n.actions.len()
+                + 8 * n.children.len()
+        })
+        .sum()
+}
+
+/// True when every string `m` uses fits one fd 3 answer's string table
+/// (at most `MAX_STRINGS` strings and `MAX_STRING_TABLE_BYTES`), so none is
+/// sent as "no string". The bridge's caps and the desktop's reserve keep it
+/// so; `serve` checks it on every answer.
+pub fn strings_fit(m: &Mirror) -> bool {
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut bytes = 0usize;
+    let strings = m
+        .iter()
+        .flat_map(|n| {
+            [
+                Some(n.name.as_str()),
+                Some(n.description.as_str()),
+                n.key.as_deref(),
+                n.role_raw.as_deref(),
+            ]
+        })
+        .flatten()
+        .chain(m.actions().iter().map(|a| a.label.as_str()));
+    for s in strings {
+        let s = cut(s, pap_schema::MAX_STRING_BYTES);
+        if !s.is_empty() && seen.insert(s) {
+            bytes += s.len();
+        }
+    }
+    seen.len() <= pap_schema::MAX_STRINGS && bytes <= pap_schema::MAX_STRING_TABLE_BYTES
+}
+
+fn cut(s: &str, max: usize) -> &str {
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
+}
+
+fn centre_inside(b: RectI, outer: RectI) -> bool {
+    let (cx, cy) = (
+        f64::from(b.x) + f64::from(b.w) / 2.0,
+        f64::from(b.y) + f64::from(b.h) / 2.0,
+    );
+    let (x, y) = (f64::from(outer.x), f64::from(outer.y));
+    cx >= x && cy >= y && cx <= x + f64::from(outer.w) && cy <= y + f64::from(outer.h)
+}
+
+/// A PAP ref (`#45`, `[#45]`, a key unique in the tree such as `save` or
+/// `[save]`) in a desktop tree, as the element `perform` checks and clicks
+/// (F1): its screen bounds, and the app and title of the window it is in.
+///
+/// It is `secure` (so `refuse_hidden_target` refuses it) when it or
+/// anything above it is secure or hidden, when it is a protected Plutos
+/// pane, and for the desktop root. A hidden window carries no title. None
+/// for a ref the tree doesn't have, a node with no bounds, and one that is
+/// offscreen or whose centre is outside its window.
+pub fn ref_element(m: &Mirror, r: &str) -> Option<Element> {
+    ref_element_seen(m, None, r)
+}
+
+/// As `ref_element`, where the model looked: a key (`save`, `[save]`) is
+/// resolved in `seen`, the tree the model saw (unique in that tree, which
+/// may be one window's), and an id (`#45`) desktop-wide.
+/// Either way the node is then looked up in `now`, the desktop as it is,
+/// for its bounds and every check. With no `seen`, a key must be unique in
+/// `now`.
+pub fn ref_element_seen(now: &Mirror, seen: Option<&Mirror>, r: &str) -> Option<Element> {
+    let id = match (id_ref(r), seen) {
+        (Some(id), _) => id,
+        (None, Some(seen)) => Refs::new(seen).resolve(r)?,
+        (None, None) => Refs::new(now).resolve(r)?,
+    };
+    element_at(now, id, r)
+}
+
+/// The id an id ref (`#45`, `[#45]`, `45`) names; None for a key.
+fn id_ref(r: &str) -> Option<u64> {
+    let s = r.trim();
+    let s = s
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(s);
+    let digits = s.strip_prefix('#').unwrap_or(s);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    // Too long for a u64: no node has it.
+    Some(digits.parse().unwrap_or(0))
+}
+
+fn element_at(m: &Mirror, id: u64, r: &str) -> Option<Element> {
+    let n = m.node(id)?;
+    let b = n.bounds?;
+    let mut parent: HashMap<u64, u64> = HashMap::new();
+    for p in m.iter() {
+        for c in &p.children {
+            parent.insert(*c, p.id);
+        }
+    }
+    // The path up to the root's child: the window (or pane) it is in.
+    let mut path = vec![n];
+    let mut at = id;
+    while let Some(&p) = parent.get(&at) {
+        if p == m.root_id() {
+            break;
+        }
+        path.push(m.node(p)?);
+        at = p;
+    }
+    let top = *path.last()?;
+    let hidden = path
+        .iter()
+        .any(|x| x.is_secure() || x.states.intersects(States::SECURE | States::HIDDEN));
+    let secure = hidden || id == m.root_id() || top.role == Role::Pane;
+    // A node scrolled out of its window, or whose centre is outside it, is
+    // not where a click at its centre would land: it isn't on screen.
+    if !secure && (n.states.contains(States::OFFSCREEN) || !centre_inside(b, top.bounds?)) {
+        return None;
+    }
+    let app = top
+        .key
+        .as_deref()
+        .and_then(|k| k.strip_prefix(WINDOW_KEY))
+        .unwrap_or("");
+    let title = if top.states.contains(States::HIDDEN) {
+        ""
+    } else {
+        top.name.as_str()
+    };
+    Some(Element {
+        id: ElementId(r.trim().to_string()),
+        role: pap_tree::role_name(n.role, n.role_raw.as_deref()).to_string(),
+        name: n.name.clone(),
+        frame: Rect {
+            x: f64::from(b.x),
+            y: f64::from(b.y),
+            width: f64::from(b.w),
+            height: f64::from(b.h),
+        },
+        secure,
+        enabled: n.states.contains(States::ENABLED),
+        app_bundle: app.to_string(),
+        window_title: title.to_string(),
+        default_button: false,
+        default_button_unknown: false,
+    })
+}

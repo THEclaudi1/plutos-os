@@ -1,0 +1,94 @@
+//! What agentd asks the helper for, and what it gets back (Task 4).
+//!
+//! Before stage 3 the frames travel inside the helper's JSON-lines channel
+//! (`Request::PapRead` → `Response::PapFrames`), each frame as base64 text.
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+
+/// What a helper without PAP answers `pap_read` and `pap_config` with (an
+/// old helper, the Mac helper, a test stand-in).
+pub const CANT_READ_TREES: &str = "This helper can't read app trees.";
+
+/// One read of the merged desktop tree.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PapRead {
+    /// The seq of the last frame of an earlier answer that agentd's mirror
+    /// is at. The answer is one diff from it if the helper still keeps that
+    /// tree, else a snapshot (in parts). `None` asks for a snapshot.
+    #[serde(default)]
+    pub since: Option<u64>,
+    pub scope: PapScope,
+    /// What part of each tree to send. The helper applies `viewport_only`;
+    /// the rest shapes agentd's outline.
+    #[serde(default)]
+    pub shape: pap_tree::Shape,
+}
+
+/// Which windows a read covers. Protected Plutos surfaces are always in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PapScope {
+    /// The focused window (the front window if none has focus).
+    Focused,
+    /// Every on-screen window of the app with this app id.
+    App(String),
+    /// Every on-screen window.
+    All,
+}
+
+/// The helper's answer: frames of the merged desktop tree.
+///
+/// Each answer is self-contained (F5): its string table starts empty, and
+/// its frames' `new_strings` carry every string it uses. So the reader
+/// clears its table (`pap_tree::Mirror::clear_strings`) before applying the
+/// first frame of each answer, and a second reader (`pikko pap dump`)
+/// never disturbs a session's reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PapUpdate {
+    /// Whole frames (28-byte header plus body), in order: snapshot parts
+    /// (base_seq 0 first), or one diff.
+    pub frames: Vec<Vec<u8>>,
+}
+
+impl PapUpdate {
+    /// The frames as base64 text, for the JSON-lines channel.
+    pub fn to_base64(&self) -> Vec<String> {
+        self.frames.iter().map(|f| STANDARD.encode(f)).collect()
+    }
+
+    /// Frames from base64 text; `None` if any of them isn't base64.
+    pub fn from_base64(frames: &[String]) -> Option<PapUpdate> {
+        let frames = frames
+            .iter()
+            .map(|f| STANDARD.decode(f).ok())
+            .collect::<Option<Vec<_>>>()?;
+        Some(PapUpdate { frames })
+    }
+}
+
+/// agentd's `[pap]` values the helper needs, sent once at session start
+/// (`Request::PapConfig`, F28). Tune values are config, never constants in
+/// logic.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PapConfig {
+    pub invoke_timeout_ms: u32,
+    pub settle_ms: u32,
+    pub canvas_fps: u8,
+    pub thin_min_nodes: u16,
+    pub tile_px: u16,
+}
+
+impl Default for PapConfig {
+    /// The `[pap]` defaults.
+    fn default() -> Self {
+        PapConfig {
+            invoke_timeout_ms: 2000,
+            settle_ms: 150,
+            canvas_fps: 5,
+            thin_min_nodes: 5,
+            tile_px: 64,
+        }
+    }
+}

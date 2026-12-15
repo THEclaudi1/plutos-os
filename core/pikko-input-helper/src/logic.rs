@@ -272,6 +272,23 @@ pub fn element_id(pid: i32, path: &[usize]) -> ElementId {
     ElementId(format!("{pid}:{}", path.join(".")))
 }
 
+/// True for an element id the helper makes today: `<pid>:<path>` and
+/// `<pid>:w<number>` (`element_id`, `window_id`), and the shell's own
+/// (`shell:…`). Anything else may be a PAP ref (`#45`, a key).
+pub fn is_element_id(id: &str) -> bool {
+    if id.starts_with("shell:") {
+        return true;
+    }
+    let Some((pid, rest)) = id.split_once(':') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    pid.parse::<i32>().is_ok()
+        && (rest.is_empty()
+            || rest.split('.').all(digits)
+            || rest.strip_prefix('w').is_some_and(digits))
+}
+
 /// The process and tree path back out of an id made by `element_id`. Tests
 /// use it to show no two elements share an id.
 #[cfg(test)]
@@ -1575,5 +1592,27 @@ mod tests {
         assert_eq!(q.drain(), vec![HelperEvent::Pause, HelperEvent::Stop]);
         assert!(!q.stop_pending());
         assert_eq!(q.drain(), vec![]);
+    }
+
+    #[test]
+    fn todays_element_ids_are_told_from_pap_refs() {
+        for id in [
+            "46:0.1.2",
+            "46:",
+            "46:0",
+            "-1:3",
+            "46:w12",
+            "shell:0",
+            "shell:prompt",
+        ] {
+            assert!(is_element_id(id), "{id}");
+        }
+        assert!(is_element_id(&element_id(46, &[0, 1, 2]).0));
+        assert!(is_element_id(&window_id(46, 7).0));
+        for r in [
+            "#45", "[#45]", "45", "save", "[save]", "send-btn", "a:b", "46:x", "46:w", "46:1..2",
+        ] {
+            assert!(!is_element_id(r), "{r}");
+        }
     }
 }

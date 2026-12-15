@@ -28,7 +28,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Instant;
 
-use pap_tree::{Node, NodeValue, RectI, Role, States};
+use pap_tree::{Action, Node, NodeValue, RectI, Role, States};
 use pikko_agent::computer::{NeverShow, Rect};
 
 use super::ids::{IdAlloc, SourceKey};
@@ -132,6 +132,8 @@ impl Caps {
 #[derive(Debug, Default)]
 struct Used {
     nodes: usize,
+    /// Action descriptors (native sources' app verbs).
+    actions: usize,
     bytes: usize,
     strings: HashSet<String>,
     string_bytes: usize,
@@ -211,6 +213,12 @@ impl<'a> BridgeCtx<'a> {
     /// Takes `n` into the response if it fits every cap, as the
     /// `window_nodes`-th node of its window.
     fn admit(&mut self, n: &Node, window_nodes: usize) -> bool {
+        self.admit_costing(n, window_nodes, 0)
+    }
+
+    /// As `admit`, for a node that also costs `extra` bytes the bridge's
+    /// nodes don't (a native node's relations and line starts).
+    pub(super) fn admit_costing(&mut self, n: &Node, window_nodes: usize, extra: usize) -> bool {
         let caps = &self.caps;
         let used = &mut self.used;
         if used.nodes >= caps.nodes || window_nodes >= caps.window_nodes {
@@ -239,7 +247,8 @@ impl<'a> BridgeCtx<'a> {
             + n.key.as_ref().map_or(0, String::len)
             + n.role_raw.as_ref().map_or(0, String::len)
             + value
-            + 4 * n.actions.len();
+            + 4 * n.actions.len()
+            + extra;
         if cost > caps.bytes.saturating_sub(used.bytes)
             || new.len() > caps.strings.saturating_sub(used.strings.len())
             || new_bytes > caps.string_bytes.saturating_sub(used.string_bytes)
@@ -252,6 +261,42 @@ impl<'a> BridgeCtx<'a> {
         for s in new {
             used.strings.insert(s.to_string());
             used.string_log.push(s.to_string());
+        }
+        true
+    }
+
+    /// Takes an action descriptor into the response if it fits: at most
+    /// `pap_tree::MAX_ACTIONS` in all, its label in the string caps, and its
+    /// bytes (about as the mirror costs them) in the byte cap.
+    pub(super) fn admit_action(&mut self, a: &Action) -> bool {
+        let caps = &self.caps;
+        let used = &mut self.used;
+        if used.actions >= pap_tree::MAX_ACTIONS {
+            return false;
+        }
+        let label = a.label.as_str();
+        let new = !label.is_empty() && !used.strings.contains(label);
+        let cost = 128
+            + a.id.len()
+            + label.len()
+            + a.shortcut.as_ref().map_or(0, String::len)
+            + a.params
+                .iter()
+                .map(|p| 64 + p.name.len() + p.choices.iter().map(|c| 24 + c.len()).sum::<usize>())
+                .sum::<usize>();
+        if cost > caps.bytes.saturating_sub(used.bytes)
+            || (new
+                && (used.strings.len() >= caps.strings
+                    || label.len() > caps.string_bytes.saturating_sub(used.string_bytes)))
+        {
+            return false;
+        }
+        used.actions += 1;
+        used.bytes += cost;
+        if new {
+            used.string_bytes += label.len();
+            used.strings.insert(label.to_string());
+            used.string_log.push(label.to_string());
         }
         true
     }
@@ -404,6 +449,26 @@ fn build<R: AtspiRead>(
     read
 }
 
+/// How many levels below a node a password field makes it secure.
+pub(super) const WRAP_DEPTH: usize = 2;
+
+/// Is any of `kids` on `bus`, or of theirs down to `depth` levels, secure
+/// (as far as the cache has them)?
+fn holds_secure<R: AtspiRead>(
+    tree: &AtspiTree<R>,
+    kids: &[NodeRef],
+    bus: &str,
+    depth: usize,
+) -> bool {
+    depth > 0
+        && kids.iter().any(|k| {
+            k.bus == bus
+                && tree.cached(k).is_some_and(|c| {
+                    is_secure(&c.role, &c.states) || holds_secure(tree, &c.children, bus, depth - 1)
+                })
+        })
+}
+
 fn build_nodes<R: AtspiRead>(
     tree: &AtspiTree<R>,
     root: &NodeRef,
@@ -436,7 +501,15 @@ fn build_nodes<R: AtspiRead>(
                 {
                     return hidden(Hidden::NeverShow);
                 }
-                let node = to_node(raw, (win.rect.width, win.rect.height));
+                let mut node = to_node(raw, (win.rect.width, win.rect.height));
+                // A field that holds a password field (a toolkit may wrap one
+                // in an outer text field, one or two levels up) is secure
+                // too: its text, if the reader got any, never leaves the
+                // helper.
+                if holds_secure(tree, &raw.children, &root.bus, WRAP_DEPTH) {
+                    node.states.insert(States::SECURE);
+                    node.value = None;
+                }
                 if !full && cx.admit(&node, nodes.len()) {
                     Some((raw, node))
                 } else {
@@ -538,7 +611,7 @@ fn to_node(raw: &Raw, window: (f64, f64)) -> Node {
 
 /// A string as the string table will carry it: at most
 /// `pap_schema::MAX_STRING_BYTES`, cut at a character boundary.
-fn label(s: &str) -> String {
+pub(crate) fn label(s: &str) -> String {
     cut(s, pap_schema::MAX_STRING_BYTES).to_string()
 }
 
@@ -562,7 +635,7 @@ fn outside(r: &Rect, (w, h): (f64, f64)) -> bool {
 }
 
 /// Whole pixels; None if any number isn't finite.
-fn rect_i(r: Rect) -> Option<RectI> {
+pub(crate) fn rect_i(r: Rect) -> Option<RectI> {
     let all = [r.x, r.y, r.width, r.height];
     if !all.iter().all(|v| v.is_finite()) {
         return None;
