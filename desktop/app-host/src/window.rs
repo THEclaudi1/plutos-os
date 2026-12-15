@@ -578,8 +578,9 @@ impl AppWindow {
     }
 }
 
-/// How often a window's PAP surface ends what has run out of time (results
-/// waiting for a change that never came, a change never finished).
+/// How often a window's PAP surface ends what has run out of time (invokes
+/// never answered, results waiting for a change that never came, a change
+/// never finished), while it has any.
 const PAP_TICK: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Runs `f` on the window's PAP surface, made on first use. Its frames go
@@ -606,17 +607,27 @@ fn with_pap<R>(env: &AppEnv, win: &Rc<AppWindow>, f: impl FnOnce(&mut PapSurface
             Some(TokenTarget::Path(p)) => Some(p.to_string_lossy().into_owned()),
             _ => None,
         });
+        // A timer only while something waits on time (an invoke, a result, a
+        // split change): the surface asks for it, and its tick says when to
+        // stop. An idle window never wakes.
         let weak = Rc::downgrade(win);
-        glib::timeout_add_local(PAP_TICK, move || {
-            let Some(win) = weak.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if let Ok(slot) = win.pap.try_borrow()
-                && let Some(surface) = slot.as_ref()
-            {
-                surface.tick();
-            }
-            glib::ControlFlow::Continue
+        surface.set_wake(move || {
+            let weak = weak.clone();
+            glib::timeout_add_local(PAP_TICK, move || {
+                let Some(win) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let more = match win.pap.try_borrow() {
+                    Ok(slot) => slot.as_ref().is_some_and(PapSurface::tick),
+                    // In use right now: try again on the next tick.
+                    Err(_) => true,
+                };
+                if more {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
         });
         surface
     });

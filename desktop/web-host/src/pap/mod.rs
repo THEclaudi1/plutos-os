@@ -202,6 +202,10 @@ struct Inner {
     /// Unix ms now (the system clock; tests set their own).
     clock: Rc<dyn Fn() -> u64>,
     timeout_ms: u64,
+    /// Asks the host for ticks ([`PapSurface::set_wake`]).
+    wake: Option<Rc<dyn Fn()>>,
+    /// The host has been asked for ticks and has not been told to stop.
+    armed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -269,6 +273,8 @@ impl PapSurface {
             waiting: Vec::new(),
             clock: Rc::new(system_ms),
             timeout_ms: DEFAULT_INVOKE_TIMEOUT_MS,
+            wake: None,
+            armed: false,
         }));
         let queue: Rc<RefCell<VecDeque<Queued>>> = Rc::default();
         let hook = |inner: Weak<RefCell<Inner>>, queue: Weak<RefCell<VecDeque<Queued>>>| {
@@ -278,6 +284,7 @@ impl PapSurface {
                 };
                 queue.borrow_mut().push_back(q);
                 drain(&inner, &queue);
+                wake(&inner);
             }
         };
         let on = hook(Rc::downgrade(&inner), Rc::downgrade(&queue));
@@ -306,12 +313,35 @@ impl PapSurface {
         self
     }
 
-    /// Ends what has run out of time: results that waited for a frame that
-    /// never came are answered FAILED, and a change split over frames that
-    /// never finished is dropped (its page is asked for a fresh snapshot).
-    /// The host calls this every few hundred ms; every other call does too.
-    pub fn tick(&self) {
-        self.run(|_| ());
+    /// Ends what has run out of time: invokes never answered, and results
+    /// that waited for a frame that never came, are answered FAILED; a change
+    /// split over frames that never finished is dropped (its page is asked
+    /// for a fresh snapshot). Every other call does this too.
+    ///
+    /// The host calls it every few hundred ms, but only while the surface
+    /// asks it to: from a call of the [`set_wake`](Self::set_wake) callback
+    /// until `tick` returns false.
+    pub fn tick(&self) -> bool {
+        {
+            let mut i = self.inner.borrow_mut();
+            i.expire();
+        }
+        drain(&self.inner, &self.queue);
+        let mut i = self.inner.borrow_mut();
+        i.armed = i.needs_tick();
+        i.armed
+    }
+
+    /// Whether anything is waiting on time: an invoke not answered, a result
+    /// waiting for a frame, or a change split over frames not finished.
+    pub fn needs_tick(&self) -> bool {
+        self.inner.borrow().needs_tick()
+    }
+
+    /// Called when the surface starts needing ticks (see [`tick`](Self::tick)),
+    /// outside any call into it. The host starts its timer here.
+    pub fn set_wake(&self, f: impl Fn() + 'static) {
+        self.inner.borrow_mut().wake = Some(Rc::new(f));
     }
 
     /// Where events for a page go: `f(source, event JSON)`.
@@ -398,7 +428,25 @@ impl PapSurface {
             f(&mut i)
         };
         drain(&self.inner, &self.queue);
+        wake(&self.inner);
         r
+    }
+}
+
+/// Asks the host for ticks if the surface needs them and has not asked yet.
+fn wake(inner: &Rc<RefCell<Inner>>) {
+    let f = {
+        let Ok(mut i) = inner.try_borrow_mut() else {
+            return;
+        };
+        if i.armed || !i.needs_tick() {
+            return;
+        }
+        i.armed = true;
+        i.wake.clone()
+    };
+    if let Some(f) = f {
+        f();
     }
 }
 
@@ -1124,8 +1172,30 @@ impl Inner {
     /// What has run out of time: waiting results are answered FAILED, and a
     /// split change held past the timeout is dropped, its page broken until
     /// it opens again and asked to.
+    fn needs_tick(&self) -> bool {
+        !self.outstanding.is_empty()
+            || !self.waiting.is_empty()
+            || self.sources.values().any(|s| s.held_since.is_some())
+    }
+
     fn expire(&mut self) {
         let now = (self.clock)();
+        // Invokes the page never answered, in time.
+        let mut unanswered = Vec::new();
+        self.outstanding.retain(|o| {
+            let late = o.expires <= now;
+            if late {
+                unanswered.push(o.request_id);
+            }
+            !late
+        });
+        for id in unanswered {
+            self.answer(
+                id,
+                pb::InvokeStatus::Failed,
+                "The app didn't answer in time.",
+            );
+        }
         let (late, kept): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut self.waiting)
             .into_iter()
             .partition(|w| w.expires <= now);

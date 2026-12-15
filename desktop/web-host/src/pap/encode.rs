@@ -593,7 +593,9 @@ mod tests {
             Layout::Single => PapSurface::new("org.pikkoos.Notes", rec.clone()),
             Layout::Tabs { tabs } => PapSurface::with_tabs("org.pikkoos.Office", rec.clone(), tabs),
         }
-        .first_seq(first_seq);
+        .first_seq(first_seq)
+        // Unix ms 0: the tests' small deadlines are all still ahead.
+        .with_clock(|| 0);
         let events: Events = Rc::default();
         let e = events.clone();
         s.set_page_sink(move |source, json| {
@@ -1501,6 +1503,81 @@ mod tests {
             statuses(&rec.take()),
             [(50, pb::InvokeStatus::Done as i32, change, None)]
         );
+    }
+
+    #[test]
+    fn the_timer_runs_only_while_something_waits() {
+        let (s, rec, _) = surface(Layout::Single);
+        let (mut s, clock) = clocked(s, 10_000);
+        let wakes = Rc::new(std::cell::Cell::new(0));
+        let w = wakes.clone();
+        s.set_wake(move || w.set(w.get() + 1));
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        // Idle: no timer.
+        assert!(!s.needs_tick());
+        assert_eq!(wakes.get(), 0);
+        // An invoke out: the timer is asked for, once.
+        invoke_at(&rec, 1, T0 + 1_000);
+        assert!(s.needs_tick());
+        assert_eq!(wakes.get(), 1);
+        invoke_at(&rec, 2, T0 + 1_000);
+        assert_eq!(wakes.get(), 1);
+        s.page_result(result(
+            json!({"requestId": 1, "status": "done", "resultSeq": 1}),
+        ));
+        s.page_result(result(
+            json!({"requestId": 2, "status": "done", "resultSeq": 1}),
+        ));
+        // Answered: the next tick says stop.
+        assert!(!s.needs_tick());
+        assert!(!s.tick());
+        // A change held, and a result waiting on it: ticking again.
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 2, "more": true, "removed": [],
+            "upserts": [{"id": 2, "name": "Saving"}]}),
+        ))
+        .unwrap();
+        assert!(s.needs_tick());
+        assert_eq!(wakes.get(), 2);
+        invoke_at(&rec, 3, T0 + 1_000);
+        s.page_result(result(
+            json!({"requestId": 3, "status": "done", "resultSeq": 2}),
+        ));
+        assert!(s.tick());
+        assert_eq!(wakes.get(), 2);
+        // Both run out of time: the tick after says stop.
+        clock.set(T0 + 10_000);
+        assert!(!s.tick());
+        assert!(!s.needs_tick());
+        assert_eq!(wakes.get(), 2);
+    }
+
+    #[test]
+    fn an_unanswered_invoke_fails_at_its_deadline() {
+        let (s, rec, events) = surface(Layout::Single);
+        let (mut s, clock) = clocked(s, 10_000);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        invoke_at(&rec, 1, T0 + 1_000);
+        // No deadline: the timeout.
+        invoke_at(&rec, 2, 0);
+        assert_eq!(events.borrow().len(), 2);
+        rec.take();
+        clock.set(T0 + 999);
+        assert!(s.tick());
+        assert!(rec.take().is_empty());
+        let failed = pb::InvokeStatus::Failed as i32;
+        let late = Some("The app didn't answer in time.".to_owned());
+        clock.set(T0 + 1_000);
+        assert!(s.tick());
+        assert_eq!(statuses(&rec.take()), [(1, failed, 0, late.clone())]);
+        // Its answer, too late, goes nowhere.
+        s.page_result(result(
+            json!({"requestId": 1, "status": "done", "resultSeq": 1}),
+        ));
+        assert!(rec.take().is_empty());
+        clock.set(T0 + 10_000);
+        assert!(!s.tick());
+        assert_eq!(statuses(&rec.take()), [(2, failed, 0, late)]);
     }
 
     #[test]
