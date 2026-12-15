@@ -14,10 +14,13 @@
 //! - Memory is bounded by [`crate::MAX_NODES`], [`crate::MAX_TREE_BYTES`]
 //!   and [`crate::MAX_VALUE_BYTES`], for the tree and for a pending snapshot
 //!   alike, so at most two trees' worth.
-//! - Walks are iterative with a visited set, so a hostile children list (a
-//!   cycle, a node under two parents, a chain 100,000 deep) neither loops nor
-//!   overflows the stack. A node no walk from the root reaches is dropped,
-//!   and so are child, relation and focus ids that name no node.
+//! - Walks are iterative and mark nodes as they push them, so a hostile
+//!   children list (a cycle, a node under two parents, one id listed a
+//!   million times, a chain 100,000 deep) neither loops, nor grows the stack
+//!   past the node count, nor overflows it. After every structural change
+//!   the stored tree is made a real tree: a node no walk from the root
+//!   reaches is dropped, each child is kept once under its first parent, and
+//!   relation and focus ids that name no node are dropped.
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -490,45 +493,53 @@ impl Tree {
             .map(|i| &self.actions[i])
     }
 
-    /// Pre-order from the root: `(id, parent, depth)`, each node once.
+    /// Pre-order from the root: `(id, parent, depth)`, each node once. A
+    /// node listed under several parents (or twice under one) belongs to the
+    /// first that reaches it. Nodes are marked when pushed, so the stack never
+    /// holds more entries than there are nodes, whatever the children lists.
     pub(crate) fn walk(&self) -> Vec<(u64, Option<u64>, usize)> {
         let mut out = Vec::with_capacity(self.nodes.len());
         let mut seen = HashSet::with_capacity(self.nodes.len());
-        let mut stack = vec![(self.root, None, 0usize)];
+        let mut stack = Vec::new();
+        if self.nodes.contains_key(&self.root) {
+            seen.insert(self.root);
+            stack.push((self.root, None, 0usize));
+        }
+        let mut kids = Vec::new();
         while let Some((id, parent, depth)) = stack.pop() {
-            let Some(n) = self.nodes.get(&id) else {
-                continue;
-            };
-            if !seen.insert(id) {
-                continue;
-            }
             out.push((id, parent, depth));
-            for &c in n.children.iter().rev() {
-                if !seen.contains(&c) {
-                    stack.push((c, Some(id), depth + 1));
+            kids.clear();
+            for &c in &self.nodes[&id].children {
+                if self.nodes.contains_key(&c) && seen.insert(c) {
+                    kids.push(c);
                 }
             }
+            stack.extend(kids.iter().rev().map(|&c| (c, Some(id), depth + 1)));
         }
         out
     }
 
-    /// Drops nodes the root doesn't reach, then ids that name no node, and
-    /// recounts the bytes.
+    /// Makes the tree a real tree: drops nodes the root doesn't reach, keeps
+    /// each child only under its first parent and only once, drops relation
+    /// and focus ids that name no node, and recounts the bytes.
     fn sweep(&mut self) {
         let order = self.walk();
         if order.len() != self.nodes.len() {
             let keep: HashSet<u64> = order.iter().map(|&(id, _, _)| id).collect();
             self.nodes.retain(|id, _| keep.contains(id));
         }
-        let ids: HashSet<u64> = self.nodes.keys().copied().collect();
-        for n in self.nodes.values_mut() {
-            n.children.retain(|c| ids.contains(c));
+        let parent_of: HashMap<u64, Option<u64>> =
+            order.iter().map(|&(id, parent, _)| (id, parent)).collect();
+        for (&id, n) in self.nodes.iter_mut() {
+            let mut taken = HashSet::with_capacity(n.children.len());
+            n.children
+                .retain(|c| parent_of.get(c) == Some(&Some(id)) && taken.insert(*c));
             for r in &mut n.relations {
-                r.targets.retain(|t| ids.contains(t));
+                r.targets.retain(|t| parent_of.contains_key(t));
             }
             n.relations.retain(|r| !r.targets.is_empty());
         }
-        if self.focus.is_some_and(|f| !ids.contains(&f)) {
+        if self.focus.is_some_and(|f| !parent_of.contains_key(&f)) {
             self.focus = None;
         }
         self.recount();

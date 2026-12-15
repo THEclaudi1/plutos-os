@@ -62,7 +62,7 @@ fn outline_added_and_removed() {
         vec![with_children(node(1, Role::Window, "Mail"), &[12]), subject],
         None,
     );
-    let out = outline_diff(&before, &after, &Refs::new(&after));
+    let out = outline_diff(&before, &after, &Refs::new(&after), &Shape::default());
     assert_eq!(
         lines(&out),
         vec![
@@ -96,7 +96,7 @@ fn outline_diff_shows_enabled_only_when_it_changes() {
     };
     let before = tree(States::empty(), "");
     let after = tree(States::ENABLED, "Hi");
-    let out = outline_diff(&before, &after, &Refs::new(&after));
+    let out = outline_diff(&before, &after, &Refs::new(&after), &Shape::default());
     assert_eq!(
         lines(&out),
         vec![
@@ -105,7 +105,7 @@ fn outline_diff_shows_enabled_only_when_it_changes() {
         ]
     );
     // Disabled is shown whenever it is set.
-    let out = outline_diff(&after, &before, &Refs::new(&before));
+    let out = outline_diff(&after, &before, &Refs::new(&before), &Shape::default());
     assert_eq!(
         lines(&out),
         vec![
@@ -114,7 +114,10 @@ fn outline_diff_shows_enabled_only_when_it_changes() {
         ]
     );
     // Nothing changed: nothing to say.
-    assert_eq!(outline_diff(&after, &after, &Refs::new(&after)), "");
+    assert_eq!(
+        outline_diff(&after, &after, &Refs::new(&after), &Shape::default()),
+        ""
+    );
 }
 
 #[test]
@@ -290,11 +293,13 @@ fn shape_is_json_with_role_names() {
         depth: Some(4),
         skip_roles: vec![Role::GenericContainer, Role::TextRun],
         viewport_only: true,
+        max_lines: None,
+        max_children: Some(10),
     };
     let j = serde_json::to_value(&s).unwrap();
     assert_eq!(
         j,
-        serde_json::json!({"depth": 4, "skip_roles": ["GenericContainer", "TextRun"], "viewport_only": true})
+        serde_json::json!({"depth": 4, "skip_roles": ["GenericContainer", "TextRun"], "viewport_only": true, "max_lines": null, "max_children": 10})
     );
     let back: Shape = serde_json::from_value(j).unwrap();
     assert_eq!(back, s);
@@ -303,6 +308,9 @@ fn shape_is_json_with_role_names() {
     assert_eq!(newer.skip_roles, vec![Role::Button]);
     assert_eq!(newer.depth, None);
     assert!(!newer.viewport_only);
+    assert_eq!(newer.max_lines, Some(DEFAULT_MAX_LINES));
+    assert_eq!(newer.max_children, Some(DEFAULT_MAX_CHILDREN));
+    assert_eq!((DEFAULT_MAX_LINES, DEFAULT_MAX_CHILDREN), (400, 40));
 }
 
 #[test]
@@ -387,5 +395,161 @@ fn names_and_values_are_one_line_quoted_and_capped() {
     assert_eq!(
         outline_line(Change::Added, &number, "[#10]"),
         r#"+ [#10] slider "Volume" = 42"#
+    );
+}
+
+/// A window with a list of `rows` rows (ids 1000…), keyed `list`.
+fn long_list(rows: u64, row_count: Option<u32>) -> Mirror {
+    let ids: Vec<u64> = (1000..1000 + rows).collect();
+    let mut nodes = vec![
+        with_children(node(1, Role::Window, "Files"), &[2]),
+        Node {
+            row_count,
+            ..with_children(node(2, Role::List, "Files"), &ids)
+        },
+    ];
+    nodes.extend(
+        ids.iter()
+            .map(|&id| node(id, Role::ListItem, &format!("f{id}"))),
+    );
+    Mirror::from_tree(1, 1, nodes, None)
+}
+
+#[test]
+fn compact_outline_caps_each_parents_children() {
+    let m = long_list(100, None);
+    let out = compact_outline(&m, &Shape::default(), &Refs::new(&m));
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l.len(), 2 + 40 + 1, "{out}");
+    assert_eq!(l.iter().filter(|l| l.contains(" list item ")).count(), 40);
+    assert_eq!(l[2 + 40], "    … 60 more rows in [#2]");
+    // The elision line can't be read as a node line.
+    assert!(!l[42].trim_start().starts_with('['));
+
+    let m = long_list(100, Some(5000));
+    let out = compact_outline(&m, &Shape::default(), &Refs::new(&m));
+    assert!(
+        out.contains(r#"[#2] list "Files" 5000 rows, 40 shown"#),
+        "{out}"
+    );
+
+    // Under a parent that isn't a list the line says items.
+    let ids: Vec<u64> = (10..60).collect();
+    let mut nodes = vec![with_children(node(1, Role::Toolbar, "Tools"), &ids)];
+    nodes.extend(ids.iter().map(|&id| node(id, Role::Image, "i")));
+    let m = Mirror::from_tree(1, 1, nodes, None);
+    let out = compact_outline(&m, &Shape::default(), &Refs::new(&m));
+    assert!(out.ends_with("\n  … 10 more items in [#1]"), "{out}");
+}
+
+#[test]
+fn compact_outline_stops_at_the_line_budget() {
+    let m = long_list(30, None);
+    let shape = Shape {
+        max_lines: Some(10),
+        max_children: None,
+        ..Shape::default()
+    };
+    let out = compact_outline(&m, &shape, &Refs::new(&m));
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l.len(), 11, "{out}");
+    assert_eq!(l[10], "… 22 more not shown");
+    // No caps: everything.
+    let unlimited = Shape {
+        max_lines: None,
+        max_children: None,
+        ..Shape::default()
+    };
+    let m = long_list(2_000, None);
+    let out = compact_outline(&m, &unlimited, &Refs::new(&m));
+    assert_eq!(out.lines().count(), 2_002);
+}
+
+#[test]
+fn compact_outline_prints_the_focused_window_first() {
+    let m = Mirror::from_tree(
+        1,
+        1,
+        vec![
+            with_children(node(1, Role::Desktop, ""), &[10, 20, 30]),
+            node(10, Role::Window, "Files"),
+            node(20, Role::Window, "Notes"),
+            with_children(node(30, Role::Window, "Mail"), &[31]),
+            Node {
+                states: States::ENABLED | States::FOCUSED,
+                ..node(31, Role::TextInput, "Subject")
+            },
+        ],
+        Some(31),
+    );
+    let out = compact_outline(&m, &Shape::default(), &Refs::new(&m));
+    assert_eq!(
+        lines(&out),
+        vec![
+            "[#1] desktop",
+            r#"[#30] window "Mail""#,
+            r#"[#31] text field "Subject" focused"#,
+            r#"[#10] window "Files""#,
+            r#"[#20] window "Notes""#,
+        ]
+    );
+}
+
+#[test]
+fn outline_diff_has_the_same_budget() {
+    let before = long_list(0, None);
+    let after = long_list(100, None);
+    let refs = Refs::new(&after);
+    let out = outline_diff(&before, &after, &refs, &Shape::default());
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l.len(), 41, "{out}");
+    assert!(l[..40].iter().all(|l| l.starts_with("+ ")));
+    assert_eq!(l[40], "… 60 more changes in [#2]");
+
+    let removed = outline_diff(&after, &before, &Refs::new(&before), &Shape::default());
+    let l: Vec<&str> = removed.lines().collect();
+    assert_eq!(l.len(), 41, "{removed}");
+    assert!(l[..40].iter().all(|l| l.starts_with("- ")));
+    assert_eq!(l[40], "… 60 more removed from [#2]");
+
+    let shape = Shape {
+        max_lines: Some(10),
+        max_children: None,
+        ..Shape::default()
+    };
+    let out = outline_diff(&before, &after, &refs, &shape);
+    let l: Vec<&str> = out.lines().collect();
+    assert_eq!(l.len(), 11, "{out}");
+    assert_eq!(l[10], "… 90 more changes not shown");
+}
+
+#[test]
+fn outline_diff_shows_a_node_whose_ref_changed() {
+    let before = Mirror::from_tree(
+        1,
+        1,
+        vec![
+            with_children(node(1, Role::Window, ""), &[2]),
+            save_enabled(),
+        ],
+        None,
+    );
+    let after = Mirror::from_tree(
+        2,
+        1,
+        vec![
+            with_children(node(1, Role::Window, ""), &[2, 5]),
+            save_enabled(),
+            Node {
+                id: 5,
+                ..save_enabled()
+            },
+        ],
+        None,
+    );
+    let out = outline_diff(&before, &after, &Refs::new(&after), &Shape::default());
+    assert_eq!(
+        lines(&out),
+        vec![r#"~ [#2] button "Save""#, r#"+ [#5] button "Save""#]
     );
 }

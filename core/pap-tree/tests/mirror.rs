@@ -780,3 +780,58 @@ fn unknown_role_number_reads_as_unknown() {
     m.apply(&frame(2, 1, Body::Diff(d))).unwrap();
     assert_eq!(m.node(2).unwrap().role, Role::Unknown);
 }
+
+#[test]
+fn a_full_string_table_forces_a_snapshot() {
+    let old = form(1, States::ENABLED);
+    let with_name = |name: &str| {
+        let mut nodes: Vec<Node> = old.iter().cloned().collect();
+        nodes.iter_mut().find(|n| n.id == 2).unwrap().name = name.into();
+        Mirror::from_tree(1, 1, nodes, None)
+    };
+    let mut strings = StringTable::default();
+    for i in 0..pap_schema::MAX_STRINGS {
+        strings.intern(&format!("s{i}"));
+    }
+    // Those strings went out in earlier frames.
+    strings.take_new();
+    let new = with_name("Saved");
+    let d = diff(&old, &new, &mut strings);
+    assert_eq!(d.upserts[0].name_ref, Some(0), "the table is full");
+    assert!(!fits_in_one_frame(&old, &new, &d));
+    // Clearing a name is ref 0 too, and that still fits.
+    let cleared = with_name("");
+    let d = diff(&old, &cleared, &mut strings);
+    assert_eq!(d.upserts[0].name_ref, Some(0));
+    assert!(fits_in_one_frame(&old, &cleared, &d));
+}
+
+#[test]
+fn a_hostile_children_list_is_stored_as_a_real_tree() {
+    let mut m = form(1, States::ENABLED);
+    let d = pb::Diff {
+        upserts: vec![
+            pb::Node {
+                id: 1,
+                children: Some(pb::IdList {
+                    ids: [vec![2, 3, 2, 1, 99], vec![3; 50_000]].concat(),
+                }),
+                ..Default::default()
+            },
+            pb::Node {
+                id: 2,
+                children: Some(pb::IdList {
+                    ids: vec![3, 3, 1, 2],
+                }),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    m.apply(&frame(2, 1, Body::Diff(d))).unwrap();
+    assert_eq!(m.root().unwrap().children, vec![2, 3]);
+    assert!(m.node(2).unwrap().children.is_empty());
+    assert!(m.node(3).unwrap().children.is_empty());
+    let entries: usize = m.iter().map(|n| n.children.len()).sum();
+    assert_eq!(entries, m.len() - 1);
+}

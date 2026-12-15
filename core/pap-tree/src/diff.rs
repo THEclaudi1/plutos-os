@@ -18,9 +18,11 @@ use crate::node::{Action, Node, NodeValue, RectI, Role};
 /// - Refs are interned into `strings`, the stream's table; the strings new to
 ///   it ride in `new_strings` (F5).
 ///
-/// A diff can't change the root, the documents or remove an action, and a
-/// reader refuses more than 2,000 upserts or a body over its limit: check
-/// [`fits_in_one_frame`] and send a snapshot instead when it says no.
+/// A diff can't change the root, the documents or remove an action, a full
+/// string table makes `intern` answer 0 (which the reader takes as "no
+/// string"), and a reader refuses more than 2,000 upserts or a body over its
+/// limit: check [`fits_in_one_frame`] and send a snapshot instead when it
+/// says no.
 pub fn diff(old: &Mirror, new: &Mirror, strings: &mut StringTable) -> pb::Diff {
     let (ot, nt) = (old.tree(), new.tree());
     let mut d = pb::Diff::default();
@@ -53,14 +55,33 @@ pub fn diff(old: &Mirror, new: &Mirror, strings: &mut StringTable) -> pb::Diff {
 }
 
 /// True when `d` (from [`diff`]`(old, new, …)`) can go as one frame: same
-/// root, same documents, no action gone, at most 2,000 upserts and a body
-/// of at most 64 KiB. Otherwise send `new.to_snapshot(…)`.
+/// root, same documents, no action gone, no string lost to a full string
+/// table, at most 2,000 upserts and a body of at most 64 KiB. Otherwise send
+/// `new.to_snapshot(…)`, which starts the table again.
 pub fn fits_in_one_frame(old: &Mirror, new: &Mirror, d: &pb::Diff) -> bool {
     old.root_id() == new.root_id()
         && old.documents() == new.documents()
         && old.actions().iter().all(|a| new.action(a.index).is_some())
+        && !lost_strings(new, d)
         && d.upserts.len() <= MAX_PART_NODES
         && d.encoded_len() <= MAX_PART_BYTES
+}
+
+/// True when `d` sends ref 0 for a string that isn't empty: the table was
+/// full when `diff` interned it, so the reader would clear that string.
+fn lost_strings(new: &Mirror, d: &pb::Diff) -> bool {
+    let lost = |r: Option<u32>, s: Option<&str>| r == Some(0) && s.is_some_and(|s| !s.is_empty());
+    d.upserts.iter().any(|u| {
+        new.node(u.id).is_some_and(|n| {
+            lost(u.key_ref, n.key.as_deref())
+                || lost(u.role_raw_ref, n.role_raw.as_deref())
+                || lost(u.name_ref, Some(&n.name))
+                || lost(u.description_ref, Some(&n.description))
+        })
+    }) || d.actions.iter().any(|a| {
+        new.action(a.index)
+            .is_some_and(|x| lost(Some(a.label_ref), Some(&x.label)))
+    })
 }
 
 fn intern(strings: &mut StringTable, s: &str) -> u32 {

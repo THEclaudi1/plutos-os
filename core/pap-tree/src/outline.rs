@@ -13,6 +13,11 @@
 //! - a list, grid or table sent viewport-only adds `<n> rows` (and, in the
 //!   compact outline, `, <m> shown`).
 //!
+//! Both outlines have a budget from [`Shape`] (`max_lines`, default 400;
+//! `max_children`, default 40), so a 2,000-item list can't flood the model.
+//! What is left out is counted on an elision line that starts with `…`,
+//! never like a node line.
+//!
 //! Names, values and raw roles are app text. Each goes through `one_line`
 //! (control characters and line separators become spaces), is cut at 80
 //! characters with a `…` mark, and has `"` and `\` escaped, so no app text
@@ -53,9 +58,18 @@ impl Change {
     }
 }
 
-/// What part of the tree the compact outline shows. Also the wire type of
+/// The compact outline's line budget when the config sets none (the
+/// default of `[pap]`'s setting; 0.4.0's outline stopped at 400 entries).
+pub const DEFAULT_MAX_LINES: u32 = 400;
+/// How many children of one parent the outline shows when the config sets
+/// no other number.
+pub const DEFAULT_MAX_CHILDREN: u32 = 40;
+
+/// What part of the tree an outline shows. Also the wire type of
 /// `PapRead.shape` (Task 4, F29); roles are JSON names ("GenericContainer").
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// A field left out of the JSON takes its default; `null` for `max_lines`
+/// or `max_children` means no cap.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Shape {
     /// Show nodes at most this many printed levels below the root.
@@ -65,6 +79,29 @@ pub struct Shape {
     pub skip_roles: Vec<Role>,
     /// Leave out offscreen nodes and everything under them.
     pub viewport_only: bool,
+    /// At most this many lines, then `… <n> more not shown`. Default
+    /// [`DEFAULT_MAX_LINES`]; agentd sets it from its config.
+    pub max_lines: Option<u32>,
+    /// At most this many children of one parent, then `… <n> more rows in
+    /// [#id]`. Default [`DEFAULT_MAX_CHILDREN`]; agentd sets it from its
+    /// config.
+    pub max_children: Option<u32>,
+}
+
+impl Default for Shape {
+    fn default() -> Self {
+        Shape {
+            depth: None,
+            skip_roles: Vec::new(),
+            viewport_only: false,
+            max_lines: Some(DEFAULT_MAX_LINES),
+            max_children: Some(DEFAULT_MAX_CHILDREN),
+        }
+    }
+}
+
+fn cap(n: Option<u32>) -> usize {
+    n.map_or(usize::MAX, |n| n as usize)
 }
 
 /// One node's line. With [`Change::Changed`] it names `enabled` when the
@@ -86,16 +123,29 @@ pub fn outline_line(change: Change, n: &Node, refname: &str) -> String {
     out
 }
 
-/// The outline lines for what changed from `before` to `after`, one per
-/// node, in reading order: added and changed nodes, then the top of each
-/// removed subtree. Refs come from `refs` (built for `after`); a removed
-/// node is named by its key if that key was unique before and is not in use
-/// now, else by `#id`. Empty when nothing the model sees changed.
-pub fn outline_diff(before: &Mirror, after: &Mirror, refs: &Refs) -> String {
+/// The outline lines for what changed from `before` to `after`, in reading
+/// order: added and changed nodes, then the top of each removed subtree.
+///
+/// - A node is changed when anything its line shows changed, its ref
+///   included (`[save]` becoming `[#5]` when a second "save" appears).
+/// - Refs come from `refs` (built for `after`). A removed node keeps the
+///   ref it had before unless that key now names another node; then it is
+///   `[#id]`.
+/// - `shape`'s budget applies (its other fields don't): at most
+///   `max_children` lines for the children of one parent, then
+///   `… <n> more changes in [#id]` (or `… <n> more removed from [#id]`), and
+///   at most `max_lines` lines, then `… <n> more changes not shown`.
+///
+/// Empty when nothing the model sees changed.
+pub fn outline_diff(before: &Mirror, after: &Mirror, refs: &Refs, shape: &Shape) -> String {
     let (bt, at) = (before.tree(), after.tree());
-    let mut lines: Vec<String> = Vec::new();
+    let before_refs = Refs::new(before);
+    let mut out = Budget::new(cap(shape.max_lines));
+
+    let mut groups = Groups::new(cap(shape.max_children), "changes in");
     let mut hidden: HashSet<u64> = HashSet::new();
-    for (id, parent, _) in at.walk() {
+    for (id, parent, depth) in at.walk() {
+        groups.close(depth, &mut out, refs);
         // Nothing under a hidden node is shown.
         if parent.is_some_and(|p| hidden.contains(&p)) {
             hidden.insert(id);
@@ -106,86 +156,276 @@ pub fn outline_diff(before: &Mirror, after: &Mirror, refs: &Refs) -> String {
             hidden.insert(id);
         }
         let refname = refs.name(id);
-        match bt.nodes.get(&id) {
-            None => lines.push(outline_line(Change::Added, n, &refname)),
-            Some(b) if seen_key(b) != seen_key(n) => {
+        let line = match bt.nodes.get(&id) {
+            None => Some(outline_line(Change::Added, n, &refname)),
+            Some(b) if seen_key(b) != seen_key(n) || before_refs.name(id) != refname => {
                 let enabled_now = shows_enabled(n) && !shows_enabled(b);
                 let mut l = String::from("~ ");
                 write_line(&mut l, n, &refname, true, enabled_now);
-                lines.push(l);
+                Some(l)
             }
-            Some(_) => {}
-        }
+            Some(_) => None,
+        };
+        groups.place(id, parent, depth, line, &mut out);
     }
-    let mut before_keys: HashMap<&str, usize> = HashMap::new();
-    for n in bt.nodes.values() {
-        if let Some(k) = n.key.as_deref() {
-            *before_keys.entry(k).or_default() += 1;
-        }
-    }
-    for (id, parent, _) in bt.walk() {
+    groups.close(0, &mut out, refs);
+
+    let mut groups = Groups::new(cap(shape.max_children), "removed from");
+    for (id, parent, depth) in bt.walk() {
+        groups.close(depth, &mut out, refs);
         if at.nodes.contains_key(&id) || !parent.is_none_or(|p| at.nodes.contains_key(&p)) {
             continue;
         }
-        let n = &bt.nodes[&id];
-        let refname = match n.key.as_deref() {
-            Some(k)
-                if usable_key(k) && before_keys.get(k) == Some(&1) && refs.resolve(k).is_none() =>
-            {
-                format!("[{k}]")
-            }
-            _ => format!("[#{id}]"),
+        let was = before_refs.name(id);
+        let refname = if !was.starts_with("[#") && refs.resolve(&was).is_some() {
+            format!("[#{id}]")
+        } else {
+            was
         };
-        lines.push(outline_line(Change::Removed, n, &refname));
+        let line = outline_line(Change::Removed, &bt.nodes[&id], &refname);
+        groups.place(id, parent, depth, Some(line), &mut out);
     }
-    lines.join("\n")
+    groups.close(0, &mut out, refs);
+
+    if out.over > 0 {
+        let over = out.over;
+        out.lines.push(format!("… {over} more changes not shown"));
+    }
+    out.lines.join("\n")
+}
+
+/// Lines up to a global budget; past it, only a count.
+struct Budget {
+    lines: Vec<String>,
+    max: usize,
+    over: usize,
+}
+
+impl Budget {
+    fn new(max: usize) -> Budget {
+        Budget {
+            lines: Vec::new(),
+            max,
+            over: 0,
+        }
+    }
+
+    /// Adds a line that stands for `count` lines.
+    fn push(&mut self, line: String, count: usize) {
+        if self.lines.len() < self.max {
+            self.lines.push(line);
+        } else {
+            self.over += count;
+        }
+    }
+}
+
+/// The per-parent cap of a flat (diff) outline, walked in pre-order. Lines
+/// past the cap, and every line under them, are counted into one elision
+/// line for their parent, written where the parent's subtree ends.
+struct Groups {
+    max_children: usize,
+    what: &'static str,
+    per_parent: HashMap<u64, usize>,
+    /// A node left out -> the parent whose elision line counts it.
+    left_out: HashMap<u64, u64>,
+    /// Open elision lines: (parent, parent's depth, count), deepest last.
+    open: Vec<(u64, usize, usize)>,
+}
+
+impl Groups {
+    fn new(max_children: usize, what: &'static str) -> Groups {
+        Groups {
+            max_children,
+            what,
+            per_parent: HashMap::new(),
+            left_out: HashMap::new(),
+            open: Vec::new(),
+        }
+    }
+
+    /// Writes the elision lines of parents whose subtree ended before a node
+    /// at `depth`.
+    fn close(&mut self, depth: usize, out: &mut Budget, refs: &Refs) {
+        while let Some(&(parent, pdepth, count)) = self.open.last() {
+            if depth > pdepth {
+                break;
+            }
+            self.open.pop();
+            let what = self.what;
+            out.push(
+                format!("… {count} more {what} {}", refs.name(parent)),
+                count,
+            );
+        }
+    }
+
+    fn place(
+        &mut self,
+        id: u64,
+        parent: Option<u64>,
+        depth: usize,
+        line: Option<String>,
+        out: &mut Budget,
+    ) {
+        if let Some(owner) = parent.and_then(|p| self.left_out.get(&p).copied()) {
+            self.left_out.insert(id, owner);
+            if line.is_some()
+                && let Some(g) = self.open.iter_mut().rev().find(|g| g.0 == owner)
+            {
+                g.2 += 1;
+            }
+            return;
+        }
+        let Some(line) = line else {
+            return;
+        };
+        if let Some(p) = parent {
+            let n = self.per_parent.entry(p).or_default();
+            *n += 1;
+            if *n > self.max_children {
+                self.left_out.insert(id, p);
+                match self.open.iter_mut().rev().find(|g| g.0 == p) {
+                    Some(g) => g.2 += 1,
+                    None => self.open.push((p, depth.saturating_sub(1), 1)),
+                }
+                return;
+            }
+        }
+        out.push(line, 1);
+    }
+}
+
+/// An item of the compact outline's walk.
+enum Item {
+    Node(u64, usize),
+    /// `count` children of `parent` left out, at `depth`.
+    More {
+        parent: u64,
+        count: usize,
+        depth: usize,
+        word: &'static str,
+    },
 }
 
 /// The whole tree as indented lines (two spaces a level), shaped by
-/// `shape`. A hidden node's children are never shown.
+/// `shape`:
+///
+/// - the window holding the focus comes first among the root's children;
+/// - at most `max_children` children of one parent, then
+///   `… <n> more rows in [#id]` (or `items`, under a parent that isn't a
+///   list, table, grid or tree) at the children's indent;
+/// - at most `max_lines` lines, then `… <n> more not shown`.
+///
+/// No elision line starts like a node line. A hidden node's children are
+/// never shown.
 pub fn compact_outline(m: &Mirror, shape: &Shape, refs: &Refs) -> String {
     let t = m.tree();
     let shown = |n: &Node| !(shape.viewport_only && n.states.contains(States::OFFSCREEN));
-    let mut out = String::new();
+    let max_children = cap(shape.max_children);
+    let focus_window = focused_child_of_root(m);
+    let mut out = Budget::new(cap(shape.max_lines));
     let mut seen: HashSet<u64> = HashSet::new();
-    let mut stack: Vec<(u64, usize)> = vec![(t.root, 0)];
-    while let Some((id, depth)) = stack.pop() {
+    let mut stack: Vec<Item> = vec![Item::Node(t.root, 0)];
+    while let Some(item) = stack.pop() {
+        let (id, depth) = match item {
+            Item::Node(id, depth) => (id, depth),
+            Item::More {
+                parent,
+                count,
+                depth,
+                word,
+            } => {
+                let line = format!(
+                    "{}… {count} more {word} in {}",
+                    "  ".repeat(depth),
+                    refs.name(parent)
+                );
+                out.push(line, count);
+                continue;
+            }
+        };
         let Some(n) = t.nodes.get(&id) else {
             continue;
         };
-        if !seen.insert(id) || !shown(n) || shape.depth.is_some_and(|d| depth > usize::from(d)) {
+        if !seen.insert(id) || !shown(n) {
             continue;
         }
-        let child_depth = if shape.skip_roles.contains(&n.role) {
-            depth
-        } else {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            for _ in 0..depth {
-                out.push_str("  ");
-            }
-            write_line(&mut out, n, &refs.name(id), true, false);
+        let mut kids: Vec<u64> = n
+            .children
+            .iter()
+            .copied()
+            .filter(|c| !seen.contains(c) && t.nodes.get(c).is_some_and(&shown))
+            .collect();
+        if id == t.root
+            && let Some(f) = focus_window
+            && let Some(i) = kids.iter().position(|&k| k == f)
+        {
+            let f = kids.remove(i);
+            kids.insert(0, f);
+        }
+        let printed = !shape.skip_roles.contains(&n.role);
+        if printed {
+            let mut line = "  ".repeat(depth);
+            write_line(&mut line, n, &refs.name(id), true, false);
             if n.row_count.is_some() {
-                let visible = n
-                    .children
-                    .iter()
-                    .filter(|c| t.nodes.get(c).is_some_and(&shown))
-                    .count();
-                let _ = write!(out, ", {visible} shown");
+                let _ = write!(line, ", {} shown", kids.len().min(max_children));
             }
-            depth + 1
-        };
-        if n.states.contains(States::HIDDEN) {
+            out.push(line, 1);
+        }
+        let child_depth = if printed { depth + 1 } else { depth };
+        if n.states.contains(States::HIDDEN)
+            || shape.depth.is_some_and(|d| child_depth > usize::from(d))
+        {
             continue;
         }
-        for &c in n.children.iter().rev() {
-            if !seen.contains(&c) {
-                stack.push((c, child_depth));
-            }
+        if kids.len() > max_children {
+            stack.push(Item::More {
+                parent: id,
+                count: kids.len() - max_children,
+                depth: child_depth,
+                word: if lists_rows(n) { "rows" } else { "items" },
+            });
+            kids.truncate(max_children);
+        }
+        stack.extend(kids.iter().rev().map(|&c| Item::Node(c, child_depth)));
+    }
+    if out.over > 0 {
+        let over = out.over;
+        out.lines.push(format!("… {over} more not shown"));
+    }
+    out.lines.join("\n")
+}
+
+/// The child of the root that holds the focus (the focused window on the
+/// desktop tree).
+fn focused_child_of_root(m: &Mirror) -> Option<u64> {
+    let t = m.tree();
+    let focus = t.focus?;
+    if focus == t.root {
+        return None;
+    }
+    let parents: HashMap<u64, Option<u64>> =
+        t.walk().into_iter().map(|(id, p, _)| (id, p)).collect();
+    let mut id = focus;
+    // Each step goes one level up, so this ends within the node count.
+    for _ in 0..parents.len() {
+        match parents.get(&id).copied().flatten() {
+            Some(p) if p == t.root => return Some(id),
+            Some(p) => id = p,
+            None => return None,
         }
     }
-    out
+    None
+}
+
+fn lists_rows(n: &Node) -> bool {
+    use Role::*;
+    n.row_count.is_some()
+        || matches!(
+            n.role,
+            List | ListBox | ListGrid | Table | LayoutTable | Grid | TreeGrid | Tree | RowGroup
+        )
 }
 
 /// The names the model uses for nodes: `[key]` for a key that is unique in

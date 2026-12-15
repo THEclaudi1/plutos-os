@@ -24,7 +24,10 @@ pub use node::{
     Action, Node, NodeValue, ParamSpec, RectI, Relation, RelationKind, Risk, Role, States,
     TextInfo, UndoKind,
 };
-pub use outline::{Change, Refs, Shape, compact_outline, outline_diff, outline_line};
+pub use outline::{
+    Change, DEFAULT_MAX_CHILDREN, DEFAULT_MAX_LINES, Refs, Shape, compact_outline, outline_diff,
+    outline_line,
+};
 pub use roles::role_name;
 
 /// A mirror (or a pending snapshot) holds at most this many nodes. A frame
