@@ -209,3 +209,20 @@ test("with no camera the paste field is there in a release build", async () => {
     restore();
   }
 });
+
+test("on Android a typed link stays while the camera runs and re-renders", async () => {
+  onPlatform("android");
+  const f = fake();
+  const onClose = jest.fn();
+  const view = await render(<Scanner app={f.app} onClose={onClose} />);
+  await fireEvent.changeText(screen.getByLabelText("Paste a link"), "https://x/pair#abc");
+  await act(async () => {
+    mockCam.onBarcodes?.([]);
+    mockCam.onBarcodes?.([{}]);
+  });
+  await view.rerender(<Scanner app={f.app} onClose={() => onClose()} />);
+  expect(screen.getByLabelText("Paste a link").props.value).toBe("https://x/pair#abc");
+  expect(mockCam.barcodeOutput).toHaveBeenCalledTimes(1);
+  await fireEvent.press(screen.getByRole("button", { name: "Use this link" }));
+  expect(f.calls.useScannedLink).toHaveBeenCalledWith("https://x/pair#abc");
+});

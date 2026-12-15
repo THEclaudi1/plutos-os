@@ -6,9 +6,9 @@
 # asks for the PIN or a fingerprint. It stops at the question showing:
 # approving needs the phone's biometric or PIN, and the signed approve is
 # covered by the interop test.
+# LINK has no default here: Maestro applies a flow's env after -e, so a
+# default would replace the real link and type nothing.
 appId: org.plutos.phone
-env:
-  LINK: ""
 ---
 - launchApp:
     clearState: true
