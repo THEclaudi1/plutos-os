@@ -256,6 +256,12 @@ pub trait Peers: Send + Sync + 'static {
     /// This program.
     fn me(&self) -> Option<ExeId>;
 
+    /// Connects to the socket at `path` to ask who serves it (never waits:
+    /// a full queue is `WouldBlock`).
+    fn probe(&self, path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+        connect_now(path)
+    }
+
     /// The device and inode of `p` (following links).
     fn stat(&self, p: &Path) -> Option<(u64, u64)> {
         use std::os::unix::fs::MetadataExt;
@@ -714,19 +720,35 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        use std::os::unix::fs::MetadataExt;
         self.task.abort();
         let ours = *self.bound.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(ino) = ours
-            && std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.ino() == ino)
-        {
-            let _ = std::fs::remove_file(&self.path);
+        if let Some(ino) = ours {
+            remove_if(&self.path, ino);
         }
     }
 }
 
-/// How often a helper waiting for the socket tries again.
+/// Removes the file at `path` only if it is still the one with inode
+/// `ino` (another helper may have put its own socket there since). True
+/// when the path is free now: removed, or there was nothing.
+pub fn remove_if(path: &Path, ino: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.ino() == ino => match std::fs::remove_file(path) {
+            Ok(()) => true,
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        },
+        Ok(_) => false,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// How often a helper waiting for the socket tries again, and how often a
+/// helper holding it checks that the file is still its own.
 pub const RETRY: Duration = Duration::from_secs(3);
+/// Full-queue answers in a row after which the socket is taken anyway: a
+/// helper accepts all the time, so a queue that stays full is a squatter's.
+pub const FULL_TRIES: u32 = 3;
 
 /// Starts the listener if `config.pap_interim` is on (inside a tokio
 /// runtime); Ok(None), touching nothing, when it is off. Its sources go to
@@ -735,7 +757,10 @@ pub const RETRY: Duration = Duration::from_secs(3);
 /// The socket file is taken unless another helper (this same program, by
 /// the peer check's rule) is serving it: a stale file, or one some other
 /// program serves, is removed and bound again. While another helper serves
-/// it (one shutting down), this one tries again every [`RETRY`].
+/// it (one shutting down), this one tries again every [`RETRY`]; a socket
+/// whose queue stays full for [`FULL_TRIES`] tries is taken anyway. Once
+/// bound, it checks every [`RETRY`] that the file is still its own, and
+/// claims the path again if not.
 pub fn listen(
     config: &PikkoConfig,
     sources: SharedSources,
@@ -769,7 +794,7 @@ pub fn listen_with(
         .create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     let bound = Arc::new(Mutex::new(None));
-    let first = claim(&path, &*peers);
+    let first = claim(&path, &*peers, false);
     if let Ok(Claim::Bound(_, ino)) = &first {
         *lock_any(&bound) = Some(*ino);
     }
@@ -802,13 +827,18 @@ enum Claim {
     Bound(tokio::net::UnixListener, u64),
     /// Another helper serves it.
     Held,
+    /// Its queue is full: someone serves it, or stalls it on purpose.
+    Full,
+    /// The file changed while it was probed (another helper's, likely).
+    Moved,
 }
 
-/// Takes the socket path unless another helper serves it.
-fn claim(path: &Path, peers: &dyn Peers) -> std::io::Result<Claim> {
+/// Takes the socket path unless another helper serves it (`take_full`:
+/// a full queue doesn't count as one).
+fn claim(path: &Path, peers: &dyn Peers, take_full: bool) -> std::io::Result<Claim> {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    if std::fs::symlink_metadata(path).is_ok() {
-        match connect_now(path) {
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        match peers.probe(path) {
             Ok(s) => {
                 let helper = match (peers.server(s.as_fd()), peers.me()) {
                     (Some((_, theirs)), Some(me)) => theirs == me,
@@ -820,12 +850,19 @@ fn claim(path: &Path, peers: &dyn Peers) -> std::io::Result<Claim> {
                 // Some other program: it never gets the trees.
                 eprintln!("pap interim: the socket was held by another program; taken back");
             }
-            // A full queue: someone serves it; ask again later.
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(Claim::Held),
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if !take_full {
+                    return Ok(Claim::Full);
+                }
+                eprintln!("pap interim: the socket's queue stayed full; taken back");
+            }
             // Nobody serves it: a stale file.
             Err(_) => {}
         }
-        std::fs::remove_file(path)?;
+        // Only the file probed: another helper may have just bound its own.
+        if !remove_if(path, meta.ino()) {
+            return Ok(Claim::Moved);
+        }
     }
     let listener = tokio::net::UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
@@ -833,7 +870,8 @@ fn claim(path: &Path, peers: &dyn Peers) -> std::io::Result<Claim> {
     Ok(Claim::Bound(listener, ino))
 }
 
-/// Waits for the socket if another helper holds it, then accepts.
+/// Waits for the socket if another helper holds it, then accepts, and
+/// claims it again whenever the file there stops being its own.
 async fn serve_socket(
     path: PathBuf,
     first: std::io::Result<Claim>,
@@ -842,38 +880,75 @@ async fn serve_socket(
     shared: Shared,
 ) {
     let mut next = Some(first);
+    loop {
+        let (listener, ino) = wait_for_socket(&path, &mut next, retry, &shared).await;
+        *lock_any(&bound) = Some(ino);
+        let mut checked = tokio::time::Instant::now();
+        loop {
+            if let Ok(r) = tokio::time::timeout(retry, listener.accept()).await {
+                match r {
+                    Ok((stream, _)) => {
+                        tokio::spawn(serve_peer(stream, shared.clone()));
+                    }
+                    Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
+                }
+            }
+            if checked.elapsed() >= retry {
+                checked = tokio::time::Instant::now();
+                if !still_ours(&path, ino) {
+                    eprintln!("pap interim: the socket file was replaced; claiming it again");
+                    break;
+                }
+            }
+        }
+        *lock_any(&bound) = None;
+    }
+}
+
+/// Whether the file at `path` is still the socket with inode `ino`.
+fn still_ours(path: &Path, ino: u64) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.ino() == ino)
+}
+
+/// Claims the socket every `retry` until it is this helper's.
+async fn wait_for_socket(
+    path: &Path,
+    next: &mut Option<std::io::Result<Claim>>,
+    retry: Duration,
+    shared: &Shared,
+) -> (tokio::net::UnixListener, u64) {
     let mut said = false;
-    let listener = loop {
+    let mut fulls = 0;
+    loop {
         let c = match next.take() {
             Some(c) => c,
-            None => claim(&path, &*shared.peers),
+            None => claim(path, &*shared.peers, fulls >= FULL_TRIES),
         };
         match c {
             Ok(Claim::Bound(l, ino)) => {
-                *lock_any(&bound) = Some(ino);
                 if said {
                     eprintln!("pap interim: the socket is this helper's now");
                 }
-                break l;
+                return (l, ino);
             }
-            Ok(Claim::Held) if !said => {
-                eprintln!("pap interim: another helper holds the socket; waiting for it");
-                said = true;
+            Ok(Claim::Full) => fulls += 1,
+            Ok(Claim::Held | Claim::Moved) => {
+                fulls = 0;
+                if !said {
+                    eprintln!("pap interim: another helper holds the socket; waiting for it");
+                    said = true;
+                }
             }
-            Err(e) if !said => {
-                eprintln!("pap interim: the socket didn't start: {e}; trying again");
-                said = true;
+            Err(e) => {
+                fulls = 0;
+                if !said {
+                    eprintln!("pap interim: the socket didn't start: {e}; trying again");
+                    said = true;
+                }
             }
-            _ => {}
         }
         tokio::time::sleep(retry).await;
-    };
-    loop {
-        let Ok((stream, _)) = listener.accept().await else {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            continue;
-        };
-        tokio::spawn(serve_peer(stream, shared.clone()));
     }
 }
 

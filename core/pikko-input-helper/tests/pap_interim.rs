@@ -21,9 +21,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pap::interim::{
-    AllowedExes, ExeId, LOG_EVERY, LogGate, MAX_MESSAGE, NativeSource, PREFIX_LEN, PeerKind, Peers,
-    Reassembler, SOCKET, SharedSources, SurfaceName, Taken, TooBig, frame_of, hello_surface,
-    listen, listen_with, message, shell_sources, window_sources,
+    AllowedExes, ExeId, FULL_TRIES, LOG_EVERY, LogGate, MAX_MESSAGE, NativeSource, PREFIX_LEN,
+    PeerKind, Peers, Reassembler, SOCKET, SharedSources, SurfaceName, Taken, TooBig, frame_of,
+    hello_surface, listen, listen_with, message, remove_if, shell_sources, window_sources,
 };
 use pap_schema::{Body, HEADER_LEN, encode_frame, encode_parts, pb};
 use pap_tree::{Mirror, Node, Role};
@@ -201,6 +201,12 @@ const HELPER_EXE: &str = "/usr/bin/pikko-input-helper";
 struct FakePeers {
     client: ExeId,
     server: Option<ExeId>,
+    /// Every probe finds the socket's queue full.
+    full: bool,
+    /// Run once, during the first probe (before its answer).
+    during_probe: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Probes made.
+    probes: std::sync::atomic::AtomicU32,
 }
 
 #[allow(non_snake_case)]
@@ -208,6 +214,9 @@ fn FakePeers(client: ExeId) -> FakePeers {
     FakePeers {
         client,
         server: None,
+        full: false,
+        during_probe: Mutex::new(None),
+        probes: Default::default(),
     }
 }
 
@@ -220,6 +229,17 @@ impl Peers for FakePeers {
     }
     fn me(&self) -> Option<ExeId> {
         Some(exe(HELPER_EXE, 300))
+    }
+    fn probe(&self, path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+        self.probes
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if let Some(f) = self.during_probe.lock().unwrap().take() {
+            f();
+        }
+        if self.full {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        pap::interim::connect_now(path)
     }
     fn stat(&self, p: &Path) -> Option<(u64, u64)> {
         installed(p)
@@ -433,9 +453,20 @@ fn ino(p: &Path) -> u64 {
 /// Peers for a helper whose socket finds `server` already serving.
 fn served_by(server: Option<ExeId>) -> Arc<FakePeers> {
     Arc::new(FakePeers {
-        client: exe(APP_EXE, 100),
         server,
+        ..FakePeers(exe(APP_EXE, 100))
     })
+}
+
+/// Waits (up to 2 s) for `f`.
+async fn until(f: impl Fn() -> bool) -> bool {
+    for _ in 0..200 {
+        if f() {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    false
 }
 
 #[tokio::test]
@@ -538,6 +569,168 @@ async fn a_helper_leaves_its_successors_socket() {
     assert_eq!(ino(&sock), theirs);
     drop(new);
     assert!(!sock.exists());
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[tokio::test]
+async fn a_squatter_cant_stall_the_helper_with_a_full_queue() {
+    let rt = runtime("full");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    let _squatter = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let theirs = ino(&sock);
+    let peers = Arc::new(FakePeers {
+        full: true,
+        ..FakePeers(exe(APP_EXE, 100))
+    });
+    let retry = Duration::from_millis(30);
+    let l = listen_with(&cfg, Arc::default(), peers.clone(), retry)
+        .unwrap()
+        .unwrap();
+    // A full queue may be a helper busy for a moment: not taken at once...
+    assert!(!l.bound());
+    assert_eq!(ino(&sock), theirs);
+    // ...but a queue that stays full is taken after FULL_TRIES tries.
+    assert!(until(|| l.bound()).await, "the helper waited forever");
+    assert_eq!(
+        peers.probes.load(std::sync::atomic::Ordering::SeqCst),
+        FULL_TRIES + 1,
+        "FULL_TRIES full answers, then the one it takes"
+    );
+    assert_ne!(ino(&sock), theirs);
+    drop(l);
+    assert!(!sock.exists());
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+/// The same with a real squatter (Linux: a listener with the shortest
+/// queue, filled by itself, that never accepts).
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_real_full_queue_is_taken_back() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    let rt = runtime("realfull");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    // SAFETY: plain socket calls on a descriptor we own.
+    let _squatter = unsafe {
+        let fd = OwnedFd::from_raw_fd(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0));
+        let mut addr: libc::sockaddr_un = std::mem::zeroed();
+        addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+        for (d, b) in addr.sun_path.iter_mut().zip(sock.as_os_str().as_bytes()) {
+            *d = *b as libc::c_char;
+        }
+        let len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+        assert_eq!(libc::bind(fd.as_raw_fd(), (&raw const addr).cast(), len), 0);
+        assert_eq!(libc::listen(fd.as_raw_fd(), 0), 0);
+        fd
+    };
+    let mut queued = Vec::new();
+    while let Ok(s) = pap::interim::connect_now(&sock) {
+        queued.push(s);
+        assert!(queued.len() < 64, "the queue never filled");
+    }
+    let theirs = ino(&sock);
+    let l = listen_with(
+        &cfg,
+        Arc::default(),
+        served_by(None),
+        Duration::from_millis(30),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(until(|| l.bound()).await, "the helper waited forever");
+    assert_ne!(ino(&sock), theirs);
+    drop(l);
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[test]
+fn only_the_file_probed_is_removed() {
+    let rt = runtime("rmif");
+    let f = rt.join("s");
+    std::fs::write(&f, b"").unwrap();
+    let n = ino(&f);
+    assert!(!remove_if(&f, n + 1), "another file is left alone");
+    assert!(f.exists());
+    assert!(remove_if(&f, n));
+    assert!(!f.exists());
+    assert!(remove_if(&f, n), "nothing there: free");
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[tokio::test]
+async fn a_socket_bound_during_the_probe_is_not_removed() {
+    // Two helpers race on a stale file: while this one probes it, the
+    // other removes it and binds its own. This one must not unlink that.
+    let rt = runtime("race");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(&sock).unwrap());
+    let other: Arc<Mutex<Option<std::os::unix::net::UnixListener>>> = Arc::default();
+    let (o, p) = (other.clone(), sock.clone());
+    let peers = Arc::new(FakePeers {
+        during_probe: Mutex::new(Some(Box::new(move || {
+            std::fs::remove_file(&p).unwrap();
+            *o.lock().unwrap() = Some(std::os::unix::net::UnixListener::bind(&p).unwrap());
+        }))),
+        ..FakePeers(exe(APP_EXE, 100))
+    });
+    let l = listen_with(&cfg, Arc::default(), peers, Duration::from_secs(60))
+        .unwrap()
+        .unwrap();
+    assert!(other.lock().unwrap().is_some(), "the race was run");
+    let theirs = ino(&sock);
+    assert!(!l.bound());
+    assert!(sock.exists(), "the other helper's socket was unlinked");
+    drop(l);
+    assert_eq!(ino(&sock), theirs, "and left alone on exit");
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[tokio::test]
+async fn a_helper_claims_its_path_again_when_the_file_is_replaced() {
+    let rt = runtime("rebind");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    let retry = Duration::from_millis(30);
+    let l = listen_with(&cfg, Arc::default(), served_by(None), retry)
+        .unwrap()
+        .unwrap();
+    let mine = ino(&sock);
+    // Someone unlinks it and binds their own: the helper's socket is an
+    // orphan nobody can reach. Within a RETRY it takes the path back.
+    std::fs::remove_file(&sock).unwrap();
+    let _squatter = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let theirs = ino(&sock);
+    assert!(
+        until(|| sock.exists() && ino(&sock) != theirs && l.bound()).await,
+        "the helper never claimed its path again"
+    );
+    assert_ne!(ino(&sock), mine);
+    drop(l);
+    assert!(!sock.exists());
+
+    // If it is another helper's now, it waits, and leaves it on exit.
+    let l = listen_with(
+        &cfg,
+        Arc::default(),
+        served_by(Some(exe(HELPER_EXE, 300))),
+        retry,
+    )
+    .unwrap()
+    .unwrap();
+    assert!(l.bound());
+    std::fs::remove_file(&sock).unwrap();
+    let _helper = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let theirs = ino(&sock);
+    assert!(until(|| !l.bound()).await, "it kept serving an orphan");
+    drop(l);
+    assert_eq!(ino(&sock), theirs);
     let _ = std::fs::remove_dir_all(&rt);
 }
 

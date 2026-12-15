@@ -484,8 +484,6 @@ fn take(l: &mut Link, payload: &[u8], events: &mut Vec<Event>) -> bool {
     }
 }
 
-/// `$XDG_RUNTIME_DIR/pikko/pap/interim.sock`, when the folder is an
-/// absolute path.
 /// Whether the program serving the connection `fd` is the installed helper
 /// of this user (Linux; elsewhere nothing is).
 pub fn installed_helper(fd: BorrowedFd<'_>) -> bool {
@@ -650,6 +648,8 @@ pub fn connect_now(path: &Path) -> std::io::Result<UnixStream> {
     }
 }
 
+/// `$XDG_RUNTIME_DIR/pikko/pap/interim.sock`, when the folder is an
+/// absolute path.
 pub fn socket_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
