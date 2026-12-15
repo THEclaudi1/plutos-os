@@ -19,3 +19,5 @@ Run from this folder (`mobile/`):
   (iOS needs `cd ios && pod install` first)
 
 Building Android locally needs JDK 17 (newer JDKs fail Gradle).
+
+`index.js` loads two polyfills first (`react-native-get-random-values` and `react-native-url-polyfill/auto`), so crypto randomness and a full `URL` are available to the link code.

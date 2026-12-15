@@ -34,6 +34,7 @@ export function relayUrl(u: string, opts: QrOptions = {}): string | null {
   }
   if (url.username || url.password || url.hash) return null;
   const local = url.hostname === "127.0.0.1" || url.hostname === "localhost";
+  // Accepting https:/http: and mapping them to wss/ws is intentional, carried over from #56.
   let scheme: "ws" | "wss";
   if (url.protocol === "https:" || url.protocol === "wss:") {
     scheme = "wss";
