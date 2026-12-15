@@ -568,14 +568,27 @@ impl AppWindow {
     /// Destroys the view; the window stays. `terminate`: every view of the
     /// app is going (the app is hidden), so the shared web process is ended
     /// now instead of when the last view's last reference is dropped.
-    fn release_view(&self, terminate: bool) {
+    fn release_view(self: &Rc<Self>, terminate: bool) {
         self.page_ready.set(false);
         // The page's tree goes with its view (closed, crashed, or the app
         // hidden): the carrier's connection closes, and the helper drops the
         // window's tree and reads the window through AT-SPI again. A new
         // view's page opens a new surface and sends a fresh snapshot.
+        // In use right now (a page message being handled): taken as soon
+        // as it is free, unless a new view has come by then (its page uses
+        // the surface and snapshots afresh).
         if let Ok(mut pap) = self.pap.try_borrow_mut() {
             pap.take();
+        } else {
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(win) = weak.upgrade()
+                    && win.view.borrow().is_none()
+                    && let Ok(mut pap) = win.pap.try_borrow_mut()
+                {
+                    pap.take();
+                }
+            });
         }
         self.window.set_child(None::<&gtk4::Widget>);
         if let Some(v) = self.view.borrow_mut().take()

@@ -11,6 +11,10 @@
 //!   are used, F48) whose features name the surface, `app_id=<id>` or
 //!   `shell=<surface>`. The helper checks who connected (the installed
 //!   `pikko-app` or `pikko-shell` only) and answers with its own Hello.
+//!   The carrier checks first too: before it sends anything, the program
+//!   serving the socket must be the installed `pikko-input-helper` of the
+//!   same user ([`installed_helper`]); anything else is hung up on and
+//!   asked again later, so a program squatting on the path gets no tree.
 //! - Until that answer nothing is sent and the surface is not observed; with
 //!   it the surface is observed (its pages snapshot their trees). A later
 //!   Hello from the helper asks for everything again (observed goes off and
@@ -20,7 +24,8 @@
 //!   surface is no longer observed; the host tries again later
 //!   ([`connect`](InterimCarrier::connect)). Dropping the carrier closes
 //!   the connection, and the helper drops the surface's tree.
-//! - Nothing blocks: the socket is non-blocking; bytes the helper hasn't
+//! - Nothing blocks: connecting never waits (a helper with a full queue is
+//!   asked again later), the socket is non-blocking; bytes the helper hasn't
 //!   taken yet wait, up to [`MAX_QUEUED`], and past that the connection is
 //!   dropped (the helper is stuck) and made again later, with the whole
 //!   tree.
@@ -32,8 +37,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
 use std::net::Shutdown;
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use pap_schema::{Body, HEADER_LEN, MAGIC, MAX_PART_BYTES, decode_frame, encode_frame, pb};
@@ -49,6 +55,8 @@ pub const PREFIX_LEN: usize = 8;
 pub const MAX_MESSAGE: usize = HEADER_LEN + MAX_PART_BYTES;
 /// Bytes that may wait for the helper before the connection is dropped.
 pub const MAX_QUEUED: usize = 16 * 1024 * 1024;
+/// Where the helper is installed.
+pub const HELPER_EXE: &str = "/usr/bin/pikko-input-helper";
 /// What a surface's provider sends (its Hello).
 pub const FEATURES: &[&str] = &["snapshot_parts", "text_delta"];
 
@@ -192,6 +200,8 @@ pub struct InterimCarrier {
     /// Called when bytes wait for the socket (the host then calls
     /// [`writable`](InterimCarrier::writable) once it takes more).
     on_blocked: RefCell<Option<Rc<dyn Fn()>>>,
+    /// Whether the program serving a new connection is the helper.
+    server_ok: Box<dyn Fn(BorrowedFd<'_>) -> bool>,
 }
 
 impl InterimCarrier {
@@ -221,7 +231,18 @@ impl InterimCarrier {
             on_invoke: RefCell::new(None),
             on_observed: RefCell::new(None),
             on_blocked: RefCell::new(None),
+            server_ok: Box::new(installed_helper),
         }
+    }
+
+    /// The same carrier, taking a connection only when `ok` says its
+    /// server is the helper (tests; the default is [`installed_helper`]).
+    pub fn with_server_check(
+        mut self,
+        ok: impl Fn(BorrowedFd<'_>) -> bool + 'static,
+    ) -> InterimCarrier {
+        self.server_ok = Box::new(ok);
+        self
     }
 
     pub fn tag(&self) -> u32 {
@@ -241,10 +262,13 @@ impl InterimCarrier {
         let Some(path) = &self.path else {
             return false;
         };
-        let Ok(stream) = UnixStream::connect(path) else {
+        // Never waits: a helper with a full queue is asked again later.
+        let Ok(stream) = connect_now(path) else {
             return false;
         };
-        if stream.set_nonblocking(true).is_err() {
+        if !(self.server_ok)(stream.as_fd()) {
+            // Not the helper: it gets nothing, not even the Hello.
+            let _ = stream.shutdown(Shutdown::Both);
             return false;
         }
         let Some(hello) = message(self.tag, &self.hello()) else {
@@ -462,6 +486,170 @@ fn take(l: &mut Link, payload: &[u8], events: &mut Vec<Event>) -> bool {
 
 /// `$XDG_RUNTIME_DIR/pikko/pap/interim.sock`, when the folder is an
 /// absolute path.
+/// Whether the program serving the connection `fd` is the installed helper
+/// of this user (Linux; elsewhere nothing is).
+pub fn installed_helper(fd: BorrowedFd<'_>) -> bool {
+    let want = helper_exe();
+    is_helper(server_of(fd).as_ref(), &want, stat(&want))
+}
+
+/// The helper's path: [`HELPER_EXE`]; test builds may name another with
+/// `PIKKO_PAP_HELPER_EXE` (absolute).
+fn helper_exe() -> PathBuf {
+    #[cfg(feature = "test-hooks")]
+    if let Some(p) = std::env::var_os("PIKKO_PAP_HELPER_EXE")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        return p;
+    }
+    PathBuf::from(HELPER_EXE)
+}
+
+/// A program, as the kernel showed it: its path, device and inode.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exe {
+    pub path: PathBuf,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// The server is the helper: the program it runs is at `want` and is the
+/// file there now (`stat`: its device and inode), not one replaced since.
+pub fn is_helper(server: Option<&Exe>, want: &Path, stat: Option<(u64, u64)>) -> bool {
+    match (server, stat) {
+        (Some(e), Some((dev, ino))) => e.path == want && e.dev == dev && e.ino == ino,
+        _ => false,
+    }
+}
+
+fn stat(p: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+}
+
+/// The program serving the socket that `fd` reached, of this user, pinned
+/// with a pidfd while its `/proc` entries are read.
+///
+/// `SO_PEERPIDFD` needs Linux 6.5; Plutos targets Ubuntu 26.04, whose kernel
+/// has it, so without it no server is the helper (fail closed).
+#[cfg(target_os = "linux")]
+fn server_of(fd: BorrowedFd<'_>) -> Option<Exe> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::MetadataExt;
+    /// asm-generic's number (x86_64 and aarch64), Linux 6.5 and later.
+    const SO_PEERPIDFD: libc::c_int = 77;
+    let fd = fd.as_raw_fd();
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` are valid for writes of their sizes.
+    let r = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    // SAFETY: geteuid has no preconditions.
+    if r != 0 || cred.pid <= 0 || cred.uid != unsafe { libc::geteuid() } {
+        return None;
+    }
+    let mut pidfd: libc::c_int = -1;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: as above.
+    let r = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            SO_PEERPIDFD,
+            (&raw mut pidfd).cast(),
+            &mut len,
+        )
+    };
+    if r != 0 || pidfd < 0 {
+        return None;
+    }
+    // SAFETY: the kernel just gave us this descriptor; we own it.
+    let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
+    let link = format!("/proc/{}/exe", cred.pid);
+    let path = std::fs::read_link(&link).ok()?;
+    let meta = std::fs::metadata(&link).ok()?;
+    // Still the same process: the pid wasn't reused while /proc was read.
+    // SAFETY: a signal-0 probe on a pidfd we own; null info is allowed.
+    let alive = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            0,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    } == 0;
+    alive.then(|| Exe {
+        path,
+        dev: meta.dev(),
+        ino: meta.ino(),
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn server_of(_fd: BorrowedFd<'_>) -> Option<Exe> {
+    None
+}
+
+/// Connects to `path` without waiting: a socket whose queue is full is an
+/// error, not a wait. The connection is non-blocking.
+pub fn connect_now(path: &Path) -> std::io::Result<UnixStream> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a plain C struct, all zeroes is valid.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidInput,
+            "socket path too long",
+        ));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (d, b) in addr.sun_path.iter_mut().zip(bytes) {
+        *d = *b as libc::c_char;
+    }
+    // SAFETY: socket calls on a descriptor we own; `addr` is valid.
+    unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        let raw = fd.as_raw_fd();
+        if libc::fcntl(raw, libc::F_SETFD, libc::FD_CLOEXEC) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fl = libc::fcntl(raw, libc::F_GETFL);
+        if fl < 0 || libc::fcntl(raw, libc::F_SETFL, fl | libc::O_NONBLOCK) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+        if libc::connect(raw, (&raw const addr).cast(), len) != 0 {
+            let e = std::io::Error::last_os_error();
+            // EINPROGRESS: not connected yet; as good as a full queue.
+            return Err(if e.raw_os_error() == Some(libc::EINPROGRESS) {
+                ErrorKind::WouldBlock.into()
+            } else {
+                e
+            });
+        }
+        Ok(UnixStream::from(fd))
+    }
+}
+
 pub fn socket_path() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -518,6 +706,11 @@ mod tests {
     use pap_schema::{FrameKind, decode_frame};
 
     use super::*;
+
+    /// A carrier that takes any server as the helper.
+    fn trusted(path: Option<PathBuf>, surface: InterimSurface, tag: u32) -> InterimCarrier {
+        InterimCarrier::at(path, surface, tag).with_server_check(|_| true)
+    }
 
     fn listener(name: &str) -> (PathBuf, UnixListener) {
         let dir = std::env::temp_dir().join(format!("papc-{name}-{}", std::process::id()));
@@ -583,7 +776,7 @@ mod tests {
     #[test]
     fn hello_first_then_frames_tagged_and_invokes_back() {
         let (path, l) = listener("flow");
-        let c = InterimCarrier::at(
+        let c = trusted(
             Some(path),
             InterimSurface::App("org.pikkoos.Notes".into()),
             9,
@@ -683,7 +876,7 @@ mod tests {
         ];
         for (why, bytes) in cases {
             let (path, l) = listener("rule");
-            let c = InterimCarrier::at(Some(path), InterimSurface::Shell("dock".into()), 9);
+            let c = trusted(Some(path), InterimSurface::Shell("dock".into()), 9);
             let seen = watch(&c);
             assert!(c.connect());
             let (mut h, _) = l.accept().unwrap();
@@ -702,19 +895,127 @@ mod tests {
     }
 
     #[test]
+    fn a_server_that_isnt_the_helper_gets_nothing() {
+        let (path, l) = listener("squat");
+        let helper = Rc::new(Cell::new(false));
+        let asked = Rc::new(Cell::new(0));
+        let (h2, a2) = (helper.clone(), asked.clone());
+        let c = InterimCarrier::at(
+            Some(path),
+            InterimSurface::App("org.pikkoos.Notes".into()),
+            4,
+        )
+        .with_server_check(move |_| {
+            a2.set(a2.get() + 1);
+            h2.get()
+        });
+        let seen = watch(&c);
+        // A squatter: hung up on before a byte is sent, not even the Hello.
+        assert!(!c.connect());
+        assert_eq!(asked.get(), 1);
+        assert!(!c.is_connected());
+        let (mut squatter, _) = l.accept().unwrap();
+        // (Some kernels refuse a timeout on a socket already hung up on.)
+        let _ = squatter.set_read_timeout(Some(Duration::from_secs(2)));
+        let mut got = Vec::new();
+        squatter.read_to_end(&mut got).unwrap();
+        assert!(got.is_empty(), "the squatter got {} bytes", got.len());
+        c.send(encode_frame(1, 0, &Body::Settle(pb::Settle { busy: true })));
+        assert!(seen.observed.borrow().is_empty());
+        // Asked again later, once the helper serves it.
+        helper.set(true);
+        assert!(c.connect());
+        let (mut h, _) = l.accept().unwrap();
+        let (tag, first) = read_message(&mut h).unwrap();
+        assert_eq!(tag, 4);
+        assert_eq!(
+            decode_frame(&first, MAX_PART_BYTES).unwrap().header.kind,
+            FrameKind::Hello as u16
+        );
+    }
+
+    #[test]
+    fn the_helper_is_the_installed_file_itself() {
+        let want = Path::new(HELPER_EXE);
+        let exe = |path: &str, ino| Exe {
+            path: path.into(),
+            dev: 8,
+            ino,
+        };
+        assert!(is_helper(Some(&exe(HELPER_EXE, 5)), want, Some((8, 5))));
+        // Another program, or one squatting under another name.
+        assert!(!is_helper(
+            Some(&exe("/usr/bin/python3", 5)),
+            want,
+            Some((8, 5))
+        ));
+        assert!(!is_helper(
+            Some(&exe("/tmp/pikko-input-helper", 5)),
+            want,
+            Some((8, 5))
+        ));
+        // The file was replaced since (an update, or a swap): not it.
+        assert!(!is_helper(Some(&exe(HELPER_EXE, 5)), want, Some((8, 6))));
+        assert!(!is_helper(Some(&exe(HELPER_EXE, 5)), want, Some((9, 5))));
+        // Unknown server (another user, an old kernel), or no file.
+        assert!(!is_helper(None, want, Some((8, 5))));
+        assert!(!is_helper(Some(&exe(HELPER_EXE, 5)), want, None));
+        // Off Linux, and for this test process, nothing is the helper.
+        let (path, l) = listener("real");
+        let s = connect_now(&path).unwrap();
+        assert!(!installed_helper(s.as_fd()));
+        drop(l);
+    }
+
+    /// Linux only: other kernels queue Unix connections without this limit.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn connecting_never_waits_for_a_full_queue() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::ffi::OsStrExt;
+        // A listener with the shortest queue, never accepting.
+        let dir = std::env::temp_dir().join(format!("papc-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("i.sock");
+        // SAFETY: plain socket calls on a descriptor we own.
+        let _listener = unsafe {
+            let fd = OwnedFd::from_raw_fd(libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0));
+            let mut addr: libc::sockaddr_un = std::mem::zeroed();
+            addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+            for (d, b) in addr.sun_path.iter_mut().zip(path.as_os_str().as_bytes()) {
+                *d = *b as libc::c_char;
+            }
+            let len = std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t;
+            assert_eq!(libc::bind(fd.as_raw_fd(), (&raw const addr).cast(), len), 0);
+            assert_eq!(libc::listen(fd.as_raw_fd(), 0), 0);
+            fd
+        };
+        let mut queued = Vec::new();
+        while let Ok(s) = connect_now(&path) {
+            queued.push(s);
+            assert!(queued.len() < 64, "the queue never filled");
+        }
+        let c = trusted(Some(path), InterimSurface::Shell("dock".into()), 1);
+        let start = Instant::now();
+        assert!(!c.connect());
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
     fn no_socket_means_no_connection_and_dropping_closes() {
-        let c = InterimCarrier::at(None, InterimSurface::App("org.pikkoos.Notes".into()), 1);
+        let c = trusted(None, InterimSurface::App("org.pikkoos.Notes".into()), 1);
         assert!(!c.connect());
         let (path, l) = listener("drop");
         let missing = path.with_file_name("none.sock");
-        let c = InterimCarrier::at(
+        let c = trusted(
             Some(missing),
             InterimSurface::App("org.pikkoos.Notes".into()),
             1,
         );
         assert!(!c.connect());
 
-        let c = InterimCarrier::at(
+        let c = trusted(
             Some(path),
             InterimSurface::App("org.pikkoos.Notes".into()),
             1,
@@ -736,7 +1037,7 @@ mod tests {
     #[test]
     fn a_helper_that_stops_reading_is_dropped_not_waited_for() {
         let (path, l) = listener("stuck");
-        let c = InterimCarrier::at(
+        let c = trusted(
             Some(path),
             InterimSurface::App("org.pikkoos.Notes".into()),
             2,

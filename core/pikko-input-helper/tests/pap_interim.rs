@@ -15,14 +15,15 @@ mod pikko;
 mod walk;
 
 use std::ffi::OsString;
+use std::os::fd::BorrowedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pap::interim::{
-    AllowedExes, ExeId, MAX_MESSAGE, NativeSource, PREFIX_LEN, PeerKind, Peers, Reassembler,
-    SOCKET, SharedSources, SurfaceName, Taken, TooBig, frame_of, hello_surface, listen, message,
-    shell_sources, window_sources,
+    AllowedExes, ExeId, LOG_EVERY, LogGate, MAX_MESSAGE, NativeSource, PREFIX_LEN, PeerKind, Peers,
+    Reassembler, SOCKET, SharedSources, SurfaceName, Taken, TooBig, frame_of, hello_surface,
+    listen, listen_with, message, shell_sources, window_sources,
 };
 use pap_schema::{Body, HEADER_LEN, encode_frame, encode_parts, pb};
 use pap_tree::{Mirror, Node, Role};
@@ -192,12 +193,33 @@ fn installed(p: &Path) -> Option<(u64, u64)> {
     }
 }
 
-/// Answers every peer as `exe` (pid 4242).
-struct FakePeers(ExeId);
+/// The helper's own program, in these tests.
+const HELPER_EXE: &str = "/usr/bin/pikko-input-helper";
+
+/// Answers every connecting peer as `client` (pid 4242), and the server of
+/// a socket as `server` (None: unknown). This program is [`HELPER_EXE`].
+struct FakePeers {
+    client: ExeId,
+    server: Option<ExeId>,
+}
+
+#[allow(non_snake_case)]
+fn FakePeers(client: ExeId) -> FakePeers {
+    FakePeers {
+        client,
+        server: None,
+    }
+}
 
 impl Peers for FakePeers {
-    fn peer(&self, _s: &tokio::net::UnixStream) -> Option<(i32, ExeId)> {
-        Some((4242, self.0.clone()))
+    fn peer(&self, _fd: BorrowedFd<'_>) -> Option<(i32, ExeId)> {
+        Some((4242, self.client.clone()))
+    }
+    fn server(&self, _fd: BorrowedFd<'_>) -> Option<(i32, ExeId)> {
+        self.server.clone().map(|e| (4343, e))
+    }
+    fn me(&self) -> Option<ExeId> {
+        Some(exe(HELPER_EXE, 300))
     }
     fn stat(&self, p: &Path) -> Option<(u64, u64)> {
         installed(p)
@@ -395,11 +417,140 @@ async fn listener_absent_without_flag() {
     assert_eq!(m.permissions().mode() & 0o777, 0o600);
     let dir = std::fs::metadata(sock.parent().unwrap()).unwrap();
     assert_eq!(dir.permissions().mode() & 0o777, 0o700);
-    // A second helper doesn't take the socket from the first.
-    assert!(listen(&cfg, Arc::default(), Arc::new(FakePeers(exe(APP_EXE, 100)))).is_err());
     drop(l);
     assert!(!sock.exists());
     let _ = std::fs::remove_dir_all(&rt);
+}
+
+// ---- who holds the socket ------------------------------------------------------
+
+/// The socket file's inode.
+fn ino(p: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::symlink_metadata(p).unwrap().ino()
+}
+
+/// Peers for a helper whose socket finds `server` already serving.
+fn served_by(server: Option<ExeId>) -> Arc<FakePeers> {
+    Arc::new(FakePeers {
+        client: exe(APP_EXE, 100),
+        server,
+    })
+}
+
+#[tokio::test]
+async fn a_squatter_is_refused_and_replaced() {
+    // Another program of the user's, or one with the helper's name but not
+    // its file, or one the kernel can't tell: the socket is taken back.
+    for (why, server) in [
+        ("another program", Some(exe("/usr/bin/python3", 7))),
+        (
+            "a copy elsewhere",
+            Some(exe("/tmp/pikko-input-helper", 300)),
+        ),
+        ("the name, another file", Some(exe(HELPER_EXE, 301))),
+        ("unknown", None),
+    ] {
+        let rt = runtime("squat");
+        let cfg = config(&rt, Some("1"));
+        let sock = rt.join(SOCKET);
+        std::fs::create_dir_all(sock.parent().unwrap()).unwrap();
+        let squatter = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+        let theirs = ino(&sock);
+        let l = listen(&cfg, Arc::default(), served_by(server))
+            .unwrap()
+            .unwrap();
+        assert!(l.bound(), "{why}");
+        assert_ne!(ino(&sock), theirs, "{why}: the socket is the helper's own");
+        // Apps reach the helper, not the squatter.
+        let _app = tokio::net::UnixStream::connect(&sock).await.unwrap();
+        squatter.set_nonblocking(true).unwrap();
+        assert!(squatter.accept().is_ok(), "{why}: the helper's own probe");
+        assert!(
+            squatter.accept().is_err(),
+            "{why}: the squatter got a client"
+        );
+        drop(l);
+        assert!(!sock.exists(), "{why}");
+        let _ = std::fs::remove_dir_all(&rt);
+    }
+}
+
+#[tokio::test]
+async fn a_helper_waits_for_the_one_before_it() {
+    let rt = runtime("retry");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    let old = listen(&cfg, Arc::default(), served_by(None))
+        .unwrap()
+        .unwrap();
+    let first = ino(&sock);
+    // The old helper serves it (it is this same program): the new one
+    // neither takes it nor gives up.
+    let new = listen_with(
+        &cfg,
+        Arc::default(),
+        served_by(Some(exe(HELPER_EXE, 300))),
+        Duration::from_millis(20),
+    )
+    .unwrap()
+    .unwrap();
+    assert!(!new.bound());
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!new.bound());
+    assert_eq!(ino(&sock), first, "the old helper keeps it");
+    // The old one stops: the new one takes the socket by itself.
+    drop(old);
+    let mut took = false;
+    for _ in 0..200 {
+        if new.bound() {
+            took = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(took, "the new helper never took the socket");
+    assert!(sock.exists());
+    drop(new);
+    assert!(!sock.exists());
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[tokio::test]
+async fn a_helper_leaves_its_successors_socket() {
+    let rt = runtime("succ");
+    let cfg = config(&rt, Some("1"));
+    let sock = rt.join(SOCKET);
+    let old = listen(&cfg, Arc::default(), served_by(None))
+        .unwrap()
+        .unwrap();
+    // A new helper took the path (here it didn't know the old one).
+    let new = listen(&cfg, Arc::default(), served_by(None))
+        .unwrap()
+        .unwrap();
+    assert!(new.bound());
+    let theirs = ino(&sock);
+    drop(old);
+    assert!(
+        sock.exists(),
+        "the old helper removed its successor's socket"
+    );
+    assert_eq!(ino(&sock), theirs);
+    drop(new);
+    assert!(!sock.exists());
+    let _ = std::fs::remove_dir_all(&rt);
+}
+
+#[test]
+fn a_refused_program_is_logged_once_a_minute() {
+    let gate = LogGate::default();
+    let t = std::time::Instant::now();
+    let py = Path::new("/usr/bin/python3");
+    assert!(gate.allow(py, t));
+    assert!(!gate.allow(py, t + Duration::from_secs(5)));
+    assert!(gate.allow(Path::new("/tmp/other"), t + Duration::from_secs(5)));
+    assert!(!gate.allow(py, t + LOG_EVERY - Duration::from_millis(1)));
+    assert!(gate.allow(py, t + LOG_EVERY));
 }
 
 // ---- invokes -----------------------------------------------------------------

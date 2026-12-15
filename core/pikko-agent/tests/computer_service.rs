@@ -846,6 +846,9 @@ fn interim_setting_sets_helper_env() {
     std::fs::write(&file, "[pap]\ninterim = true\n").unwrap();
     assert!(PapSettings::load(&file).interim);
     assert!(!PapSettings::default().interim);
+    // Leaves the process's environment as it found it.
+    // SAFETY: as above.
+    unsafe { std::env::remove_var("PIKKO_PAP_INTERIM") };
 }
 
 #[tokio::test]

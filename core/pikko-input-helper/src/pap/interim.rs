@@ -6,7 +6,12 @@
 //!   (`PIKKO_PAP_INTERIM=1`, which agentd sets from `[pap] interim`). With
 //!   it off nothing is created: no folder, no socket file.
 //! - The socket is `$XDG_RUNTIME_DIR/pikko/pap/interim.sock` (folder 0700,
-//!   socket 0600).
+//!   socket 0600). Only a helper holds it: a socket file another program
+//!   answers on (or nobody does) is removed and bound again; while another
+//!   helper answers (one still shutting down) this one tries again every
+//!   [`RETRY`] rather than going without. A helper removes the file when it
+//!   stops only if it is still the one it bound. The hosts check the other
+//!   way too: they send nothing until the server is the installed helper.
 //! - A peer is kept only if it runs the installed `pikko-app` or
 //!   `pikko-shell` ([`AllowedExes::kind_of`]): `SO_PEERCRED` names its pid,
 //!   `SO_PEERPIDFD` pins that process, `/proc/<pid>/exe` must be exactly the
@@ -33,6 +38,7 @@
 //!   source and its tree are removed, and pending invokes end unanswered.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -237,8 +243,18 @@ impl AllowedExes {
 
 /// Tells who is on the other end of a connection.
 pub trait Peers: Send + Sync + 'static {
-    /// The peer's pid and program, or None when it can't be told for sure.
-    fn peer(&self, s: &UnixStream) -> Option<(i32, ExeId)>;
+    /// The process on the other end of an accepted connection `fd`, and the
+    /// program it runs; None when it can't be told for sure.
+    fn peer(&self, fd: BorrowedFd<'_>) -> Option<(i32, ExeId)>;
+
+    /// The process serving the socket a connection `fd` reached (for the
+    /// kernel, the same question as [`peer`](Self::peer)).
+    fn server(&self, fd: BorrowedFd<'_>) -> Option<(i32, ExeId)> {
+        self.peer(fd)
+    }
+
+    /// This program.
+    fn me(&self) -> Option<ExeId>;
 
     /// The device and inode of `p` (following links).
     fn stat(&self, p: &Path) -> Option<(u64, u64)> {
@@ -253,75 +269,176 @@ pub struct ProcPeers;
 
 #[cfg(target_os = "linux")]
 impl Peers for ProcPeers {
-    fn peer(&self, s: &UnixStream) -> Option<(i32, ExeId)> {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    fn peer(&self, fd: BorrowedFd<'_>) -> Option<(i32, ExeId)> {
+        proc_peer(fd)
+    }
+
+    fn me(&self) -> Option<ExeId> {
         use std::os::unix::fs::MetadataExt;
-        /// asm-generic's number (x86_64 and aarch64), Linux 6.5 and later.
-        const SO_PEERPIDFD: libc::c_int = 77;
-        let fd = s.as_raw_fd();
-        let mut cred = libc::ucred {
-            pid: 0,
-            uid: 0,
-            gid: 0,
-        };
-        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
-        // SAFETY: `cred` and `len` are valid for writes of their sizes.
-        let r = unsafe {
-            libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                libc::SO_PEERCRED,
-                (&raw mut cred).cast(),
-                &mut len,
-            )
-        };
-        // SAFETY: geteuid has no preconditions.
-        if r != 0 || cred.pid <= 0 || cred.uid != unsafe { libc::geteuid() } {
-            return None;
-        }
-        let mut pidfd: libc::c_int = -1;
-        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-        // SAFETY: as above.
-        let r = unsafe {
-            libc::getsockopt(
-                fd,
-                libc::SOL_SOCKET,
-                SO_PEERPIDFD,
-                (&raw mut pidfd).cast(),
-                &mut len,
-            )
-        };
-        if r != 0 || pidfd < 0 {
-            // No pidfd (an older kernel): the pid can't be pinned.
-            return None;
-        }
-        // SAFETY: the kernel just gave us this descriptor; we own it.
-        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
-        let link = format!("/proc/{}/exe", cred.pid);
-        let path = std::fs::read_link(&link).ok()?;
-        let meta = std::fs::metadata(&link).ok()?;
-        // Still the process that connected: then the pid wasn't reused
-        // while /proc was read.
-        // SAFETY: a signal-0 probe on a pidfd we own; null info is allowed.
-        let alive = unsafe {
-            libc::syscall(
-                libc::SYS_pidfd_send_signal,
-                pidfd.as_raw_fd(),
-                0,
-                std::ptr::null::<libc::siginfo_t>(),
-                0,
-            )
-        } == 0;
-        alive.then(|| {
-            (
-                cred.pid,
-                ExeId {
-                    path,
-                    dev: meta.dev(),
-                    ino: meta.ino(),
-                },
-            )
+        let path = std::fs::read_link("/proc/self/exe").ok()?;
+        let meta = std::fs::metadata("/proc/self/exe").ok()?;
+        Some(ExeId {
+            path,
+            dev: meta.dev(),
+            ino: meta.ino(),
         })
+    }
+}
+
+/// The process on the other end of `fd` (an accepted connection, or one we
+/// made: then the process that listens), pinned with a pidfd while its
+/// `/proc` entries are read. Same user only.
+///
+/// `SO_PEERPIDFD` needs Linux 6.5; Plutos targets Ubuntu 26.04, whose
+/// kernel has it, so without it every peer is refused (fail closed).
+#[cfg(target_os = "linux")]
+pub fn proc_peer(fd: BorrowedFd<'_>) -> Option<(i32, ExeId)> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::MetadataExt;
+    /// asm-generic's number (x86_64 and aarch64), Linux 6.5 and later.
+    const SO_PEERPIDFD: libc::c_int = 77;
+    let fd = fd.as_raw_fd();
+    let mut cred = libc::ucred {
+        pid: 0,
+        uid: 0,
+        gid: 0,
+    };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: `cred` and `len` are valid for writes of their sizes.
+    let r = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut cred).cast(),
+            &mut len,
+        )
+    };
+    // SAFETY: geteuid has no preconditions.
+    if r != 0 || cred.pid <= 0 || cred.uid != unsafe { libc::geteuid() } {
+        return None;
+    }
+    let mut pidfd: libc::c_int = -1;
+    let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: as above.
+    let r = unsafe {
+        libc::getsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            SO_PEERPIDFD,
+            (&raw mut pidfd).cast(),
+            &mut len,
+        )
+    };
+    if r != 0 || pidfd < 0 {
+        return None;
+    }
+    // SAFETY: the kernel just gave us this descriptor; we own it.
+    let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
+    let link = format!("/proc/{}/exe", cred.pid);
+    let path = std::fs::read_link(&link).ok()?;
+    let meta = std::fs::metadata(&link).ok()?;
+    // Still the process that connected: then the pid wasn't reused while
+    // /proc was read.
+    // SAFETY: a signal-0 probe on a pidfd we own; null info is allowed.
+    let alive = unsafe {
+        libc::syscall(
+            libc::SYS_pidfd_send_signal,
+            pidfd.as_raw_fd(),
+            0,
+            std::ptr::null::<libc::siginfo_t>(),
+            0,
+        )
+    } == 0;
+    alive.then(|| {
+        (
+            cred.pid,
+            ExeId {
+                path,
+                dev: meta.dev(),
+                ino: meta.ino(),
+            },
+        )
+    })
+}
+
+/// Connects to `path` without waiting: a socket whose queue is full is an
+/// error (`WouldBlock`), not a wait. The connection is non-blocking.
+pub fn connect_now(path: &Path) -> std::io::Result<std::os::unix::net::UnixStream> {
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+    // SAFETY: a plain zeroed C struct.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.len() >= addr.sun_path.len() || bytes.contains(&0) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "socket path too long",
+        ));
+    }
+    addr.sun_family = libc::AF_UNIX as libc::sa_family_t;
+    for (d, b) in addr.sun_path.iter_mut().zip(bytes) {
+        *d = *b as libc::c_char;
+    }
+    // SAFETY: plain socket calls on a descriptor we own; `addr` is valid.
+    unsafe {
+        let fd = libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = OwnedFd::from_raw_fd(fd);
+        use std::os::fd::AsRawFd;
+        let raw = fd.as_raw_fd();
+        let flags = libc::fcntl(raw, libc::F_GETFD);
+        if flags < 0 || libc::fcntl(raw, libc::F_SETFD, flags | libc::FD_CLOEXEC) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fl = libc::fcntl(raw, libc::F_GETFL);
+        if fl < 0 || libc::fcntl(raw, libc::F_SETFL, fl | libc::O_NONBLOCK) < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let r = libc::connect(
+            raw,
+            (&raw const addr).cast(),
+            std::mem::size_of::<libc::sockaddr_un>() as libc::socklen_t,
+        );
+        if r != 0 {
+            let e = std::io::Error::last_os_error();
+            // EINPROGRESS: not connected yet; treated as a full queue.
+            return Err(if e.raw_os_error() == Some(libc::EINPROGRESS) {
+                std::io::Error::from(std::io::ErrorKind::WouldBlock)
+            } else {
+                e
+            });
+        }
+        Ok(std::os::unix::net::UnixStream::from(fd))
+    }
+}
+
+/// Says each refused program at most once a minute (the shell and apps try
+/// again every few seconds).
+#[derive(Default)]
+pub struct LogGate {
+    said: Mutex<HashMap<PathBuf, std::time::Instant>>,
+}
+
+/// How often one refused program is logged.
+pub const LOG_EVERY: Duration = Duration::from_secs(60);
+
+impl LogGate {
+    /// True if `key` may be said now.
+    pub fn allow(&self, key: &Path, now: std::time::Instant) -> bool {
+        let mut said = self.said.lock().unwrap_or_else(|e| e.into_inner());
+        said.retain(|_, t| now.saturating_duration_since(*t) < LOG_EVERY);
+        if said.contains_key(key) {
+            return false;
+        }
+        if said.len() >= 64 {
+            // Many programs at once: say none of the new ones.
+            return false;
+        }
+        said.insert(key.to_path_buf(), now);
+        true
     }
 }
 
@@ -575,10 +692,12 @@ pub fn shell_sources(sources: &Sources) -> Vec<(String, (i32, u32))> {
 // ---- the listener -----------------------------------------------------------
 
 /// The listening socket and its accept loop. Dropping it stops both and
-/// removes the socket file (if it is still this one's).
+/// removes the socket file if the file there is still the one it bound (a
+/// helper started after it may hold the path by then).
 pub struct Listener {
     path: PathBuf,
-    ino: u64,
+    /// The inode of the socket file it bound; None while it waits.
+    bound: Arc<Mutex<Option<u64>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -586,27 +705,53 @@ impl Listener {
     pub fn path(&self) -> &Path {
         &self.path
     }
+
+    /// Whether it holds the socket (false while another helper does).
+    pub fn bound(&self) -> bool {
+        self.bound.lock().is_ok_and(|b| b.is_some())
+    }
 }
 
 impl Drop for Listener {
     fn drop(&mut self) {
         use std::os::unix::fs::MetadataExt;
         self.task.abort();
-        if std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.ino() == self.ino) {
+        let ours = *self.bound.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(ino) = ours
+            && std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.ino() == ino)
+        {
             let _ = std::fs::remove_file(&self.path);
         }
     }
 }
 
+/// How often a helper waiting for the socket tries again.
+pub const RETRY: Duration = Duration::from_secs(3);
+
 /// Starts the listener if `config.pap_interim` is on (inside a tokio
 /// runtime); Ok(None), touching nothing, when it is off. Its sources go to
 /// `sources`; `peers` tells who connected.
+///
+/// The socket file is taken unless another helper (this same program, by
+/// the peer check's rule) is serving it: a stale file, or one some other
+/// program serves, is removed and bound again. While another helper serves
+/// it (one shutting down), this one tries again every [`RETRY`].
 pub fn listen(
     config: &PikkoConfig,
     sources: SharedSources,
     peers: Arc<dyn Peers>,
 ) -> std::io::Result<Option<Listener>> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    listen_with(config, sources, peers, RETRY)
+}
+
+/// [`listen`], trying again every `retry`.
+pub fn listen_with(
+    config: &PikkoConfig,
+    sources: SharedSources,
+    peers: Arc<dyn Peers>,
+    retry: Duration,
+) -> std::io::Result<Option<Listener>> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     if !config.pap_interim {
         return Ok(None);
     }
@@ -623,35 +768,117 @@ pub fn listen(
         .mode(0o700)
         .create(dir)?;
     std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
-    if std::fs::symlink_metadata(&path).is_ok() {
-        // Another helper serving it keeps it; a stale file goes.
-        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::AddrInUse,
-                "another helper serves the PAP socket",
-            ));
-        }
-        std::fs::remove_file(&path)?;
+    let bound = Arc::new(Mutex::new(None));
+    let first = claim(&path, &*peers);
+    if let Ok(Claim::Bound(_, ino)) = &first {
+        *lock_any(&bound) = Some(*ino);
     }
-    let listener = tokio::net::UnixListener::bind(&path)?;
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-    let ino = std::fs::symlink_metadata(&path)?.ino();
-    let allowed = AllowedExes::from(&config.interim_exes);
-    let task = tokio::spawn(async move {
-        loop {
-            let Ok((stream, _)) = listener.accept().await else {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            };
-            tokio::spawn(serve_peer(
-                stream,
-                sources.clone(),
-                peers.clone(),
-                allowed.clone(),
-            ));
+    let task = tokio::spawn(serve_socket(
+        path.clone(),
+        first,
+        retry,
+        bound.clone(),
+        Shared {
+            sources,
+            peers,
+            allowed: AllowedExes::from(&config.interim_exes),
+            gate: Arc::new(LogGate::default()),
+        },
+    ));
+    Ok(Some(Listener { path, bound, task }))
+}
+
+/// What a connection needs besides itself.
+#[derive(Clone)]
+struct Shared {
+    sources: SharedSources,
+    peers: Arc<dyn Peers>,
+    allowed: AllowedExes,
+    gate: Arc<LogGate>,
+}
+
+enum Claim {
+    /// Bound, with the socket file's inode.
+    Bound(tokio::net::UnixListener, u64),
+    /// Another helper serves it.
+    Held,
+}
+
+/// Takes the socket path unless another helper serves it.
+fn claim(path: &Path, peers: &dyn Peers) -> std::io::Result<Claim> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    if std::fs::symlink_metadata(path).is_ok() {
+        match connect_now(path) {
+            Ok(s) => {
+                let helper = match (peers.server(s.as_fd()), peers.me()) {
+                    (Some((_, theirs)), Some(me)) => theirs == me,
+                    _ => false,
+                };
+                if helper {
+                    return Ok(Claim::Held);
+                }
+                // Some other program: it never gets the trees.
+                eprintln!("pap interim: the socket was held by another program; taken back");
+            }
+            // A full queue: someone serves it; ask again later.
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => return Ok(Claim::Held),
+            // Nobody serves it: a stale file.
+            Err(_) => {}
         }
-    });
-    Ok(Some(Listener { path, ino, task }))
+        std::fs::remove_file(path)?;
+    }
+    let listener = tokio::net::UnixListener::bind(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+    let ino = std::fs::symlink_metadata(path)?.ino();
+    Ok(Claim::Bound(listener, ino))
+}
+
+/// Waits for the socket if another helper holds it, then accepts.
+async fn serve_socket(
+    path: PathBuf,
+    first: std::io::Result<Claim>,
+    retry: Duration,
+    bound: Arc<Mutex<Option<u64>>>,
+    shared: Shared,
+) {
+    let mut next = Some(first);
+    let mut said = false;
+    let listener = loop {
+        let c = match next.take() {
+            Some(c) => c,
+            None => claim(&path, &*shared.peers),
+        };
+        match c {
+            Ok(Claim::Bound(l, ino)) => {
+                *lock_any(&bound) = Some(ino);
+                if said {
+                    eprintln!("pap interim: the socket is this helper's now");
+                }
+                break l;
+            }
+            Ok(Claim::Held) if !said => {
+                eprintln!("pap interim: another helper holds the socket; waiting for it");
+                said = true;
+            }
+            Err(e) if !said => {
+                eprintln!("pap interim: the socket didn't start: {e}; trying again");
+                said = true;
+            }
+            _ => {}
+        }
+        tokio::time::sleep(retry).await;
+    };
+    loop {
+        let Ok((stream, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            continue;
+        };
+        tokio::spawn(serve_peer(stream, shared.clone()));
+    }
+}
+
+fn lock_any<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Messages read from one connection.
@@ -678,17 +905,22 @@ impl Inbox {
 }
 
 /// One connection, from the peer check to its end.
-async fn serve_peer(
-    stream: UnixStream,
-    sources: SharedSources,
-    peers: Arc<dyn Peers>,
-    allowed: AllowedExes,
-) {
-    let kind = peers
-        .peer(&stream)
-        .and_then(|(pid, exe)| allowed.kind_of(&exe, |p| peers.stat(p)).map(|k| (pid, k)));
+async fn serve_peer(stream: UnixStream, shared: Shared) {
+    let Shared {
+        sources,
+        peers,
+        allowed,
+        gate,
+    } = shared;
+    let who = peers.peer(stream.as_fd());
+    let kind = who
+        .as_ref()
+        .and_then(|(pid, exe)| allowed.kind_of(exe, |p| peers.stat(p)).map(|k| (*pid, k)));
     let Some((pid, kind)) = kind else {
-        eprintln!("pap interim: turned away a program that isn't a Plutos app");
+        let key = who.map_or_else(|| PathBuf::from("?"), |(_, e)| e.path);
+        if gate.allow(&key, std::time::Instant::now()) {
+            eprintln!("pap interim: turned away a program that isn't a Plutos app");
+        }
         return;
     };
     let (read, mut write) = stream.into_split();
