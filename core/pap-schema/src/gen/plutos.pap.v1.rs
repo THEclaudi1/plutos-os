@@ -42,10 +42,13 @@ pub struct Node {
     pub value: ::core::option::Option<Value>,
     /// State bits (bit n is 1 << n), set by the producer: bit 0 enabled,
     /// 1 focused, 2 selected, 3 checked, 4 expanded, 5 busy, 6 offscreen,
-    /// 7 secure, 8 required, 9 invalid, 10 hidden. Hidden is set only by the
-    /// helper, on a window it hides whole (no children, no title); the helper
-    /// clears it in anything a provider sends. Bits 11-31 are unassigned and
-    /// ignored by consumers.
+    /// 7 secure, 8 required, 9 invalid, 10 hidden, 11 see only. Hidden is set
+    /// only by the helper, on a window it hides whole (no children, no title);
+    /// the helper clears it in anything a provider sends. See only is set by
+    /// the provider on a node the agent may read but never act on, and covers
+    /// everything under it: no verb but scrolling is invoked there, and no
+    /// input fallback, click or typing lands inside it. Bits 12-31 are
+    /// unassigned and ignored by consumers.
     #[prost(uint32, optional, tag = "8")]
     pub states: ::core::option::Option<u32>,
     /// Where the node is, in surface pixels relative to the surface's top-left

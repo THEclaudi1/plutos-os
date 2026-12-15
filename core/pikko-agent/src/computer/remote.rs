@@ -20,7 +20,10 @@ use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Pe
 use super::helper_protocol::{
     BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
 };
-use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapSettings, PapUpdate};
+use super::pap::{
+    CANT_INVOKE, CANT_READ_TREES, INVOKE_ANSWER_WITHIN, PapConfig, PapInvoke, PapInvokeOutcome,
+    PapRead, PapSettings, PapUpdate,
+};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -352,6 +355,16 @@ impl RemoteHelper {
         req: &Request,
         pick: impl FnOnce(Response) -> Option<T>,
     ) -> Result<T, HelperError> {
+        self.ask_within(req, self.timeout, pick).await
+    }
+
+    /// As `ask`, waiting at most `timeout`.
+    async fn ask_within<T>(
+        &self,
+        req: &Request,
+        timeout: Duration,
+        pick: impl FnOnce(Response) -> Option<T>,
+    ) -> Result<T, HelperError> {
         let mut slot = self.conn.lock().await;
         let mut conn = match slot.take() {
             Some(c) => c,
@@ -360,7 +373,7 @@ impl RemoteHelper {
         let id = self
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let answer = tokio::time::timeout(self.timeout, conn.exchange(id, req))
+        let answer = tokio::time::timeout(timeout, conn.exchange(id, req))
             .await
             .unwrap_or_else(|_| Err(HelperError::Failed(SLOW.into())))?;
         match answer {
@@ -485,6 +498,24 @@ impl InputHelper for RemoteHelper {
     }
     async fn pap_config(&self, config: PapConfig) -> Result<(), HelperError> {
         old_helper(self.ask(&Request::PapConfig { config }, done).await)
+    }
+    async fn pap_invoke(&self, invoke: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        // The helper may wait for the app and then press: it starts no
+        // input past INVOKE_INPUT_BY, well inside this wait.
+        let within = self.timeout.max(INVOKE_ANSWER_WITHIN);
+        let r = self
+            .ask_within(&Request::PapInvoke { invoke }, within, |r| match r {
+                Response::PapInvoked(o) => Some(o),
+                _ => None,
+            })
+            .await;
+        // A helper from before named actions can't do them.
+        match r {
+            Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+                Err(HelperError::Failed(CANT_INVOKE.into()))
+            }
+            other => other,
+        }
     }
 }
 

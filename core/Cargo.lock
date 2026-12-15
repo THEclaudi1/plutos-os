@@ -3221,6 +3221,7 @@ dependencies = [
  "prost",
  "serde_json",
  "tokio",
+ "uuid",
  "wayland-client",
  "wayland-protocols",
  "wayland-protocols-misc",

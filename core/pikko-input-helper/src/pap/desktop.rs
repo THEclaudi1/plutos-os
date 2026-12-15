@@ -134,6 +134,19 @@ pub struct VerbRoute {
     pub id: String,
 }
 
+/// Where a desktop node came from ([`Desktop::node_origin`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NodeOrigin {
+    /// A native source's node, and the provider's own id for it.
+    Native(SourceRef, u64),
+    /// Read by the AT-SPI bridge.
+    Bridge,
+    /// The helper's own: the root, a window node, a protected pane.
+    Helper,
+    /// Not remembered, or its source has gone.
+    Gone,
+}
+
 /// A window's (or shell surface's) native source, as matched before the
 /// read: the source and its root's id then.
 #[derive(Clone)]
@@ -197,6 +210,28 @@ impl Desktop {
             SourceKey::Native { serial, id } => Some((self.source_ref(*serial)?, *id)),
             _ => None,
         }
+    }
+
+    /// Where node `id` came from, for an invoke (Task 17): a native
+    /// source's node (and the provider's own id for it), a node the bridge
+    /// read, one of the helper's own (the root, a window it hid or read
+    /// whole, a protected pane), or gone (an id no longer remembered, or
+    /// whose source went at the last read).
+    pub fn node_origin(&self, id: u64) -> NodeOrigin {
+        match self.ids.source_of(id) {
+            None => NodeOrigin::Gone,
+            Some(SourceKey::Native { serial, id }) => match self.source_ref(*serial) {
+                Some(r) => NodeOrigin::Native(r, *id),
+                None => NodeOrigin::Gone,
+            },
+            Some(SourceKey::Atspi { .. }) => NodeOrigin::Bridge,
+            Some(_) => NodeOrigin::Helper,
+        }
+    }
+
+    /// Node `id` as the newest tree sent that has it.
+    pub fn sent_node(&self, id: u64) -> Option<&Node> {
+        self.kept.iter().rev().find_map(|k| k.mirror.node(id))
     }
 
     /// The source of app verb `index` (a desktop index, 100 and up), the

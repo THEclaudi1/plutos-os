@@ -1,12 +1,15 @@
 //! Which on-screen actions are fine, which need a yes, and which stop for the user.
 
+use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use pap_tree::{Action, Mirror, Node, Refs, Risk, Role, States, UndoKind};
 use regex::Regex;
 use serde::Deserialize;
 
 use super::action::{ComputerAction, Element, Point, Rect, Target};
+use crate::tier::{Policy, Tier};
 
 /// Keys the assistant may press.
 pub const ALLOWED_KEYS: &[&str] = &[
@@ -342,6 +345,12 @@ pub fn judge(
     if involved.iter().any(|e| never_show.hides(e)) {
         return reject("I'm not allowed to use that app or window.");
     }
+    // No click, drag or typing ever lands in Plutos's Settings window.
+    if !matches!(action, ComputerAction::Scroll { .. })
+        && involved.iter().any(|e| e.app_bundle == SETTINGS_APP)
+    {
+        return reject(SETTINGS_WORDS);
+    }
     if let Some(reason) = involved.iter().find_map(|e| hard_stop(e)) {
         return Verdict::HandOver { reason };
     }
@@ -400,4 +409,539 @@ pub fn judge(
         };
     }
     Verdict::Allow
+}
+
+// ---- named actions (Task 17) -------------------------------------------------
+
+/// Plutos's own Settings app: no click or typing ever lands in its window
+/// (a hard rule by app id); its named actions are the app's to allow.
+pub const SETTINGS_APP: &str = "org.pikkoos.Settings";
+/// What a refusal says for a click or typing in a Settings window.
+pub const SETTINGS_WORDS: &str = "Settings is yours to change, so I didn't touch it.";
+/// What a refusal says for anything but scrolling in a see-only part.
+pub const SEE_ONLY_WORDS: &str = "I can only look at that, so I didn't touch it.";
+/// What a named action no node or window offers says.
+pub const CANT_DO_THAT: &str = "I can't do that on screen.";
+const NOT_ON_SCREEN: &str = "I can't find that on screen.";
+const NOT_ALLOWED: &str = "I'm not allowed to use that app or window.";
+const NOT_NOW: &str = "That isn't available right now.";
+const MORE_THAN_ONE: &str = "More than one window can do that, so I didn't guess which.";
+const BAD_PARAMS: &str = "The action's details aren't written correctly.";
+const SWITCHED_OFF: &str = "That's switched off in your settings.";
+const ONLY_YOU: &str = "This needs you: only you can do this.";
+/// Added to a question about something that can't be taken back.
+pub const CANT_UNDO: &str = "This can't be undone.";
+
+/// The standard verbs, in index order (1-9): every node's own.
+pub const STANDARD_VERBS: [&str; 9] = [
+    "press",
+    "focus",
+    "set_value",
+    "select",
+    "expand",
+    "collapse",
+    "scroll_into_view",
+    "scroll_by",
+    "context_menu",
+];
+
+/// The index of standard verb `name` (1-9).
+pub fn standard_verb(name: &str) -> Option<u32> {
+    STANDARD_VERBS
+        .iter()
+        .position(|v| *v == name)
+        .map(|i| i as u32 + 1)
+}
+
+/// Verbs that change nothing on screen: the only ones a see-only part takes.
+pub fn only_scrolls(verb: &str) -> bool {
+    matches!(verb, "scroll_into_view" | "scroll_by")
+}
+
+/// Plutos's own reading of an action's risk from its words; the helper
+/// checks with the same function just before it asks the app.
+pub use pap_tree::plutos_risk;
+
+/// The tier name for actions of risk `r` (`screen.read` … `screen.spend`).
+pub fn screen_tier(r: Risk) -> &'static str {
+    match r {
+        Risk::Read => "screen.read",
+        Risk::Change => "screen.change",
+        Risk::Send => "screen.send",
+        Risk::Delete => "screen.delete",
+        Risk::Spend => "screen.spend",
+    }
+}
+
+/// The nodes from the root to `id`, root first; empty when `id` isn't in
+/// the tree (or isn't under the root).
+pub fn path_to(m: &Mirror, id: u64) -> Vec<&Node> {
+    let mut parent: HashMap<u64, u64> = HashMap::with_capacity(m.len());
+    for n in m.iter() {
+        for c in &n.children {
+            parent.insert(*c, n.id);
+        }
+    }
+    let mut path = Vec::new();
+    let mut at = Some(id);
+    while let Some(i) = at {
+        let Some(n) = m.node(i) else {
+            return Vec::new();
+        };
+        if path.len() > m.len() {
+            return Vec::new(); // a cycle: no path
+        }
+        path.push(n);
+        at = parent.get(&i).copied();
+    }
+    if path.last().map(|n| n.id) != Some(m.root_id()) {
+        return Vec::new();
+    }
+    path.reverse();
+    path
+}
+
+/// The deepest node at `p` (screen points): the front window there first
+/// (the root's children are front to back), then inside it the last child
+/// that holds the point (drawn on top). Its path, root first; empty when
+/// no window is there.
+pub fn path_at(m: &Mirror, p: Point) -> Vec<&Node> {
+    let holds = |n: &Node| {
+        n.bounds.is_some_and(|b| {
+            p.x >= f64::from(b.x)
+                && p.x < f64::from(b.x) + f64::from(b.w)
+                && p.y >= f64::from(b.y)
+                && p.y < f64::from(b.y) + f64::from(b.h)
+        })
+    };
+    let Some(root) = m.root() else {
+        return Vec::new();
+    };
+    let Some(top) = root
+        .children
+        .iter()
+        .filter_map(|c| m.node(*c))
+        .find(|n| holds(n))
+    else {
+        return Vec::new();
+    };
+    let mut path = vec![root, top];
+    let mut at = top;
+    while path.len() <= m.len() {
+        let Some(next) = at
+            .children
+            .iter()
+            .filter_map(|c| m.node(*c))
+            .filter(|n| !n.states.contains(States::OFFSCREEN))
+            .rfind(|n| holds(n))
+        else {
+            break;
+        };
+        path.push(next);
+        at = next;
+    }
+    path
+}
+
+/// The app id of the window on `path` (from its `window.<app id>` key).
+/// The app id of the window on `path` (its `window.<app id>` key).
+pub fn window_app<'a>(path: &[&'a Node]) -> Option<&'a str> {
+    path.iter()
+        .filter(|n| n.role == Role::Window)
+        .find_map(|n| n.key.as_deref()?.strip_prefix("window."))
+}
+
+fn window_title<'a>(path: &[&'a Node]) -> &'a str {
+    path.iter()
+        .find(|n| n.role == Role::Window)
+        .map_or("", |n| n.name.as_str())
+}
+
+/// Why no input may land at the end of `path`: a Settings window, or a
+/// see-only part.
+pub fn input_refused(path: &[&Node]) -> Option<&'static str> {
+    if window_app(path) == Some(SETTINGS_APP) {
+        return Some(SETTINGS_WORDS);
+    }
+    path.iter()
+        .any(|n| n.states.contains(States::SEE_ONLY))
+        .then_some(SEE_ONLY_WORDS)
+}
+
+/// A Plutos surface the shell protects: a pane right under the root that
+/// isn't a shell surface (`shell.<name>`).
+fn protected(path: &[&Node]) -> bool {
+    path.get(1).is_some_and(|n| {
+        n.role == Role::Pane && !n.key.as_deref().is_some_and(|k| k.starts_with("shell."))
+    })
+}
+
+/// A node as today's rules see an element, so the hard stops (password
+/// boxes, secret codes, sign-in pages, system prompts) are the same ones.
+fn as_element(path: &[&Node]) -> Option<Element> {
+    let n = path.last()?;
+    Some(Element {
+        id: super::action::ElementId(format!("#{}", n.id)),
+        role: if n.is_secure() {
+            "AXSecureTextField".into()
+        } else {
+            String::new()
+        },
+        name: n.name.clone(),
+        frame: Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        },
+        secure: n.is_secure(),
+        enabled: n.states.contains(States::ENABLED),
+        app_bundle: window_app(path).unwrap_or_default().to_string(),
+        window_title: window_title(path).to_string(),
+        default_button: false,
+        default_button_unknown: false,
+    })
+}
+
+/// A named action, resolved against the tree the model saw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PapPlan {
+    /// The node the helper gets (a window for an app verb).
+    pub node: Option<u64>,
+    /// A standard verb or an app verb's id.
+    pub verb: String,
+    pub params: serde_json::Value,
+    /// The higher of the app's risk and Plutos's own.
+    pub risk: Risk,
+    /// The question, if it asks.
+    pub preview: String,
+    /// What the log says once it is done.
+    pub done: String,
+}
+
+/// What `verb` on a node named `what` says in a question.
+fn standard_preview(verb: &str, what: &str, params: &serde_json::Value) -> String {
+    match verb {
+        "press" => format!("Press {what}"),
+        "focus" => format!("Go to {what}"),
+        "set_value" => match params.get("value") {
+            Some(serde_json::Value::String(v)) => {
+                format!("Set {what} to \"{}\"", cap_words(v, 60))
+            }
+            Some(v) => format!("Set {what} to {v}"),
+            None => format!("Change {what}"),
+        },
+        "select" => format!("Select {what}"),
+        "expand" => format!("Open {what}"),
+        "collapse" => format!("Close {what}"),
+        "scroll_into_view" => format!("Scroll to {what}"),
+        "scroll_by" => format!("Scroll {what}"),
+        _ => format!("Open the menu of {what}"),
+    }
+}
+
+/// What the log says once `verb` was done on a node named `what` (never a
+/// value typed in).
+fn standard_done(verb: &str, what: &str) -> String {
+    match verb {
+        "press" => format!("Pressed {what}"),
+        "focus" => format!("Went to {what}"),
+        "set_value" => format!("Filled in {what}"),
+        "select" => format!("Selected {what}"),
+        "expand" => format!("Opened {what}"),
+        "collapse" => format!("Closed {what}"),
+        "scroll_into_view" => format!("Scrolled to {what}"),
+        "scroll_by" => format!("Scrolled {what}"),
+        _ => format!("Opened the menu of {what}"),
+    }
+}
+
+/// Screen text for a question or the log: one line, at most `max` characters.
+fn cap_words(s: &str, max: usize) -> String {
+    let line: String = s
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    if line.chars().count() <= max {
+        return line;
+    }
+    let cut: String = line.chars().take(max - 1).collect();
+    format!("{cut}…")
+}
+
+/// `"name"`, or the node's ref when it has no name.
+fn quoted(n: &Node, refs: &Refs) -> String {
+    if n.name.trim().is_empty() {
+        refs.name(n.id)
+    } else {
+        format!("\"{}\"", cap_words(&n.name, 60))
+    }
+}
+
+/// Resolves a named action (`Act` or `Verb`) against the tree the model
+/// saw, and checks everything but the tier. `Err` is the verdict when it
+/// can't go ahead at all.
+pub fn plan_pap(
+    action: &ComputerAction,
+    m: &Mirror,
+    refs: &Refs,
+    never_show: &NeverShow,
+) -> Result<PapPlan, Verdict> {
+    let (node_ref, verb, params, on_node) = match action {
+        ComputerAction::Act {
+            node,
+            action,
+            params,
+        } => (Some(node.as_str()), action.as_str(), params, true),
+        ComputerAction::Verb {
+            window,
+            verb,
+            params,
+        } => (window.as_deref(), verb.as_str(), params, false),
+        _ => return Err(reject(CANT_DO_THAT)),
+    };
+    let params = match params {
+        serde_json::Value::Null => serde_json::json!({}),
+        serde_json::Value::Object(_) => params.clone(),
+        _ => return Err(reject(BAD_PARAMS)),
+    };
+    let named = match node_ref {
+        Some(r) => Some(refs.resolve(r).ok_or_else(|| reject(NOT_ON_SCREEN))?),
+        None => None,
+    };
+    // Nothing but scrolling in a see-only part, whatever it offers.
+    if let Some(id) = named
+        && !only_scrolls(verb)
+        && path_to(m, id)
+            .iter()
+            .any(|n| n.states.contains(States::SEE_ONLY))
+    {
+        return Err(reject(SEE_ONLY_WORDS));
+    }
+    // The descriptor, and the node the helper gets.
+    let (node, desc) = match (standard_verb(verb), named) {
+        (Some(index), Some(id)) if on_node => {
+            let n = m.node(id).ok_or_else(|| reject(NOT_ON_SCREEN))?;
+            if !n.actions.contains(&index) {
+                return Err(reject(CANT_DO_THAT));
+            }
+            (id, None)
+        }
+        // A standard verb needs a node; `Verb` is for app verbs.
+        (Some(_), _) => return Err(reject(CANT_DO_THAT)),
+        (None, Some(id)) => {
+            let n = m.node(id).ok_or_else(|| reject(NOT_ON_SCREEN))?;
+            let d = n
+                .actions
+                .iter()
+                .filter_map(|i| m.action(*i))
+                .find(|a| a.id == verb)
+                .ok_or_else(|| reject(CANT_DO_THAT))?;
+            (id, Some(d))
+        }
+        (None, None) => {
+            let found: Vec<&Action> = m.actions().iter().filter(|a| a.id == verb).collect();
+            let d = match found.as_slice() {
+                [] => return Err(reject(CANT_DO_THAT)),
+                [d] => *d,
+                _ => return Err(reject(MORE_THAN_ONE)),
+            };
+            let holder = m
+                .iter()
+                .find(|n| n.actions.contains(&d.index))
+                .ok_or_else(|| reject(CANT_DO_THAT))?;
+            (holder.id, Some(d))
+        }
+    };
+    let path = path_to(m, node);
+    let Some(n) = path.last().copied() else {
+        return Err(reject(NOT_ON_SCREEN));
+    };
+    if node == m.root_id() {
+        return Err(reject(CANT_DO_THAT));
+    }
+    if path.iter().any(|n| n.states.contains(States::HIDDEN)) {
+        return Err(reject(NOT_ALLOWED));
+    }
+    if protected(&path) {
+        return Err(Verdict::HandOver {
+            reason: PIKKO_OWN_WORDS.into(),
+        });
+    }
+    if let Some(e) = as_element(&path) {
+        if never_show.hides(&e) {
+            return Err(reject(NOT_ALLOWED));
+        }
+        if is_pikko_surface(&e) {
+            return Err(Verdict::HandOver {
+                reason: PIKKO_OWN_WORDS.into(),
+            });
+        }
+        if let Some(reason) = hard_stop(&e) {
+            return Err(Verdict::HandOver { reason });
+        }
+    }
+    if !only_scrolls(verb) && path.iter().any(|n| n.states.contains(States::SEE_ONLY)) {
+        return Err(reject(SEE_ONLY_WORDS));
+    }
+    // Settings changes go through its own page, never a named action.
+    if !only_scrolls(verb) && window_app(&path) == Some(SETTINGS_APP) {
+        return Err(reject(SETTINGS_WORDS));
+    }
+    if desc.is_none() && !n.states.contains(States::ENABLED) {
+        return Err(reject(NOT_NOW));
+    }
+    // The node's name counts, but not a window's title (the compositor's):
+    // the helper reads the same words when it checks again.
+    let name = if path.len() == 2 && n.role == Role::Window {
+        ""
+    } else {
+        n.name.as_str()
+    };
+    let (label, app_risk) = match desc {
+        Some(d) => (d.label.as_str(), d.risk),
+        None => ("", Risk::Read),
+    };
+    let risk = app_risk.max(plutos_risk(verb, label, name));
+    let what = quoted(n, refs);
+    let (mut preview, done) = match desc {
+        None => (
+            standard_preview(verb, &what, &params),
+            standard_done(verb, &what),
+        ),
+        Some(d) => {
+            let label = if d.label.trim().is_empty() {
+                d.id.clone()
+            } else {
+                cap_words(&d.label, 60)
+            };
+            if on_node {
+                (
+                    format!("{label} on {what}"),
+                    format!("Did \"{label}\" on {what}"),
+                )
+            } else {
+                (label.clone(), format!("Did \"{label}\""))
+            }
+        }
+    };
+    let undoable = desc.is_some_and(|d| d.undo != UndoKind::None);
+    let final_ = match risk {
+        Risk::Send | Risk::Spend => true,
+        Risk::Delete => !undoable,
+        _ => false,
+    };
+    if final_ {
+        preview = format!("{preview}. {CANT_UNDO}");
+    }
+    Ok(PapPlan {
+        node: Some(node),
+        verb: verb.to_string(),
+        params,
+        risk,
+        preview,
+        done,
+    })
+}
+
+/// Judges an action against the PAP tree the model saw (Task 17), with the
+/// built-in tiers. See [`judge_pap_in`].
+pub fn judge_pap(
+    action: &ComputerAction,
+    mirror: &Mirror,
+    refs: &Refs,
+    never_show: &NeverShow,
+) -> Verdict {
+    judge_pap_in(action, mirror, refs, never_show, &Policy::defaults())
+}
+
+/// Judges an action against the PAP tree the model saw, before `judge`
+/// (which keeps its signature, F18); the stricter answer wins.
+///
+/// - A named action (`Act`, `Verb`) goes by its risk, the higher of the
+///   app's and [`plutos_risk`], and the tier `screen.<risk>`: read and
+///   change just happen; send, delete and spend always ask first.
+/// - A click, drag or typing that would land in a Settings window or a
+///   see-only part is refused; scrolling isn't.
+/// - Reading a password box, or anything hidden, is refused.
+pub fn judge_pap_in(
+    action: &ComputerAction,
+    mirror: &Mirror,
+    refs: &Refs,
+    never_show: &NeverShow,
+    policy: &Policy,
+) -> Verdict {
+    let m = mirror;
+    let refuse_input = |path: Vec<&Node>| match input_refused(&path) {
+        Some(w) => reject(w),
+        None => Verdict::Allow,
+    };
+    match action {
+        ComputerAction::Act { .. } | ComputerAction::Verb { .. } => {
+            let plan = match plan_pap(action, m, refs, never_show) {
+                Ok(p) => p,
+                Err(v) => return v,
+            };
+            match policy.tier_for(screen_tier(plan.risk)) {
+                Tier::JustDoesIt => Verdict::Allow,
+                Tier::AsksFirst => Verdict::AskFirst {
+                    preview: plan.preview,
+                },
+                Tier::Off => reject(SWITCHED_OFF),
+                Tier::UserOnly => Verdict::HandOver {
+                    reason: ONLY_YOU.into(),
+                },
+            }
+        }
+        ComputerAction::ReadText { node, .. } => {
+            let Some(id) = refs.resolve(node) else {
+                return reject(NOT_ON_SCREEN);
+            };
+            let path = path_to(m, id);
+            match path.last() {
+                None => reject(NOT_ON_SCREEN),
+                Some(n)
+                    if n.is_secure() || path.iter().any(|n| n.states.contains(States::HIDDEN)) =>
+                {
+                    reject(super::pap::CANT_READ_FIELD)
+                }
+                Some(_) if as_element(&path).is_some_and(|e| never_show.hides(&e)) => {
+                    reject(NOT_ALLOWED)
+                }
+                Some(n) => match policy.tier_for(screen_tier(Risk::Read)) {
+                    Tier::JustDoesIt => Verdict::Allow,
+                    Tier::AsksFirst => Verdict::AskFirst {
+                        preview: format!("Read {}", quoted(n, refs)),
+                    },
+                    Tier::Off => reject(SWITCHED_OFF),
+                    Tier::UserOnly => Verdict::HandOver {
+                        reason: ONLY_YOU.into(),
+                    },
+                },
+            }
+        }
+        ComputerAction::Click {
+            target: Target::Point(p),
+            ..
+        } => refuse_input(path_at(m, *p)),
+        ComputerAction::Click {
+            target: Target::Element(id),
+            ..
+        } => match refs.resolve(&id.0) {
+            Some(n) => refuse_input(path_to(m, n)),
+            None => Verdict::Allow,
+        },
+        ComputerAction::Drag { from, to } => {
+            let a = refuse_input(path_at(m, *from));
+            if a != Verdict::Allow {
+                return a;
+            }
+            refuse_input(path_at(m, *to))
+        }
+        ComputerAction::Type { .. } | ComputerAction::Press { .. } => match m.focus() {
+            Some(f) => refuse_input(path_to(m, f)),
+            None => Verdict::Allow,
+        },
+        _ => Verdict::Allow,
+    }
 }

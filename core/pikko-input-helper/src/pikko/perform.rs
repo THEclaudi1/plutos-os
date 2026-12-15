@@ -5,6 +5,7 @@
 //! read) sit behind `Surface`.
 
 use async_trait::async_trait;
+use pikko_agent::computer::pap::CHANGED;
 use pikko_agent::computer::{
     Button, ComputerAction, Dir, Element, HelperError, NeverShow, Point, Rect, Target,
 };
@@ -25,6 +26,8 @@ pub enum Act {
     Scroll(Option<Point>, Dir, u8),
     Type(String),
     Press(String),
+    /// An app verb's own shortcut (`Ctrl+S`), as its fallback (Task 17).
+    Shortcut(String),
 }
 
 /// The live side of the helper.
@@ -59,6 +62,59 @@ pub trait Surface: Send + Sync {
         let _ = (state, screens, r, pap_seq);
         Ok(None)
     }
+    /// Why no click or keystroke may land at `at` (screen points; None for
+    /// keys, which go to the focused window): a Settings window or a
+    /// see-only part (`pap::invoke::input_refusal`). None when it may, and
+    /// from a helper that reads no app trees.
+    async fn input_refusal(
+        &self,
+        state: &GuardState,
+        at: Option<Point>,
+    ) -> Result<Option<&'static str>, HelperError> {
+        let _ = (state, at);
+        Ok(None)
+    }
+}
+
+/// Refuses `act` if it would land in a Settings window or a see-only part.
+/// Scrolling changes nothing, so it may.
+async fn refuse_where_it_lands(
+    surface: &dyn Surface,
+    state: &GuardState,
+    act: &Act,
+) -> Result<(), HelperError> {
+    let lands: Vec<Option<Point>> = match act {
+        Act::Click(p, ..) => vec![Some(*p)],
+        Act::Drag(from, to) => vec![Some(*from), Some(*to)],
+        Act::Type(_) | Act::Press(_) | Act::Shortcut(_) => vec![None],
+        Act::Scroll(..) => vec![],
+    };
+    for at in lands {
+        if let Some(why) = surface.input_refusal(state, at).await? {
+            return Err(HelperError::Failed(why.into()));
+        }
+    }
+    Ok(())
+}
+
+/// Presses an app verb's own shortcut (Task 17's fallback for a read verb
+/// whose app didn't answer): the shell is asked first, and it is refused in
+/// a system prompt, in Plutos's own surfaces, in a Settings window and in a
+/// see-only part, as typing is.
+pub async fn perform_shortcut(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    combo: &str,
+) -> Result<(), HelperError> {
+    let state = elements::check(guard).await?;
+    if state.system_prompt || state.protected_focus {
+        return Err(own());
+    }
+    let act = Act::Shortcut(combo.to_string());
+    refuse_where_it_lands(surface, &state, &act).await?;
+    surface.begin().await;
+    let screens = surface.screens().await?;
+    surface.run(act, screens).await
 }
 
 fn own() -> HelperError {
@@ -125,6 +181,35 @@ pub async fn perform_seen(
     a: &ComputerAction,
     pap_seq: Option<u64>,
 ) -> Result<(), HelperError> {
+    perform_checked(guard, surface, a, pap_seq, None).await
+}
+
+/// A named action's press in place of an invoke (Task 17): a click at the
+/// centre of desktop node `id` as it is now, through every check `perform`
+/// makes, and only while the node is still called `name`, the name it had
+/// in tree `seq`, which was judged. Otherwise `CHANGED`, nothing pressed.
+pub async fn perform_press(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    id: u64,
+    seq: u64,
+    name: &str,
+) -> Result<(), HelperError> {
+    let press = ComputerAction::Click {
+        target: Target::Element(pikko_agent::computer::ElementId(format!("#{id}"))),
+        button: Button::Left,
+        count: 1,
+    };
+    perform_checked(guard, surface, &press, Some(seq), Some(name)).await
+}
+
+async fn perform_checked(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    a: &ComputerAction,
+    pap_seq: Option<u64>,
+    expect_name: Option<&str>,
+) -> Result<(), HelperError> {
     if matches!(
         a,
         ComputerAction::Look { .. }
@@ -175,6 +260,9 @@ pub async fn perform_seen(
             if let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show()) {
                 return Err(refused);
             }
+            if expect_name.is_some_and(|want| e.name != want) {
+                return Err(HelperError::Failed(CHANGED.into()));
+            }
             Act::Click(checked(logic::centre(&e.frame))?, *button, *count)
         }
         ComputerAction::Click {
@@ -220,6 +308,9 @@ pub async fn perform_seen(
             ));
         }
     };
+    // No click or keystroke lands in a Settings window or a see-only part
+    // (Task 17): today's screenshot loop included.
+    refuse_where_it_lands(surface, &state, &act).await?;
     surface.run(act, screens).await
 }
 
@@ -251,6 +342,8 @@ mod tests {
         /// A tree the helper keeps, by seq.
         pap_seen: Option<(u64, pap_tree::Mirror)>,
         pap_reads: Mutex<usize>,
+        /// Where input is refused, and with what words; None for keys.
+        refuse: Vec<(Option<Rect>, &'static str)>,
     }
     impl FakeSurface {
         fn new(elements: Vec<Element>) -> Self {
@@ -262,6 +355,7 @@ mod tests {
                 pap: None,
                 pap_seen: None,
                 pap_reads: Mutex::new(0),
+                refuse: vec![],
             }
         }
         fn ran(&self) -> Vec<Act> {
@@ -301,6 +395,93 @@ mod tests {
                 .as_ref()
                 .and_then(|now| crate::pap::desktop::ref_element_seen(now, seen, r)))
         }
+        async fn input_refusal(
+            &self,
+            _: &GuardState,
+            at: Option<Point>,
+        ) -> Result<Option<&'static str>, HelperError> {
+            Ok(self
+                .refuse
+                .iter()
+                .find(|(area, _)| match (area, at) {
+                    (Some(a), Some(p)) => a.contains(p),
+                    (None, None) => true,
+                    _ => false,
+                })
+                .map(|(_, w)| *w))
+        }
+    }
+
+    #[tokio::test]
+    async fn no_click_or_key_lands_in_settings_or_a_see_only_part() {
+        use crate::pap::invoke::{SEE_ONLY_WORDS, SETTINGS_WORDS};
+        let settings = r(700.0, 50.0, 500.0, 400.0);
+        let mut s = FakeSurface::new(vec![el("wifi", false, r(720.0, 60.0, 40.0, 20.0))]);
+        s.refuse = vec![
+            (Some(settings), SETTINGS_WORDS),
+            (Some(r(100.0, 100.0, 50.0, 50.0)), SEE_ONLY_WORDS),
+        ];
+        let g = FakeGuard::new(GuardState::default());
+        // A point, an element's centre, either end of a drag.
+        for a in [
+            click(pt(900.0, 200.0)),
+            ComputerAction::Click {
+                target: Target::Element(ElementId("wifi".into())),
+                button: Button::Left,
+                count: 1,
+            },
+            ComputerAction::Drag {
+                from: pt(10.0, 10.0),
+                to: pt(900.0, 200.0),
+            },
+        ] {
+            assert_eq!(
+                words(perform(&g, &s, &a).await.unwrap_err()),
+                SETTINGS_WORDS
+            );
+        }
+        assert_eq!(
+            words(perform(&g, &s, &click(pt(120.0, 120.0))).await.unwrap_err()),
+            SEE_ONLY_WORDS
+        );
+        // Scrolling there changes nothing: it goes through.
+        let scroll = ComputerAction::Scroll {
+            dir: Dir::Down,
+            amount: 1,
+            element: Some(ElementId("wifi".into())),
+        };
+        perform(&g, &s, &scroll).await.unwrap();
+        assert_eq!(s.ran().len(), 1);
+        // Keys go to the focused window: refused when it is Settings.
+        s.refuse.push((None, SETTINGS_WORDS));
+        for a in [
+            ComputerAction::Type { text: "x".into() },
+            ComputerAction::Press {
+                combo: "enter".into(),
+            },
+        ] {
+            assert_eq!(
+                words(perform(&g, &s, &a).await.unwrap_err()),
+                SETTINGS_WORDS
+            );
+        }
+        assert_eq!(
+            words(perform_shortcut(&g, &s, "Ctrl+S").await.unwrap_err()),
+            SETTINGS_WORDS
+        );
+        assert_eq!(s.ran().len(), 1, "only the scroll ran");
+        // Elsewhere a shortcut runs; never in a system prompt or Plutos's own.
+        s.refuse.clear();
+        perform_shortcut(&g, &s, "Ctrl+S").await.unwrap();
+        assert_eq!(s.ran().last(), Some(&Act::Shortcut("Ctrl+S".into())));
+        let g = FakeGuard::new(GuardState {
+            protected_focus: true,
+            ..GuardState::default()
+        });
+        assert_eq!(
+            words(perform_shortcut(&g, &s, "Ctrl+S").await.unwrap_err()),
+            PIKKO_OWN
+        );
     }
 
     fn el(id: &str, secure: bool, frame: Rect) -> Element {
@@ -687,6 +868,23 @@ mod tests {
             Some(&Act::Click(pt(20.0, 20.0), Button::Left, 1))
         );
         assert_eq!(*s.pap_reads.lock().unwrap(), reads);
+    }
+
+    /// A named action's press lands only on the node as it was judged: a
+    /// node renamed since is not pressed.
+    #[tokio::test]
+    async fn a_press_in_place_of_an_invoke_needs_the_judged_name() {
+        let mut s = FakeSurface::new(vec![]);
+        s.pap = Some(pap_tree::Mirror::from_tree(9, 1, desktop_nodes(), Some(45)));
+        let g = FakeGuard::new(card());
+        let name = s.pap.as_ref().unwrap().node(45).unwrap().name.clone();
+        assert_eq!(
+            words(perform_press(&g, &s, 45, 9, "Send").await.unwrap_err()),
+            CHANGED
+        );
+        assert!(s.ran().is_empty(), "not pressed");
+        perform_press(&g, &s, 45, 9, &name).await.unwrap();
+        assert_eq!(s.ran().len(), 1);
     }
 
     /// A key is resolved in the tree the model saw (the request's

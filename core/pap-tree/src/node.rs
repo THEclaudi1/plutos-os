@@ -7,7 +7,7 @@ use pap_schema::{pb, states};
 pub use pb::{ParamSpec, RelationKind, Role, TextInfo};
 
 bitflags! {
-    /// `Node.states`, bits 0-10 in the spec's order. Bits 11-31 are dropped.
+    /// `Node.states`, bits 0-11 in the spec's order. Bits 12-31 are dropped.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
     pub struct States: u32 {
         const ENABLED = states::ENABLED;
@@ -22,6 +22,9 @@ bitflags! {
         const INVALID = states::INVALID;
         /// Set by the helper only, on a window it hides whole (F9).
         const HIDDEN = states::HIDDEN;
+        /// Set by the provider: the agent may read the node and everything
+        /// under it, and act on none of it (scrolling aside).
+        const SEE_ONLY = states::SEE_ONLY;
     }
 }
 
@@ -183,8 +186,11 @@ pub(crate) fn text_cost(t: &Option<TextInfo>) -> usize {
 }
 
 /// What the app says an action does. Ordered: the tier uses the higher of
-/// this and Plutos's own judgment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// this and Plutos's own judgment. In JSON: `"read"` … `"spend"`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Risk {
     Read,
     Change,

@@ -1,0 +1,78 @@
+//! Plutos's own reading of how risky a named action is, from its words.
+//! agentd judges with it and the helper checks again with it just before
+//! the app is asked, so both read the same words the same way.
+
+use crate::Risk;
+
+/// Words that spend money.
+const SPEND: &[&str] = &["buy", "pay", "order", "transfer", "purchase", "checkout"];
+/// Words that delete.
+const DELETE: &[&str] = &[
+    "delete",
+    "remove",
+    "erase",
+    "format",
+    "uninstall",
+    "discard",
+    "trash",
+];
+/// Words that send something to someone, or make it public.
+const SEND: &[&str] = &[
+    "send", "post", "publish", "confirm", "submit", "accept", "agree", "reply", "forward", "share",
+    "upload", "invite",
+];
+
+/// Plutos's own reading of how risky an action is, from its words: the
+/// verb's id, its label and the node's name, whatever the app says. The
+/// highest it finds wins; none found is read.
+///
+/// Words are whole words, in any case: anything but a letter or digit
+/// splits them (`mail.send`, `place_order`), and so does a capital after a
+/// small letter (`sendNow`) or a capital that starts a word after capitals
+/// (`HTTPSend`). "Sender" is not "send".
+pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
+    let mut risk = Risk::Read;
+    for text in [verb_id, label, name] {
+        for w in words(text) {
+            let found = if SPEND.contains(&w.as_str()) {
+                Risk::Spend
+            } else if DELETE.contains(&w.as_str()) {
+                Risk::Delete
+            } else if SEND.contains(&w.as_str()) {
+                Risk::Send
+            } else {
+                continue;
+            };
+            risk = risk.max(found);
+        }
+    }
+    risk
+}
+
+/// `text`'s words, in small letters.
+fn words(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    let mut word = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if !c.is_alphanumeric() {
+            if !word.is_empty() {
+                out.push(std::mem::take(&mut word));
+            }
+            continue;
+        }
+        if c.is_uppercase() && !word.is_empty() {
+            let prev = chars[i - 1];
+            let next_small = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            // sendNow, mail2Send; HTTPSend (the S starts "Send").
+            if prev.is_lowercase() || prev.is_numeric() || (prev.is_uppercase() && next_small) {
+                out.push(std::mem::take(&mut word));
+            }
+        }
+        word.extend(c.to_lowercase());
+    }
+    if !word.is_empty() {
+        out.push(word);
+    }
+    out
+}

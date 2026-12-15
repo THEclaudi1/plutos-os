@@ -115,6 +115,53 @@ pub fn key_plan(combo: &str, keys: &dyn KeyLookup) -> Result<KeyPlan, HelperErro
     Ok(KeyPlan(out))
 }
 
+/// Linux evdev key code of the left Alt key.
+pub const KEY_LEFTALT: u32 = 56;
+
+/// The key presses for an app verb's own shortcut (Task 17), as its
+/// descriptor writes it: `Ctrl` or `Alt` (not both), maybe `Shift`, and one
+/// letter or digit (`Ctrl+S`, `Ctrl+Shift+N`, `Alt+1`). Anything else, and
+/// a key the layout hasn't got, is refused.
+pub fn shortcut_plan(combo: &str, keys: &dyn KeyLookup) -> Result<KeyPlan, HelperError> {
+    let parts: Vec<String> = combo.split('+').map(|p| p.trim().to_lowercase()).collect();
+    let Some((key, mods)) = parts.split_last() else {
+        return Err(cant_press());
+    };
+    let (mut ctrl, mut alt, mut shift) = (false, false, false);
+    for m in mods {
+        let seen = match m.as_str() {
+            "ctrl" | "control" | "cmd" => &mut ctrl,
+            "alt" => &mut alt,
+            "shift" => &mut shift,
+            _ => return Err(cant_press()),
+        };
+        if *seen {
+            return Err(cant_press());
+        }
+        *seen = true;
+    }
+    if ctrl == alt {
+        return Err(cant_press());
+    }
+    let mut chars = key.chars();
+    let c = match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_ascii_alphanumeric() => c,
+        _ => return Err(cant_press()),
+    };
+    let code = keys
+        .key_for(c)
+        .filter(|(_, m)| !m.altgr && !m.shift)
+        .map(|(code, _)| code)
+        .ok_or_else(cant_press)?;
+    let mut held = vec![if ctrl { KEY_LEFTCTRL } else { KEY_LEFTALT }];
+    if shift {
+        held.push(KEY_LEFTSHIFT);
+    }
+    let mut out = Vec::new();
+    chord(&held, code, &mut out);
+    Ok(KeyPlan(out))
+}
+
 /// The steps that type `text`: keys in chunks of `TYPE_CHUNK_CHARS`, and
 /// whatever the keymap cannot make as `Insert`s (neighbours merged).
 pub fn type_plan(text: &str, keys: &dyn KeyLookup) -> Vec<TypeStep> {
@@ -224,6 +271,59 @@ mod tests {
 
     fn codes(plan: &KeyPlan) -> Vec<KeyEvent> {
         plan.0.clone()
+    }
+
+    #[test]
+    fn an_app_shortcut_is_ctrl_or_alt_and_one_letter_or_digit() {
+        let q = qwerty();
+        let s = q.key_for('s').unwrap().0;
+        assert_eq!(
+            codes(&shortcut_plan("Ctrl+S", &q).unwrap()),
+            vec![
+                KeyEvent::Down(KEY_LEFTCTRL),
+                KeyEvent::Down(s),
+                KeyEvent::Up(s),
+                KeyEvent::Up(KEY_LEFTCTRL),
+            ]
+        );
+        let n = q.key_for('n').unwrap().0;
+        assert_eq!(
+            codes(&shortcut_plan("ctrl+shift+n", &q).unwrap()),
+            vec![
+                KeyEvent::Down(KEY_LEFTCTRL),
+                KeyEvent::Down(KEY_LEFTSHIFT),
+                KeyEvent::Down(n),
+                KeyEvent::Up(n),
+                KeyEvent::Up(KEY_LEFTSHIFT),
+                KeyEvent::Up(KEY_LEFTCTRL),
+            ]
+        );
+        assert!(shortcut_plan("Alt+1", &q).is_ok());
+        // On AZERTY the letters move with the layout.
+        let a = azerty();
+        let az_s = a.key_for('s').unwrap().0;
+        assert_eq!(
+            codes(&shortcut_plan("Ctrl+S", &a).unwrap())[1],
+            KeyEvent::Down(az_s)
+        );
+        for bad in [
+            "S",
+            "Shift+S",
+            "Ctrl+Alt+Delete",
+            "Ctrl+Alt+T",
+            "Ctrl+F4",
+            "Ctrl+Ctrl+S",
+            "Super+S",
+            "Ctrl+",
+            "Ctrl+Enter",
+            "",
+        ] {
+            assert_eq!(
+                shortcut_plan(bad, &q),
+                Err(HelperError::Failed(CANT_PRESS.into())),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

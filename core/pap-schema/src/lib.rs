@@ -57,4 +57,8 @@ pub mod states {
     /// Set by the helper only, on a window it hides whole. The helper clears
     /// it in anything a provider sends.
     pub const HIDDEN: u32 = 1 << 10;
+    /// Set by the provider on a node the agent may read but never act on;
+    /// it covers everything under the node. No verb but scrolling is
+    /// invoked there, and no input fallback, click or typing lands inside.
+    pub const SEE_ONLY: u32 = 1 << 11;
 }

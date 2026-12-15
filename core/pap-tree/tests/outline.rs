@@ -595,3 +595,61 @@ fn outline_diff_puts_the_focused_window_first() {
     assert!(l[2..400].iter().all(|l| l.starts_with("+ ")));
     assert_eq!(l[400], "… 102 more changes not shown");
 }
+
+#[test]
+fn see_only_is_said_and_survives_the_wire() {
+    let part = Node {
+        states: States::ENABLED | States::SEE_ONLY,
+        ..node(2, Role::Group, "Network")
+    };
+    assert_eq!(
+        outline_line(Change::Added, &part, "[#2]"),
+        r#"+ [#2] group "Network" see only"#
+    );
+    assert_eq!(States::SEE_ONLY.bits(), pap_schema::states::SEE_ONLY);
+    assert_eq!(pap_schema::states::SEE_ONLY, 1 << 11);
+    // Through a snapshot and back, the bit stays.
+    let m = Mirror::from_tree(
+        1,
+        1,
+        vec![with_children(node(1, Role::Window, "Settings"), &[2]), part],
+        None,
+    );
+    let mut strings = pap_schema::StringTable::default();
+    let mut back = Mirror::new();
+    for f in pap_schema::encode_parts(1, &m.to_snapshot(&mut strings)) {
+        back.apply(&pap_schema::decode_frame(&f, usize::MAX).unwrap())
+            .unwrap();
+    }
+    assert!(back.node(2).unwrap().states.contains(States::SEE_ONLY));
+}
+
+#[test]
+fn a_key_shaped_like_a_screenshot_element_id_is_never_a_ref() {
+    let keyed = |id: u64, key: &str| Node {
+        key: Some(key.into()),
+        ..node(id, Role::Button, "B")
+    };
+    let m = Mirror::from_tree(
+        1,
+        1,
+        vec![
+            with_children(node(1, Role::Window, "W"), &[2, 3, 4, 5]),
+            keyed(2, "46:0.1"),
+            keyed(3, "46:w7"),
+            keyed(4, "shell:dock"),
+            keyed(5, "save:1"),
+        ],
+        None,
+    );
+    let refs = Refs::new(&m);
+    for (id, key) in [(2, "46:0.1"), (3, "46:w7"), (4, "shell:dock")] {
+        assert!(is_element_id(key), "{key}");
+        assert_eq!(refs.name(id), format!("[#{id}]"), "{key}");
+        assert_eq!(refs.resolve(key), None, "{key}");
+    }
+    // A key that only has a colon in it is still a key.
+    assert!(!is_element_id("save:1"));
+    assert_eq!(refs.resolve("save:1"), Some(5));
+    assert!(!is_element_id("#46") && !is_element_id("46"));
+}
