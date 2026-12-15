@@ -4,7 +4,7 @@ The phone app for Plutos OS: a plain React Native app (no Expo), with `ios/` and
 `android/` committed. App name "Plutos"; bundle id and application id `org.plutos.phone`;
 iOS 16+, Android 8.0+ (minSdk 26).
 
-The design is the phone control spec, `docs/design/2026-12-13-phone-control.md`.
+The design is `docs/superpowers/specs/2026-12-15-plutos-mobile-app-design.md` (the plan is `docs/superpowers/plans/2026-12-15-plutos-mobile-app.md`). The link it talks to is described in `docs/design/2026-12-13-phone-control.md`.
 
 ## Commands
 
