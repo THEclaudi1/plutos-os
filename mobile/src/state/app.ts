@@ -18,7 +18,7 @@ import type { Ev, Hello, PendingQuestion, Request, Res, SessionPhase } from "../
 import { parseQr, type QrError, type QrLink } from "../link/qrlink";
 import { LinkError } from "../link/room";
 import { randomSecret, rawStaticKey, type StaticKey } from "../noise/noise";
-import type { ApprovalKey } from "../native/approvalKey";
+import { approvalKey, type ApprovalKey } from "../native/approvalKey";
 
 export type Tab = "tasks" | "questions" | "screen";
 export type TaskStatus = "working" | "waiting" | "done" | "stopped" | "failed";
@@ -115,14 +115,7 @@ export function rnDeps(): Deps {
     now: () => Date.now(),
     online: () => true,
     deviceName: () => getDeviceName(),
-    // The native approval key arrives with the approval work; until then it says it is unavailable.
-    approvalKey: {
-      create: async () => {
-        throw new Error("The approval key is not available yet.");
-      },
-      sign: async () => ({ ok: false, error: "unavailable" }),
-      remove: async () => {},
-    },
+    approvalKey,
   };
 }
 

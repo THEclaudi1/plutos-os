@@ -18,6 +18,8 @@
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		A061E8807BD246109D014D0C /* Unbounded-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 91C1DE1DE7E746588754EAED /* Unbounded-Medium.ttf */; };
+		A9F000010000000000000002 /* ApprovalKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9F000010000000000000001 /* ApprovalKey.swift */; };
+		A9F000010000000000000004 /* ApprovalKey.m in Sources */ = {isa = PBXBuildFile; fileRef = A9F000010000000000000003 /* ApprovalKey.m */; };
 		B1EBD1EAC8F24AFC9BDBDFA3 /* Inter-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = EE4AAA5D60FB436A8F032CD0 /* Inter-Medium.ttf */; };
 		BFA02083C9DB482B9A935EDF /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D9D40A5A88E04A6F8D668D0F /* Inter-Regular.ttf */; };
 /* End PBXBuildFile section */
@@ -37,6 +39,8 @@
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = Plutos/SceneDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Plutos/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		91C1DE1DE7E746588754EAED /* Unbounded-Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Unbounded-Medium.ttf"; path = "../assets/fonts/Unbounded-Medium.ttf"; sourceTree = "<group>"; };
+		A9F000010000000000000001 /* ApprovalKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApprovalKey.swift; path = Plutos/ApprovalKey.swift; sourceTree = "<group>"; };
+		A9F000010000000000000003 /* ApprovalKey.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = ApprovalKey.m; path = Plutos/ApprovalKey.m; sourceTree = "<group>"; };
 		D4B811966A0F4EC5952A02A5 /* Unbounded-Bold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Unbounded-Bold.ttf"; path = "../assets/fonts/Unbounded-Bold.ttf"; sourceTree = "<group>"; };
 		D9D40A5A88E04A6F8D668D0F /* Inter-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-Regular.ttf"; path = "../assets/fonts/Inter-Regular.ttf"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
@@ -61,6 +65,8 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				761780EE2CA45674006654EF /* SceneDelegate.swift */,
+				A9F000010000000000000001 /* ApprovalKey.swift */,
+				A9F000010000000000000003 /* ApprovalKey.m */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -288,6 +294,8 @@
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */,
+				A9F000010000000000000002 /* ApprovalKey.swift in Sources */,
+				A9F000010000000000000004 /* ApprovalKey.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
