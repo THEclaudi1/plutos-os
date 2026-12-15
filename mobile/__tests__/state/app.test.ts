@@ -320,6 +320,18 @@ describe("pairing", () => {
     expect(app.get().boot.name).toBe("pair-failed");
     expect(forget).not.toHaveBeenCalled();
   });
+  it("a failed key creation also ends the old pairing", async () => {
+    const { ApprovalKeyError } = jest.requireActual("../../src/native/approvalKey");
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ forget, load: async () => ({ ...old }), approvalKey: keys(async () => { throw new ApprovalKeyError("unavailable"); }) }));
+    await app.init();
+    app.useScannedLink(link);
+    await app.startPairing();
+    expect(forget).toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "welcome", problem: "unpaired" });
+    expect(pairMock).not.toHaveBeenCalled();
+    app.dispose();
+  });
   it("tells the person when making the key fails", async () => {
     const { ApprovalKeyError } = jest.requireActual("../../src/native/approvalKey");
     const app = new App(deps({ approvalKey: keys(async () => { throw new ApprovalKeyError("unavailable"); }) }));

@@ -313,9 +313,10 @@ export class App {
       const secret = randomSecret();
       const linkKey = toBase64(secret);
       // The hardware key comes first: the computer needs its public half at pairing.
-      const approvalPublic = await this.deps.approvalKey.create();
-      // Making the key replaced any old one, so the old pairing can't answer any more.
+      // Making the key deletes any old one first, even if making it then fails,
+      // so from here the old pairing can't answer any more.
       this.oldKeyReplaced = this.rec !== null;
+      const approvalPublic = await this.deps.approvalKey.create();
       if (this.abort.signal.aborted) {
         // Cancelled while the key was being made.
         if (this.oldKeyReplaced) await this.dropOldPairing();
