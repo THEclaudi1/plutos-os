@@ -172,7 +172,10 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
 };
 
 /** Builds fixture `name` and starts the provider on it. */
-export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: number): void {
+/** `carrier` "app": the provider runs on the app bridge (startAppProvider),
+ * its frames going out as `pap_frame` calls the mock bridge records, and the
+ * host's events coming in as events; observing is the host's to say. */
+export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: number, carrier?: string): void {
   const host = el("section", { "aria-label": "PAP fixture" });
   Object.assign(host.style, {
     position: "fixed",
@@ -195,6 +198,13 @@ export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: n
     frames.push(f);
   };
   window.__papVerbs = { registerVerb, registerUndoVerb };
+  if (carrier === "app") {
+    // Loaded only here: the app bridge takes over the page's host events.
+    void import("../../../lib/appbridge").then((b) => {
+      window.__papProvider = b.startAppProvider({ root: host, maxPartBytes });
+    });
+    return;
+  }
   window.__papProvider = startProvider({ root: host, send, maxPartBytes });
   if (observe) window.__papProvider.observed(true);
 }

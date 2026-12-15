@@ -20,7 +20,12 @@ const probe = params.get("probe");
 
 if (probe === "pap") {
   const max = Number(params.get("maxPartBytes"));
-  mountPapFixture(params.get("fixture") ?? "basic", params.get("observe") !== "0", max > 0 ? max : undefined);
+  mountPapFixture(
+    params.get("fixture") ?? "basic",
+    params.get("observe") !== "0",
+    max > 0 ? max : undefined,
+    params.get("carrier") ?? undefined,
+  );
 }
 
 function runNoloadProbes(): void {

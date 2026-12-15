@@ -5,6 +5,8 @@
 import type { AppCall } from "../gen/apps/AppCall";
 import type { AppEnvelope } from "../gen/apps/AppEnvelope";
 import type { Reply } from "../gen/Reply";
+import { startProvider, type Provider, type ProviderOptions } from "./pap/observe";
+import type { PapHostEvent, PapPageFrame } from "./pap/types";
 
 interface PikkoHandler {
   postMessage(message: string): Promise<unknown>;
@@ -128,4 +130,98 @@ export function onAppMenu(cb: (item: string) => void): () => void {
     const ev = e as { event?: unknown; data?: { item?: unknown } } | null;
     if (ev?.event === "menu" && typeof ev.data?.item === "string") cb(ev.data.item);
   });
+}
+
+// ---------------------------------------------------------------------------
+// PAP: the page's tree for the agent (F13, F14)
+// ---------------------------------------------------------------------------
+
+/** Starts over after a refused frame at most this many times in a row; then
+ * the page stops sending until the host next says it is observed. */
+const MAX_PAP_RESYNCS = 3;
+
+/**
+ * Starts this page's PAP provider (src/lib/pap) on its bridge: frames go to
+ * the host as `pap_frame` calls, and the host's `pap_invoke` and
+ * `pap_observed` events reach the provider. Nothing is built until the host
+ * says someone observes the page.
+ *
+ * The host checks every frame. When it refuses one it drops the page's frames
+ * until the page opens again, so the page sends `pap_open` and a fresh
+ * snapshot. Replies come back in the order the calls went, so a reply to a
+ * frame sent before that `pap_open` is ignored.
+ */
+export function startAppProvider(opts: Omit<ProviderOptions, "send"> = {}): Provider {
+  let on = false;
+  /** Bumped with every `pap_open`: replies to older frames are stale. */
+  let epoch = 0;
+  let resyncs = 0;
+
+  const send = (frame: PapPageFrame) => {
+    const sentIn = epoch;
+    appCall({ call: "pap_frame", args: { frame } }).then(
+      () => {
+        // Accepted, and everything before it since the last pap_open was too.
+        const whole = frame.kind !== "snapshot" || !frame.more;
+        if (sentIn === epoch && whole) resyncs = 0;
+      },
+      (e: unknown) => {
+        if (sentIn === epoch) refused(e);
+      },
+    );
+  };
+  const provider = startProvider({ ...opts, send });
+
+  const setObserved = (want: boolean) => {
+    on = want;
+    if (want) resyncs = 0;
+    provider.observed(want);
+  };
+  const refused = (e: unknown) => {
+    epoch++;
+    if (resyncs >= MAX_PAP_RESYNCS) {
+      console.error("pap: the host keeps refusing this page's tree", e);
+      on = false;
+      provider.observed(false);
+      return;
+    }
+    resyncs++;
+    // pap_open and the snapshot go in this order, before any other frame.
+    void appCall({ call: "pap_open" }).catch(() => undefined);
+    if (on) provider.snapshot();
+  };
+
+  const stopEvents = onHostEvent((e) => {
+    const ev = e as PapHostEvent | null;
+    if (ev?.event === "pap_observed" && typeof ev.data?.on === "boolean") {
+      if (ev.data.on && !on) {
+        // Opening again clears a page the host had stopped listening to.
+        epoch++;
+        void appCall({ call: "pap_open" }).catch(() => undefined);
+      }
+      setObserved(ev.data.on);
+    } else if (ev?.event === "pap_invoke" && ev.data && typeof ev.data === "object") {
+      provider
+        .invoke(ev.data)
+        .then((result) => appCall({ call: "pap_result", args: { result } }))
+        .catch(() => undefined);
+    }
+  });
+
+  epoch++;
+  appCall({ call: "pap_open" }).then(
+    (r) => setObserved((r as { on?: unknown } | null)?.on === true),
+    () => undefined,
+  );
+
+  return {
+    observed: setObserved,
+    snapshot: () => provider.snapshot(),
+    settle: (busy) => provider.settle(busy),
+    invoke: (inv) => provider.invoke(inv),
+    stop() {
+      stopEvents();
+      provider.stop();
+    },
+  };
 }

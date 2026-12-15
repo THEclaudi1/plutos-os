@@ -153,6 +153,18 @@ pub fn session_id(win_id: u32, tab: Option<u8>) -> u32 {
     (win_id << 8) | u32::from(tab.unwrap_or(0xff))
 }
 
+/// The PAP source a page's calls belong to: Office's own page (Home's side)
+/// is source 0 and tab `t`'s editor is source `t + 1`, so each has its own
+/// part of the window's tree (see `pikko_web_host::pap::Layout`).
+pub fn pap_source(tab: Option<u8>) -> u16 {
+    tab.map_or(0, |t| u16::from(t) + 1)
+}
+
+/// The tab whose editor is PAP source `source` (`None`: Office's own page).
+pub fn tab_of_pap_source(source: u16) -> Option<u8> {
+    source.checked_sub(1).and_then(|t| u8::try_from(t).ok())
+}
+
 /// Whether a call from a tab may go ahead, and which editor the tab is bound to.
 /// A tab is the editor of the first kind it calls and no other; the Home page
 /// (no tab) may make Office's own calls and the one Docs call that makes a
@@ -461,6 +473,17 @@ mod tests {
         assert!(tokens.get(token).is_some());
         let v = launch_view(&launch(vec![], Some(Kind::Slides)), &mut tokens);
         assert_eq!(v["new"], "slides");
+    }
+
+    #[test]
+    fn pap_sources_are_home_then_one_per_tab() {
+        assert_eq!(pap_source(None), 0);
+        for tab in 0..pikko_app_bridge::MAX_OFFICE_TABS {
+            let source = pap_source(Some(tab));
+            assert_eq!(source, u16::from(tab) + 1);
+            assert_eq!(tab_of_pap_source(source), Some(tab));
+        }
+        assert_eq!(tab_of_pap_source(0), None);
     }
 
     #[test]
