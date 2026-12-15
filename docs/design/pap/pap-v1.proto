@@ -146,7 +146,10 @@ message Node {
   optional TextInfo text = 13;
 
   // For a list, grid or table sent viewport-only: the total number of rows,
-  // of which only the visible ones are sent as children.
+  // of which only the visible ones are sent as children. Also set (when
+  // unset) to the original child count when a node's children list is too
+  // big for a 64 KiB part and is cut to fit; the cut children's subtrees are
+  // then not sent.
   optional uint32 row_count = 14;
 }
 
@@ -420,7 +423,8 @@ enum Role {
 message Snapshot {
   // The root node's id. Every part carries it.
   uint64 root = 1;
-  // The nodes of this part, with all their non-default fields.
+  // The nodes of this part, with all their non-default fields. At most 2,000
+  // per frame; a reader refuses a frame with more.
   repeated Node nodes = 2;
   // The focused node's id; absent or 0 when nothing in the surface has focus.
   // Carried by the last part.
@@ -439,7 +443,9 @@ message Snapshot {
 
 // Frame kind 3. What changed since the frame named by base_seq.
 message Diff {
-  // Added or changed nodes: the id plus only the changed fields.
+  // Added or changed nodes: the id plus only the changed fields. At most
+  // 2,000 per frame; a reader refuses a frame with more, so a bigger change
+  // is sent as a snapshot.
   repeated Node upserts = 1;
   // Ids of removed nodes. Removing a node removes its whole subtree.
   repeated uint64 removed = 2;
@@ -581,6 +587,7 @@ message Invoke {
   // Field 6 is reserved: wait-for conditions stay between agentd and the
   // helper and never reach a provider.
   reserved 6;
+  reserved "wait_for";
   // Wall-clock Unix time in milliseconds (same machine) after which the
   // provider must not start the action. A provider that would start it later
   // answers REFUSED with message "late" and never runs it.

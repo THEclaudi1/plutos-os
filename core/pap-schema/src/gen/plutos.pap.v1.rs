@@ -66,7 +66,10 @@ pub struct Node {
     #[prost(message, optional, tag = "13")]
     pub text: ::core::option::Option<TextInfo>,
     /// For a list, grid or table sent viewport-only: the total number of rows,
-    /// of which only the visible ones are sent as children.
+    /// of which only the visible ones are sent as children. Also set (when
+    /// unset) to the original child count when a node's children list is too
+    /// big for a 64 KiB part and is cut to fit; the cut children's subtrees are
+    /// then not sent.
     #[prost(uint32, optional, tag = "14")]
     pub row_count: ::core::option::Option<u32>,
 }
@@ -163,7 +166,8 @@ pub struct Snapshot {
     /// The root node's id. Every part carries it.
     #[prost(uint64, tag = "1")]
     pub root: u64,
-    /// The nodes of this part, with all their non-default fields.
+    /// The nodes of this part, with all their non-default fields. At most 2,000
+    /// per frame; a reader refuses a frame with more.
     #[prost(message, repeated, tag = "2")]
     pub nodes: ::prost::alloc::vec::Vec<Node>,
     /// The focused node's id; absent or 0 when nothing in the surface has focus.
@@ -189,7 +193,9 @@ pub struct Snapshot {
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Diff {
-    /// Added or changed nodes: the id plus only the changed fields.
+    /// Added or changed nodes: the id plus only the changed fields. At most
+    /// 2,000 per frame; a reader refuses a frame with more, so a bigger change
+    /// is sent as a snapshot.
     #[prost(message, repeated, tag = "1")]
     pub upserts: ::prost::alloc::vec::Vec<Node>,
     /// Ids of removed nodes. Removing a node removes its whole subtree.

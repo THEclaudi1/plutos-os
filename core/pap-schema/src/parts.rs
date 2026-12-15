@@ -1,5 +1,7 @@
 //! Snapshots in parts (engineering call "Snapshots in parts", F2, F47).
 
+use std::collections::{HashMap, HashSet};
+
 use prost::Message;
 use prost::encoding::encoded_len_varint;
 
@@ -25,11 +27,19 @@ const DELTA_OVERHEAD: usize = 32;
 ///   smaller) is sent as `""` on its node; the text follows as `TextDelta`
 ///   inserts after the node parts, each at most `max_part_bytes`, and the
 ///   last body is an empty `Snapshot` with `more = false` (F2).
-/// - The one lossy case: a single node too big for a part even alone (a
-///   list of tens of thousands of children sent without viewport-only) has
-///   its `text.line_starts`, then `children`, `relations` and `actions` cut
-///   at the end until it fits. A document path over 4 KiB is dropped, and a
-///   new string over 4 KiB is cut, as the string table would cut it.
+/// - Invariant, for any input: every body encodes to at most
+///   `max_part_bytes` and holds at most `max_part_nodes` nodes. Where an
+///   item can't fit a part even alone, the splitter cuts it:
+///   - a node (a list of tens of thousands of children sent without
+///     viewport-only) loses its `text.line_starts`, then the end of its
+///     `relations`, `actions` and, last, `children`. When children are cut,
+///     `row_count` is set to the original child count if it was unset, and
+///     the cut children's subtrees are left out, so no node is unreachable;
+///   - an action descriptor loses the end of its longest `choices` lists;
+///     one that still can't fit (a huge id or shortcut), or whose choices
+///     would be cut to none, is left out;
+///   - a document path over 4 KiB is left out, and a new string over 4 KiB is
+///     cut, as the string table would cut it.
 ///
 /// Give the parts seqs with [`crate::encode_parts`].
 pub fn split_snapshot(s: pb::Snapshot, max_part_bytes: usize, max_part_nodes: usize) -> Vec<Body> {
@@ -84,14 +94,28 @@ pub fn split_snapshot(s: pb::Snapshot, max_part_bytes: usize, max_part_nodes: us
         parts.make_room(field_len(st.len()), false, max_nodes);
         parts.cur.new_strings.push(st);
     }
-    // A node, with its 1-byte tag and up to 3-byte length, fits a part alone.
-    let node_budget = max_bytes - parts.base_len - 4;
-    for mut n in nodes {
-        fit_node(&mut n, node_budget);
+    // An item of at most `item_budget` bytes, plus its 1-byte tag and up to
+    // 3-byte length, fits a part alone.
+    let item_budget = max_bytes - parts.base_len - 4;
+    let mut cut_children = Vec::new();
+    for n in &mut nodes {
+        cut_children.extend(fit_node(n, item_budget));
+    }
+    if !cut_children.is_empty() {
+        let gone = subtrees(&nodes, cut_children, root);
+        nodes.retain(|n| !gone.contains(&n.id));
+        long.retain(|(id, _)| !gone.contains(id));
+    }
+    for n in nodes {
+        // fit_node leaves at most a value of half a part plus small fields.
+        debug_assert!(n.encoded_len() <= item_budget);
         parts.make_room(field_len(n.encoded_len()), true, max_nodes);
         parts.cur.nodes.push(n);
     }
-    for a in actions {
+    for mut a in actions {
+        if !fit_action(&mut a, item_budget) {
+            continue;
+        }
         parts.make_room(field_len(a.encoded_len()), false, max_nodes);
         parts.cur.actions.push(a);
     }
@@ -174,10 +198,11 @@ fn field_len(len: usize) -> usize {
 }
 
 /// Cuts the lists of a node that can't fit a part alone (see
-/// [`split_snapshot`]).
-fn fit_node(n: &mut pb::Node, budget: usize) {
+/// [`split_snapshot`]). Returns the ids of the children it cut.
+fn fit_node(n: &mut pb::Node, budget: usize) -> Vec<u64> {
+    let mut cut_children = Vec::new();
     if n.encoded_len() <= budget {
-        return;
+        return cut_children;
     }
     if let Some(t) = &mut n.text {
         t.line_starts.clear();
@@ -187,17 +212,69 @@ fn fit_node(n: &mut pb::Node, budget: usize) {
     loop {
         let len = n.encoded_len();
         if len <= budget {
-            return;
+            return cut_children;
         }
-        let cut = |v: usize| (v * budget / len).min(v - 1);
-        if let Some(c) = n.children.as_mut().filter(|c| !c.ids.is_empty()) {
-            c.ids.truncate(cut(c.ids.len()));
-        } else if let Some(r) = n.relations.as_mut().filter(|r| !r.relations.is_empty()) {
-            r.relations.truncate(cut(r.relations.len()));
+        let keep = |v: usize| (v * budget / len).min(v - 1);
+        // Children go last: they carry the tree, the others only extras.
+        if let Some(r) = n.relations.as_mut().filter(|r| !r.relations.is_empty()) {
+            r.relations.truncate(keep(r.relations.len()));
         } else if let Some(a) = n.actions.as_mut().filter(|a| !a.values.is_empty()) {
-            a.values.truncate(cut(a.values.len()));
+            a.values.truncate(keep(a.values.len()));
+        } else if let Some(c) = n.children.as_mut().filter(|c| !c.ids.is_empty()) {
+            if n.row_count.is_none() {
+                n.row_count = Some(u32::try_from(c.ids.len()).unwrap_or(u32::MAX));
+            }
+            let k = keep(c.ids.len());
+            cut_children.extend(c.ids.drain(k..));
         } else {
-            return;
+            return cut_children;
+        }
+    }
+}
+
+/// The ids of `cut` and everything under them, by the nodes' children lists.
+/// The root is never in it, even if a hostile tree lists it as a child.
+fn subtrees(nodes: &[pb::Node], cut: Vec<u64>, root: u64) -> HashSet<u64> {
+    let children: HashMap<u64, &[u64]> = nodes
+        .iter()
+        .map(|n| (n.id, n.children.as_ref().map_or(&[][..], |c| &c.ids[..])))
+        .collect();
+    let mut gone = HashSet::new();
+    let mut todo = cut;
+    while let Some(id) = todo.pop() {
+        if id == root || !gone.insert(id) {
+            continue;
+        }
+        if let Some(kids) = children.get(&id) {
+            todo.extend_from_slice(kids);
+        }
+    }
+    gone
+}
+
+/// Cuts the longest `choices` lists of a descriptor that can't fit a part
+/// alone. Returns false, and the descriptor is left out, when it still can't
+/// fit (a huge id, shortcut or parameter name) or a list would be cut to
+/// nothing.
+fn fit_action(a: &mut pb::ActionDescriptor, budget: usize) -> bool {
+    loop {
+        let len = a.encoded_len();
+        if len <= budget {
+            return true;
+        }
+        let Some(p) = a
+            .params
+            .iter_mut()
+            .filter(|p| !p.choices.is_empty())
+            .max_by_key(|p| p.encoded_len())
+        else {
+            return false;
+        };
+        let v = p.choices.len();
+        p.choices.truncate((v * budget / len).min(v - 1));
+        if p.choices.is_empty() {
+            // A one-of with nothing to choose can't be called.
+            return false;
         }
     }
 }

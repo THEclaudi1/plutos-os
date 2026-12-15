@@ -4,7 +4,10 @@
 //!   (generated into `src/gen/`, committed; `tests/regen.rs` keeps it current).
 //! - [`Header`], [`Frame`], [`encode_frame`], [`decode_frame`]: the fixed
 //!   28-byte header and the frame codec. Decoding is safe on hostile input:
-//!   it never panics and never allocates more than the body it was given.
+//!   it never panics, refuses a body over the reader's limit before reading
+//!   it, and refuses more than [`MAX_PART_NODES`] nodes a frame before
+//!   decoding, so memory stays within a small multiple of the body limit
+//!   (see [`decode_frame`]).
 //! - [`split_snapshot`], [`encode_parts`]: snapshots in parts (at most 64 KiB
 //!   and 2,000 nodes a frame), long values as text deltas inside the parts.
 //! - [`StringTable`]: the per-stream table behind every `*_ref` field.

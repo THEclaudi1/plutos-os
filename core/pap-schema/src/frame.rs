@@ -2,6 +2,7 @@
 
 use prost::Message;
 
+use crate::MAX_PART_NODES;
 use crate::header::{FrameError, HEADER_LEN, Header, SCHEMA_VERSION};
 use crate::pb;
 
@@ -138,7 +139,14 @@ pub fn encode_parts(first_seq: u64, parts: &[Body]) -> Vec<Vec<u8>> {
 /// advance by that much.
 ///
 /// `max_body` is the reader's limit on the body length, checked before the
-/// body is read. Decoding allocates at most in proportion to the body.
+/// body is read. A `Snapshot` or `Diff` with more than [`MAX_PART_NODES`]
+/// nodes is refused, counted before the body is decoded.
+///
+/// Memory: a decoded node takes a few hundred bytes while an empty one takes
+/// two on the wire, so the node cap is what bounds a snapshot or diff. Every
+/// other repeated element costs at least one or two body bytes and decodes
+/// to a small struct, so the rest is bounded by `max_body` times a small
+/// constant.
 pub fn decode_frame(bytes: &[u8], max_body: usize) -> Result<Frame, FrameError> {
     let header = Header::decode(bytes)?;
     let len = header.body_len as usize;
@@ -149,6 +157,20 @@ pub fn decode_frame(bytes: &[u8], max_body: usize) -> Result<Frame, FrameError> 
         return Err(FrameError::Truncated);
     };
     let bad = |e: prost::DecodeError| FrameError::Body(e.to_string());
+    // Snapshot.nodes is field 2 and Diff.upserts field 1; count them before
+    // decoding.
+    let nodes_field = match FrameKind::from_u16(header.kind) {
+        Some(FrameKind::Snapshot) => Some(2),
+        Some(FrameKind::Diff) => Some(1),
+        _ => None,
+    };
+    if let Some(field) = nodes_field
+        && count_field(raw, field, MAX_PART_NODES)? > MAX_PART_NODES
+    {
+        return Err(FrameError::Body(format!(
+            "more than {MAX_PART_NODES} nodes in one frame"
+        )));
+    }
     let body = match FrameKind::from_u16(header.kind) {
         Some(FrameKind::Hello) => Body::Hello(pb::Hello::decode(raw).map_err(bad)?),
         Some(FrameKind::Snapshot) => Body::Snapshot(pb::Snapshot::decode(raw).map_err(bad)?),
@@ -162,4 +184,38 @@ pub fn decode_frame(bytes: &[u8], max_body: usize) -> Result<Frame, FrameError> 
         None => Body::Unknown(header.kind),
     };
     Ok(Frame { header, body })
+}
+
+/// Counts the top-level length-delimited fields numbered `field` in a
+/// Protocol Buffers message without decoding it, stopping once the count is
+/// over `stop_after`. Malformed input is a body error.
+fn count_field(mut buf: &[u8], field: u64, stop_after: usize) -> Result<usize, FrameError> {
+    use prost::encoding::decode_varint;
+    let bad = |e: prost::DecodeError| FrameError::Body(e.to_string());
+    let cut = || FrameError::Body("field runs past the body".into());
+    let mut n = 0;
+    while !buf.is_empty() {
+        let key = decode_varint(&mut buf).map_err(bad)?;
+        let skip = match key & 7 {
+            0 => {
+                decode_varint(&mut buf).map_err(bad)?;
+                0
+            }
+            1 => 8,
+            2 => {
+                let len = decode_varint(&mut buf).map_err(bad)?;
+                if key >> 3 == field {
+                    n += 1;
+                    if n > stop_after {
+                        return Ok(n);
+                    }
+                }
+                usize::try_from(len).map_err(|_| cut())?
+            }
+            5 => 4,
+            w => return Err(FrameError::Body(format!("unsupported wire type {w}"))),
+        };
+        buf = buf.get(skip..).ok_or_else(cut)?;
+    }
+    Ok(n)
 }

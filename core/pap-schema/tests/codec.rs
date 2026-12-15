@@ -611,10 +611,65 @@ fn role_debug_names_are_the_proto_names() {
 
 #[test]
 fn oversize_node_is_cut_to_fit_a_part() {
+    // A list with 100,000 children sent without viewport-only; each child
+    // has one child of its own.
+    let kids: Vec<u64> = (1_000_000..1_100_000).collect();
+    let mut nodes = vec![pb::Node {
+        id: 1,
+        children: Some(pb::IdList { ids: kids.clone() }),
+        ..Default::default()
+    }];
+    for &k in &kids {
+        nodes.push(pb::Node {
+            id: k,
+            children: Some(pb::IdList {
+                ids: vec![k + 1_000_000],
+            }),
+            ..Default::default()
+        });
+        nodes.push(pb::Node {
+            id: k + 1_000_000,
+            ..Default::default()
+        });
+    }
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes,
+        ..Default::default()
+    };
+    let parts = split_snapshot(snap, MAX_PART_BYTES, MAX_PART_NODES);
+    let mut all = Vec::new();
+    for p in &parts {
+        assert!(encode_body(p).len() <= MAX_PART_BYTES);
+        assert!(nodes_in(p) <= MAX_PART_NODES);
+        if let Body::Snapshot(s) = p {
+            all.extend(s.nodes.iter().cloned());
+        }
+    }
+    let list = &all[0];
+    let kept = &list.children.as_ref().unwrap().ids;
+    assert!(!kept.is_empty() && kept.len() < 100_000);
+    assert_eq!(kept[0], 1_000_000, "the start of reading order is kept");
+    assert_eq!(list.row_count, Some(100_000), "the cut is marked");
+
+    // No orphans: every node but the root is some kept node's child.
+    let reachable: std::collections::HashSet<u64> = all
+        .iter()
+        .flat_map(|n| n.children.iter().flat_map(|c| c.ids.iter().copied()))
+        .collect();
+    for n in &all[1..] {
+        assert!(reachable.contains(&n.id), "orphan node {}", n.id);
+    }
+    assert_eq!(all.len(), 1 + 2 * kept.len());
+}
+
+#[test]
+fn a_set_row_count_is_kept_when_children_are_cut() {
     let snap = pb::Snapshot {
         root: 1,
         nodes: vec![pb::Node {
             id: 1,
+            row_count: Some(250_000),
             children: Some(pb::IdList {
                 ids: (1_000_000..1_100_000).collect(),
             }),
@@ -623,15 +678,197 @@ fn oversize_node_is_cut_to_fit_a_part() {
         ..Default::default()
     };
     let parts = split_snapshot(snap, MAX_PART_BYTES, MAX_PART_NODES);
-    for p in &parts {
-        assert!(encode_body(p).len() <= MAX_PART_BYTES);
-    }
     let Body::Snapshot(s) = &parts[0] else {
         unreachable!()
     };
-    let kept = &s.nodes[0].children.as_ref().unwrap().ids;
-    assert!(!kept.is_empty() && kept.len() < 100_000);
-    assert_eq!(kept[0], 1_000_000, "the start of reading order is kept");
+    assert_eq!(s.nodes[0].row_count, Some(250_000));
+}
+
+#[test]
+fn huge_choices_list_is_cut_to_fit_a_part() {
+    let choices: Vec<String> = (0..7_000).map(|i| format!("choice{i:04}")).collect();
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![pb::Node {
+            id: 1,
+            ..Default::default()
+        }],
+        actions: vec![pb::ActionDescriptor {
+            index: 100,
+            id: "doc.pick".into(),
+            params: vec![pb::ParamSpec {
+                name: "item".into(),
+                kind: pb::ParamKind::OneOf as i32,
+                choices: choices.clone(),
+            }],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(snap.actions[0].encoded_len() > 70 * 1024);
+    let parts = split_snapshot(snap, MAX_PART_BYTES, MAX_PART_NODES);
+    let mut actions = Vec::new();
+    for p in &parts {
+        assert!(encode_body(p).len() <= MAX_PART_BYTES);
+        if let Body::Snapshot(s) = p {
+            actions.extend(s.actions.iter().cloned());
+        }
+    }
+    assert_eq!(actions.len(), 1);
+    let kept = &actions[0].params[0].choices;
+    assert!(!kept.is_empty() && kept.len() < choices.len());
+    assert_eq!(kept[..], choices[..kept.len()]);
+}
+
+#[test]
+fn every_body_fits_for_any_input() {
+    let big = |n: usize| "w".repeat(n);
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![
+            pb::Node {
+                id: 1,
+                children: Some(pb::IdList {
+                    ids: (2..60_000).collect(),
+                }),
+                relations: Some(pb::RelationList {
+                    relations: vec![pb::Relation {
+                        kind: 1,
+                        targets: (1..40_000).map(|t| t * 1_000_003).collect(),
+                    }],
+                }),
+                actions: Some(pb::U32List {
+                    values: (100..30_000).collect(),
+                }),
+                text: Some(pb::TextInfo {
+                    caret: Some(1),
+                    line_starts: (0..50_000).map(|l| l * 80).collect(),
+                    ..Default::default()
+                }),
+                value: text_value(&big(31 * 1024)),
+                ..Default::default()
+            },
+            pb::Node {
+                id: 2,
+                value: text_value(&big(300_000)),
+                ..Default::default()
+            },
+        ],
+        focus: Some(2),
+        new_strings: (0..40).map(|_| big(10_000)).collect(),
+        actions: vec![
+            pb::ActionDescriptor {
+                index: 100,
+                id: big(100_000),
+                ..Default::default()
+            },
+            pb::ActionDescriptor {
+                index: 101,
+                id: "ok".into(),
+                shortcut: Some(big(100_000)),
+                ..Default::default()
+            },
+            pb::ActionDescriptor {
+                index: 102,
+                id: "doc.pick".into(),
+                params: vec![pb::ParamSpec {
+                    name: "x".into(),
+                    kind: pb::ParamKind::OneOf as i32,
+                    choices: vec![big(70_000), "a".into()],
+                }],
+                ..Default::default()
+            },
+            pb::ActionDescriptor {
+                index: 103,
+                id: "doc.fine".into(),
+                ..Default::default()
+            },
+        ],
+        documents: vec![big(10_000), "/home/s/a.odt".into()],
+        more: false,
+    };
+    for (max_bytes, max_nodes) in [(MAX_PART_BYTES, MAX_PART_NODES), (8_192, 50), (20_000, 1)] {
+        let parts = split_snapshot(snap.clone(), max_bytes, max_nodes);
+        for p in &parts {
+            let len = encode_body(p).len();
+            assert!(len <= max_bytes, "{len} > {max_bytes}");
+            assert!(nodes_in(p) <= max_nodes);
+        }
+        let Some(Body::Snapshot(last)) = parts.last() else {
+            panic!("the last body is not a snapshot")
+        };
+        assert!(!last.more);
+        assert_eq!(last.focus, Some(2));
+        let ids: Vec<u32> = parts
+            .iter()
+            .filter_map(|p| match p {
+                Body::Snapshot(s) => Some(s.actions.iter().map(|a| a.index)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(ids, vec![103], "only descriptors that can fit are kept");
+        // Every node id that's listed as a child is sent.
+        let sent: std::collections::HashSet<u64> = parts
+            .iter()
+            .filter_map(|p| match p {
+                Body::Snapshot(s) => Some(s.nodes.iter().map(|n| n.id)),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(sent.contains(&1) && sent.contains(&2));
+    }
+}
+
+#[test]
+fn frames_with_too_many_nodes_are_refused() {
+    let node = |id| pb::Node {
+        id,
+        ..Default::default()
+    };
+    let ok = Body::Snapshot(pb::Snapshot {
+        root: 1,
+        nodes: (1..=MAX_PART_NODES as u64).map(node).collect(),
+        ..Default::default()
+    });
+    assert!(decode_frame(&encode_frame(1, 0, &ok), MAX_PART_BYTES).is_ok());
+    let over = Body::Snapshot(pb::Snapshot {
+        root: 1,
+        nodes: (1..=MAX_PART_NODES as u64 + 1).map(node).collect(),
+        ..Default::default()
+    });
+    assert!(matches!(
+        decode_frame(&encode_frame(1, 0, &over), MAX_PART_BYTES).unwrap_err(),
+        FrameError::Body(_)
+    ));
+    let diff = Body::Diff(pb::Diff {
+        upserts: (1..=MAX_PART_NODES as u64 + 1).map(node).collect(),
+        ..Default::default()
+    });
+    assert!(matches!(
+        decode_frame(&encode_frame(2, 1, &diff), MAX_PART_BYTES).unwrap_err(),
+        FrameError::Body(_)
+    ));
+    // A 64 KiB body of empty nodes (2 bytes each) is refused before decoding.
+    let mut raw = Vec::new();
+    for _ in 0..(MAX_PART_BYTES / 2) {
+        raw.extend_from_slice(&[0x12, 0x00]);
+    }
+    let mut f = Header {
+        version: 1,
+        kind: 2,
+        seq: 1,
+        base_seq: 0,
+        body_len: raw.len() as u32,
+    }
+    .encode()
+    .to_vec();
+    f.extend_from_slice(&raw);
+    assert!(matches!(
+        decode_frame(&f, MAX_PART_BYTES).unwrap_err(),
+        FrameError::Body(_)
+    ));
 }
 
 #[test]

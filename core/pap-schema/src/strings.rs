@@ -21,6 +21,7 @@ pub const MAX_STRING_TABLE_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Default, Clone)]
 pub struct StringTable {
     strings: Vec<String>,
+    /// Producer side only: string -> ref, filled by `intern`.
     index: HashMap<String, u32>,
     bytes: usize,
     /// Producer side: how many of `strings` (at the end) are not sent yet.
@@ -43,8 +44,10 @@ impl StringTable {
             return 0;
         }
         self.push(s.to_string());
+        let r = self.strings.len() as u32;
+        self.index.insert(s.to_string(), r);
         self.pending += 1;
-        self.strings.len() as u32
+        r
     }
 
     /// Producer side: the strings added since the last call, for the next
@@ -106,10 +109,10 @@ impl StringTable {
         self.strings.is_empty()
     }
 
+    /// Appends without indexing: only [`Self::intern`] (the producer side)
+    /// needs the reverse index, so a consumer's table holds each string once.
     fn push(&mut self, s: String) {
         self.bytes += s.len();
-        let r = self.strings.len() as u32 + 1;
-        self.index.entry(s.clone()).or_insert(r);
         self.strings.push(s);
     }
 }
