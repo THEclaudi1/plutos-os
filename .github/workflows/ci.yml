@@ -492,9 +492,9 @@ jobs:
           changed=true
           # main's runs are builds of record: always run. Other pushes and pull
           # requests run only when mobile/, the desktop link the app talks to
-          # (core/pikko-link/, core/Cargo.lock) or this workflow changed.
+          # (core/pikko-link/ and what it builds on: core/pikko-agent/, core/Cargo.toml, core/Cargo.lock) or this workflow changed.
           if [ "$GITHUB_REF" != refs/heads/main ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if git diff --name-only "$BASE...$HEAD" | grep -qE '^(mobile/|core/pikko-link/|core/Cargo\.lock$|\.github/workflows/ci\.yml$)'; then changed=true; else changed=false; fi
+            if git diff --name-only "$BASE...$HEAD" | grep -qE '^(mobile/|core/pikko-link/|core/pikko-agent/|core/Cargo\.(toml|lock)$|\.github/workflows/ci\.yml$)'; then changed=true; else changed=false; fi
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
