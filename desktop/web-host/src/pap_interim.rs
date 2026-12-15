@@ -70,7 +70,8 @@ fn try_connect(c: &Rc<InterimCarrier>) {
     };
     let generation = c.generation();
     let weak = Rc::downgrade(c);
-    let source = socket.create_source(
+    let source = gio::prelude::SocketExtManual::create_source(
+        &socket,
         glib::IOCondition::IN | glib::IOCondition::HUP | glib::IOCondition::ERR,
         None::<&gio::Cancellable>,
         None,
@@ -94,7 +95,8 @@ fn watch_writes(c: &Rc<InterimCarrier>) {
     };
     let generation = c.generation();
     let weak = Rc::downgrade(c);
-    let source = socket.create_source(
+    let source = gio::prelude::SocketExtManual::create_source(
+        &socket,
         glib::IOCondition::OUT | glib::IOCondition::HUP | glib::IOCondition::ERR,
         None::<&gio::Cancellable>,
         None,
