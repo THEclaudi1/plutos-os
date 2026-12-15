@@ -23,16 +23,33 @@ const SERVICE = "org.plutos.phone.pairing";
 const USERNAME = "pairing";
 
 export async function loadPairing(): Promise<PairingRecord | null> {
-  const item = await Keychain.getGenericPassword({ service: SERVICE });
-  if (!item) return null;
+  let password: string;
   try {
-    const rec = JSON.parse(item.password) as PairingRecord;
+    const item = await Keychain.getGenericPassword({ service: SERVICE });
+    if (!item) return null;
+    password = item.password;
+  } catch {
+    // An unreadable item (for example a lost Keystore key after a restore)
+    // is the same as no pairing.
+    await forgetQuietly();
+    return null;
+  }
+  try {
+    const rec = JSON.parse(password) as PairingRecord;
     if (rec && typeof rec === "object" && rec.version === 2) return rec;
   } catch {
     // fall through: a broken item is removed
   }
-  await forgetPairing();
+  await forgetQuietly();
   return null;
+}
+
+async function forgetQuietly(): Promise<void> {
+  try {
+    await forgetPairing();
+  } catch {
+    // nothing more can be done; the caller still gets null
+  }
 }
 
 export async function savePairing(rec: PairingRecord): Promise<void> {

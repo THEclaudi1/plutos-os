@@ -84,3 +84,17 @@ test("staticKeyOf yields a 32-byte public key", () => {
   const k = staticKeyOf(rec);
   expect(k.publicKey.length).toBe(32);
 });
+
+test("load returns null when the Keychain read rejects", async () => {
+  (Keychain.getGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("decrypt failed"));
+  await expect(loadPairing()).resolves.toBeNull();
+});
+
+test("load returns null when the cleanup also rejects", async () => {
+  mockStore.set(SERVICE, { username: "pairing", password: "{nope" });
+  (Keychain.resetGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("reset failed"));
+  await expect(loadPairing()).resolves.toBeNull();
+  (Keychain.getGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("decrypt failed"));
+  (Keychain.resetGenericPassword as jest.Mock).mockRejectedValueOnce(new Error("reset failed"));
+  await expect(loadPairing()).resolves.toBeNull();
+});
