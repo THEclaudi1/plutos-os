@@ -36,6 +36,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: clippy
+      # The same system libraries as ci.yml's core job (glib comes with libflatpak-dev).
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libflatpak-dev libxkbcommon-dev
       - run: cargo test --workspace --locked
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Release scripts
