@@ -364,11 +364,21 @@ async fn letting_go_of_the_helper_lets_it_end_by_itself() {
         done.display()
     ))));
     assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
+    let start = std::time::Instant::now();
     drop(remote);
     assert!(
-        done.exists(),
-        "the helper was killed before it saw the hang-up"
+        start.elapsed() < Duration::from_millis(100),
+        "letting go waited for the helper"
     );
+    let mut ended = false;
+    for _ in 0..200 {
+        if done.exists() {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ended, "the helper was killed before it saw the hang-up");
 }
 
 #[tokio::test]
@@ -391,9 +401,21 @@ async fn a_helper_that_ignores_the_hang_up_is_still_stopped() {
     let pid: i32 = pid.trim().parse().unwrap();
     let start = std::time::Instant::now();
     drop(remote);
-    assert!(start.elapsed() < Duration::from_secs(3), "waited too long");
-    // SAFETY: a signal-0 probe of a pid; the child is reaped, so it's gone.
-    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the helper still runs");
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "letting go waited for the helper"
+    );
+    // Killed and reaped after the grace (a zombie still answers signal 0).
+    let mut gone = false;
+    while start.elapsed() < Duration::from_secs(3) {
+        // SAFETY: a signal-0 probe of a pid.
+        if unsafe { libc::kill(pid, 0) } == -1 {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(gone, "the helper still runs");
 }
 
 /// First launch: a real child that holds its end and never answers. Later

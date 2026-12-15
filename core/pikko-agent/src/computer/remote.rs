@@ -255,27 +255,33 @@ impl Conn {
 impl Conn {
     /// Hangs up and gives the helper [`STOP_GRACE`] to end by itself (it
     /// cleans up on the hang-up: its PAP socket file, for one), then kills
-    /// it. Only when the helper is let go of; a helper that failed a call is
-    /// killed at once (dropped).
+    /// it. Never blocks: the hang-up is now, the wait is on a thread of its
+    /// own. Only when the helper is let go of; a helper that failed a call
+    /// is killed at once (dropped).
     fn stop(mut self) {
         use std::os::fd::AsRawFd;
-        let Some(child) = &mut self.child else {
+        let Some(mut child) = self.child.take() else {
             return;
         };
         let fd = AsRef::<tokio::net::UnixStream>::as_ref(&self.writer).as_raw_fd();
         // SAFETY: shutdown of a socket this connection owns and still holds.
         unsafe { libc::shutdown(fd, libc::SHUT_RDWR) };
-        let deadline = Instant::now() + STOP_GRACE;
-        while Instant::now() < deadline {
-            match child.try_wait() {
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-                // Ended (or can't be waited for): nothing to kill.
-                _ => {
-                    self.child = None;
-                    return;
+        // The helper has its end-of-file already: if this thread can't run
+        // (or this process exits first), it still ends by itself.
+        let _ = std::thread::Builder::new()
+            .name("helper-stop".into())
+            .spawn(move || {
+                let deadline = Instant::now() + STOP_GRACE;
+                while Instant::now() < deadline {
+                    match child.try_wait() {
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                        // Ended (or can't be waited for): nothing to kill.
+                        _ => return,
+                    }
                 }
-            }
-        }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
     }
 }
 
