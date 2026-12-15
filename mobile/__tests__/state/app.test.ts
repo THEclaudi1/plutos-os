@@ -33,6 +33,14 @@ describe("starting", () => {
     await app.init();
     expect(app.get().boot).toEqual({ name: "welcome" });
   });
+  it("goes back to welcome, and forgets, when the stored record is damaged", async () => {
+    const rec = { version: 2, linkKey: "x", approvalKey: "", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_only", pairedAt: 0 } as const;
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ load: async () => ({ ...rec }), forget }));
+    await app.init();
+    expect(app.get().boot).toEqual({ name: "welcome" });
+    expect(forget).toHaveBeenCalled();
+  });
   it("takes a scanned link, with or without the address in front", () => {
     const app = new App(deps());
     app.useScannedLink(`https://phone.example/pair${link}`);

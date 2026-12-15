@@ -16,7 +16,7 @@ import { cleanName, pair } from "../link/pairing";
 import type { Ev, Hello, PendingQuestion, Request, Res, SessionPhase } from "../link/protocol";
 import { parseQr, type QrError, type QrLink } from "../link/qrlink";
 import { LinkError } from "../link/room";
-import { randomSecret, rawStaticKey } from "../noise/noise";
+import { randomSecret, rawStaticKey, type StaticKey } from "../noise/noise";
 import type { ApprovalKey } from "../native/approvalKey";
 
 export type Tab = "tasks" | "questions" | "screen";
@@ -217,7 +217,16 @@ export class App {
     this.client?.stop();
     this.rec = rec;
     const computerKey = fromBase64(rec.computerKey);
-    if (!computerKey || computerKey.length !== 32) {
+    let key: StaticKey | null = null;
+    try {
+      key = staticKeyOf(rec);
+    } catch {
+      key = null;
+    }
+    if (!computerKey || computerKey.length !== 32 || !key) {
+      // A damaged record can't connect: forget it so the next launch doesn't repeat this.
+      this.rec = null;
+      this.deps.forget().catch(() => {});
       this.set({ boot: { name: "welcome" } });
       return;
     }
@@ -227,7 +236,7 @@ export class App {
         relay: rec.relay,
         room: rec.room,
         computerKey,
-        key: staticKeyOf(rec),
+        key,
         WS: this.deps.WS,
         ...this.deps.clientTimings,
       },
