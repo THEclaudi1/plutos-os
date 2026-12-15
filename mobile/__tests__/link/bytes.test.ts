@@ -19,7 +19,7 @@ describe("base64", () => {
 
   test("round-trips lengths 0 to 5 and 32 bytes", () => {
     for (const n of [0, 1, 2, 3, 4, 5, 32]) {
-      const b = Uint8Array.from({ length: n }, (_, i) => (i * 37 + 250) & 255);
+      const b = Uint8Array.from({ length: n }, (_, i) => (i * 37 + 250) % 256);
       expect(fromBase64(toBase64(b))).toEqual(b);
     }
   });

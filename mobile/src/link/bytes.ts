@@ -27,10 +27,11 @@ const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 export function toBase64(b: Uint8Array): string {
   let s = "";
   for (let i = 0; i < b.length; i += 3) {
-    const n = (b[i] << 16) | ((b[i + 1] ?? 0) << 8) | (b[i + 2] ?? 0);
-    s += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
-    s += i + 1 < b.length ? B64[(n >> 6) & 63] : "=";
-    s += i + 2 < b.length ? B64[n & 63] : "=";
+    // Three bytes make a 24-bit number, read back as four 6-bit digits.
+    const n = (b[i] ?? 0) * 65536 + (b[i + 1] ?? 0) * 256 + (b[i + 2] ?? 0);
+    s += B64[Math.floor(n / 262144)] + B64[Math.floor(n / 4096) % 64];
+    s += i + 1 < b.length ? B64[Math.floor(n / 64) % 64] : "=";
+    s += i + 2 < b.length ? B64[n % 64] : "=";
   }
   return s;
 }
@@ -43,10 +44,10 @@ export function fromBase64(s: string): Uint8Array | null {
   let at = 0;
   for (let i = 0; i < s.length; i += 4) {
     let n = 0;
-    for (let j = 0; j < 4; j++) n = (n << 6) | (s[i + j] === "=" ? 0 : B64.indexOf(s[i + j]));
-    if (at < out.length) out[at++] = (n >> 16) & 255;
-    if (at < out.length) out[at++] = (n >> 8) & 255;
-    if (at < out.length) out[at++] = n & 255;
+    for (let j = 0; j < 4; j++) n = n * 64 + (s[i + j] === "=" ? 0 : B64.indexOf(s[i + j] ?? ""));
+    if (at < out.length) out[at++] = Math.floor(n / 65536) % 256;
+    if (at < out.length) out[at++] = Math.floor(n / 256) % 256;
+    if (at < out.length) out[at++] = n % 256;
   }
   return out;
 }

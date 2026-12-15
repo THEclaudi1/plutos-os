@@ -65,7 +65,7 @@ export class LinkClient {
 
   start() {
     this.stopped = false;
-    void this.connect();
+    this.connect().catch(() => {});
   }
 
   stop() {
@@ -83,11 +83,11 @@ export class LinkClient {
   nudge(awayMs = 0) {
     if (this.stopped || this.state === "removed" || this.running) return;
     if (this.state === "live") {
-      if (awayMs > STALE_AFTER_MS) void this.check();
+      if (awayMs > STALE_AFTER_MS) this.check().catch(() => {});
       return;
     }
     if (this.timer) clearTimeout(this.timer);
-    void this.connect();
+    this.connect().catch(() => {});
   }
 
   private async check() {
@@ -101,7 +101,7 @@ export class LinkClient {
       this.drop("The connection dropped.");
       if (this.timer) clearTimeout(this.timer);
       this.set("offline");
-      void this.connect();
+      this.connect().catch(() => {});
     } finally {
       this.checking = false;
     }
@@ -129,7 +129,7 @@ export class LinkClient {
     const b = this.cfg.backoff ?? [1000, 2000, 5000, 10_000, 30_000];
     const delay = b[Math.min(this.tries, b.length - 1)] ?? 30_000;
     this.tries += 1;
-    this.timer = setTimeout(() => void this.connect(), delay);
+    this.timer = setTimeout(() => this.connect().catch(() => {}), delay);
   }
 
   private async connect() {
@@ -193,7 +193,7 @@ export class LinkClient {
         this.set("live");
         this.ev.onHello(m.hello);
         // Events only flow after the phone asks for them.
-        void this.request({ type: "subscribe" });
+        this.request({ type: "subscribe" }).catch(() => {});
         break;
       case "res": {
         const p = this.pending.get(m.id);
