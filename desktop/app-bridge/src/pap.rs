@@ -39,7 +39,9 @@ pub const MAX_PAGE_ID: u64 = (1 << 48) - 1;
 /// The largest invoke request id: what a JS number holds exactly.
 pub const MAX_PAP_REQUEST_ID: u64 = (1 << 53) - 1;
 
-/// The longest message in an invoke result, in bytes.
+/// The longest message in an invoke result the host sends on, in bytes; a
+/// longer one is cut short there (never refused: the helper would wait for a
+/// result that never comes).
 pub const MAX_PAP_RESULT_MESSAGE_BYTES: usize = 2_048;
 
 /// The most open documents one snapshot may name.
@@ -934,14 +936,12 @@ pub(crate) fn check_frame(f: &PapPageFrame) -> Result<(), AppError> {
     }
 }
 
-/// PAP's limits on an invoke result a page sent.
+/// PAP's limits on an invoke result a page sent: a request id the host can
+/// have sent. A token or message too long is the host's to answer (FAILED,
+/// or cut short), so the helper still hears how its invoke went; the call's
+/// own size cap bounds them.
 pub(crate) fn check_result(r: &PapPageResult) -> Result<(), AppError> {
-    if r.request_id > MAX_PAP_REQUEST_ID
-        || r.message
-            .as_ref()
-            .is_some_and(|m| m.len() > MAX_PAP_RESULT_MESSAGE_BYTES)
-        || r.undo_token.as_deref().is_some_and(|t| !text_ok(t))
-    {
+    if r.request_id > MAX_PAP_REQUEST_ID {
         return bad("invoke result");
     }
     Ok(())

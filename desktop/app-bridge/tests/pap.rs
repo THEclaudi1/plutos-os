@@ -187,10 +187,11 @@ fn pap_frame_over_2000_nodes_is_refused() {
 }
 
 #[test]
-fn hwcheck_may_not_send_pap() {
+fn only_built_in_apps_may_send_pap() {
     let raw = frame(json!({"kind": "settle", "seq": 1, "busy": false}));
     for a in ALL_APPS {
-        let no_tree = matches!(a, AppId::HwCheck | AppId::Convert);
+        // A made app is untrusted code: it gets PAP rights with stage 3's.
+        let no_tree = matches!(a, AppId::HwCheck | AppId::Convert | AppId::MadeApp);
         assert_eq!(allowed(a, AppNs::Pap), !no_tree, "{a:?}");
         if no_tree {
             assert_eq!(decode(a, &raw), Err(AppError::NotAllowed(AppNs::Pap)));
@@ -263,17 +264,20 @@ fn pap_result_decodes_and_is_bounded() {
             }
         }
     );
-    // An undo token too long is the host's to answer FAILED, not a refusal.
-    let long_token = envelope(
-        "pap_result",
-        json!({"result": {"requestId": 7, "status": "done", "resultSeq": 3, "undoToken": "t".repeat(300)}}),
-    );
-    assert!(decode(AppId::Notes, &long_token).is_ok());
+    // A long undo token or message is the host's to answer (FAILED, or cut
+    // short), never a refusal of the call: the helper would wait for a
+    // result that never comes.
+    for r in [
+        json!({"requestId": 7, "status": "done", "resultSeq": 3, "undoToken": "t".repeat(4_097)}),
+        json!({"requestId": 7, "status": "failed", "resultSeq": 0, "message": "m".repeat(2_049)}),
+    ] {
+        let raw = envelope("pap_result", json!({ "result": r }));
+        assert!(decode(AppId::Notes, &raw).is_ok(), "{r}");
+    }
     for r in [
         json!({"requestId": 7, "status": "maybe", "resultSeq": 0}),
         json!({"requestId": 7, "status": "done", "resultSeq": 0, "extra": 1}),
-        json!({"requestId": 7, "status": "done", "resultSeq": 0, "message": "m".repeat(2_049)}),
-        json!({"requestId": 7, "status": "done", "resultSeq": 0, "undoToken": "t".repeat(4_097)}),
+        json!({"requestId": (1u64 << 53), "status": "done", "resultSeq": 0}),
     ] {
         assert!(
             malformed(

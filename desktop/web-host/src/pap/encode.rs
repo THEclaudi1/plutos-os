@@ -1226,6 +1226,224 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_split_across_a_change_never_leaves() {
+        let (mut s, rec, _) = surface(Layout::Single);
+        s.page_frame(page(
+            json!({"kind": "snapshot", "seq": 1, "root": 1, "more": false, "nodes": [
+                {"id": 1, "role": "Form", "children": [2]},
+                {"id": 2, "role": "TextInput", "name": "Code"},
+            ]}),
+        ))
+        .unwrap();
+        // The value rides in one part, and a later part of the same change
+        // marks the node secure.
+        let part = |seq: u64, more: bool, upserts: Value| {
+            page(
+                json!({"kind": "diff", "seq": seq, "more": more, "removed": [], "upserts": upserts}),
+            )
+        };
+        s.page_frame(part(
+            2,
+            true,
+            json!([{"id": 2, "value": {"text": "split-s3cret"}, "text": {"caret": 3}}]),
+        ))
+        .unwrap();
+        s.page_frame(part(3, true, json!([{"id": 1, "name": "Sign in"}])))
+            .unwrap();
+        s.page_frame(part(4, false, json!([{"id": 2, "states": 128}])))
+            .unwrap();
+        let bytes: Vec<u8> = rec.sent.borrow().concat();
+        assert!(!bytes.windows(12).any(|w| w == b"split-s3cret"));
+        let m = consumer(&rec.frames());
+        assert_eq!(m.node(2).unwrap().value, None);
+        assert!(m.node(2).unwrap().is_secure());
+        assert_eq!(name_of(&m, 1), "Sign in");
+    }
+
+    #[test]
+    fn long_result_message_is_cut_short() {
+        let (mut s, rec, _) = surface(Layout::Single);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        rec.take();
+        rec.invoke(pb::Invoke {
+            request_id: 3,
+            node: Some(2),
+            action: 1,
+            deadline_unix_ms: 9,
+            ..pb::Invoke::default()
+        });
+        let long = format!("{}{}", "m".repeat(2_047), "😀");
+        s.page_result(result(
+            json!({"requestId": 3, "status": "failed", "resultSeq": 0, "message": long}),
+        ));
+        let Body::InvokeResult(r) = &rec.take()[0].body else {
+            panic!()
+        };
+        // Cut at a character boundary, at most the limit.
+        assert_eq!(r.message.as_deref(), Some("m".repeat(2_047).as_str()));
+        assert_eq!(r.status, pb::InvokeStatus::Failed as i32);
+    }
+
+    #[test]
+    fn result_seq_inside_a_held_change_waits_for_it() {
+        let (mut s, rec, _) = surface_at(Layout::Single, 41);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        rec.invoke(pb::Invoke {
+            request_id: 4,
+            node: Some(2),
+            action: 1,
+            deadline_unix_ms: 9,
+            ..pb::Invoke::default()
+        });
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 2, "more": true, "removed": [],
+            "upserts": [{"id": 2, "name": "Saving"}]}),
+        ))
+        .unwrap();
+        rec.take();
+        // The result names a frame of a change not yet whole: it waits.
+        s.page_result(result(
+            json!({"requestId": 4, "status": "done", "resultSeq": 2}),
+        ));
+        assert!(rec.take().is_empty());
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 3, "more": false, "removed": [],
+            "upserts": [{"id": 2, "name": "Saved"}]}),
+        ))
+        .unwrap();
+        // The change (one frame per page frame), then the result naming its
+        // last frame: the one that shows all of it.
+        let sent = rec.take();
+        assert_eq!(sent.len(), 3);
+        assert!(matches!(&sent[1].body, Body::Diff(d) if !d.more));
+        let change = sent[1].header.seq;
+        let Body::InvokeResult(r) = &sent[2].body else {
+            panic!("{sent:?}")
+        };
+        assert_eq!((r.request_id, r.result_seq), (4, change));
+
+        // A seq the page never sent names the latest frame, not an earlier one.
+        rec.invoke(pb::Invoke {
+            request_id: 5,
+            node: Some(2),
+            action: 1,
+            deadline_unix_ms: 9,
+            ..pb::Invoke::default()
+        });
+        s.page_result(result(
+            json!({"requestId": 5, "status": "done", "resultSeq": 99}),
+        ));
+        let Body::InvokeResult(r) = &rec.take()[0].body else {
+            panic!()
+        };
+        assert_eq!(r.result_seq, change);
+    }
+
+    #[test]
+    fn invokes_past_the_queue_are_answered_failed() {
+        let (mut s, rec, events) = surface(Layout::Single);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        rec.take();
+        for id in 1..=257 {
+            rec.invoke(pb::Invoke {
+                request_id: id,
+                node: Some(2),
+                action: 1,
+                deadline_unix_ms: 9,
+                ..pb::Invoke::default()
+            });
+        }
+        assert_eq!(events.borrow().len(), 257);
+        let sent = rec.take();
+        assert_eq!(sent.len(), 1);
+        let Body::InvokeResult(r) = &sent[0].body else {
+            panic!()
+        };
+        assert_eq!(
+            (r.request_id, r.status),
+            (1, pb::InvokeStatus::Failed as i32)
+        );
+        // Its late answer goes nowhere; the others' still go.
+        s.page_result(result(
+            json!({"requestId": 1, "status": "done", "resultSeq": 0}),
+        ));
+        s.page_result(result(
+            json!({"requestId": 2, "status": "done", "resultSeq": 0}),
+        ));
+        let got: Vec<u64> = rec
+            .take()
+            .iter()
+            .map(|f| match &f.body {
+                Body::InvokeResult(r) => r.request_id,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(got, [2]);
+    }
+
+    #[test]
+    fn invokes_wait_for_the_snapshot_after_open() {
+        let (mut s, rec, events) = surface(Layout::Single);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        s.page_open();
+        rec.take();
+        let inv = |id: u64| pb::Invoke {
+            request_id: id,
+            node: Some(2),
+            action: 1,
+            deadline_unix_ms: 9,
+            ..pb::Invoke::default()
+        };
+        rec.invoke(inv(1));
+        assert!(events.borrow().is_empty());
+        let Body::InvokeResult(r) = &rec.take()[0].body else {
+            panic!()
+        };
+        assert_eq!(r.status, pb::InvokeStatus::Refused as i32);
+        // Parts arriving: still not.
+        s.page_frame(page(
+            json!({"kind": "snapshot", "seq": 1, "root": 1, "more": true,
+            "nodes": [{"id": 1, "role": "Window", "children": [2]}]}),
+        ))
+        .unwrap();
+        rec.invoke(inv(2));
+        assert!(events.borrow().is_empty());
+        s.page_frame(page(
+            json!({"kind": "snapshot", "seq": 2, "root": 1, "more": false,
+            "nodes": [{"id": 2, "role": "Button", "name": "Save"}]}),
+        ))
+        .unwrap();
+        rec.invoke(inv(3));
+        assert_eq!(events.borrow().len(), 1);
+    }
+
+    #[test]
+    fn renaming_a_tab_root_renames_its_tab() {
+        let (mut s, rec, _) = surface(Layout::Tabs { tabs: 4 });
+        s.page_frame(page(
+            json!({"kind": "snapshot", "seq": 1, "root": 1, "more": false,
+            "nodes": [{"id": 1, "role": "Main", "name": "Home"}]}),
+        ))
+        .unwrap();
+        s.source_frame(3, page(tab_snapshot("Essay", 100))).unwrap();
+        s.source_frame(
+            3,
+            page(
+                json!({"kind": "diff", "seq": 2, "more": false, "removed": [],
+            "upserts": [{"id": 1, "name": "Essay (final)"}]}),
+            ),
+        )
+        .unwrap();
+        let m = consumer(&rec.frames());
+        let tab = m
+            .iter()
+            .find(|n| n.role == Role::Tab)
+            .map(|n| n.name.clone());
+        assert_eq!(tab.as_deref(), Some("Essay (final)"));
+        assert_eq!(name_of(&m, (3 << 48) | 1), "Essay (final)");
+    }
+
+    #[test]
     fn node_values_and_states_convert() {
         let mut strings = StringTable::default();
         let n: PapPageNode = serde_json::from_value(json!({"id": 4, "role": "Slider",

@@ -192,7 +192,11 @@ export function startAppProvider(opts: Omit<ProviderOptions, "send"> = {}): Prov
   };
 
   const stopEvents = onHostEvent((e) => {
-    const ev = e as PapHostEvent | null;
+    const ev = e as (PapHostEvent & { tab?: unknown }) | null;
+    // Office's own page hears its tabs' events too, tagged with their tab
+    // for it to hand on: they are never its own (a tab's invoke names a node
+    // in that tab's ids). An editor inside a tab gets its own with the tag.
+    if (!embedded && ev?.tab !== undefined) return;
     if (ev?.event === "pap_observed" && typeof ev.data?.on === "boolean") {
       if (ev.data.on && !on) {
         // Opening again clears a page the host had stopped listening to.

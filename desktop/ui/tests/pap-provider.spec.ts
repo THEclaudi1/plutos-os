@@ -1365,6 +1365,18 @@ test("app provider talks to its host through the bridge", async ({ page }) => {
     .poll(async () => (await bridgeCalls(page)).find((c) => c.call === "pap_result")?.args?.result)
     .toMatchObject({ requestId: 77, status: "done" });
   expect(await log(page)).toEqual(["count clicked"]);
+
+  // Office's own page hears its tabs' events too, tagged with their tab, to
+  // hand on: one for tab 5 never runs here, whatever node it names.
+  await hostEvent(page, {
+    event: "pap_invoke",
+    tab: 5,
+    data: { requestId: 78, node: count.id, action: V.press, params: {}, deadlineUnixMs: "18446744073709551615" },
+  });
+  await hostEvent(page, { event: "pap_observed", tab: 5, data: { on: false } });
+  await settled(page);
+  expect(await log(page)).toEqual(["count clicked"]);
+  expect((await bridgeCalls(page)).filter((c) => c.call === "pap_result")).toHaveLength(1);
   await expect.poll(async () => sentFrames(await bridgeCalls(page)).some((f) => f.kind === "diff")).toBe(true);
 
   // The host refuses a frame: the page opens again, then sends a snapshot,

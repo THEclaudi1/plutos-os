@@ -2198,10 +2198,11 @@ impl AppCall {
 
 /// Whether app `a` may call namespace `ns`.
 pub fn allowed(a: AppId, ns: AppNs) -> bool {
-    // Every app's page may publish its tree but the hardware check's and
-    // Convert's: they get no tree.
+    // Every built-in app's page may publish its tree but the hardware
+    // check's and Convert's, which get none. A made app is untrusted code: it
+    // gets PAP rights with stage 3's.
     if ns == AppNs::Pap {
-        return !matches!(a, AppId::HwCheck | AppId::Convert);
+        return !matches!(a, AppId::HwCheck | AppId::Convert | AppId::MadeApp);
     }
     match a {
         AppId::Calculator => matches!(ns, AppNs::App | AppNs::Calc),

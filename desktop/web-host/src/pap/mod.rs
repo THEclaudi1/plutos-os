@@ -34,7 +34,7 @@
 //! invoke result's `resultSeq`.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
 
 use pap_schema::{
@@ -43,8 +43,9 @@ use pap_schema::{
 };
 use pap_tree::{Action, Mirror, Node, Role};
 use pikko_app_bridge::{
-    AppError, MAX_PAP_DOCUMENTS, MAX_PAP_REQUEST_ID, PapDiffFrame, PapPageFrame, PapPageInvoke,
-    PapPageResult, PapParam, PapSnapshotFrame, pap_invoke_event, pap_observed_event,
+    AppError, MAX_PAP_DOCUMENTS, MAX_PAP_REQUEST_ID, MAX_PAP_RESULT_MESSAGE_BYTES, PapDiffFrame,
+    PapPageFrame, PapPageInvoke, PapPageResult, PapParam, PapSnapshotFrame, pap_invoke_event,
+    pap_observed_event,
 };
 
 mod encode;
@@ -184,6 +185,9 @@ struct Inner {
     documents: Option<Resolver>,
     /// Invokes sent to a page and not yet answered: (request id, source).
     outstanding: VecDeque<(u64, u16)>,
+    /// Results naming a page frame not sent yet (part of a change still
+    /// arriving): (source, page seq, the result). They go once it is sent.
+    waiting: Vec<(u16, u64, pb::InvokeResult)>,
 }
 
 /// Something that reached the surface from its carrier, handled once the
@@ -227,6 +231,7 @@ impl PapSurface {
             sink: None,
             documents: None,
             outstanding: VecDeque::new(),
+            waiting: Vec::new(),
         }));
         let queue: Rc<RefCell<VecDeque<Queued>>> = Rc::default();
         let hook = |inner: Weak<RefCell<Inner>>, queue: Weak<RefCell<VecDeque<Queued>>>| {
@@ -292,6 +297,8 @@ impl PapSurface {
                     ..Source::default()
                 },
             );
+            // What it said before it started over is all it will show.
+            i.release_waiting(source);
             Ok(i.observed)
         })
     }
@@ -432,6 +439,7 @@ impl Inner {
             src.held.clear();
             src.held_cost = 0;
         }
+        self.release_waiting(source);
         result
     }
 
@@ -649,15 +657,59 @@ impl Inner {
         }
         let new_strings = self.strings.take_new();
         let mut strings = Some(new_strings);
+        // A node secure anywhere in the change is secure in all of it: a value
+        // in one part must not leave because a later part marks the node
+        // secure.
+        let mut ever_secure = BTreeSet::new();
+        for (parts, _) in &converted {
+            for u in &parts.upserts {
+                let before = secrecy
+                    .get(&u.id)
+                    .copied()
+                    .or_else(|| self.secrecy_of(u.id));
+                let after = before.unwrap_or_default().after(u);
+                if before.is_some_and(Secrecy::secure) || after.secure() {
+                    ever_secure.insert(u.id);
+                }
+                secrecy.insert(u.id, after);
+            }
+        }
+        secrecy.clear();
+        // The source's root, whose name its Tab node shows (Office).
+        let tab = match layout {
+            Layout::Tabs { .. } if source > 0 => self
+                .sources
+                .get(&source)
+                .and_then(|s| s.root)
+                .filter(|_| self.mirror.node(layout.tab_node(source)).is_some()),
+            _ => None,
+        };
         for (mut parts, focus) in converted {
+            let mut renamed = None;
             for u in &mut parts.upserts {
-                let before = secrecy.get(&u.id).copied().or_else(|| {
-                    self.mirror.node(u.id).map(|n| Secrecy {
-                        bit: n.states.contains(pap_tree::States::SECURE),
-                        password: n.role == Role::PasswordInput,
-                    })
-                });
+                let before = secrecy
+                    .get(&u.id)
+                    .copied()
+                    .or_else(|| self.secrecy_of(u.id));
                 secrecy.insert(u.id, drop_secrets(u, before));
+                if ever_secure.contains(&u.id) {
+                    if u.value.is_some() {
+                        u.value = Some(pb::Value { kind: None });
+                    }
+                    if u.text.is_some() {
+                        u.text = Some(pb::TextInfo::default());
+                    }
+                }
+                if Some(u.id) == tab && u.name_ref.is_some() {
+                    renamed = u.name_ref;
+                }
+            }
+            if let Some(name_ref) = renamed {
+                parts.upserts.push(pb::Node {
+                    id: layout.tab_node(source),
+                    name_ref: Some(name_ref),
+                    ..pb::Node::default()
+                });
             }
             let focus = match focus {
                 Some(0) => {
@@ -700,6 +752,14 @@ impl Inner {
             }
             Err(e) => Err(self.recover(e)),
         }
+    }
+
+    /// How secure the helper's copy of node `id` is, if it has one.
+    fn secrecy_of(&self, id: u64) -> Option<Secrecy> {
+        self.mirror.node(id).map(|n| Secrecy {
+            bit: n.states.contains(pap_tree::States::SECURE),
+            password: n.role == Role::PasswordInput,
+        })
     }
 
     fn text_delta(
@@ -808,6 +868,11 @@ impl Inner {
             return;
         }
         self.outstanding.retain(|&(_, s)| s != source);
+        if let Some(src) = self.sources.get_mut(&source) {
+            src.held.clear();
+            src.phase = Phase::Broken;
+        }
+        self.release_waiting(source);
         let had_tree = self.sources.get(&source).is_some_and(|s| s.root.is_some());
         if had_tree
             && self.layout.merged()
@@ -849,10 +914,12 @@ impl Inner {
         let Some((source, node, action)) = self.layout.route(inv.node, inv.action) else {
             return self.answer(inv.request_id, refused, "I can't find that on screen.");
         };
+        // Only a page whose tree is out: not one that has opened again and
+        // whose new snapshot has not landed.
         let live = self
             .sources
             .get(&source)
-            .is_some_and(|s| s.root.is_some() && s.phase != Phase::Broken);
+            .is_some_and(|s| s.root.is_some() && s.phase == Phase::Live);
         if !live || self.sink.is_none() {
             return self.answer(inv.request_id, refused, "I can't find that on screen.");
         }
@@ -873,7 +940,11 @@ impl Inner {
         self.outstanding.retain(|&(r, _)| r != inv.request_id);
         self.outstanding.push_back((inv.request_id, source));
         while self.outstanding.len() > MAX_OUTSTANDING {
-            self.outstanding.pop_front();
+            // Too many at once: the oldest is answered now, never left to
+            // its deadline.
+            if let Some((old, _)) = self.outstanding.pop_front() {
+                self.answer(old, pb::InvokeStatus::Failed, "Too many actions at once.");
+            }
         }
         self.emit_page_event(source, &pap_invoke_event(&page));
     }
@@ -887,33 +958,92 @@ impl Inner {
             return;
         };
         self.outstanding.remove(at);
-        let result_seq = match r.result_seq {
-            0 => 0,
-            p => self
-                .sources
-                .get(&source)
-                .and_then(|s| s.seqs.range(..=p).next_back())
-                .map_or(0, |(_, &surface)| surface),
-        };
         let (status, undo_token, message) = match r.undo_token {
             Some(t) if t.len() > MAX_UNDO_TOKEN_BYTES => (
                 pb::InvokeStatus::Failed,
                 None,
                 Some("Undo token too long.".to_owned()),
             ),
-            t => (status(r.status), t.map(String::into_bytes), r.message),
+            t => (
+                status(r.status),
+                t.map(String::into_bytes),
+                r.message.map(|m| cut(m, MAX_PAP_RESULT_MESSAGE_BYTES)),
+            ),
         };
-        let body = Body::InvokeResult(pb::InvokeResult {
+        let result = pb::InvokeResult {
             request_id: r.request_id,
             status: status as i32,
-            result_seq,
+            result_seq: 0,
             undo_token,
             message,
-        });
-        if let Err(e) = self.send_checked(vec![body], None) {
+        };
+        match self.shown_at(source, r.result_seq) {
+            Some(seq) => self.send_result(result, seq),
+            None if self.waiting.len() < MAX_OUTSTANDING => {
+                self.waiting.push((source, r.result_seq, result));
+            }
+            None => {
+                let seq = self.last_sent;
+                self.send_result(result, seq);
+            }
+        }
+    }
+
+    /// The surface frame that shows page frame `page` of `source`: that
+    /// frame's, or else the next one sent after it. `None` while it is part
+    /// of a change or snapshot still arriving. A seq the page never sent
+    /// names the latest frame it did.
+    fn shown_at(&self, source: u16, page: u64) -> Option<u64> {
+        if page == 0 {
+            return Some(0);
+        }
+        let Some(src) = self.sources.get(&source) else {
+            return Some(self.last_sent);
+        };
+        if let Some((_, &surface)) = src.seqs.range(page..).next() {
+            return Some(surface);
+        }
+        let arriving = !src.held.is_empty() || src.phase == Phase::InSnapshot;
+        if arriving && page <= src.last {
+            return None;
+        }
+        Some(
+            src.seqs
+                .last_key_value()
+                .map_or(self.last_sent, |(_, &s)| s),
+        )
+    }
+
+    /// Sends the results waiting for `source`'s frames that are out now (or
+    /// that never will be).
+    fn release_waiting(&mut self, source: u16) {
+        let waiting = std::mem::take(&mut self.waiting);
+        for (s, page, result) in waiting {
+            match (s == source).then(|| self.shown_at(s, page)).flatten() {
+                Some(seq) => self.send_result(result, seq),
+                None => self.waiting.push((s, page, result)),
+            }
+        }
+    }
+
+    fn send_result(&mut self, mut result: pb::InvokeResult, result_seq: u64) {
+        result.result_seq = result_seq;
+        if let Err(e) = self.send_checked(vec![Body::InvokeResult(result)], None) {
             eprintln!("pap: {} could not send a result: {e}", self.app_id);
         }
     }
+}
+
+/// `s` cut to at most `max` bytes, at a character boundary.
+fn cut(mut s: String, max: usize) -> String {
+    if s.len() > max {
+        let mut at = max;
+        while !s.is_char_boundary(at) {
+            at -= 1;
+        }
+        s.truncate(at);
+    }
+    s
 }
 
 /// Page seq `page` is shown by surface frame `surface`; old entries go.
