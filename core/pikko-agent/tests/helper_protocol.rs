@@ -345,6 +345,57 @@ async fn the_child_gets_its_end_of_the_pair_as_fd_3() {
     assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
 }
 
+/// A stand-in child that answers one request on fd 3, then runs `after`.
+fn answers_once_then(after: &str) -> ChildLauncher {
+    let script = format!(
+        r#"read line <&3; id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/'); printf '{{"id":%s,"kind":"active","value":true}}\n' "$id" >&3; {after}"#
+    );
+    ChildLauncher::new("/bin/sh").with_args(["-c", script.as_str()])
+}
+
+#[tokio::test]
+async fn letting_go_of_the_helper_lets_it_end_by_itself() {
+    // The helper cleans up when agentd hangs up (its PAP socket file, for
+    // one): it must get that chance, not a SIGKILL.
+    let dir = tempfile::tempdir().unwrap();
+    let done = dir.path().join("cleaned-up");
+    let remote = RemoteHelper::new(Box::new(answers_once_then(&format!(
+        "cat <&3 >/dev/null; touch {}",
+        done.display()
+    ))));
+    assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
+    drop(remote);
+    assert!(
+        done.exists(),
+        "the helper was killed before it saw the hang-up"
+    );
+}
+
+#[tokio::test]
+async fn a_helper_that_ignores_the_hang_up_is_still_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let remote = RemoteHelper::new(Box::new(answers_once_then(&format!(
+        "echo $$ > {}; exec 3<&-; sleep 30",
+        pid_file.display()
+    ))));
+    assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
+    let mut pid = String::new();
+    for _ in 0..200 {
+        pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        if pid.ends_with('\n') {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid: i32 = pid.trim().parse().unwrap();
+    let start = std::time::Instant::now();
+    drop(remote);
+    assert!(start.elapsed() < Duration::from_secs(3), "waited too long");
+    // SAFETY: a signal-0 probe of a pid; the child is reaped, so it's gone.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the helper still runs");
+}
+
 /// First launch: a real child that holds its end and never answers. Later
 /// launches: FakeHelper in process.
 struct SilentThenFake {

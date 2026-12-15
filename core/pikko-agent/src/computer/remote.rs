@@ -252,6 +252,36 @@ impl Conn {
     }
 }
 
+impl Conn {
+    /// Hangs up and gives the helper [`STOP_GRACE`] to end by itself (it
+    /// cleans up on the hang-up: its PAP socket file, for one), then kills
+    /// it. Only when the helper is let go of; a helper that failed a call is
+    /// killed at once (dropped).
+    fn stop(mut self) {
+        use std::os::fd::AsRawFd;
+        let Some(child) = &mut self.child else {
+            return;
+        };
+        let fd = AsRef::<tokio::net::UnixStream>::as_ref(&self.writer).as_raw_fd();
+        // SAFETY: shutdown of a socket this connection owns and still holds.
+        unsafe { libc::shutdown(fd, libc::SHUT_RDWR) };
+        let deadline = Instant::now() + STOP_GRACE;
+        while Instant::now() < deadline {
+            match child.try_wait() {
+                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                // Ended (or can't be waited for): nothing to kill.
+                _ => {
+                    self.child = None;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// How long a helper let go of has to end by itself before it is killed.
+pub const STOP_GRACE: Duration = Duration::from_millis(500);
+
 impl Drop for Conn {
     fn drop(&mut self) {
         if let Some(child) = &mut self.child {
@@ -261,12 +291,22 @@ impl Drop for Conn {
     }
 }
 
+impl Drop for RemoteHelper {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.get_mut().take() {
+            conn.stop();
+        }
+    }
+}
+
 /// Talks to one helper child at a time, one request at a time.
 ///
 /// The helper is started on first use. If it stops answering in time, hangs
 /// up, or answers nonsense, it is killed, the call fails, and the next call
 /// starts a fresh one; nothing is retried by itself, so an action is never
-/// sent twice. If it can't be started, calls are `Unreachable`.
+/// sent twice. If it can't be started, calls are `Unreachable`. Letting go
+/// of it hangs up and gives the helper [`STOP_GRACE`] to end by itself
+/// (removing its PAP socket file) before it is killed.
 pub struct RemoteHelper {
     launcher: Box<dyn Launch>,
     timeout: Duration,
