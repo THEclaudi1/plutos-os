@@ -69,13 +69,15 @@ function viewOf(heads: DisplayHeadView[], w: number, h: number): View {
   return { scale, ox: (w - bw * scale) / 2 - minX * scale, oy: (h - bh * scale) / 2 - minY * scale };
 }
 
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange(v: boolean): void }) {
+/** `pap` is the switch's key for the agent (`settings.displays.…`). */
+function Switch({ on, label, pap, onChange }: { on: boolean; label: string; pap: string; onChange(v: boolean): void }) {
   return (
     <button
       type="button"
       role="switch"
       aria-checked={on}
       aria-label={label}
+      data-pap-key={pap}
       class="displays-switch"
       onClick={() => onChange(!on)}
     />
@@ -383,6 +385,7 @@ export function Displays() {
           <Switch
             on={night.on}
             label="Night light"
+            pap="settings.displays.night_light"
             onChange={(on) => setPref("night_light", { bool: on }, () => setNight((n) => ({ ...n, on })))}
           />
         </div>

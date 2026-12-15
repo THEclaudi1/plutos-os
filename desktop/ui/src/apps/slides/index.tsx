@@ -13,7 +13,7 @@ import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
-import { documentsChanged, done, failed, refused, startPap, UndoTokens } from "../office/pap";
+import { documentsChanged, done, failed, refused, startPap, UndoTokens } from "../_shell/pap";
 import { word } from "../office/words";
 import { Editor } from "./Editor";
 import { Present } from "./Present";

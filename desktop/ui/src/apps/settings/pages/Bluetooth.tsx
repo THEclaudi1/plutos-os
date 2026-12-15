@@ -30,9 +30,10 @@ const KIND: Record<BtKind, string> = {
   other: "Device",
 };
 
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange(v: boolean): void }) {
+/** `pap` is the switch's key for the agent (`settings.bluetooth.…`). */
+function Switch({ on, label, pap, onChange }: { on: boolean; label: string; pap: string; onChange(v: boolean): void }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} class="wifi-switch" onClick={() => onChange(!on)} />
+    <button type="button" role="switch" aria-checked={on} aria-label={label} data-pap-key={pap} class="wifi-switch" onClick={() => onChange(!on)} />
   );
 }
 
@@ -73,6 +74,7 @@ function Prompt({ p, onAnswer }: { p: BtPromptView; onAnswer(accept: boolean, co
           <input
             id="bt-typed"
             ref={input}
+            data-pap-secure=""
             type="text"
             inputMode={p.kind === "ask_code" ? "numeric" : "text"}
             maxLength={p.kind === "ask_code" ? 6 : 16}
@@ -200,6 +202,7 @@ export function Bluetooth() {
             <Switch
               on={list.powered}
               label="Bluetooth"
+              pap="settings.bluetooth.powered"
               onChange={(on) => {
                 scanned.current = false;
                 run(appCall({ call: "bt_set_powered", args: { on } }));
@@ -250,6 +253,7 @@ export function Bluetooth() {
                     <Switch
                       on={d.trusted}
                       label={`Trust ${d.name}`}
+                      pap={`settings.bluetooth.trust.${d.token}`}
                       onChange={(on) => run(appCall({ call: "bt_trust", args: { token: d.token, on } }))}
                     />
                   </label>

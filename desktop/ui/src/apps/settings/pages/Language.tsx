@@ -235,6 +235,7 @@ export function Language() {
                   id={`lang-im-${im.id}`}
                   type="checkbox"
                   role="switch"
+                  data-pap-key={`settings.language.input_method.${im.id}`}
                   checked={im.on}
                   onChange={(e) => toggleIm(im, (e.target as HTMLInputElement).checked)}
                 />

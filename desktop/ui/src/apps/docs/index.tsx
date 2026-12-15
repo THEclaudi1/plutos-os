@@ -26,7 +26,7 @@ import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/v
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
-import { documentsChanged, done, failed, refused, startPap } from "../office/pap";
+import { documentsChanged, done, failed, refused, startPap } from "../_shell/pap";
 import { word } from "../office/words";
 import { AskPanel, type AskResult, type MakeState, type Range, type Source } from "./AskPanel";
 import { plugins } from "./commands";

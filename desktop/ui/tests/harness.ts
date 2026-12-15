@@ -11,8 +11,8 @@ import * as esbuild from "esbuild";
 import type { Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { MockReply } from "../src/lib/mock-bridge";
-import type { MockBook, MockNote } from "../src/lib/mock-appbridge";
-export type { MockApp, MockBook, MockNote } from "../src/lib/mock-appbridge";
+import type { MockBook, MockFs, MockNote } from "../src/lib/mock-appbridge";
+export type { MockApp, MockBook, MockFs, MockItem, MockNote } from "../src/lib/mock-appbridge";
 
 const UI = resolve(import.meta.dirname, "..");
 const DIST = join(UI, "dist");
@@ -189,6 +189,8 @@ export interface MountAppOptions {
   size?: { width: number; height: number };
   /** Sheets: the workbook the host holds (every `sheets_*` call uses it). */
   book?: MockBook;
+  /** Files: the folders and files the host has (every `files_*` call uses it). */
+  fs?: MockFs;
 }
 
 /**
@@ -209,7 +211,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
   await page.setViewportSize(
     app === "notes"
       ? { width: 960, height: 640 }
-      : app === "office"
+      : app === "office" || app === "files"
         ? { width: 1200, height: 720 }
         : app === "settings"
           ? (opts.size ?? { width: 900, height: 900 })
@@ -224,6 +226,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       window.__mockApp!.recovered = o.recovered as never;
       window.__mockApp!.replies = o.replies;
       window.__mockApp!.book = o.book as never;
+      window.__mockApp!.fs = o.fs as never;
     },
     {
       grouping: opts.grouping ?? "indian",
@@ -232,6 +235,7 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
       recovered: opts.recovered ?? [],
       replies: opts.page ? { app_ready: { state: null, launch: { page: opts.page } }, ...opts.replies } : (opts.replies ?? {}),
       book: opts.book ?? null,
+      fs: opts.fs ?? null,
     },
   );
   await page.goto(`${base}/apps/${app}/index.html${opts.hash ? `#${opts.hash}` : ""}`);

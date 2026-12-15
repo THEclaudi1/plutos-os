@@ -21,7 +21,7 @@ import { type AppApi, startApp } from "../_shell";
 import { AppArt } from "../../lib/components/AppIcon";
 import { Home, type RecentFile } from "./Home";
 import * as M from "./model";
-import { startPap } from "./pap";
+import { startPap } from "../_shell/pap";
 import { word } from "./words";
 import "./office.css";
 

@@ -1,7 +1,7 @@
-// What Office's pages share for PAP: starting the page's provider on its
-// bridge (an editor in a tab reaches the host through the Office page, which
-// tags its calls with the tab), the results a verb gives, and the undo
-// tokens an editor hands out.
+// What every app page shares for PAP: starting the page's provider on its
+// bridge (an Office editor in a tab reaches the host through the Office page,
+// which tags its calls with the tab), the results a verb gives, and the undo
+// tokens a page hands out.
 //
 // An undo token names one change this page made for the agent. It is used
 // once, and only while the page lives: a page that starts again has none,
@@ -16,7 +16,8 @@ import type { VerbResult } from "../../lib/pap/verbs";
 let provider: Provider | null = null;
 
 /** Starts this page's provider once; `documents` lists the file tokens of
- * what the page has open (Office's own page has none of its own). */
+ * what the page has open (Office's own page has none of its own; Files names
+ * the folder it shows). */
 export function startPap(documents?: () => string[]): Provider {
   provider ??= startAppProvider(documents ? { documents } : {});
   return provider;

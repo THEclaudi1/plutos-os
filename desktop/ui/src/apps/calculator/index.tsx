@@ -9,6 +9,11 @@
 // the tab, angle, history and converter in ~/.local/state/pikko/apps/
 // calculator.json, so a page that was released while hidden comes back as it
 // was. Everything the host says is shown as text.
+//
+// The agent reads the Calculator by its keys (PAP) and works a sum out with
+// calc.evaluate: the host's engine answers, as for =, and the answer comes
+// back in the verb's result and shows on the display, unless the student is
+// part way through a sum of their own.
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Angle } from "../../gen/apps/Angle";
 import type { CalcEvalReply } from "../../gen/apps/CalcEvalReply";
@@ -21,7 +26,9 @@ import type { HistoryRow } from "../../gen/apps/HistoryRow";
 import type { UnitGroup } from "../../gen/apps/UnitGroup";
 import { appCall, onAppMenu } from "../../lib/appbridge";
 import { Segmented } from "../../lib/components/Segmented";
+import { registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import { type AppApi, startApp } from "../_shell";
+import { failed, refused, startPap } from "../_shell/pap";
 import "./calc.css";
 import { append, backspace, continuesAnswer, type Grouping, groupExpr, KEYBOARD_TOKENS, plainAnswer } from "./entry";
 
@@ -40,6 +47,16 @@ interface Key {
 }
 
 const k = (label: string, token = label, name?: string, kind?: Key["kind"]): Key => ({ label, token, name, kind });
+
+/** A key's name for the agent: `calc.key.7`, `calc.key.plus`, `calc.key.square_root`. */
+const papKey = (key: Key): string =>
+  `calc.key.${/^\d$/.test(key.token) || key.token === "angle" ? key.token : (key.name ?? key.label).toLowerCase().replace(/\s+/g, "_")}`;
+
+/** The longest sum the engine reads, in characters (pikko_apps_core::calc). */
+export const MAX_EXPR = 200;
+
+/** A sum as the keypad writes it: ×, ÷ and − for *, / and -. */
+const asTyped = (expr: string): string => expr.replace(/\*/g, "×").replace(/\//g, "÷").replace(/-/g, "−");
 const STANDARD: Key[][] = [
   [k("AC", "clear", "Clear", "fn"), k("⌫", "back", "Backspace", "fn"), k("%", "%", "percent", "fn"), k("÷", "÷", "divide", "op")],
   [k("7"), k("8"), k("9"), k("×", "×", "times", "op")],
@@ -218,6 +235,44 @@ function Calculator({ boot }: { boot: Boot }) {
     }
   };
 
+  /** `calc.evaluate`: works `raw` out in its turn with the keys, as = does. */
+  const evaluateVerb = (raw: string): Promise<VerbResult> => {
+    const expr = asTyped(raw.trim());
+    if (expr === "") return Promise.resolve(refused("There is no sum to work out."));
+    if ([...expr].length > MAX_EXPR) return Promise.resolve(refused(`A sum is at most ${MAX_EXPR} characters.`));
+    return new Promise((resolve) =>
+      turn(async () => {
+        try {
+          const reply = await ask({ call: "calc_eval", args: { expr, mode: "scientific", angle } });
+          setHistory(reply.history);
+          if (reply.error !== null) {
+            resolve(failed(reply.error));
+            return;
+          }
+          // A sum the student is typing stays on the display.
+          const e = model.current;
+          if (e.expr === "" || e.result !== null || e.error !== null) {
+            setEntry({ expr, result: reply.text, worked: `${groupExpr(expr, grouping)} =`, error: null });
+          }
+          resolve({ status: "done", message: reply.text });
+        } catch (err) {
+          report("calc_eval", err);
+          resolve(failed("I couldn't work that out."));
+        }
+      }),
+    );
+  };
+  const verbs = useRef({ evaluateVerb });
+  verbs.current = { evaluateVerb };
+  useEffect(() => {
+    startPap();
+    return registerVerb(
+      { id: "calc.evaluate", label: "Work out a sum", params: [{ name: "expression", kind: "string" }], risk: "read", undo: "none" },
+      (p) => verbs.current.evaluateVerb(p.expression as string),
+    );
+    // Once: the verb reads the latest state through a ref.
+  }, []);
+
   const copy = () => {
     const e = model.current;
     const text = e.result ?? (e.error === null ? groupExpr(e.expr, grouping) : "");
@@ -377,6 +432,7 @@ function Calculator({ boot }: { boot: Boot }) {
             key={key.token}
             type="button"
             class={`key ${key.kind ?? "num"}`}
+            data-pap-key={papKey(key)}
             data-wide={row.length === 1 ? "true" : undefined}
             aria-label={key.token === "angle" ? `Angle: ${angle}` : (key.name ?? key.label)}
             onMouseDown={(ev) => ev.preventDefault()}
@@ -392,6 +448,7 @@ function Calculator({ boot }: { boot: Boot }) {
     <main class="calc">
       <Segmented<CalcTab>
         label="Calculator mode"
+        papKey="calc.mode"
         options={[...TABS]}
         value={tab}
         onChange={(t) => {
@@ -403,7 +460,7 @@ function Calculator({ boot }: { boot: Boot }) {
         <section class="convert" aria-label="Convert">
           <label class="field">
             <span class="cap">Kind</span>
-            <select value={conv.category} aria-label="Kind" onChange={(e) => setCategory(e.currentTarget.value as ConvCategory)}>
+            <select value={conv.category} aria-label="Kind" data-pap-key="calc.convert.kind" onChange={(e) => setCategory(e.currentTarget.value as ConvCategory)}>
               {boot.units.map((g) => (
                 <option key={g.category} value={g.category}>
                   {g.category.charAt(0).toUpperCase() + g.category.slice(1)}
@@ -417,11 +474,12 @@ function Calculator({ boot }: { boot: Boot }) {
               type="text"
               inputMode="decimal"
               aria-label="From value"
+              data-pap-key="calc.convert.from"
               value={conv.value}
               autocomplete="off"
               onInput={(e) => onFrom(e.currentTarget.value)}
             />
-            <select value={conv.from} aria-label="From unit" onChange={(e) => setUnits({ from: e.currentTarget.value })}>
+            <select value={conv.from} aria-label="From unit" data-pap-key="calc.convert.from_unit" onChange={(e) => setUnits({ from: e.currentTarget.value })}>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.label}
@@ -429,7 +487,7 @@ function Calculator({ boot }: { boot: Boot }) {
               ))}
             </select>
           </div>
-          <button type="button" class="swap" aria-label="Swap units" onClick={swap}>
+          <button type="button" class="swap" aria-label="Swap units" data-pap-key="calc.convert.swap" onClick={swap}>
             ⇅
           </button>
           <div class="conv-row">
@@ -438,11 +496,12 @@ function Calculator({ boot }: { boot: Boot }) {
               type="text"
               inputMode="decimal"
               aria-label="To value"
+              data-pap-key="calc.convert.to"
               value={toText}
               autocomplete="off"
               onInput={(e) => void onTo(e.currentTarget.value)}
             />
-            <select value={conv.to} aria-label="To unit" onChange={(e) => setUnits({ to: e.currentTarget.value })}>
+            <select value={conv.to} aria-label="To unit" data-pap-key="calc.convert.to_unit" onChange={(e) => setUnits({ to: e.currentTarget.value })}>
               {units.map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.label}
@@ -462,6 +521,7 @@ function Calculator({ boot }: { boot: Boot }) {
             <button
               type="button"
               class="hist-btn"
+              data-pap-key="calc.history"
               aria-expanded={showHistory ? "true" : "false"}
               onMouseDown={(ev) => ev.preventDefault()}
               onClick={() => setShowHistory((s) => !s)}
@@ -481,6 +541,7 @@ function Calculator({ boot }: { boot: Boot }) {
               class={`answer ${size}`}
               ref={scroller}
               role="group"
+              data-pap-key="calc.result"
               aria-labelledby="answer-label answer-text"
               aria-live="polite"
             >
@@ -493,7 +554,7 @@ function Calculator({ boot }: { boot: Boot }) {
             <section class="history" aria-label="History panel">
               <div class="hist-head">
                 <span class="cap">History</span>
-                <button type="button" class="link" onClick={() => setHistory([])}>
+                <button type="button" class="link" data-pap-key="calc.history.clear" onClick={() => setHistory([])}>
                   Clear history
                 </button>
               </div>

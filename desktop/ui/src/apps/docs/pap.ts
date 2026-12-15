@@ -8,7 +8,7 @@ import { Fragment, Slice, type Attrs } from "prosemirror-model";
 import type { Transaction } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import type { VerbResult } from "../../lib/pap/verbs";
-import { done, refused, UndoTokens } from "../office/pap";
+import { done, refused, UndoTokens } from "../_shell/pap";
 import { setHeading, setParagraph } from "./commands";
 import { schema } from "./schema";
 

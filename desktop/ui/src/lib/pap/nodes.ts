@@ -13,7 +13,8 @@
 // in rowCount. A secure element (a password field, or anything marked
 // data-pap-secure) never carries its value or caret, its text is never read
 // (not for its own name, an ancestor's name, a label reference or an
-// editable's value), and it stays secure for its element's lifetime.
+// editable's value), and it stays secure for its element's lifetime. Inside
+// an element marked data-pap-see-only, nodes offer no verb but scrolling.
 import {
   LEAF,
   NAME_FROM_CONTENT,
@@ -637,6 +638,10 @@ function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: bool
   if (el.hasAttribute("data-pap-context-menu")) a.push(V.context_menu);
   if (a.length) a.push(V.scroll_into_view);
   if (scrollable && !LEAF.has(role)) a.push(V.scroll_by);
+  // A part the app publishes to be read only (Settings' pages, whose every
+  // change goes through agentd's set_pref tiers): it may be scrolled to read
+  // it, nothing more, so an invoke of any other verb there is refused.
+  if (el.closest("[data-pap-see-only]")) return a.filter((v) => v === V.scroll_into_view || v === V.scroll_by);
   return a;
 }
 

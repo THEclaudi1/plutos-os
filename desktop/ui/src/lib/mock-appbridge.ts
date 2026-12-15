@@ -44,6 +44,27 @@ export interface MockBook {
   windowDelayMs?: number;
 }
 
+/** Files: one item the host has. Tokens are 32 hex characters, as the
+ * host's are; a renamed item gets a new token (the host forgets the old). */
+export interface MockItem {
+  token: string;
+  name: string;
+  /** The folder it is in; null for a place (Home). */
+  parent: string | null;
+  is_dir: boolean;
+}
+
+/** Files: what the host has. Every `files_*` call works on it, when set. */
+export interface MockFs {
+  /** Sidebar places, each a folder among `items` (Home first). */
+  places: { id: string; label: string; token: string }[];
+  items: MockItem[];
+  /** What was moved to the Bin, newest last. */
+  bin: MockItem[];
+  /** The tokens `files_open` opened in another program. */
+  opened: string[];
+}
+
 export interface MockApp {
   /** Notes: the files the host has (see answer(), the notes_* calls). */
   notes: MockNote[];
@@ -69,6 +90,8 @@ export interface MockApp {
   book: MockBook | null;
   /** The files exports made beside their document, by name. */
   made: string[];
+  /** Files: the folders and files the host has, when set. */
+  fs: MockFs | null;
   clear(): void;
 }
 
@@ -216,6 +239,7 @@ const mock: MockApp = {
   replies: {},
   book: null,
   made: [],
+  fs: null,
   clear() {
     mock.calls.length = 0;
     mock.tabs.length = 0;
@@ -319,6 +343,95 @@ function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
   return null;
 }
 
+/** A fresh token: 32 hex characters, as the host mints them. */
+function newToken(): string {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+function itemOf(fs: MockFs, token: string): MockItem {
+  const it = fs.items.find((x) => x.token === token);
+  if (!it) throw new HostErr("That isn't there any more.");
+  return it;
+}
+
+function entryOf(it: MockItem) {
+  const ext = /\.([a-z0-9]+)$/i.exec(it.name)?.[1]?.toLowerCase();
+  const kind = it.is_dir ? "folder" : ext === "pdf" ? "pdf" : ext === "txt" ? "text" : ext === "docx" ? "document" : "other";
+  return { token: it.token, name: it.name, kind, size: it.is_dir ? 0 : 1200, modified: 1_700_000_000, is_dir: it.is_dir, hidden: it.name.startsWith("."), link_outside: false };
+}
+
+/** The Files calls, answered from `mock.fs` (null: not a Files call). */
+function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
+  const crumbs = (token: string) => {
+    const out: { label: string; token: string }[] = [];
+    for (let it: MockItem | undefined = itemOf(fs, token); it; it = it.parent === null ? undefined : itemOf(fs, it.parent)) {
+      out.unshift({ label: it.name, token: it.token });
+    }
+    return out;
+  };
+  const unique = (parent: string, name: string) => {
+    const taken = (n: string) => fs.items.some((x) => x.parent === parent && x.name === n);
+    if (!taken(name)) return name;
+    for (let i = 2; ; i++) if (!taken(`${name} (${i})`)) return `${name} (${i})`;
+  };
+  const named = (name: string) => {
+    if (name.trim() === "" || name.includes("/") || name === "." || name === "..") throw new HostErr("That name can't be used.");
+  };
+  switch (body.call) {
+    case "files_places":
+      return { ok: fs.places.map((p) => ({ ...p, kind: p.id === "home" ? "home" : "documents" })) };
+    case "files_drives":
+      return { ok: [] };
+    case "files_bin_list":
+      return { ok: { items: fs.bin.map((b) => ({ token: b.token, name: b.name, original_dir: "~", deleted_at: null, goes_in_days: 30 })), moved: [] } };
+    case "files_list": {
+      const dir = itemOf(fs, body.args.token);
+      if (!dir.is_dir) throw new HostErr("That isn't a folder.");
+      return { ok: { crumbs: crumbs(dir.token), entries: fs.items.filter((x) => x.parent === dir.token).map(entryOf), next_offset: null } };
+    }
+    case "files_preview":
+      itemOf(fs, body.args.token);
+      return { ok: { kind: "none", reason: "No preview." } };
+    case "files_open": {
+      const it = itemOf(fs, body.args.token);
+      if (it.is_dir) return { ok: { kind: "folder" } };
+      fs.opened.push(it.token);
+      return { ok: { kind: "opened" } };
+    }
+    case "files_new_folder": {
+      const dir = itemOf(fs, body.args.parent);
+      if (!dir.is_dir) throw new HostErr("That isn't a folder.");
+      named(body.args.name);
+      const it: MockItem = { token: newToken(), name: unique(dir.token, body.args.name), parent: dir.token, is_dir: true };
+      fs.items.push(it);
+      return { ok: entryOf(it) };
+    }
+    case "files_rename": {
+      const it = itemOf(fs, body.args.token);
+      named(body.args.name);
+      if (it.parent === null) throw new HostErr("That can't be renamed.");
+      if (fs.items.some((x) => x !== it && x.parent === it.parent && x.name === body.args.name)) {
+        throw new HostErr("Something with that name is already there.");
+      }
+      const now: MockItem = { ...it, token: newToken(), name: body.args.name };
+      fs.items = fs.items.map((x) => (x === it ? now : x.parent === it.token ? { ...x, parent: now.token } : x));
+      return { ok: entryOf(now) };
+    }
+    case "files_trash": {
+      let count = 0;
+      for (const t of body.args.tokens) {
+        const it = fs.items.find((x) => x.token === t);
+        if (!it || it.parent === null) continue;
+        fs.items = fs.items.filter((x) => x !== it);
+        fs.bin.push(it);
+        count++;
+      }
+      return { ok: { message: count === 1 ? "Moved 1 item to the Bin." : `Moved ${count} items to the Bin.`, count, failed: body.args.tokens.length - count, undoable: count > 0 } };
+    }
+  }
+  return null;
+}
+
 function answer(body: AppCall): unknown {
   if (Object.prototype.hasOwnProperty.call(mock.replies, body.call)) {
     const r = mock.replies[body.call] as { err?: unknown } | null;
@@ -329,6 +442,10 @@ function answer(body: AppCall): unknown {
   }
   if (mock.book) {
     const r = answerBook(mock.book, body);
+    if (r) return r.ok;
+  }
+  if (mock.fs) {
+    const r = answerFs(mock.fs, body);
     if (r) return r.ok;
   }
   switch (body.call) {
