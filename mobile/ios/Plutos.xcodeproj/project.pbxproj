@@ -7,12 +7,19 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		08CF6889C52A4985A8227F04 /* Unbounded-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 30C4F57BF2EE495A82936943 /* Unbounded-SemiBold.ttf */; };
 		0C80B921A6F3F58F76C31292 /* libPods-Plutos.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5DCACB8F33CDC322A6C60F78 /* libPods-Plutos.a */; };
 		13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB51A68108700A75B9A /* Images.xcassets */; };
+		1DE65584B13C4E2B892F60CC /* Inter-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 2F0895500B54450CB913F7EA /* Inter-Bold.ttf */; };
 		2E7F3785B2DFA03C9F8DC526 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
+		30F2495C87C94A6CA310AD66 /* Inter-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3E1FEC93AA934A0FB905BEC2 /* Inter-SemiBold.ttf */; };
+		352BBDD56DFE42C5AFA46C52 /* Unbounded-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D4B811966A0F4EC5952A02A5 /* Unbounded-Bold.ttf */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
+		A061E8807BD246109D014D0C /* Unbounded-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 91C1DE1DE7E746588754EAED /* Unbounded-Medium.ttf */; };
+		B1EBD1EAC8F24AFC9BDBDFA3 /* Inter-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = EE4AAA5D60FB436A8F032CD0 /* Inter-Medium.ttf */; };
+		BFA02083C9DB482B9A935EDF /* Inter-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D9D40A5A88E04A6F8D668D0F /* Inter-Regular.ttf */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,13 +27,20 @@
 		13B07FB51A68108700A75B9A /* Images.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Images.xcassets; path = Plutos/Images.xcassets; sourceTree = "<group>"; };
 		13B07FB61A68108700A75B9A /* Info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = Info.plist; path = Plutos/Info.plist; sourceTree = "<group>"; };
 		13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; name = PrivacyInfo.xcprivacy; path = Plutos/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		2F0895500B54450CB913F7EA /* Inter-Bold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-Bold.ttf"; path = "../assets/fonts/Inter-Bold.ttf"; sourceTree = "<group>"; };
+		30C4F57BF2EE495A82936943 /* Unbounded-SemiBold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Unbounded-SemiBold.ttf"; path = "../assets/fonts/Unbounded-SemiBold.ttf"; sourceTree = "<group>"; };
 		3B4392A12AC88292D35C810B /* Pods-Plutos.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Plutos.debug.xcconfig"; path = "Target Support Files/Pods-Plutos/Pods-Plutos.debug.xcconfig"; sourceTree = "<group>"; };
+		3E1FEC93AA934A0FB905BEC2 /* Inter-SemiBold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-SemiBold.ttf"; path = "../assets/fonts/Inter-SemiBold.ttf"; sourceTree = "<group>"; };
 		5709B34CF0A7D63546082F79 /* Pods-Plutos.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Plutos.release.xcconfig"; path = "Target Support Files/Pods-Plutos/Pods-Plutos.release.xcconfig"; sourceTree = "<group>"; };
 		5DCACB8F33CDC322A6C60F78 /* libPods-Plutos.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-Plutos.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = Plutos/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = Plutos/SceneDelegate.swift; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = Plutos/LaunchScreen.storyboard; sourceTree = "<group>"; };
+		91C1DE1DE7E746588754EAED /* Unbounded-Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Unbounded-Medium.ttf"; path = "../assets/fonts/Unbounded-Medium.ttf"; sourceTree = "<group>"; };
+		D4B811966A0F4EC5952A02A5 /* Unbounded-Bold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Unbounded-Bold.ttf"; path = "../assets/fonts/Unbounded-Bold.ttf"; sourceTree = "<group>"; };
+		D9D40A5A88E04A6F8D668D0F /* Inter-Regular.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-Regular.ttf"; path = "../assets/fonts/Inter-Regular.ttf"; sourceTree = "<group>"; };
 		ED297162215061F000B7C4FE /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
+		EE4AAA5D60FB436A8F032CD0 /* Inter-Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "Inter-Medium.ttf"; path = "../assets/fonts/Inter-Medium.ttf"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,6 +92,7 @@
 				83CBBA001A601CBA00E9B192 /* Products */,
 				2D16E6871FA4F8E400B85C8A /* Frameworks */,
 				BBD78D7AC51CEA395F1C20DB /* Pods */,
+				8A6EBC1C0A63401EB243FE2E /* Resources */,
 			);
 			indentWidth = 2;
 			sourceTree = "<group>";
@@ -90,6 +105,21 @@
 				13B07F961A680F5B00A75B9A /* Plutos.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		8A6EBC1C0A63401EB243FE2E /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				EE4AAA5D60FB436A8F032CD0 /* Inter-Medium.ttf */,
+				D4B811966A0F4EC5952A02A5 /* Unbounded-Bold.ttf */,
+				2F0895500B54450CB913F7EA /* Inter-Bold.ttf */,
+				91C1DE1DE7E746588754EAED /* Unbounded-Medium.ttf */,
+				D9D40A5A88E04A6F8D668D0F /* Inter-Regular.ttf */,
+				30C4F57BF2EE495A82936943 /* Unbounded-SemiBold.ttf */,
+				3E1FEC93AA934A0FB905BEC2 /* Inter-SemiBold.ttf */,
+			);
+			name = Resources;
+			path = "";
 			sourceTree = "<group>";
 		};
 		BBD78D7AC51CEA395F1C20DB /* Pods */ = {
@@ -164,6 +194,13 @@
 				81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */,
 				13B07FBF1A68108700A75B9A /* Images.xcassets in Resources */,
 				2E7F3785B2DFA03C9F8DC526 /* PrivacyInfo.xcprivacy in Resources */,
+				B1EBD1EAC8F24AFC9BDBDFA3 /* Inter-Medium.ttf in Resources */,
+				352BBDD56DFE42C5AFA46C52 /* Unbounded-Bold.ttf in Resources */,
+				1DE65584B13C4E2B892F60CC /* Inter-Bold.ttf in Resources */,
+				A061E8807BD246109D014D0C /* Unbounded-Medium.ttf in Resources */,
+				BFA02083C9DB482B9A935EDF /* Inter-Regular.ttf in Resources */,
+				08CF6889C52A4985A8227F04 /* Unbounded-SemiBold.ttf in Resources */,
+				30F2495C87C94A6CA310AD66 /* Inter-SemiBold.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
