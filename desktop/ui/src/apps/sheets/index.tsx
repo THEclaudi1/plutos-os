@@ -21,7 +21,7 @@ import { AskPanel, type AskResult } from "./Ask";
 import { Charts } from "./Charts";
 import { FormulaBar } from "./FormulaBar";
 import { Grid, type View } from "./Grid";
-import { type CellInput, hasRowRange, insertRowPlan, namesSheet, parseA1 } from "./pap";
+import { type CellInput, hasRowRange, insertRowPlan, namesSheet, parseA1, sheetNamesIn, UNREADABLE_NAME } from "./pap";
 import "./sheets.css";
 import { type BookInfo, type CellData, type ChartData, type Edit, keyOf, MAX_COLS, MAX_ROWS, type SheetInfo, words } from "./types";
 
@@ -65,6 +65,8 @@ interface AgentChange {
 }
 
 const BUSY_TYPING = "A cell is being typed in. Try again once it's done.";
+const CHANGED_WHILE_READING = "The sheet changed while I was reading it, so I didn't insert the row. Try again.";
+const CHANGED_ON_DISK = "The file changed on disk while I was reading it, so I didn't insert the row.";
 const TOO_BIG = "This workbook is too big to change that way here.";
 const NO_FILE_EXPORT = "I can only export a workbook that was opened from a file, so it can be undone. Export it with the Export PDF button.";
 /** The most a cell holds, in characters (the module's limit). */
@@ -537,12 +539,24 @@ function Sheets({ app }: { app: AppApi }) {
       if (!cells) return refused(TOO_BIG);
       // What a row insert made of cell edits can't move: refused, never half done.
       if (cells.some((c) => hasRowRange(c.input))) return refused("A formula in this sheet uses whole rows (like 5:7), so I can't insert rows safely yet.");
-      const charts = ((await appCall({ call: "sheets_charts", args: { sheet: sh } })) as { charts?: unknown[] }).charts ?? [];
-      if (charts.length > 0) return refused("This sheet has a chart, so I can't insert rows safely yet.");
+      if (cells.some((c) => sheetNamesIn(c.input) === null)) return refused(UNREADABLE_NAME);
+      // A chart's ranges stay where they are. The module sends a chart's
+      // numbers, not its ranges, so a chart on any sheet (which may plot
+      // this one) is refused.
+      for (let i = 0; i < sheets.length; i++) {
+        const charts = ((await appCall({ call: "sheets_charts", args: { sheet: i } })) as { charts?: unknown[] }).charts ?? [];
+        if (charts.length === 0) continue;
+        return refused(
+          i === sh
+            ? "This sheet has a chart, so I can't insert rows safely yet."
+            : "Another sheet has a chart, which may use this sheet, so I can't insert rows safely yet.",
+        );
+      }
       for (let i = 0; i < sheets.length; i++) {
         if (i === sh) continue;
         const other = await readSheet(i, sheets[i]!, budget);
         if (!other) return refused(TOO_BIG);
+        if (other.some((c) => sheetNamesIn(c.input) === null)) return refused(UNREADABLE_NAME);
         if (other.some((c) => namesSheet(c.input, s.name))) return refused("Another sheet's formulas use this sheet, so I can't insert rows safely yet.");
       }
       const plan = insertRowPlan(cells, above - 1, s.name);
@@ -550,10 +564,15 @@ function Sheets({ app }: { app: AppApi }) {
       // Below the last row in use with nothing pointing there: nothing moves.
       if (plan.edits.length === 0) return done();
       if (plan.edits.length > MAX_EDITS) return refused(`That would change more than ${MAX_EDITS} cells at once, so insert this row by hand.`);
-      // The plan is of the sheet as it was read: not if the student changed it since.
-      if (cur.current.draft !== null || cur.current.changes !== stamp || cur.current.sheet !== sh) {
-        return refused("The sheet changed while I was reading it, so I didn't insert the row. Try again.");
-      }
+      // The plan is of the sheet as it was read: not if it changed since,
+      // here, in the file on disk (another window), or in the module.
+      const look = (await appCall({ call: "sheets_look" })) as BookInfo;
+      if (look.state === "reloaded") show(look);
+      if (look.state === "ask") setOutside("ask");
+      if (look.state === "reloaded" || look.state === "ask") return refused(CHANGED_ON_DISK);
+      const now = await readAt(sh, plan.back);
+      if (plan.back.some((b) => (now.get(keyOf(b.row, b.col)) ?? "") !== b.input)) return refused(CHANGED_WHILE_READING);
+      if (cur.current.draft !== null || cur.current.changes !== stamp || cur.current.sheet !== sh) return refused(CHANGED_WHILE_READING);
       const applied = await writeStep(sh, plan.edits, plan.back, true);
       return done(tokens.issue({ sheet: sh, applied, back: plan.back }));
     } catch (e) {

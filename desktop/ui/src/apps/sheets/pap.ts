@@ -43,19 +43,42 @@ function formulaParts(input: string): string[] {
   return input.split(/("(?:[^"]|"")*")/).filter((_, i) => i % 2 === 0);
 }
 
-/** A sheet name before `!`, quoted or not. */
-const QUALIFIER = /(?:^|[^A-Za-z0-9_.$'])('(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!/g;
+/** A sheet name before `!`: quoted, or plain ASCII (the lead is the
+ * character before it, or none at the start). */
+const QUALIFIER = /(^|[^\p{L}\p{N}_.$'])('(?:[^']|'')+'|[A-Za-z_][A-Za-z0-9_.]*)!/gu;
 
-/** Whether formula `input` refers to sheet `sheet` by name. */
-export function namesSheet(input: string, sheet: string): boolean {
+/** The sheet names formula `input` uses, or null when it uses one this
+ * reader can't be sure of: a 3D reference (Sheet1:Sheet3!A1) or a name it
+ * can't read (one written with letters past ASCII and no quotes). A page that
+ * moves references refuses then rather than guess. */
+export function sheetNamesIn(input: string): string[] | null {
+  const out: string[] = [];
   for (const part of formulaParts(input)) {
+    let seen = 0;
     for (const m of part.matchAll(QUALIFIER)) {
-      const name = m[1]!;
-      const plain = name.startsWith("'") ? name.slice(1, -1).replace(/''/g, "'") : name;
-      if (plain.toLowerCase() === sheet.toLowerCase()) return true;
+      seen++;
+      const name = m[2]!;
+      const quoted = name.startsWith("'");
+      const plain = quoted ? name.slice(1, -1).replace(/''/g, "'") : name;
+      // Sheet:Sheet! (or 'Sheet:Sheet'!): a range of sheets.
+      if (m[1] === ":" || plain.includes(":")) return null;
+      out.push(plain);
     }
+    // Every `!` outside quoted text ends a sheet name; one not read is one not understood.
+    if (seen !== part.split("!").length - 1) return null;
   }
-  return false;
+  return out;
+}
+
+/** Why a row insert is refused when a formula names sheets unreadably. */
+export const UNREADABLE_NAME =
+  "A formula names sheets in a way I can't read safely (like Sheet1:Sheet3!A1, or a name with letters outside English without quotes), so I can't insert rows safely yet.";
+
+/** Whether formula `input` refers to sheet `sheet` by name (an unreadable
+ * name counts, see sheetNamesIn). */
+export function namesSheet(input: string, sheet: string): boolean {
+  const names = sheetNamesIn(input);
+  return names === null || names.some((n) => n.toLowerCase() === sheet.toLowerCase());
 }
 
 /** Whether formula `input` has a whole-row range such as 5:7 or $5:$7. */
@@ -126,6 +149,7 @@ export function insertRowPlan(cells: readonly CellInput[], at: number, sheet: st
   for (const c of cells) {
     styles.set(key(c.row, c.col), c.style ?? PLAIN);
     if (c.input !== "") before.set(key(c.row, c.col), c);
+    if (sheetNamesIn(c.input) === null) return { error: UNREADABLE_NAME };
   }
   const after = new Map<string, CellInput>();
   for (const c of before.values()) {

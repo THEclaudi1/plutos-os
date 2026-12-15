@@ -35,9 +35,11 @@ export interface MockBook {
    * a formatted cell is sent even when empty). */
   formats?: Record<string, string>;
   /** The sheets after sheet 0. */
-  others?: { name: string; cells: Record<string, string> }[];
+  others?: { name: string; cells: Record<string, string>; charts?: number }[];
   /** How many charts sheet 0 has. */
   charts?: number;
+  /** What `sheets_look` says (default "off"). */
+  look?: "off" | "same" | "ask";
   /** How long each `sheets_window` takes to answer, in ms. */
   windowDelayMs?: number;
 }
@@ -303,11 +305,14 @@ function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
       mock.made.push(`${base}.${body.args.format}`);
       return { ok: { name: `${base}.${body.args.format}` } };
     case "sheets_look":
-      return { ok: { state: "off" } };
+      return { ok: { state: book.look ?? "off" } };
     case "sheets_recover_find":
       return { ok: { found: false } };
     case "sheets_charts":
-      return { ok: { charts: body.args.sheet === 0 ? Array.from({ length: book.charts ?? 0 }, (_, i) => ({ id: i + 1 })) : [] } };
+    {
+      const n = body.args.sheet === 0 ? (book.charts ?? 0) : (book.others?.[body.args.sheet - 1]?.charts ?? 0);
+      return { ok: { charts: Array.from({ length: n }, () => ({ kind: "bar", title: "Marks", anchor: [0, 3], series: [] })) } };
+    }
     case "sheets_autosave":
       return { ok: null };
   }

@@ -8,7 +8,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { appCalls, emitApp, mountApp, type MockBook } from "./harness";
 import type { PapPageFrame, PapPageNode, PapPageResult } from "../src/lib/pap/types";
-import { hasRowRange, insertRowPlan, namesSheet, parseA1, shiftRefs } from "../src/apps/sheets/pap";
+import { hasRowRange, insertRowPlan, namesSheet, parseA1, sheetNamesIn, shiftRefs } from "../src/apps/sheets/pap";
 
 const DOC_KEYS = ["save", "undo", "redo", "bold", "italic", "export", "export.pdf"];
 const SHEET_KEYS = ["save", "export", "export.pdf"];
@@ -423,6 +423,23 @@ test("insert_row_refuses_what_it_cannot_move", async ({ page }) => {
   // Each case: the book, and what the refusal tells the agent.
   const cases: [string, MockBook, string][] = [
     ["chart", marksWith({ charts: 1 }), "This sheet has a chart, so I can't insert rows safely yet."],
+    // The module sends a chart's numbers, not its ranges: one on another sheet may plot this one.
+    [
+      "chart on another sheet",
+      marksWith({ others: [{ name: "Graphs", cells: {}, charts: 1 }] }),
+      "Another sheet has a chart, which may use this sheet, so I can't insert rows safely yet.",
+    ],
+    ["3D reference", marksWith({ cells: { ...marks().cells, C1: "=SUM(Sheet1:Sheet2!B2)" } }), "names sheets in a way I can't read safely"],
+    [
+      "name past ASCII without quotes",
+      marksWith({ cells: { ...marks().cells, C1: "=Fées!A1*2" }, others: [{ name: "Fées", cells: { A1: "5" } }] }),
+      "names sheets in a way I can't read safely",
+    ],
+    [
+      "3D reference on another sheet",
+      marksWith({ others: [{ name: "Totals", cells: { A1: "=SUM(Sheet1:Sheet1!B2:B3)" } }] }),
+      "names sheets in a way I can't read safely",
+    ],
     [
       "other sheet",
       marksWith({ others: [{ name: "Totals", cells: { A1: "=Sheet1!B2*2" } }] }),
@@ -477,6 +494,51 @@ test("insert_row_is_refused_when_the_sheet_changed_while_it_was_read", async ({ 
   expect(await book(page)).toEqual({ ...marks().cells, C3: "late" });
 });
 
+/** Starts insert_row above row 3 with every window read taking 1.5 s, runs
+ * `meanwhile` while it reads, and returns its result. */
+async function insertRowWhile(page: Page, meanwhile: () => Promise<void>): Promise<PapPageResult> {
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const requestId = nextRequest++;
+  await emitApp(page, { event: "pap_invoke", tab: 0, data: { requestId, action: insertRow, params: { above: 3 }, deadlineUnixMs: String(Date.now() + 20_000) } });
+  await expect.poll(async () => (await appCalls(page)).filter((c) => c.call === "sheets_window").length).toBeGreaterThan(0);
+  await meanwhile();
+  let result: PapPageResult | undefined;
+  await expect
+    .poll(async () => {
+      const r = (await appCalls(page)).find((c) => c.call === "pap_result" && c.args.result.requestId === requestId);
+      result = r?.call === "pap_result" ? r.args.result : undefined;
+      return result !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  return result!;
+}
+
+test("insert_row_reads_again_before_writing", async ({ page }) => {
+  // The workbook changed under the page (not by its own edits): the cells
+  // the plan would write are read again and differ, so nothing is written.
+  await mount(page, marksWith({ windowDelayMs: 1500 }));
+  await newTab(page, "spreadsheet");
+  const changed = await insertRowWhile(page, () =>
+    page.evaluate(() => {
+      window.__mockApp!.book!.cells.B3 = "36";
+    }),
+  );
+  expect(changed.status).toBe("refused");
+  expect(changed.message).toContain("changed while I was reading it");
+  expect(await book(page)).toEqual({ ...marks().cells, B3: "36" });
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_apply")).toEqual([]);
+
+  // Another window saved the file meanwhile: the host's look says so.
+  const onDisk = await insertRowWhile(page, () =>
+    page.evaluate(() => {
+      window.__mockApp!.book!.look = "ask";
+    }),
+  );
+  expect(onDisk.status).toBe("refused");
+  expect(onDisk.message).toContain("changed on disk");
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_apply")).toEqual([]);
+});
+
 test("set_cell_refuses_a_value_longer_than_a_cell_holds", async ({ page }) => {
   await mount(page);
   await newTab(page, "spreadsheet");
@@ -501,6 +563,16 @@ test("names_past_the_last_column_and_other_refusal_checks", () => {
   expect(namesSheet('="Sheet1!B2"', "Sheet1")).toBe(false);
   expect(namesSheet("=Other!B2", "Sheet1")).toBe(false);
   expect(namesSheet("Sheet1!B2", "Sheet1")).toBe(false);
+
+  // A 3D reference, or a name this reader can't read, is no name it can be sure of.
+  expect(sheetNamesIn("=Sheet1!A1+'It''s'!B2")).toEqual(["Sheet1", "It's"]);
+  expect(sheetNamesIn("=SUM(Sheet1:Sheet3!A1)")).toBeNull();
+  expect(sheetNamesIn("=SUM('Sheet1:Sheet3'!A1)")).toBeNull();
+  expect(sheetNamesIn("=Fées!A1")).toBeNull();
+  expect(sheetNamesIn("='Fées'!A1")).toEqual(["Fées"]);
+  expect(sheetNamesIn('="Fées!A1"')).toEqual([]);
+  expect(namesSheet("=SUM(Other:Last!A1)", "Sheet1")).toBe(true);
+  expect(insertRowPlan([{ row: 4, col: 0, input: "=SUM(Sheet1:Sheet2!A1)" }], 1, "Sheet1")).toHaveProperty("error");
 
   expect(hasRowRange("=SUM(5:7)")).toBe(true);
   expect(hasRowRange("=SUM($5:$7)")).toBe(true);
