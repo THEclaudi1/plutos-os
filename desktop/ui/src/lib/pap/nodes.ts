@@ -610,6 +610,7 @@ function statesOf(el: Element, focused: boolean, secure: boolean, inert: boolean
   if (el.getAttribute("aria-required") === "true" || (el as { required?: unknown }).required === true) s |= STATE.REQUIRED;
   const invalid = el.getAttribute("aria-invalid");
   if (invalid !== null && invalid !== "false") s |= STATE.INVALID;
+  if (el.closest("[data-pap-see-only]")) s |= STATE.SEE_ONLY;
   return s;
 }
 

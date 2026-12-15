@@ -56,6 +56,9 @@ export const STATE = {
   /** The helper's alone, on a window it hides whole: a page never sets it,
    * and the helper clears it in anything a provider sends. */
   HIDDEN: 1 << 10,
+  /** The agent may read this node but never act on it: set on every node
+   * inside an element marked data-pap-see-only, the element included. */
+  SEE_ONLY: 1 << 11,
 } as const;
 
 /** The standard verbs' fixed action indices. */
