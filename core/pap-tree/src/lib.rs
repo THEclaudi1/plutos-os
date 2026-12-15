@@ -19,7 +19,7 @@ mod outline;
 mod roles;
 
 pub use diff::{diff, fits_in_one_frame};
-pub use mirror::{Applied, Mirror, MirrorError};
+pub use mirror::{Applied, MAX_HELD_BYTES, MAX_HELD_FRAMES, Mirror, MirrorError};
 pub use node::{
     Action, Node, NodeValue, ParamSpec, RectI, Relation, RelationKind, Risk, Role, States,
     TextInfo, UndoKind,

@@ -106,8 +106,36 @@ struct Held {
     frames: Vec<(Header, pb::Diff)>,
     /// Upserts over all held frames.
     nodes: usize,
-    /// Encoded size of all held frames.
+    /// Estimated decoded memory of all held frames, see [`held_cost`].
     bytes: usize,
+}
+
+/// The most decoded memory (by [`held_cost`]) the frames of one split change
+/// may take while held.
+pub const MAX_HELD_BYTES: usize = 8 * 1024 * 1024;
+
+/// The most frames held for one split change (the last frame not counted).
+pub const MAX_HELD_FRAMES: usize = 256;
+
+/// An estimate of the memory a decoded diff holds: the wire size is the wrong
+/// measure, since a removed id costs about one byte on the wire and eight
+/// decoded, an empty string two and twenty-four.
+fn held_cost(d: &pb::Diff) -> usize {
+    use prost::Message;
+    std::mem::size_of::<(Header, pb::Diff)>()
+        + d.upserts
+            .iter()
+            .map(|n| std::mem::size_of::<pb::Node>() + n.encoded_len())
+            .sum::<usize>()
+        + d.removed.len() * std::mem::size_of::<u64>()
+        + d.new_strings
+            .iter()
+            .map(|s| std::mem::size_of::<String>() + s.len())
+            .sum::<usize>()
+        + d.actions
+            .iter()
+            .map(|a| std::mem::size_of::<pb::ActionDescriptor>() + a.encoded_len())
+            .sum::<usize>()
 }
 
 /// Whether a diff sweeps the tree once applied.
@@ -204,6 +232,11 @@ impl Mirror {
         // A frame that isn't a diff means the producer started over: the
         // frames held for a split change are dropped.
         if !matches!(f.body, Body::Diff(_)) {
+            // A snapshot restarts the stream anyway; any other frame leaves
+            // the stream out of step with the producer's change.
+            if !self.held.frames.is_empty() && !matches!(f.body, Body::Snapshot(_)) {
+                self.need_snapshot = true;
+            }
             self.drop_held();
         }
         let result = match &f.body {
@@ -452,8 +485,11 @@ impl Mirror {
         }
         // The held frames together obey the limits of one change.
         let nodes = self.held.nodes + d.upserts.len();
-        let bytes = self.held.bytes + prost::Message::encoded_len(d);
-        if nodes > MAX_NODES || bytes > MAX_TREE_BYTES || self.held.frames.len() >= MAX_NODES {
+        let bytes = self.held.bytes + held_cost(d);
+        if nodes > MAX_NODES
+            || bytes > MAX_HELD_BYTES
+            || (d.more && self.held.frames.len() >= MAX_HELD_FRAMES)
+        {
             return Err(self.resync());
         }
         if d.more {

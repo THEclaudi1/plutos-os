@@ -970,7 +970,94 @@ fn held_batch_obeys_the_change_limits() {
         assert!(seq < 100, "the limit never tripped");
     }
     assert_eq!(err.unwrap(), MirrorError::NeedSnapshot);
-    assert!(seq > 40, "tripped too early");
     same_tree(&m, &two_parents());
     assert_eq!(m.seq(), 1);
+}
+
+#[test]
+fn held_batch_obeys_the_memory_cap() {
+    let mut m = two_parents();
+    // Few frames, but each lists many removed ids: tiny on the wire, big decoded.
+    let removed: Vec<u64> = (10_000..10_000 + 100_000).collect();
+    let mut err = None;
+    for i in 0..64u64 {
+        let d = pb::Diff {
+            removed: removed.clone(),
+            more: true,
+            ..Default::default()
+        };
+        match m.apply(&frame(2 + i, 1 + i, Body::Diff(d))) {
+            Ok(a) => assert!(a.held),
+            Err(e) => {
+                err = Some(e);
+                break;
+            }
+        }
+    }
+    assert_eq!(err, Some(MirrorError::NeedSnapshot));
+    same_tree(&m, &two_parents());
+}
+
+#[test]
+fn held_batch_obeys_the_frame_cap() {
+    let mut m = two_parents();
+    let mut err = None;
+    for i in 0..(MAX_HELD_FRAMES as u64 + 2) {
+        match m.apply(&frame(2 + i, 1 + i, part(vec![], true))) {
+            Ok(a) => assert!(a.held),
+            Err(e) => {
+                err = Some((i, e));
+                break;
+            }
+        }
+    }
+    assert_eq!(
+        err,
+        Some((MAX_HELD_FRAMES as u64, MirrorError::NeedSnapshot))
+    );
+    same_tree(&m, &two_parents());
+}
+
+#[test]
+fn a_dropped_batch_leaves_the_string_table_as_before() {
+    let mut m = two_parents();
+    let d = pb::Diff {
+        new_strings: vec!["held".into()],
+        more: true,
+        ..Default::default()
+    };
+    assert!(m.apply(&frame(2, 1, Body::Diff(d))).unwrap().held);
+    // A non-snapshot frame drops the batch and asks for a snapshot.
+    m.apply(&frame(3, 2, Body::Settle(pb::Settle::default())))
+        .unwrap();
+    assert_eq!(
+        m.apply(&frame(4, 3, part(vec![], false))).unwrap_err(),
+        MirrorError::NeedSnapshot
+    );
+    // The snapshot's own table starts empty: its first string is index 1.
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![pb::Node {
+            id: 1,
+            role: Some(pb::Role::Window as i32),
+            name_ref: Some(1),
+            ..Default::default()
+        }],
+        new_strings: vec!["fresh".into()],
+        ..Default::default()
+    };
+    m.apply(&frame(5, 0, Body::Snapshot(snap))).unwrap();
+    assert_eq!(m.root().unwrap().name, "fresh");
+    // A later diff interns after "fresh", not after the dropped string.
+    let d = pb::Diff {
+        new_strings: vec!["next".into()],
+        upserts: vec![pb::Node {
+            id: 1,
+            name_ref: Some(2),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    m.apply(&frame(6, 5, Body::Diff(d))).unwrap();
+    assert_eq!(m.root().unwrap().name, "next");
 }
