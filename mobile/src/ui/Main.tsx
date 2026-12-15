@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Animated, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import { Animated, KeyboardAvoidingView, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { App, AppState, Tab } from "../state/app";
 import { DemoBanner } from "./DemoBanner";
@@ -142,7 +142,9 @@ export function Main({ app, state }: Props) {
   const line = statusLine(state);
   const viewOnly = state.level === "view_only";
   return (
-    <KeyboardAvoidingView style={s.app} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+    // Android draws edge to edge, so the window no longer resizes for the
+    // keyboard: the screen makes room itself, as on iOS.
+    <KeyboardAvoidingView style={s.app} behavior="padding">
       <View style={[s.top, { paddingTop: inset.top + 10 }]}>
         <Mark size={30} />
         <View style={s.topName} accessible accessibilityRole="header">

@@ -2,6 +2,7 @@
 // buttons, a notice, and the page the first screens sit on.
 import React from "react";
 import {
+  KeyboardAvoidingView,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -135,15 +136,19 @@ const n = StyleSheet.create({
 /** The first screens: one column, centred, scrolling when the text is large. */
 export function Page({ label, children }: { label: string; children: React.ReactNode }) {
   const inset = useSafeAreaInsets();
+  // The keyboard pushes the page up on both platforms (Android draws edge to
+  // edge, so its window doesn't resize for the keyboard).
   return (
-    <ScrollView
-      style={p.page}
-      contentContainerStyle={[p.content, { paddingTop: inset.top + 32, paddingBottom: inset.bottom + 32 }]}
-      accessibilityLabel={label}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View style={p.column}>{children}</View>
-    </ScrollView>
+    <KeyboardAvoidingView style={p.page} behavior="padding">
+      <ScrollView
+        style={p.page}
+        contentContainerStyle={[p.content, { paddingTop: inset.top + 32, paddingBottom: inset.bottom + 32 }]}
+        accessibilityLabel={label}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={p.column}>{children}</View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
