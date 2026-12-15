@@ -22,8 +22,9 @@ use std::time::Duration;
 
 use pap::interim::{
     AllowedExes, ExeId, FULL_TRIES, LOG_EVERY, LogGate, MAX_MESSAGE, NativeSource, PREFIX_LEN,
-    PeerKind, Peers, Reassembler, SOCKET, SharedSources, SurfaceName, Taken, TooBig, frame_of,
-    hello_surface, listen, listen_with, message, remove_if, shell_sources, window_sources,
+    PeerKind, Peers, Pinned, Reassembler, SOCKET, SharedSources, SurfaceName, Taken, TooBig,
+    frame_of, hello_surface, listen, listen_with, message, remove_if, shell_sources,
+    window_sources,
 };
 use pap_schema::{Body, HEADER_LEN, encode_frame, encode_parts, pb};
 use pap_tree::{Mirror, Node, Role};
@@ -653,12 +654,19 @@ fn only_the_file_probed_is_removed() {
     let rt = runtime("rmif");
     let f = rt.join("s");
     std::fs::write(&f, b"").unwrap();
-    let n = ino(&f);
-    assert!(!remove_if(&f, n + 1), "another file is left alone");
+    let first = Pinned::of(&f).unwrap();
+    assert!(first.is_at(&f));
+    // Replaced: while the first is held, the new file can't get its inode
+    // number (Linux hands a freed one out again at once).
+    std::fs::remove_file(&f).unwrap();
+    std::fs::write(&f, b"").unwrap();
+    assert!(!first.is_at(&f));
+    assert!(!remove_if(&f, &first), "another file is left alone");
     assert!(f.exists());
-    assert!(remove_if(&f, n));
+    let second = Pinned::of(&f).unwrap();
+    assert!(remove_if(&f, &second));
     assert!(!f.exists());
-    assert!(remove_if(&f, n), "nothing there: free");
+    assert!(remove_if(&f, &second), "nothing there: free");
     let _ = std::fs::remove_dir_all(&rt);
 }
 
@@ -701,17 +709,21 @@ async fn a_helper_claims_its_path_again_when_the_file_is_replaced() {
     let l = listen_with(&cfg, Arc::default(), served_by(None), retry)
         .unwrap()
         .unwrap();
-    let mine = ino(&sock);
     // Someone unlinks it and binds their own: the helper's socket is an
     // orphan nobody can reach. Within a RETRY it takes the path back.
     std::fs::remove_file(&sock).unwrap();
-    let _squatter = std::os::unix::net::UnixListener::bind(&sock).unwrap();
+    let squatter = std::os::unix::net::UnixListener::bind(&sock).unwrap();
     let theirs = ino(&sock);
     assert!(
         until(|| sock.exists() && ino(&sock) != theirs && l.bound()).await,
         "the helper never claimed its path again"
     );
-    assert_ne!(ino(&sock), mine);
+    // Apps reach the helper again, not the squatter (its queue holds only
+    // the helper's probe).
+    squatter.set_nonblocking(true).unwrap();
+    while squatter.accept().is_ok() {}
+    let _app = std::os::unix::net::UnixStream::connect(&sock).unwrap();
+    assert!(squatter.accept().is_err(), "the squatter got the app");
     drop(l);
     assert!(!sock.exists());
 
