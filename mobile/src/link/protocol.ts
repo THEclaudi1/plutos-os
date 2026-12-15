@@ -1,6 +1,7 @@
 // Application messages (link protocol, sections 3 and 4): one JSON object per
 // message, a counter `n` strictly increasing per direction per connection.
-export type Level = "view_only" | "view_and_approve";
+import type { Level } from "./keystore";
+export type { Level };
 
 /** The ten requests a phone may send. Anything else is refused by the computer. */
 export type Request =
