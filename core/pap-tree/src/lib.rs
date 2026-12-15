@@ -16,6 +16,7 @@ mod diff;
 mod mirror;
 mod node;
 mod outline;
+mod risk;
 mod roles;
 
 pub use diff::{diff, fits_in_one_frame};
@@ -25,9 +26,10 @@ pub use node::{
     TextInfo, UndoKind,
 };
 pub use outline::{
-    Change, DEFAULT_MAX_CHILDREN, DEFAULT_MAX_LINES, Refs, Shape, compact_outline, outline_diff,
-    outline_line,
+    Change, DEFAULT_MAX_CHILDREN, DEFAULT_MAX_LINES, Refs, Shape, compact_outline, is_element_id,
+    outline_diff, outline_line,
 };
+pub use risk::plutos_risk;
 pub use roles::role_name;
 
 /// A mirror (or a pending snapshot) holds at most this many nodes. A frame

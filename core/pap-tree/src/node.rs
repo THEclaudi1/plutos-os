@@ -186,8 +186,11 @@ pub(crate) fn text_cost(t: &Option<TextInfo>) -> usize {
 }
 
 /// What the app says an action does. Ordered: the tier uses the higher of
-/// this and Plutos's own judgment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// this and Plutos's own judgment. In JSON: `"read"` … `"spend"`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum Risk {
     Read,
     Change,

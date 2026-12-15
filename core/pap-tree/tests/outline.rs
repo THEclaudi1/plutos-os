@@ -623,3 +623,33 @@ fn see_only_is_said_and_survives_the_wire() {
     }
     assert!(back.node(2).unwrap().states.contains(States::SEE_ONLY));
 }
+
+#[test]
+fn a_key_shaped_like_a_screenshot_element_id_is_never_a_ref() {
+    let keyed = |id: u64, key: &str| Node {
+        key: Some(key.into()),
+        ..node(id, Role::Button, "B")
+    };
+    let m = Mirror::from_tree(
+        1,
+        1,
+        vec![
+            with_children(node(1, Role::Window, "W"), &[2, 3, 4, 5]),
+            keyed(2, "46:0.1"),
+            keyed(3, "46:w7"),
+            keyed(4, "shell:dock"),
+            keyed(5, "save:1"),
+        ],
+        None,
+    );
+    let refs = Refs::new(&m);
+    for (id, key) in [(2, "46:0.1"), (3, "46:w7"), (4, "shell:dock")] {
+        assert!(is_element_id(key), "{key}");
+        assert_eq!(refs.name(id), format!("[#{id}]"), "{key}");
+        assert_eq!(refs.resolve(key), None, "{key}");
+    }
+    // A key that only has a colon in it is still a key.
+    assert!(!is_element_id("save:1"));
+    assert_eq!(refs.resolve("save:1"), Some(5));
+    assert!(!is_element_id("#46") && !is_element_id("46"));
+}

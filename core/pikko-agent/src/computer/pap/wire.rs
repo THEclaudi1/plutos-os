@@ -96,15 +96,34 @@ impl Default for PapConfig {
 /// What a helper without named actions answers `pap_invoke` with.
 pub const CANT_INVOKE: &str = "This helper can't use apps' named actions.";
 
+/// What the helper answers when the node, its verb or its risk is no
+/// longer what was judged in the tree `pap_seq` names.
+pub const CHANGED: &str = "It changed since you saw it, so I didn't do it.";
+
+/// The longest an app may be given to answer an invoke (`timeout_ms`).
+pub const MAX_INVOKE_TIMEOUT_MS: u32 = 10_000;
+/// The helper starts no input for an invoke (a shortcut or a press in its
+/// place) later than this after it got it, so it never acts after agentd
+/// has stopped waiting ([`INVOKE_ANSWER_WITHIN`]).
+pub const INVOKE_INPUT_BY: std::time::Duration = std::time::Duration::from_secs(12);
+/// How long agentd waits for an invoke's answer: the longest wait for the
+/// app, then the helper's checks, then a press that began just in time.
+pub const INVOKE_ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// One named action on the desktop tree (Task 17): `action` on `node`.
 ///
 /// - `node` is a desktop node id from the tree the model saw; an app verb
 ///   may name its window instead, or no node when one window has it.
 /// - `action` is a standard verb (`press`, `set_value`, …) or an app
 ///   verb's id (`notes.new`).
+/// - `pap_seq` is the seq of the tree that was judged (and the student
+///   said yes to), and `risk` the risk judged there. The helper does it
+///   only while the node is still what that tree showed: the same name,
+///   the same verb, and no higher a risk.
 /// - `wait_for` is the helper's to check once the action is done; it is
 ///   never sent to the app.
-/// - `timeout_ms` is how long the app has to answer.
+/// - `timeout_ms` is how long the app has to answer (at most
+///   [`MAX_INVOKE_TIMEOUT_MS`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PapInvoke {
     pub node: Option<u64>,
@@ -112,6 +131,8 @@ pub struct PapInvoke {
     #[serde(default)]
     pub params: serde_json::Value,
     pub change_id: uuid::Uuid,
+    pub pap_seq: u64,
+    pub risk: pap_tree::Risk,
     #[serde(default)]
     pub wait_for: Option<String>,
     pub timeout_ms: u32,

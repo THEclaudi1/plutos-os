@@ -30,6 +30,7 @@ use pap_tree::{Action, Mirror, Node, RectI, Risk, Role, Shape, States, UndoKind,
 use pikko::atspi::{AtspiTree, FixtureAtspi};
 use pikko::windows::CompWindow;
 use pikko_agent::computer::bench::Fallback;
+use pikko_agent::computer::pap::CHANGED;
 use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate};
 use pikko_agent::computer::rules::SEE_ONLY_WORDS;
 use pikko_agent::computer::{HelperError, NeverShow, Point, Rect};
@@ -94,13 +95,33 @@ fn fixture(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
+/// The practice mail window as the bridge reads it, its "To" field
+/// pressable (a click puts the caret there).
+fn mail_fixture() -> String {
+    fn add_click(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(o) => {
+                if o.get("name") == Some(&json!("To")) && o.get("role") == Some(&json!("text")) {
+                    o.insert("actions".into(), json!(["click"]));
+                }
+                o.values_mut().for_each(add_click);
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(add_click),
+            _ => {}
+        }
+    }
+    let mut v: serde_json::Value = serde_json::from_str(&fixture("practice-mail.json")).unwrap();
+    add_click(&mut v);
+    v.to_string()
+}
+
 fn no_scope(_: i32) -> Option<String> {
     None
 }
 
 /// One read of the desktop (All scope): agentd's copy of the answer.
 fn read(d: &mut Desktop, windows: &[CompWindow], native: Option<&SharedSources>) -> Mirror {
-    let reader = FixtureAtspi::from_json(&fixture("practice-mail.json")).expect("fixture");
+    let reader = FixtureAtspi::from_json(&mail_fixture()).expect("fixture");
     let mut tree = AtspiTree::new(reader, windows.to_vec());
     let never_show = NeverShow::default();
     let view = View {
@@ -306,6 +327,10 @@ struct Env {
     /// What `shortcut` answers: whether the source's window has focus.
     unfocused: Mutex<bool>,
     presses: Mutex<Vec<u64>>,
+    /// The seq and name each press was told to expect.
+    pressed_as: Mutex<Vec<(u64, String)>>,
+    /// How long `user_active_since` takes (the clock is paused in tests).
+    check_takes: Mutex<std::time::Duration>,
     shortcuts: Mutex<Vec<(SourceRef, String)>>,
     /// What `press_node` answers instead of Ok.
     press_error: Mutex<Option<HelperError>>,
@@ -332,13 +357,19 @@ impl InvokeEnv for Env {
     }
     async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {
         *self.active_checks.lock().unwrap() += 1;
+        let takes = *self.check_takes.lock().unwrap();
+        tokio::time::sleep(takes).await;
         Ok(*self.active.lock().unwrap())
     }
-    async fn press_node(&self, id: u64) -> Result<(), HelperError> {
+    async fn press_node(&self, id: u64, seq: u64, name: &str) -> Result<(), HelperError> {
         if let Some(e) = self.press_error.lock().unwrap().clone() {
             return Err(e);
         }
         self.presses.lock().unwrap().push(id);
+        self.pressed_as
+            .lock()
+            .unwrap()
+            .push((seq, name.to_string()));
         Ok(())
     }
     async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError> {
@@ -353,15 +384,24 @@ impl InvokeEnv for Env {
     }
 }
 
-fn inv(node: Option<u64>, action: &str) -> PapInvoke {
+/// What agentd sends after judging `action` on `node` in `seen`, as read.
+fn inv(seen: &Mirror, node: Option<u64>, action: &str) -> PapInvoke {
     PapInvoke {
         node,
         action: action.into(),
         params: json!({}),
         change_id: Uuid::new_v4(),
+        pap_seq: seen.seq(),
+        risk: Risk::Read,
         wait_for: None,
         timeout_ms: 2000,
     }
+}
+
+/// `i`, judged `risk` (and said yes to, when it asks).
+fn judged(mut i: PapInvoke, risk: Risk) -> PapInvoke {
+    i.risk = risk;
+    i
 }
 
 async fn run(w: &World, env: &Env, ids: &RequestIds, i: PapInvoke) -> PapInvokeOutcome {
@@ -412,7 +452,7 @@ async fn timeout_falls_back_to_shortcut_then_point() {
 
     // A read verb with a shortcut: after the timeout, its key.
     let start = tokio::time::Instant::now();
-    let out = run(&w, &env, &ids, inv(Some(window), "doc.outline")).await;
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(window), "doc.outline")).await;
     assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Shortcut));
     assert!(start.elapsed() >= std::time::Duration::from_millis(2000));
     assert_eq!(env.shortcuts(), vec![(w.src.clone(), "Ctrl+S".to_string())]);
@@ -426,9 +466,14 @@ async fn timeout_falls_back_to_shortcut_then_point() {
     );
 
     // A plain press without one: a click at its centre.
-    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
     assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
     assert_eq!(env.presses(), vec![new_note]);
+    assert_eq!(
+        env.pressed_as.lock().unwrap().clone(),
+        vec![(w.seen.seq(), "New note".to_string())],
+        "pressed only while it is the node that was judged"
+    );
     let got = sent(&mut w.rx);
     assert_eq!(
         (got[0].node, got[0].action),
@@ -438,7 +483,7 @@ async fn timeout_falls_back_to_shortcut_then_point() {
 
     // With the window not focused the key would go elsewhere: no key.
     *env.unfocused.lock().unwrap() = true;
-    let out = run(&w, &env, &ids, inv(Some(window), "doc.outline")).await;
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(window), "doc.outline")).await;
     assert!(
         matches!(out, PapInvokeOutcome::Failed(_)),
         "nothing to click for a verb: {out:?}"
@@ -453,16 +498,22 @@ async fn bridge_node_falls_back_at_once() {
     let ids = RequestIds::new();
     let to = named(&seen, "To");
     let start = tokio::time::Instant::now();
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(to), "press"))
+    let out = invoke(&desktop, &native, &ids, &env, inv(&seen, Some(to), "press"))
         .await
         .unwrap();
     assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
     assert_eq!(start.elapsed(), std::time::Duration::ZERO, "no wait");
     assert_eq!(env.presses(), vec![to]);
     // A bridge node has no app verbs.
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(to), "doc.outline"))
-        .await
-        .unwrap();
+    let out = invoke(
+        &desktop,
+        &native,
+        &ids,
+        &env,
+        inv(&seen, Some(to), "doc.outline"),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         out,
         PapInvokeOutcome::Refused("I can't do that on screen.".into())
@@ -476,7 +527,7 @@ async fn invoke_carries_unix_deadline_and_no_wait_for() {
     let env = Env::default();
     let ids = RequestIds::starting_at(70_000);
     let new_note = keyed(&w.seen, "notes.new");
-    let mut i = inv(Some(new_note), "press");
+    let mut i = inv(&w.seen, Some(new_note), "press");
     i.timeout_ms = 1500;
     i.wait_for = Some("node save enabled".into());
     let change_id = i.change_id;
@@ -560,8 +611,17 @@ async fn late_send_hands_over_never_falls_back() {
     let env = Env::default();
     let ids = RequestIds::new();
     let window = named(&w.seen, "Practice Mail");
-    for verb in ["mail.send_now", "mail.discard"] {
-        let out = run(&w, &env, &ids, inv(Some(window), verb)).await;
+    for (verb, risk) in [
+        ("mail.send_now", Risk::Send),
+        ("mail.discard", Risk::Delete),
+    ] {
+        let out = run(
+            &w,
+            &env,
+            &ids,
+            judged(inv(&w.seen, Some(window), verb), risk),
+        )
+        .await;
         assert!(
             matches!(out, PapInvokeOutcome::HandOver(_)),
             "{verb}: {out:?}"
@@ -574,9 +634,8 @@ async fn late_send_hands_over_never_falls_back() {
     // A bridge button that sends is never clicked either.
     let (desktop, native, seen) = bridge_world();
     let send = named(&seen, "Send");
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(send), "press"))
-        .await
-        .unwrap();
+    let i = judged(inv(&seen, Some(send), "press"), Risk::Send);
+    let out = invoke(&desktop, &native, &ids, &env, i).await.unwrap();
     assert!(matches!(out, PapInvokeOutcome::HandOver(_)), "{out:?}");
     env.no_input();
 }
@@ -587,7 +646,7 @@ async fn late_change_fails_without_input() {
     let env = Env::default();
     let ids = RequestIds::new();
     let window = named(&w.seen, "Practice Mail");
-    let mut i = inv(Some(window), "doc.rename");
+    let mut i = judged(inv(&w.seen, Some(window), "doc.rename"), Risk::Change);
     i.params = json!({ "name": "Draft" });
     let out = run(&w, &env, &ids, i).await;
     assert_eq!(out, PapInvokeOutcome::Failed(TIMED_OUT.into()));
@@ -613,7 +672,7 @@ async fn fallback_pauses_when_student_typed() {
     *env.active.lock().unwrap() = true;
     let ids = RequestIds::new();
     let new_note = keyed(&w.seen, "notes.new");
-    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
     assert_eq!(out, PapInvokeOutcome::Paused);
     env.no_input();
     assert_eq!(sent(&mut w.rx).len(), 1);
@@ -624,7 +683,7 @@ async fn fallback_pauses_when_student_typed() {
         &native,
         &ids,
         &env,
-        inv(Some(named(&seen, "To")), "press"),
+        inv(&seen, Some(named(&seen, "To")), "press"),
     )
     .await
     .unwrap();
@@ -650,7 +709,7 @@ async fn an_answered_invoke_is_done_refused_or_failed() {
             PapInvokeOutcome::Failed("The app couldn't do it.".into()),
         ),
     ] {
-        let i = inv(Some(new_note), "press");
+        let i = inv(&w.seen, Some(new_note), "press");
         let (out, ()) = tokio::join!(
             invoke(&w.desktop, &w.native, &ids, &env, i),
             answer_next(&mut w.rx, &mut w.provider, &w.native, status, None)
@@ -682,9 +741,15 @@ async fn a_gone_node_is_gone_never_a_bridge_node_with_its_key() {
 
     // The app goes: its node is gone at once, before any read.
     assert!(native.lock().unwrap().remove(46, 1).is_some());
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(old), "press"))
-        .await
-        .unwrap();
+    let out = invoke(
+        &desktop,
+        &native,
+        &ids,
+        &env,
+        inv(&seen, Some(old), "press"),
+    )
+    .await
+    .unwrap();
     assert_eq!(out, PapInvokeOutcome::Gone);
     // And after the bridge reads the window (its Send is [send-btn] now).
     let now = read(
@@ -694,14 +759,20 @@ async fn a_gone_node_is_gone_never_a_bridge_node_with_its_key() {
     );
     let bridge_send = keyed(&now, "send-btn");
     assert_ne!(bridge_send, old);
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(old), "press"))
-        .await
-        .unwrap();
+    let out = invoke(
+        &desktop,
+        &native,
+        &ids,
+        &env,
+        inv(&seen, Some(old), "press"),
+    )
+    .await
+    .unwrap();
     assert_eq!(out, PapInvokeOutcome::Gone);
     env.no_input();
     assert!(rx.try_recv().is_err(), "nothing was sent");
     // An id no read ever handed out is gone too.
-    let out = invoke(&desktop, &native, &ids, &env, inv(Some(1), "press"))
+    let out = invoke(&desktop, &native, &ids, &env, inv(&seen, Some(1), "press"))
         .await
         .unwrap();
     assert_eq!(out, PapInvokeOutcome::Gone);
@@ -729,7 +800,7 @@ async fn a_node_the_provider_dropped_is_gone() {
         w.native.lock().unwrap().get_mut(46, 1).unwrap().take(&f),
         Taken::Applied(_)
     ));
-    let out = run(&w, &env, &ids, inv(Some(new_note), "press")).await;
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
     assert_eq!(out, PapInvokeOutcome::Gone);
     env.no_input();
     assert!(sent(&mut w.rx).is_empty());
@@ -746,13 +817,13 @@ async fn see_only_nodes_get_no_verb_but_scrolling() {
     let n = w.seen.node(rules).unwrap();
     assert!(n.states.contains(States::SEE_ONLY));
     for node in [switch, rules] {
-        let out = run(&w, &env, &ids, inv(Some(node), "press")).await;
+        let out = run(&w, &env, &ids, inv(&w.seen, Some(node), "press")).await;
         assert_eq!(out, PapInvokeOutcome::Refused(SEE_ONLY_WORDS.into()));
     }
     assert!(sent(&mut w.rx).is_empty(), "not invoked");
     env.no_input();
     // Scrolling it into view changes nothing: it is sent.
-    let i = inv(Some(rules), "scroll_into_view");
+    let i = inv(&w.seen, Some(rules), "scroll_into_view");
     let (out, ()) = tokio::join!(
         invoke(&w.desktop, &w.native, &ids, &env, i),
         answer_next(
@@ -846,7 +917,7 @@ async fn an_app_verb_without_a_node_needs_one_window_with_it() {
     let mut w = world();
     let env = Env::default();
     let ids = RequestIds::new();
-    let i = inv(None, "doc.outline");
+    let i = inv(&w.seen, None, "doc.outline");
     let (out, ()) = tokio::join!(
         invoke(&w.desktop, &w.native, &ids, &env, i),
         answer_next(
@@ -864,7 +935,7 @@ async fn an_app_verb_without_a_node_needs_one_window_with_it() {
         (None, "doc.frobnicate"),
         (None, "frobnicate"),
     ] {
-        let out = run(&w, &env, &ids, inv(node, verb)).await;
+        let out = run(&w, &env, &ids, inv(&w.seen, node, verb)).await;
         assert_eq!(
             out,
             PapInvokeOutcome::Refused("I can't do that on screen.".into()),
@@ -872,7 +943,7 @@ async fn an_app_verb_without_a_node_needs_one_window_with_it() {
         );
     }
     // Params that don't fit the verb are refused before anything is sent.
-    let mut i = inv(None, "doc.rename");
+    let mut i = inv(&w.seen, None, "doc.rename");
     i.params = json!({ "name": 5 });
     let out = run(&w, &env, &ids, i).await;
     assert!(matches!(out, PapInvokeOutcome::Refused(_)), "{out:?}");
@@ -887,6 +958,188 @@ fn invoke_runs_on_any_thread() {
     let w = world();
     let env = Env::default();
     let ids = RequestIds::new();
-    let f = invoke(&w.desktop, &w.native, &ids, &env, inv(None, "doc.outline"));
+    let f = invoke(
+        &w.desktop,
+        &w.native,
+        &ids,
+        &env,
+        inv(&w.seen, None, "doc.outline"),
+    );
     send(&f);
+}
+
+// ---- what was approved is what is done ------------------------------------
+
+/// The provider's tree as `mail_nodes()` changed by `edit`, sent as a diff.
+fn change_tree(w: &mut World, edit: impl FnOnce(&mut Vec<Node>, &mut Vec<Action>)) {
+    let (mut nodes, mut actions) = mail_nodes();
+    edit(&mut nodes, &mut actions);
+    let new = {
+        let mut m = Mirror::from_tree(0, 1, nodes, None);
+        m.set_actions(actions);
+        m
+    };
+    let d = diff(&w.provider.tree, &new, &mut w.provider.strings);
+    w.provider.tree = new;
+    let f = w.provider.frame(Body::Diff(d));
+    assert!(matches!(
+        w.native.lock().unwrap().get_mut(46, 1).unwrap().take(&f),
+        Taken::Applied(_)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_node_relabelled_send_after_the_read_is_refused_unsent() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    // The model saw "New note" (a read: it just happens). Before the
+    // invoke, the app calls it "Send".
+    change_tree(&mut w, |nodes, _| nodes[1].name = "Send".into());
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::Refused(CHANGED.into()));
+    assert_eq!(CHANGED, "It changed since you saw it, so I didn't do it.");
+    assert!(sent(&mut w.rx).is_empty(), "never sent");
+    env.no_input();
+    // Any other new name: not the node that was judged either.
+    change_tree(&mut w, |nodes, _| nodes[1].name = "Newer note".into());
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::Refused(CHANGED.into()));
+    assert!(sent(&mut w.rx).is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_app_verb_whose_risk_went_up_is_refused_unsent() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    // `doc.outline` was a read when judged; now the app says it sends.
+    change_tree(&mut w, |_, actions| actions[0].risk = Risk::Send);
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(window), "doc.outline")).await;
+    assert_eq!(out, PapInvokeOutcome::Refused(CHANGED.into()));
+    let out = run(&w, &env, &ids, inv(&w.seen, None, "doc.outline")).await;
+    assert_eq!(out, PapInvokeOutcome::Refused(CHANGED.into()), "no node");
+    assert!(sent(&mut w.rx).is_empty());
+    env.no_input();
+    // Judged a send (and said yes to), it goes.
+    let i = judged(inv(&w.seen, Some(window), "doc.outline"), Risk::Send);
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            None
+        )
+    );
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_verb_index_that_became_another_verb_is_refused_unsent() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    // Index 100 was `doc.outline`; the app now says it is `doc.print`.
+    change_tree(&mut w, |_, actions| actions[0].id = "doc.print".into());
+    for node in [Some(window), None] {
+        let out = run(&w, &env, &ids, inv(&w.seen, node, "doc.outline")).await;
+        assert_eq!(out, PapInvokeOutcome::Refused(CHANGED.into()), "{node:?}");
+    }
+    assert!(sent(&mut w.rx).is_empty());
+    env.no_input();
+}
+
+#[tokio::test]
+async fn a_tree_the_helper_no_longer_keeps_is_gone() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    let mut i = inv(&w.seen, Some(new_note), "press");
+    i.pap_seq = w.seen.seq() + 1000;
+    assert_eq!(run(&w, &env, &ids, i).await, PapInvokeOutcome::Gone);
+    assert!(sent(&mut w.rx).is_empty());
+    env.no_input();
+}
+
+#[tokio::test]
+async fn a_settings_window_takes_no_named_action_but_scrolling() {
+    let native = SharedSources::default();
+    let (tx, mut rx) = mpsc::channel(8);
+    let mut s = NativeSource::new(47, SurfaceName::App(SETTINGS.into()), tx);
+    let mut provider = Provider::new();
+    let (nodes, actions) = mail_nodes();
+    for f in provider.snapshot(nodes, actions) {
+        assert!(matches!(s.take(&f), Taken::Applied(_)));
+    }
+    assert!(native.lock().unwrap().add(47, 1, s));
+    let mut d = Desktop::new();
+    let seen = read(&mut d, &[settings_window()], Some(&native));
+    let desktop = Mutex::new(d);
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let refused = PapInvokeOutcome::Refused(SETTINGS_WORDS.into());
+    let window = named(&seen, "Settings");
+    for i in [
+        inv(&seen, Some(keyed(&seen, "notes.new")), "press"),
+        inv(&seen, Some(window), "doc.outline"),
+        inv(&seen, None, "doc.outline"),
+    ] {
+        let out = invoke(&desktop, &native, &ids, &env, i).await.unwrap();
+        assert_eq!(out, refused);
+    }
+    assert!(rx.try_recv().is_err(), "nothing sent");
+    env.no_input();
+    // Scrolling changes nothing: it is sent.
+    let i = inv(&seen, Some(named(&seen, "Rules")), "scroll_into_view");
+    let invoke_it = invoke(&desktop, &native, &ids, &env, i);
+    let answer = async {
+        let got = rx.recv().await.expect("an invoke");
+        let f = provider.frame(Body::InvokeResult(pb::InvokeResult {
+            request_id: got.request_id,
+            status: pb::InvokeStatus::Done as i32,
+            result_seq: 1,
+            undo_token: None,
+            message: None,
+        }));
+        let mut sources = native.lock().unwrap();
+        assert!(matches!(
+            sources.get_mut(47, 1).unwrap().take(&f),
+            Taken::Applied(_)
+        ));
+    };
+    let (out, ()) = tokio::join!(invoke_it, answer);
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_input_starts_after_agentd_stops_waiting() {
+    use pikko_agent::computer::pap::INVOKE_INPUT_BY;
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    // 2 s for the app, then checks that take 11 s: past INVOKE_INPUT_BY.
+    *env.check_takes.lock().unwrap() = std::time::Duration::from_secs(11);
+    assert_eq!(INVOKE_INPUT_BY, std::time::Duration::from_secs(12));
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    env.no_input();
+    assert_eq!(sent(&mut w.rx).len(), 1);
+    // A bridge press whose checks run late: not pressed either.
+    let (desktop, native, seen) = bridge_world();
+    *env.check_takes.lock().unwrap() = std::time::Duration::from_secs(13);
+    let i = inv(&seen, Some(named(&seen, "To")), "press");
+    let out = invoke(&desktop, &native, &ids, &env, i).await.unwrap();
+    assert_eq!(out, PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    env.no_input();
+    // In time, it is.
+    *env.check_takes.lock().unwrap() = std::time::Duration::from_secs(9);
+    let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
+    assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
 }

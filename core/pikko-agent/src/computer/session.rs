@@ -776,32 +776,6 @@ impl Session {
             Verdict::AskFirst { preview } if approved.contains(&preview) => Verdict::Allow,
             v => v,
         };
-        if let ComputerAction::ReadText { node, from, len } = &action {
-            let id = view.refs.resolve(node);
-            let read = match (&verdict, id) {
-                (Verdict::Allow, Some(id)) => read_window(&view.mirror, id, *from, *len),
-                (Verdict::Reject { reason }, _) | (Verdict::HandOver { reason }, _) => {
-                    Err(reason.as_str())
-                }
-                _ => Err(super::pap::read::NOT_THERE),
-            };
-            let name = id
-                .and_then(|id| view.mirror.node(id))
-                .map(|n| n.name.trim())
-                .filter(|n| !n.is_empty())
-                .map_or_else(|| node.clone(), |n| format!("\"{}\"", capped(n)));
-            let text = match read {
-                Ok(window) => {
-                    let n = window.chars().count();
-                    let unit = if n == 1 { "character" } else { "characters" };
-                    self.read_out = Some(fence(&window));
-                    format!("Read {n} {unit} of {name}")
-                }
-                Err(why) => format!("Skipped: {why}"),
-            };
-            self.log(text);
-            return Ok(());
-        }
         match verdict {
             Verdict::Allow => {}
             Verdict::AskFirst { preview } => {
@@ -826,6 +800,30 @@ impl Session {
                 return Ok(());
             }
         }
+        if let ComputerAction::ReadText { node, from, len } = &action {
+            // Allowed (or said yes to): read from agentd's copy.
+            let read = match view.refs.resolve(node) {
+                Some(id) => read_window(&view.mirror, id, *from, *len).map(|w| (id, w)),
+                None => Err(super::pap::read::NOT_THERE),
+            };
+            let text = match read {
+                Ok((id, window)) => {
+                    let name = view
+                        .mirror
+                        .node(id)
+                        .map(|n| n.name.trim())
+                        .filter(|n| !n.is_empty())
+                        .map_or_else(|| node.clone(), |n| format!("\"{}\"", capped(n)));
+                    let n = window.chars().count();
+                    let unit = if n == 1 { "character" } else { "characters" };
+                    self.read_out = Some(fence(&window));
+                    format!("Read {n} {unit} of {name}")
+                }
+                Err(why) => format!("Skipped: {why}"),
+            };
+            self.log(text);
+            return Ok(());
+        }
         let plan = match plan_pap(&action, &view.mirror, &view.refs, &deps.never_show) {
             Ok(p) => p,
             // judge_pap_in allowed it, so this can't happen; skip it all the same.
@@ -834,6 +832,8 @@ impl Session {
                 return Ok(());
             }
         };
+        // The tree judged: the helper acts only while the node is as it was.
+        let pap_seq = view.mirror.seq();
         let h = &deps.helper;
         // Last checks, as for any action: the person's own input, Stop, Pause.
         if h.user_active_since(step_start).await? {
@@ -848,6 +848,8 @@ impl Session {
             action: plan.verb.clone(),
             params: plan.params.clone(),
             change_id: uuid::Uuid::new_v4(),
+            pap_seq,
+            risk: plan.risk,
             wait_for: None,
             timeout_ms: deps.pap.invoke_timeout_ms,
         };
@@ -997,10 +999,12 @@ fn rank(v: &Verdict) -> u8 {
 }
 
 /// A plain click (left, once) on a node with a press, outside any canvas,
-/// as that press by name: at a point, the deepest node there (or the
-/// nearest one above it with a press); by ref, the node itself. None when
-/// it stays a click: a canvas, no press, or a see-only part or Settings
-/// window (which `judge_pap` refuses).
+/// as that press by name: the deepest node there (at a point) or the node
+/// itself (by ref), else the nearest one above it that has actions, if
+/// its actions include a press. None when it stays a click: a canvas, a
+/// first node with actions but no press, or a see-only part or Settings
+/// window (which `judge_pap` refuses). A screenshot element id is never a
+/// ref.
 fn as_press(v: &PapView, action: &ComputerAction) -> Option<ComputerAction> {
     let ComputerAction::Click {
         target,
@@ -1017,20 +1021,18 @@ fn as_press(v: &PapView, action: &ComputerAction) -> Option<ComputerAction> {
     if input_refused(&path).is_some() {
         return None;
     }
-    // Up from the node it lands on, no higher than its window.
-    for n in path.iter().rev() {
-        if matches!(n.role, Role::Canvas | Role::Window | Role::Desktop) {
-            return None;
-        }
-        if n.actions.contains(&1) {
-            return Some(ComputerAction::Act {
-                node: format!("#{}", n.id),
-                action: "press".into(),
-                params: Value::Object(Default::default()),
-            });
-        }
-    }
-    None
+    // Up from the node it lands on, no higher than its window: the first
+    // node that does anything is the one the click is for.
+    let n = path
+        .iter()
+        .rev()
+        .take_while(|n| !matches!(n.role, Role::Canvas | Role::Window | Role::Desktop))
+        .find(|n| !n.actions.is_empty())?;
+    n.actions.contains(&1).then(|| ComputerAction::Act {
+        node: format!("#{}", n.id),
+        action: "press".into(),
+        params: Value::Object(Default::default()),
+    })
 }
 
 /// Judges one end of a drag as if it were a click there. Letting go on the

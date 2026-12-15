@@ -2,10 +2,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use async_trait::async_trait;
-use pikko_agent::computer::pap::{PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate};
+use pikko_agent::computer::pap::{
+    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate,
+};
 use pikko_agent::computer::{
-    BarState, Button, Capture, ComputerAction, Element, ElementId, HelperError, HelperEvent,
-    InputHelper, Point, Rect, Target,
+    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
 };
 
 use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
@@ -415,7 +416,7 @@ impl InputHelper for PikkoHelper {
         }
         let mut inv = inv;
         // agentd bounds it too; the helper's own bounds stand whoever asks.
-        inv.timeout_ms = inv.timeout_ms.clamp(100, 10_000);
+        inv.timeout_ms = inv.timeout_ms.clamp(100, MAX_INVOKE_TIMEOUT_MS);
         invoke::invoke(
             &self.desktop,
             &self.native,
@@ -465,15 +466,14 @@ impl InvokeEnv for LiveEnv<'_> {
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         InputHelper::user_active_since(self.0, t).await
     }
-    async fn press_node(&self, id: u64) -> Result<(), HelperError> {
-        // Through `perform`: the node is found where it is now, and the
-        // shell, Plutos's surfaces, Settings and see-only parts are checked.
-        let press = ComputerAction::Click {
-            target: Target::Element(ElementId(format!("#{id}"))),
-            button: Button::Left,
-            count: 1,
-        };
-        InputHelper::perform_seen(self.0, &press, None).await
+    async fn press_node(&self, id: u64, seq: u64, name: &str) -> Result<(), HelperError> {
+        // Through `perform`: the node is found where it is now, it must
+        // still have the name it was judged by in tree `seq`, and the shell,
+        // Plutos's surfaces, Settings and see-only parts are checked.
+        if !self.0.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        perform::perform_press(&*self.0.guard, &Live(self.0), id, seq, name).await
     }
     async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError> {
         let list = windows_now(self.0.windows.clone()).await?;

@@ -209,12 +209,25 @@ impl Named {
                 .pap_read(read)
                 .await
                 .map_err(|e| format!("The helper couldn't read the trees: {e}"))?;
-            if let Some(node) = self.node_in(&mirror_of(&update)?) {
+            let m = mirror_of(&update)?;
+            if let Some(node) = self.node_in(&m) {
+                // Judged as agentd judges it: the same node, verb and risk.
+                let act = pikko_agent::computer::ComputerAction::Act {
+                    node: format!("#{node}"),
+                    action: self.verb.clone(),
+                    params: self.params.clone(),
+                };
+                let refs = pap_tree::Refs::new(&m);
+                let never_show = pikko_agent::computer::NeverShow::default();
+                let plan = pikko_agent::computer::rules::plan_pap(&act, &m, &refs, &never_show)
+                    .map_err(|v| format!("Not done: {v:?}"))?;
                 return Ok(PapInvoke {
-                    node: Some(node),
-                    action: self.verb,
-                    params: self.params,
+                    node: plan.node,
+                    action: plan.verb,
+                    params: plan.params,
                     change_id: uuid::Uuid::new_v4(),
+                    pap_seq: m.seq(),
+                    risk: plan.risk,
                     wait_for: None,
                     timeout_ms: self.timeout_ms,
                 });

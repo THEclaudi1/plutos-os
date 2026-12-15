@@ -515,13 +515,32 @@ impl Refs {
 }
 
 /// A key that can stand in a `[key]` ref without being read as anything
-/// else: plain characters, short, and not an id.
+/// else: plain characters, short, not an id, and not shaped like the
+/// screenshot loop's element ids (see [`is_element_id`]).
 fn usable_key(k: &str) -> bool {
     !k.is_empty()
         && k.len() <= MAX_REF_KEY
         && k.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-:/".contains(&b))
         && !k.bytes().all(|b| b.is_ascii_digit())
+        && !is_element_id(k)
+}
+
+/// True when `id` has the shape of an element id from the screenshot loop
+/// (`<pid>:`, `<pid>:<n>.<n>…`, `<pid>:w<n>`, `shell:…`). No `[key]` ref
+/// has it, so the two can never name each other's targets.
+pub fn is_element_id(id: &str) -> bool {
+    if id.starts_with("shell:") {
+        return true;
+    }
+    let Some((pid, rest)) = id.split_once(':') else {
+        return false;
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    pid.parse::<i32>().is_ok()
+        && (rest.is_empty()
+            || rest.split('.').all(digits)
+            || rest.strip_prefix('w').is_some_and(digits))
 }
 
 fn disabled(n: &Node) -> bool {

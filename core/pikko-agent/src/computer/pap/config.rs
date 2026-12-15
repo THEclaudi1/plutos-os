@@ -44,7 +44,7 @@ impl PapSettings {
             .get("invoke_timeout_ms")
             .and_then(toml::Value::as_integer)
             .and_then(|v| u32::try_from(v).ok())
-            .filter(|v| (100..=10_000).contains(v))
+            .filter(|v| (100..=super::MAX_INVOKE_TIMEOUT_MS).contains(v))
         {
             s.invoke_timeout_ms = v;
         }

@@ -48,6 +48,11 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> Option<RectI> {
 /// "Discard"), `mail.send_now` (send, "Send now"), `mail.buy` (change,
 /// "Get stickers").
 fn tree() -> Mirror {
+    tree_with(|_| {})
+}
+
+/// `tree()` with its nodes changed by `edit` first.
+fn tree_with(edit: impl FnOnce(&mut Vec<Node>)) -> Mirror {
     let node = |id, role, name: &str| Node {
         name: name.into(),
         states: States::ENABLED,
@@ -115,6 +120,8 @@ fn tree() -> Mirror {
             ..node(14, Role::List, "Messages")
         },
     ];
+    let mut nodes = nodes;
+    edit(&mut nodes);
     let mut m = Mirror::from_tree(SEQ, 1, nodes, Some(7));
     let verb = |index, id: &str, label: &str, risk, undo| Action {
         index,
@@ -229,6 +236,8 @@ async fn press_on_node_invokes_without_input() {
     assert_eq!(inv.len(), 1);
     press_invoke(&inv[0], 7);
     assert_eq!(inv[0].timeout_ms, 2000, "[pap] invoke_timeout_ms");
+    // The helper checks the node against the tree that was judged.
+    assert_eq!((inv[0].pap_seq, inv[0].risk), (SEQ, Risk::Read));
     assert_eq!(inv[0].wait_for, None);
     assert!(r.helper.performed().is_empty(), "no pointer, no keys");
     assert!(
@@ -282,6 +291,11 @@ async fn mislabelled_send_still_asks() {
     assert_eq!(
         (inv[0].node, inv[0].action.as_str()),
         (Some(8), "mail.send")
+    );
+    assert_eq!(
+        (inv[0].pap_seq, inv[0].risk),
+        (SEQ, Risk::Send),
+        "the risk the student said yes to"
     );
     assert!(r.helper.performed().is_empty());
 }
@@ -779,4 +793,152 @@ fn invoke_timeout_is_read_from_pap() {
         let s = PapSettings::from_toml(&format!("[pap]\ninvoke_timeout_ms = {bad}\n"));
         assert_eq!(s.invoke_timeout_ms, 2000, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn settings_named_actions_are_refused_but_scrolling() {
+    use pikko_agent::computer::rules::SETTINGS_WORDS;
+    let m = tree_with(|nodes| {
+        nodes[1].key = Some("window.org.pikkoos.Settings".into());
+    });
+    let refs = Refs::new(&m);
+    let ns = NeverShow::default();
+    let refused = Verdict::Reject {
+        reason: SETTINGS_WORDS.into(),
+    };
+    for (node, verb) in [("#7", "press"), ("#10", "set_value"), ("#8", "mail.send")] {
+        let a = ComputerAction::Act {
+            node: node.into(),
+            action: verb.into(),
+            params: json!({}),
+        };
+        assert_eq!(judge_pap(&a, &m, &refs, &ns), refused, "{node} {verb}");
+    }
+    let by_verb = ComputerAction::Verb {
+        window: None,
+        verb: "mail.buy".into(),
+        params: json!({}),
+    };
+    assert_eq!(judge_pap(&by_verb, &m, &refs, &ns), refused);
+    let scroll = ComputerAction::Act {
+        node: "[list]".into(),
+        action: "scroll_into_view".into(),
+        params: json!({}),
+    };
+    assert_eq!(judge_pap(&scroll, &m, &refs, &ns), Verdict::Allow);
+}
+
+#[tokio::test]
+async fn read_text_asks_first_when_reading_does_and_hides_never_show() {
+    use pikko_agent::computer::rules::judge_pap_in;
+    let m = tree();
+    let refs = Refs::new(&m);
+    let read = ComputerAction::ReadText {
+        node: "#10".into(),
+        from: 0,
+        len: 10,
+    };
+    let mut p = Policy::defaults();
+    p.set("screen.read", Tier::AsksFirst).unwrap();
+    assert_eq!(
+        judge_pap_in(&read, &m, &refs, &NeverShow::default(), &p),
+        Verdict::AskFirst {
+            preview: "Read \"Essay\"".into()
+        }
+    );
+    // A window the student never shows is never read.
+    let ns = NeverShow::from_toml("bundle_ids = [\"org.pikkoos.CcPractice\"]").unwrap();
+    assert!(matches!(
+        judge_pap(&read, &m, &refs, &ns),
+        Verdict::Reject { .. }
+    ));
+    // In a session, the question comes first; the yes reads it.
+    let mut r = rig();
+    r.deps.policy = p;
+    let mut s = session();
+    let st = step(
+        &r,
+        &mut s,
+        READ,
+        json!({ "node": "#10", "from": 0, "len": 4 }),
+    )
+    .await;
+    let SessionState::WaitingApproval { id, preview } = st else {
+        panic!("expected a question, got {st:?}");
+    };
+    assert_eq!(preview, "Read \"Essay\"");
+    assert_eq!(s.take_read_text(), None, "nothing read before the yes");
+    s.approve(id);
+    s.step(&r.deps).await;
+    let text = s.take_read_text().expect("read after the yes");
+    assert_eq!(fenced(&text), "abcd");
+}
+
+#[tokio::test]
+async fn a_click_stays_a_click_under_a_node_with_other_actions() {
+    // A row (16, no actions) in the list (14: scroll, select), inside a
+    // pressable group (15): the click is the list's to take, not a press
+    // of the group.
+    let m = tree_with(|nodes| {
+        nodes[1].children = vec![7, 8, 9, 10, 11, 12, 15];
+        nodes.push(Node {
+            name: "Panel".into(),
+            states: States::ENABLED,
+            bounds: rect(10, 260, 200, 300),
+            children: vec![14],
+            actions: vec![1],
+            ..Node::new(15, Role::Group)
+        });
+        nodes[9].children = vec![16];
+        nodes.push(Node {
+            name: "Row".into(),
+            states: States::ENABLED,
+            bounds: rect(10, 260, 200, 30),
+            ..Node::new(16, Role::ListItem)
+        });
+    });
+    let r = rig();
+    r.helper.set_element_at(Some(Element {
+        id: ElementId("46:0.6".into()),
+        role: "list item".into(),
+        name: "Row".into(),
+        frame: Rect {
+            x: 10.0,
+            y: 260.0,
+            width: 200.0,
+            height: 30.0,
+        },
+        secure: false,
+        enabled: true,
+        app_bundle: APP.into(),
+        window_title: "Practice Mail".into(),
+        default_button: false,
+        default_button_unknown: false,
+    }));
+    let mut s = session();
+    s.show_tree(m);
+    step(&r, &mut s, CLICK, json!({ "x": 50, "y": 270 })).await;
+    assert!(r.helper.invokes().is_empty(), "{:?}", r.helper.invokes());
+    assert_eq!(r.helper.performed().len(), 1, "{:?}", logs(&s));
+}
+
+#[test]
+fn a_screenshot_element_id_never_resolves_to_a_pap_node() {
+    // The see-only Wi-Fi switch has a key that looks like the screenshot
+    // loop's ids: a click on that element is the screenshot loop's (judged
+    // by `judge`), never the switch's.
+    let m = tree_with(|nodes| {
+        nodes[8].key = Some("46:0.1".into());
+    });
+    let refs = Refs::new(&m);
+    let click = ComputerAction::Click {
+        target: Target::Element(ElementId("46:0.1".into())),
+        button: Button::Left,
+        count: 1,
+    };
+    assert_eq!(
+        judge_pap(&click, &m, &refs, &NeverShow::default()),
+        Verdict::Allow
+    );
+    assert_eq!(refs.resolve("46:0.1"), None);
 }

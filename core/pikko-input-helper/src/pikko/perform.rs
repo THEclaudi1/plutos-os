@@ -5,6 +5,7 @@
 //! read) sit behind `Surface`.
 
 use async_trait::async_trait;
+use pikko_agent::computer::pap::CHANGED;
 use pikko_agent::computer::{
     Button, ComputerAction, Dir, Element, HelperError, NeverShow, Point, Rect, Target,
 };
@@ -180,6 +181,35 @@ pub async fn perform_seen(
     a: &ComputerAction,
     pap_seq: Option<u64>,
 ) -> Result<(), HelperError> {
+    perform_checked(guard, surface, a, pap_seq, None).await
+}
+
+/// A named action's press in place of an invoke (Task 17): a click at the
+/// centre of desktop node `id` as it is now, through every check `perform`
+/// makes, and only while the node is still called `name`, the name it had
+/// in tree `seq`, which was judged. Otherwise `CHANGED`, nothing pressed.
+pub async fn perform_press(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    id: u64,
+    seq: u64,
+    name: &str,
+) -> Result<(), HelperError> {
+    let press = ComputerAction::Click {
+        target: Target::Element(pikko_agent::computer::ElementId(format!("#{id}"))),
+        button: Button::Left,
+        count: 1,
+    };
+    perform_checked(guard, surface, &press, Some(seq), Some(name)).await
+}
+
+async fn perform_checked(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    a: &ComputerAction,
+    pap_seq: Option<u64>,
+    expect_name: Option<&str>,
+) -> Result<(), HelperError> {
     if matches!(
         a,
         ComputerAction::Look { .. }
@@ -229,6 +259,9 @@ pub async fn perform_seen(
             let e = target(surface, &state, &screens, id, pap_seq).await?;
             if let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show()) {
                 return Err(refused);
+            }
+            if expect_name.is_some_and(|want| e.name != want) {
+                return Err(HelperError::Failed(CHANGED.into()));
             }
             Act::Click(checked(logic::centre(&e.frame))?, *button, *count)
         }
@@ -835,6 +868,23 @@ mod tests {
             Some(&Act::Click(pt(20.0, 20.0), Button::Left, 1))
         );
         assert_eq!(*s.pap_reads.lock().unwrap(), reads);
+    }
+
+    /// A named action's press lands only on the node as it was judged: a
+    /// node renamed since is not pressed.
+    #[tokio::test]
+    async fn a_press_in_place_of_an_invoke_needs_the_judged_name() {
+        let mut s = FakeSurface::new(vec![]);
+        s.pap = Some(pap_tree::Mirror::from_tree(9, 1, desktop_nodes(), Some(45)));
+        let g = FakeGuard::new(card());
+        let name = s.pap.as_ref().unwrap().node(45).unwrap().name.clone();
+        assert_eq!(
+            words(perform_press(&g, &s, 45, 9, "Send").await.unwrap_err()),
+            CHANGED
+        );
+        assert!(s.ran().is_empty(), "not pressed");
+        perform_press(&g, &s, 45, 9, &name).await.unwrap();
+        assert_eq!(s.ran().len(), 1);
     }
 
     /// A key is resolved in the tree the model saw (the request's

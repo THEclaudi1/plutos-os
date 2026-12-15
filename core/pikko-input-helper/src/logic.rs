@@ -274,19 +274,10 @@ pub fn element_id(pid: i32, path: &[usize]) -> ElementId {
 
 /// True for an element id the helper makes today: `<pid>:<path>` and
 /// `<pid>:w<number>` (`element_id`, `window_id`), and the shell's own
-/// (`shell:…`). Anything else may be a PAP ref (`#45`, a key).
+/// (`shell:…`). Anything else may be a PAP ref (`#45`, a key); no `[key]`
+/// ref ever has this shape (`pap_tree::is_element_id`).
 pub fn is_element_id(id: &str) -> bool {
-    if id.starts_with("shell:") {
-        return true;
-    }
-    let Some((pid, rest)) = id.split_once(':') else {
-        return false;
-    };
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    pid.parse::<i32>().is_ok()
-        && (rest.is_empty()
-            || rest.split('.').all(digits)
-            || rest.strip_prefix('w').is_some_and(digits))
+    pap_tree::is_element_id(id)
 }
 
 /// The process and tree path back out of an id made by `element_id`. Tests

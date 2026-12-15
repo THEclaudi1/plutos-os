@@ -16,12 +16,23 @@
 //!     it has one, else a press at the node's centre through `perform`,
 //!     unless the student has used the mouse or keyboard since the action
 //!     began (then it pauses).
-//! - Nothing is ever done in a see-only part but scrolling, and no input
-//!   lands in a see-only part or a Settings window ([`input_refusal`],
-//!   which `perform` asks for every click and keystroke).
+//! - Nothing is ever done in a see-only part or a Settings window but
+//!   scrolling, and no input lands in either ([`input_refusal`], which
+//!   `perform` asks for every click and keystroke).
+//! - What was judged is what is done. `pap_seq` names the tree agentd
+//!   judged (and the student said yes to): the node must be in it, its name
+//!   must be the same now (a window's title aside), the verb must be on it
+//!   then and now (an app verb through [`Desktop::live_verb`]: the same
+//!   source, the same verb at that index), and the risk now must be no
+//!   higher than `risk`, what agentd judged. Otherwise nothing is sent or
+//!   pressed ([`CHANGED`]); a tree the helper no longer keeps is `Gone`.
+//! - No input starts later than [`INVOKE_INPUT_BY`] after the request came,
+//!   well inside agentd's wait, so nothing is pressed after agentd gave up.
 //!
 //! The risk is the higher of the app's and Plutos's own reading of the
-//! verb's words (`plutos_risk`): an app can't make a send look like a save.
+//! verb's words (`plutos_risk`, the same function agentd judged with, on
+//! the same words): an app can't make a send look like a save. A fallback
+//! goes by the higher of that and what agentd judged.
 
 use std::collections::HashSet;
 use std::sync::Mutex;
@@ -33,14 +44,16 @@ use pap_schema::pb;
 use pap_tree::{Action, Mirror, Node, ParamSpec, Risk, States};
 use pikko_agent::computer::bench::Fallback;
 use pikko_agent::computer::helper::INPUT_CUT_SHORT;
-use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome};
+pub use pikko_agent::computer::pap::CHANGED;
+use pikko_agent::computer::pap::{INVOKE_INPUT_BY, PapInvoke, PapInvokeOutcome};
 use pikko_agent::computer::rules::{
-    CANT_DO_THAT, SETTINGS_APP, only_scrolls, path_to, plutos_risk, standard_verb,
+    CANT_DO_THAT, SETTINGS_APP, only_scrolls, path_to, plutos_risk, standard_verb, window_app,
 };
 pub use pikko_agent::computer::rules::{SEE_ONLY_WORDS, SETTINGS_WORDS};
 use pikko_agent::computer::{HelperError, Point};
 use serde_json::Value;
 
+use super::bridge::label;
 use super::desktop::{Desktop, NodeOrigin, SourceRef};
 use super::ids::{FIRST_ID_HIGH, FIRST_ID_LOW, MAX_ID, boot_random};
 use super::interim::{InvokeError, SharedSources, Sources, window_sources};
@@ -73,8 +86,9 @@ pub trait InvokeEnv: Send + Sync {
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError>;
     /// Presses node `id` (a desktop id) at its centre, through `perform`
     /// (which refuses a see-only part, a Settings window and Plutos's own
-    /// surfaces).
-    async fn press_node(&self, id: u64) -> Result<(), HelperError>;
+    /// surfaces), with `seq` the tree that was judged, and only while the
+    /// node is still called `name` (else [`CHANGED`], nothing pressed).
+    async fn press_node(&self, id: u64, seq: u64, name: &str) -> Result<(), HelperError>;
     /// Presses `combo` for `src`'s window, through `perform`. False, with
     /// nothing pressed, when that window doesn't have the keyboard.
     async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError>;
@@ -126,13 +140,21 @@ enum Plan {
         params: Vec<pb::ParamValue>,
         risk: Risk,
         shortcut: Option<String>,
-        /// The desktop node to press if it falls back (a press only).
-        press: Option<u64>,
+        /// The desktop node to press if it falls back (a press only), and
+        /// its name in the tree that was judged.
+        press: Option<Press>,
     },
     /// A press on a node the bridge read: input only.
-    Bridge { risk: Risk, press: u64 },
+    Bridge { risk: Risk, press: Press },
     /// Nothing to do: the answer.
     Answer(PapInvokeOutcome),
+}
+
+/// A node to press: its desktop id and the name it was judged by.
+#[derive(Debug, Clone)]
+struct Press {
+    id: u64,
+    name: String,
 }
 
 fn refused(w: &str) -> Plan {
@@ -202,65 +224,111 @@ fn see_only(m: &Mirror, id: u64) -> bool {
         .any(|n| n.states.contains(States::SEE_ONLY))
 }
 
-/// The source that offers app verb `verb`, when exactly one does.
-fn only_source<'a>(sources: &'a Sources, verb: &str) -> Result<(SourceRef, &'a Action), Plan> {
-    let mut found = sources.iter().filter_map(|(&(pid, tag), s)| {
-        let a = s
-            .mirror
-            .actions()
-            .iter()
-            .find(|a| a.index >= 100 && a.id == verb)?;
-        Some((
-            SourceRef {
-                pid,
-                tag,
-                serial: s.serial,
-            },
-            a,
-        ))
-    });
-    match (found.next(), found.next()) {
-        (Some(one), None) => Ok(one),
-        (None, _) => Err(refused(CANT_DO_THAT)),
-        _ => Err(refused(MORE_THAN_ONE)),
+/// What `inv` comes to on the desktop and sources as they are now, checked
+/// against the tree that was judged: nothing whose risk went up since.
+fn plan(desktop: &Desktop, sources: &Sources, inv: &PapInvoke) -> Plan {
+    let planned = plan_now(desktop, sources, inv);
+    let risk = match &planned {
+        Plan::Native { risk, .. } | Plan::Bridge { risk, .. } => *risk,
+        Plan::Answer(_) => return planned,
+    };
+    if risk > inv.risk {
+        return refused(CHANGED);
     }
+    planned
 }
 
-/// What `inv` comes to on the desktop and sources as they are now.
-fn plan(desktop: &Desktop, sources: &Sources, inv: &PapInvoke) -> Plan {
+fn gone() -> Plan {
+    Plan::Answer(PapInvokeOutcome::Gone)
+}
+
+/// The route of app verb `desc` (a descriptor of the judged tree) while it
+/// is still that verb ([`Desktop::live_verb`]). Gone when its source went;
+/// [`CHANGED`] when the source's index is another verb now.
+fn route(
+    desktop: &Desktop,
+    sources: &Sources,
+    desc: &Action,
+) -> Result<super::desktop::VerbRoute, Plan> {
+    if let Some(r) = desktop.live_verb(desc.index, sources) {
+        return Ok(r);
+    }
+    let connected = desktop.action_source(desc.index).is_some_and(|r| {
+        sources
+            .get(r.source.pid, r.source.tag)
+            .is_some_and(|s| s.serial == r.source.serial)
+    });
+    Err(if connected { refused(CHANGED) } else { gone() })
+}
+
+/// Everything but the risk check (see [`plan`]).
+fn plan_now(desktop: &Desktop, sources: &Sources, inv: &PapInvoke) -> Plan {
     let verb = inv.action.as_str();
     let standard = standard_verb(verb);
     // App verbs are dotted names (as the desktop only lists those).
     if standard.is_none() && !verb.contains('.') {
         return refused(CANT_DO_THAT);
     }
+    // The tree agentd judged; one the helper no longer keeps names nothing.
+    let Some(seen) = desktop.kept(inv.pap_seq) else {
+        return gone();
+    };
     let Some(id) = inv.node else {
-        // An app verb with no node: the one source that has it.
+        // An app verb with no node: the one the judged tree has.
         if standard.is_some() {
             return refused(CANT_DO_THAT);
         }
-        let (src, desc) = match only_source(sources, verb) {
-            Ok(found) => found,
+        let mut found = seen.actions().iter().filter(|a| a.id == verb);
+        let desc = match (found.next(), found.next()) {
+            (Some(d), None) => d,
+            (None, _) => return refused(CANT_DO_THAT),
+            _ => return refused(MORE_THAN_ONE),
+        };
+        let r = match route(desktop, sources, desc) {
+            Ok(r) => r,
             Err(p) => return p,
         };
-        let Some(s) = sources.get(src.pid, src.tag) else {
-            return Plan::Answer(PapInvokeOutcome::Gone);
+        let Some(s) = sources.get(r.source.pid, r.source.tag) else {
+            return gone();
         };
-        return native(&s.mirror, src, s.mirror.root_id(), None, desc, inv);
+        if s.app_id == SETTINGS_APP && !only_scrolls(verb) {
+            return refused(SETTINGS_WORDS);
+        }
+        let Some(live) = s.mirror.action(r.index) else {
+            return refused(CHANGED);
+        };
+        return native(&s.mirror, r.source, s.mirror.root_id(), None, live, inv);
     };
+    // The node as it was judged.
+    let Some(was) = seen.node(id) else {
+        return gone();
+    };
+    let seen_path = path_to(seen, id);
+    let in_settings = window_app(&seen_path) == Some(SETTINGS_APP);
     match desktop.node_origin(id) {
-        NodeOrigin::Gone => Plan::Answer(PapInvokeOutcome::Gone),
+        NodeOrigin::Gone => gone(),
         NodeOrigin::Helper => refused(CANT_DO_THAT),
         NodeOrigin::Bridge => {
             // The bridge's nodes have no app verbs, and only a press can be
             // done with input.
-            if verb != "press" {
+            if verb != "press" || !was.actions.contains(&1) {
                 return refused(CANT_DO_THAT);
             }
-            let name = desktop.sent_node(id).map_or("", |n| n.name.as_str());
+            if in_settings {
+                return refused(SETTINGS_WORDS);
+            }
+            if seen_path
+                .iter()
+                .any(|n| n.states.contains(States::SEE_ONLY))
+            {
+                return refused(SEE_ONLY_WORDS);
+            }
             Plan::Bridge {
-                risk: plutos_risk(verb, "", name),
-                press: id,
+                risk: plutos_risk(verb, "", &was.name),
+                press: Press {
+                    id,
+                    name: was.name.clone(),
+                },
             }
         }
         NodeOrigin::Native(src, own) => {
@@ -268,45 +336,73 @@ fn plan(desktop: &Desktop, sources: &Sources, inv: &PapInvoke) -> Plan {
                 .get(src.pid, src.tag)
                 .filter(|s| s.serial == src.serial)
             else {
-                return Plan::Answer(PapInvokeOutcome::Gone);
+                return gone();
             };
             let m = &s.mirror;
             let Some(n) = m.node(own) else {
-                return Plan::Answer(PapInvokeOutcome::Gone);
+                return gone();
             };
+            if !only_scrolls(verb) && (in_settings || s.app_id == SETTINGS_APP) {
+                return refused(SETTINGS_WORDS);
+            }
             if !only_scrolls(verb) && see_only(m, own) {
                 return refused(SEE_ONLY_WORDS);
             }
+            // The window's name is the compositor's title; any other node's
+            // is the app's, and must be what was judged.
+            let is_window = own == m.root_id();
+            if !is_window && label(&n.name) != was.name {
+                return refused(CHANGED);
+            }
             match standard {
                 Some(index) => {
-                    if !n.actions.contains(&index) {
+                    if !was.actions.contains(&index) {
                         return refused(CANT_DO_THAT);
                     }
-                    standard_native(n, src, own, index, id, inv)
+                    if !n.actions.contains(&index) {
+                        return refused(CHANGED);
+                    }
+                    standard_native(n, src, own, index, id, was, inv)
                 }
                 None => {
-                    let Some(desc) = m.actions().iter().find(|a| a.index >= 100 && a.id == verb)
+                    // The verb on the node as judged, then the same verb at
+                    // that index of the same source now.
+                    let Some(desc) = was
+                        .actions
+                        .iter()
+                        .filter_map(|i| seen.action(*i))
+                        .find(|a| a.id == verb)
                     else {
                         return refused(CANT_DO_THAT);
                     };
-                    // On the window (the source's root), or a node that lists it.
-                    if own != m.root_id() && !n.actions.contains(&desc.index) {
-                        return refused(CANT_DO_THAT);
+                    let r = match route(desktop, sources, desc) {
+                        Ok(r) => r,
+                        Err(p) => return p,
+                    };
+                    if r.source != src {
+                        return refused(CHANGED);
                     }
-                    native(m, src, own, Some(n), desc, inv)
+                    let Some(live) = m.action(r.index) else {
+                        return refused(CHANGED);
+                    };
+                    if !is_window && !n.actions.contains(&r.index) {
+                        return refused(CHANGED);
+                    }
+                    native(m, src, own, Some(n), live, inv)
                 }
             }
         }
     }
 }
 
-/// A standard verb on provider node `n` (desktop id `id`).
+/// A standard verb on provider node `n` (desktop id `id`, judged as `was`).
 fn standard_native(
     n: &Node,
     src: SourceRef,
     own: u64,
     index: u32,
     id: u64,
+    was: &Node,
     inv: &PapInvoke,
 ) -> Plan {
     let verb = inv.action.as_str();
@@ -322,14 +418,18 @@ fn standard_native(
         node: Some(own),
         action: index,
         params,
-        risk: plutos_risk(verb, "", &n.name),
+        risk: plutos_risk(verb, "", &label(&n.name)),
         shortcut: None,
-        press: (verb == "press").then_some(id),
+        press: (verb == "press").then(|| Press {
+            id,
+            name: was.name.clone(),
+        }),
     }
 }
 
-/// App verb `desc` of the source, asked on provider node `on` (its name
-/// counts for the risk unless it is the window).
+/// App verb `desc` of the source (its descriptor now), asked on provider
+/// node `own` (`on`; its name counts for the risk unless it is the window,
+/// as agentd counts it).
 fn native(
     m: &Mirror,
     src: SourceRef,
@@ -347,14 +447,16 @@ fn native(
     };
     let name = on
         .filter(|n| n.id != m.root_id())
-        .map_or("", |n| n.name.as_str());
+        .map_or_else(String::new, |n| label(&n.name));
     Plan::Native {
         src,
         // An app verb takes no node.
         node: None,
         action: desc.index,
         params,
-        risk: desc.risk.max(plutos_risk(&desc.id, &desc.label, name)),
+        risk: desc
+            .risk
+            .max(plutos_risk(&desc.id, &label(&desc.label), &name)),
         shortcut: desc.shortcut.clone().filter(|s| !s.trim().is_empty()),
         press: None,
     }
@@ -373,6 +475,9 @@ pub async fn invoke(
     inv: PapInvoke,
 ) -> Result<PapInvokeOutcome, HelperError> {
     let began = Instant::now();
+    // No input starts after this: agentd waits longer (INVOKE_ANSWER_WITHIN).
+    let input_by = tokio::time::Instant::now() + INVOKE_INPUT_BY;
+    let seq = inv.pap_seq;
     // The desktop first, then the sources (the order every reader takes).
     let planned = {
         let d = lock(desktop);
@@ -382,7 +487,15 @@ pub async fn invoke(
     let (src, node, action, params, risk, shortcut, press) = match planned {
         Plan::Answer(o) => return Ok(o),
         Plan::Bridge { risk, press } => {
-            return fallback(env, began, risk, false, Some(press), None).await;
+            let to = InputPlan {
+                input_by,
+                seq,
+                risk: risk.max(inv.risk),
+                late: false,
+                press: Some(press),
+                shortcut: None,
+            };
+            return fallback(env, began, to).await;
         }
         Plan::Native {
             src,
@@ -428,48 +541,73 @@ pub async fn invoke(
         // No answer in time, or the app went while it was asked: it may or
         // may not have happened. The request is never sent again.
         _ => {
-            let shortcut = shortcut.map(|c| (src, c));
-            fallback(env, began, risk, true, press, shortcut).await
+            let to = InputPlan {
+                input_by,
+                seq,
+                risk: risk.max(inv.risk),
+                late: true,
+                press,
+                shortcut: shortcut.map(|c| (src, c)),
+            };
+            fallback(env, began, to).await
         }
     }
 }
 
+/// What a fallback may do: by `risk` (the higher of the helper's and what
+/// agentd judged), `late` after an invoke that wasn't answered, before
+/// `input_by`.
+struct InputPlan {
+    input_by: tokio::time::Instant,
+    seq: u64,
+    risk: Risk,
+    late: bool,
+    press: Option<Press>,
+    shortcut: Option<(SourceRef, String)>,
+}
+
 /// Input in place of an invoke, only as the risk rules allow (see the
-/// module docs). `late` is true after an invoke that wasn't answered.
+/// module docs).
 async fn fallback(
     env: &dyn InvokeEnv,
     began: Instant,
-    risk: Risk,
-    late: bool,
-    press: Option<u64>,
-    shortcut: Option<(SourceRef, String)>,
+    to: InputPlan,
 ) -> Result<PapInvokeOutcome, HelperError> {
-    if risk >= Risk::Send {
-        let why = if late {
+    if to.risk >= Risk::Send {
+        let why = if to.late {
             LATE_HAND_OVER
         } else {
             BRIDGE_HAND_OVER
         };
         return Ok(PapInvokeOutcome::HandOver(why.into()));
     }
-    if late && risk == Risk::Change {
-        return Ok(PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    let timed_out = || Ok(PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    if to.late && to.risk == Risk::Change {
+        return timed_out();
     }
-    if press.is_none() && shortcut.is_none() {
-        return Ok(PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    if to.press.is_none() && to.shortcut.is_none() {
+        return timed_out();
     }
     if env.user_active_since(began).await? {
         return Ok(PapInvokeOutcome::Paused);
     }
-    if let Some((src, combo)) = &shortcut
-        && env.shortcut(src, combo).await?
-    {
-        return Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut));
+    // agentd may have stopped waiting: no input from here on.
+    let too_late = || tokio::time::Instant::now() >= to.input_by;
+    if let Some((src, combo)) = &to.shortcut {
+        if too_late() {
+            return timed_out();
+        }
+        if env.shortcut(src, combo).await? {
+            return Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut));
+        }
     }
-    let Some(id) = press else {
-        return Ok(PapInvokeOutcome::Failed(TIMED_OUT.into()));
+    let Some(press) = to.press else {
+        return timed_out();
     };
-    Ok(match env.press_node(id).await {
+    if too_late() {
+        return timed_out();
+    }
+    Ok(match env.press_node(press.id, to.seq, &press.name).await {
         Ok(()) => PapInvokeOutcome::FellBack(Fallback::Point),
         Err(HelperError::Failed(w)) if w == NOT_FOUND => PapInvokeOutcome::Gone,
         Err(HelperError::Failed(w)) if w == INPUT_CUT_SHORT => PapInvokeOutcome::Paused,

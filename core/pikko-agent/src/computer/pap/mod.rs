@@ -16,6 +16,6 @@ pub mod wire;
 pub use config::PapSettings;
 pub use read::{CANT_READ_FIELD, MAX_READ_CHARS, read_text};
 pub use wire::{
-    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
-    PapUpdate,
+    CANT_INVOKE, CANT_READ_TREES, CHANGED, INVOKE_ANSWER_WITHIN, INVOKE_INPUT_BY,
+    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate,
 };

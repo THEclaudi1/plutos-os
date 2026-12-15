@@ -458,31 +458,9 @@ pub fn only_scrolls(verb: &str) -> bool {
     matches!(verb, "scroll_into_view" | "scroll_by")
 }
 
-const SPEND_WORDS: &str = "buy|pay|order|transfer|purchase|checkout";
-const DELETE_WORDS: &str = "delete|remove|erase|format|uninstall|discard|trash";
-const SEND_WORDS: &str = "send|post|publish|confirm|submit|accept|agree";
-
-static RISK_WORDS: LazyLock<[(Risk, Regex); 3]> = LazyLock::new(|| {
-    [
-        (Risk::Spend, word_regex(SPEND_WORDS)),
-        (Risk::Delete, word_regex(DELETE_WORDS)),
-        (Risk::Send, word_regex(SEND_WORDS)),
-    ]
-});
-
-/// Plutos's own reading of how risky an action is, from its words: the
-/// verb's id, its label and the node's name, whatever the app says. The
-/// highest it finds wins; none found is read. `.` and `_` split words, so
-/// `mail.send` and `place_order` count.
-pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
-    let text = format!("{verb_id} {label} {name}").replace(['.', '_'], " ");
-    RISK_WORDS
-        .iter()
-        .filter(|(_, re)| re.is_match(&text))
-        .map(|(r, _)| *r)
-        .max()
-        .unwrap_or(Risk::Read)
-}
+/// Plutos's own reading of an action's risk from its words; the helper
+/// checks with the same function just before it asks the app.
+pub use pap_tree::plutos_risk;
 
 /// The tier name for actions of risk `r` (`screen.read` … `screen.spend`).
 pub fn screen_tier(r: Risk) -> &'static str {
@@ -566,7 +544,8 @@ pub fn path_at(m: &Mirror, p: Point) -> Vec<&Node> {
 }
 
 /// The app id of the window on `path` (from its `window.<app id>` key).
-fn window_app<'a>(path: &[&'a Node]) -> Option<&'a str> {
+/// The app id of the window on `path` (its `window.<app id>` key).
+pub fn window_app<'a>(path: &[&'a Node]) -> Option<&'a str> {
     path.iter()
         .filter(|n| n.role == Role::Window)
         .find_map(|n| n.key.as_deref()?.strip_prefix("window."))
@@ -805,10 +784,20 @@ pub fn plan_pap(
     if !only_scrolls(verb) && path.iter().any(|n| n.states.contains(States::SEE_ONLY)) {
         return Err(reject(SEE_ONLY_WORDS));
     }
+    // Settings changes go through its own page, never a named action.
+    if !only_scrolls(verb) && window_app(&path) == Some(SETTINGS_APP) {
+        return Err(reject(SETTINGS_WORDS));
+    }
     if desc.is_none() && !n.states.contains(States::ENABLED) {
         return Err(reject(NOT_NOW));
     }
-    let name = if on_node { n.name.as_str() } else { "" };
+    // The node's name counts, but not a window's title (the compositor's):
+    // the helper reads the same words when it checks again.
+    let name = if path.len() == 2 && n.role == Role::Window {
+        ""
+    } else {
+        n.name.as_str()
+    };
     let (label, app_risk) = match desc {
         Some(d) => (d.label.as_str(), d.risk),
         None => ("", Risk::Read),
@@ -916,9 +905,18 @@ pub fn judge_pap_in(
                 {
                     reject(super::pap::CANT_READ_FIELD)
                 }
-                Some(_) => match policy.tier_for(screen_tier(Risk::Read)) {
-                    Tier::JustDoesIt | Tier::AsksFirst => Verdict::Allow,
-                    _ => reject(SWITCHED_OFF),
+                Some(_) if as_element(&path).is_some_and(|e| never_show.hides(&e)) => {
+                    reject(NOT_ALLOWED)
+                }
+                Some(n) => match policy.tier_for(screen_tier(Risk::Read)) {
+                    Tier::JustDoesIt => Verdict::Allow,
+                    Tier::AsksFirst => Verdict::AskFirst {
+                        preview: format!("Read {}", quoted(n, refs)),
+                    },
+                    Tier::Off => reject(SWITCHED_OFF),
+                    Tier::UserOnly => Verdict::HandOver {
+                        reason: ONLY_YOU.into(),
+                    },
                 },
             }
         }
