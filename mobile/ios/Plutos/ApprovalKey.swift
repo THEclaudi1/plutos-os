@@ -13,8 +13,11 @@ import Security
 @objc(ApprovalKey)
 final class ApprovalKey: NSObject {
   private static let tag = Data("org.plutos.phone.approval".utf8)
-  /// Where the biometry set at creation is kept, to tell a changed set from other failures.
+  /// Where facts about the current key are kept (never key material): which flag
+  /// bound it, and the biometry set at creation, to spot a changed fingerprint or face.
   private static let stateService = "org.plutos.phone.approval.biometry"
+  private static let modeAccount = "mode"
+  private static let stateAccount = "current"
 
   // Signing waits for the person; keep that off the main thread and the JS thread.
   private let queue = DispatchQueue(label: "org.plutos.phone.approval")
@@ -110,8 +113,9 @@ final class ApprovalKey: NSObject {
       throw Failure.other
     }
 
+    saveState(Data((hasBiometry ? "biometry" : "presence").utf8), account: modeAccount)
     if hasBiometry, let state = probe.evaluatedPolicyDomainState {
-      saveBiometryState(state)
+      saveState(state, account: stateAccount)
     }
     return raw.base64EncodedString()
   }
@@ -119,10 +123,17 @@ final class ApprovalKey: NSObject {
   /// Signs the UTF-8 message: ECDSA over SHA-256, DER, base64. Shows the system
   /// prompt with the reason.
   private static func signature(of message: String, reason: String) throws -> String {
+    // A key bound to an older fingerprint or face can never sign again: say so
+    // before showing a prompt that cannot succeed.
+    if biometrySetChanged() { throw Failure.invalidated }
+
     let context = LAContext()
     context.localizedReason = reason
-    // No "Enter Password" button: a biometry-bound key cannot use the passcode.
-    context.localizedFallbackTitle = ""
+    if loadState(account: modeAccount) == Data("biometry".utf8) {
+      // No "Enter Password" button: a biometry-bound key cannot use the passcode.
+      // A passcode-only (.userPresence) key keeps the system default.
+      context.localizedFallbackTitle = ""
+    }
     context.touchIDAuthenticationAllowableReuseDuration = 0
 
     let query: [String: Any] = [
@@ -154,22 +165,22 @@ final class ApprovalKey: NSObject {
   }
 
   private static func failure(for error: NSError?) -> Failure {
-    guard let error else { return .other }
+    guard let error else { return biometrySetChanged() ? .invalidated : .other }
     if error.domain == LAErrorDomain {
       switch LAError.Code(rawValue: error.code) {
       case .userCancel?, .appCancel?: return .cancelled
-      default: return .other
+      default: break
       }
-    }
-    if error.domain == NSOSStatusErrorDomain {
+    } else if error.domain == NSOSStatusErrorDomain {
       switch OSStatus(error.code) {
       case errSecUserCanceled: return .cancelled
       case errSecItemNotFound: return .invalidated
-      case errSecAuthFailed: return biometrySetChanged() ? .invalidated : .other
-      default: return .other
+      default: break
       }
     }
-    return .other
+    // Whatever iOS calls it (errSecAuthFailed, an LAError, a CryptoTokenKit
+    // error), a changed biometry set means this key is gone for good.
+    return biometrySetChanged() ? .invalidated : .other
   }
 
   // MARK: - Keychain housekeeping
@@ -180,40 +191,46 @@ final class ApprovalKey: NSObject {
       kSecAttrApplicationTag as String: tag,
     ]
     SecItemDelete(query as CFDictionary)
-    SecItemDelete(stateQuery() as CFDictionary)
+    // Both state items (mode and biometry set) share the service.
+    let state: [String: Any] = [
+      kSecClass as String: kSecClassGenericPassword,
+      kSecAttrService as String: stateService,
+    ]
+    SecItemDelete(state as CFDictionary)
   }
 
   /// True when the key was bound to a biometry set and today's set differs.
   private static func biometrySetChanged() -> Bool {
-    guard let saved = loadBiometryState() else { return false }
+    guard let saved = loadState(account: stateAccount) else { return false }
     let context = LAContext()
     var error: NSError?
     _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
     guard let now = context.evaluatedPolicyDomainState else {
       // Biometrics were turned off or all removed: the bound key cannot be used again.
-      return error?.code == LAError.biometryNotEnrolled.rawValue
+      // A lockout also leaves no state, but the set has not changed.
+      return error?.domain == LAErrorDomain && error?.code == LAError.biometryNotEnrolled.rawValue
     }
     return now != saved
   }
 
-  private static func stateQuery() -> [String: Any] {
+  private static func stateQuery(_ account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: stateService,
-      kSecAttrAccount as String: "current",
+      kSecAttrAccount as String: account,
     ]
   }
 
-  private static func saveBiometryState(_ state: Data) {
-    var add = stateQuery()
-    add[kSecValueData as String] = state
+  private static func saveState(_ value: Data, account: String) {
+    var add = stateQuery(account)
+    add[kSecValueData as String] = value
     add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-    SecItemDelete(stateQuery() as CFDictionary)
+    SecItemDelete(stateQuery(account) as CFDictionary)
     SecItemAdd(add as CFDictionary, nil)
   }
 
-  private static func loadBiometryState() -> Data? {
-    var query = stateQuery()
+  private static func loadState(account: String) -> Data? {
+    var query = stateQuery(account)
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
     var item: CFTypeRef?
