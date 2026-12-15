@@ -279,9 +279,7 @@ class Walk {
   ): FullNode {
     const id = this.b.idOf(el);
     const secure = isSecure(el);
-    let role = info.role;
-    if (role === "GenericContainer" && ownText) role = "Label";
-    if (secure && TEXT_ENTRY.has(role)) role = "PasswordInput";
+    const role = nodeRole(info, ownText, secure);
     const focused = el === this.active;
     const name = nameOf(el, role, isRoot, secure);
     const node: FullNode = {
@@ -318,6 +316,26 @@ class Walk {
     this.tree.els.set(id, el);
     return node;
   }
+}
+
+function nodeRole(info: RoleInfo, ownText: boolean, secure: boolean): PapRole {
+  if (info.role === "GenericContainer" && ownText) return "Label";
+  if (secure && TEXT_ENTRY.has(info.role)) return "PasswordInput";
+  return info.role;
+}
+
+/** What `el`'s node offers now, read from the element as it is (an invoke
+ * checks this, not the last walk's copy, which may be a frame old). */
+export function liveNode(el: Element): { role: PapRole; actions: number[]; enabled: boolean; secure: boolean } {
+  const secure = isSecure(el);
+  const role = nodeRole(roleOf(el), hasOwnText(el), secure);
+  const inert = el.closest("[inert]") !== null;
+  return {
+    role,
+    actions: actionsOf(el, role, secure, scrollBox(el) === "scroll"),
+    enabled: !isDisabled(el, inert),
+    secure,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +474,7 @@ function idrefs(el: Element, attr: string): Element[] {
 }
 
 /** `el` or an element around it is secure. */
-function insideSecure(el: Element): boolean {
+export function insideSecure(el: Element): boolean {
   for (let e: Element | null = el; e; e = e.parentElement) if (isSecure(e)) return true;
   return false;
 }
@@ -525,10 +543,13 @@ function descriptionOf(el: Element, name: string): string {
   return title !== name ? title : "";
 }
 
+function isDisabled(el: Element, inert: boolean): boolean {
+  return inert || el.getAttribute("aria-disabled") === "true" || safeMatches(el, ":disabled");
+}
+
 function statesOf(el: Element, focused: boolean, secure: boolean, inert: boolean, shows: boolean): number {
   let s = 0;
-  const disabled = inert || el.getAttribute("aria-disabled") === "true" || safeMatches(el, ":disabled");
-  if (!disabled) s |= STATE.ENABLED;
+  if (!isDisabled(el, inert)) s |= STATE.ENABLED;
   if (focused) s |= STATE.FOCUSED;
   if (el.getAttribute("aria-selected") === "true" || (el instanceof HTMLOptionElement && el.selected)) s |= STATE.SELECTED;
   if (
@@ -608,6 +629,8 @@ function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: bool
     a.push(V.select);
   }
   if (el.hasAttribute("aria-expanded") || el.tagName === "DETAILS" || el.tagName === "SUMMARY") a.push(V.expand, V.collapse);
+  // An app marks the elements it draws a context menu for.
+  if (el.hasAttribute("data-pap-context-menu")) a.push(V.context_menu);
   if (a.length) a.push(V.scroll_into_view);
   if (scrollable && !LEAF.has(role)) a.push(V.scroll_by);
   return a;

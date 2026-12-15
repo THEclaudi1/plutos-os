@@ -5,10 +5,24 @@
 // the host asks for one. Text values change through text_delta frames, never
 // by resending the value. While not observed it listens to nothing and
 // builds nothing.
+//
+// It also runs the invokes the host sends (actions.ts has the rules): one at
+// a time, in order, each at most once.
+import { Invoker } from "./actions";
 import { TreeBuilder, type FullNode, type Tree } from "./nodes";
 import { deltaFrames, fitTree, longLimit, splitDiff, splitSnapshot, wire, type OutFrame } from "./parts";
 import { jsonStringBytes, textDelta } from "./text";
-import { MAX_PART_BYTES, MAX_PART_NODES, type PapPageFrame, type PapPageNode, type PapValueJson } from "./types";
+import {
+  MAX_PART_BYTES,
+  MAX_PART_NODES,
+  type ActionDescriptorJson,
+  type PapPageFrame,
+  type PapPageInvoke,
+  type PapPageNode,
+  type PapPageResult,
+  type PapValueJson,
+} from "./types";
+import { onVerbRegistered, verbDescriptors } from "./verbs";
 
 export interface ProviderOptions {
   /** Takes each frame, in order (the host's carrier). */
@@ -32,6 +46,10 @@ export interface Provider {
   snapshot(): void;
   /** The app is busy (a load, a save) or idle again. */
   settle(busy: boolean): void;
+  /** Runs an action the host sends: a standard verb on a node, or an app
+   * verb (verbs.ts). A late invoke never runs (`refused`, "late"); the reply
+   * names the frame that shows the result. */
+  invoke(inv: PapPageInvoke): Promise<PapPageResult>;
 }
 
 /** A list, grid or table past this many rows is sent viewport-only. */
@@ -62,6 +80,10 @@ class WebProvider implements Provider {
   private raf = 0;
   private timer = 0;
   private mo: MutationObserver | null = null;
+  private unverbs: (() => void) | null = null;
+  /** Verbs registered since the host last got the descriptors. */
+  private newVerbs: ActionDescriptorJson[] = [];
+  private readonly invoker: Invoker;
   private readonly builder = new TreeBuilder();
   private readonly root: Element;
   private readonly maxBytes: number;
@@ -73,6 +95,23 @@ class WebProvider implements Provider {
     this.maxBytes = clamp(opts.maxPartBytes ?? MAX_PART_BYTES, 8 * 1024, MAX_PART_BYTES);
     this.maxNodes = clamp(opts.maxPartNodes ?? MAX_PART_NODES, 1, MAX_PART_NODES);
     this.viewportRows = Math.max(0, opts.viewportRows ?? VIEWPORT_ROWS);
+    this.invoker = new Invoker({
+      element: (id) => this.element(id),
+      seq: () => this.seq,
+      flush: () => this.flush(),
+      stopped: () => this.stopped,
+    });
+  }
+
+  invoke(inv: PapPageInvoke): Promise<PapPageResult> {
+    return this.invoker.invoke(inv);
+  }
+
+  /** The element of node `id` as the host knows it (the last frames sent),
+   * if it is still in the page. */
+  private element(id: number): Element | undefined {
+    const el = this.last?.els.get(id);
+    return el && el.isConnected && this.root.contains(el) ? el : undefined;
   }
 
   observed(on: boolean) {
@@ -157,6 +196,11 @@ class WebProvider implements Provider {
     const doc = this.root.ownerDocument;
     for (const e of EVENTS) doc.addEventListener(e, this.schedule, { capture: true, passive: true });
     window.addEventListener("resize", this.schedule, { passive: true });
+    this.newVerbs = [];
+    this.unverbs = onVerbRegistered((d) => {
+      this.newVerbs.push(d);
+      this.schedule();
+    });
   }
 
   private unlisten() {
@@ -165,6 +209,9 @@ class WebProvider implements Provider {
     const doc = this.root.ownerDocument;
     for (const e of EVENTS) doc.removeEventListener(e, this.schedule, { capture: true });
     window.removeEventListener("resize", this.schedule);
+    this.unverbs?.();
+    this.unverbs = null;
+    this.newVerbs = [];
   }
 
   /** A walk of the page, cut to what fits PAP's frames: the copy kept in
@@ -200,7 +247,9 @@ class WebProvider implements Provider {
   }
 
   private sendSnapshot(t: Tree) {
-    const frames = splitSnapshot({ root: t.root, nodes: t.order.map(wire), focus: t.focus }, this.maxBytes, this.maxNodes);
+    const actions = verbDescriptors();
+    const frames = splitSnapshot({ root: t.root, nodes: t.order.map(wire), focus: t.focus, actions }, this.maxBytes, this.maxNodes);
+    this.newVerbs = [];
     for (const f of frames) this.emit(f);
   }
 
@@ -262,9 +311,11 @@ class WebProvider implements Provider {
     }
     added.reverse();
     const focus = next.focus !== prev.focus ? next.focus : undefined;
+    const actions = this.newVerbs;
+    this.newVerbs = [];
     const out: OutFrame[] = [...before];
-    if (added.length || changed.length || detach.length || removed.length || focus !== undefined) {
-      out.push(...splitDiff([...added, ...changed, ...detach], removed, focus, this.maxBytes, this.maxNodes));
+    if (added.length || changed.length || detach.length || removed.length || focus !== undefined || actions.length) {
+      out.push(...splitDiff([...added, ...changed, ...detach], removed, focus, this.maxBytes, this.maxNodes, actions));
     }
     out.push(...after);
     return out;

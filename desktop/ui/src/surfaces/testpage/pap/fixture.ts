@@ -2,9 +2,11 @@
 // ?probe=pap&fixture=<name> builds one of the pages below in a section of its
 // own, starts the provider on that section with every frame pushed to
 // window.__papFrames, and observes at once unless &observe=0. Used by
-// tests/pap-provider.spec.ts.
+// tests/pap-provider.spec.ts, which registers app verbs through
+// window.__papVerbs.
 import { startProvider, type Provider } from "../../../lib/pap";
 import type { PapPageFrame } from "../../../lib/pap/types";
+import { registerUndoVerb, registerVerb } from "../../../lib/pap/verbs";
 
 declare global {
   interface Window {
@@ -14,6 +16,9 @@ declare global {
     __papExpected?: string;
     /** The next frame of this kind makes the host's send throw, once. */
     __papFailKind?: string;
+    __papVerbs?: { registerVerb: typeof registerVerb; registerUndoVerb: typeof registerUndoVerb };
+    /** What the actions fixture's controls saw, in order. */
+    __papLog?: string[];
   }
 }
 
@@ -118,6 +123,36 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
     fig.append(el("img", { alt: "chart" }), el("figcaption", { "data-pap-secure": "" }, "caption-leak-44"));
     host.append(fig);
   },
+  // Controls for the standard verbs, each logging what it sees.
+  actions(host) {
+    const log: string[] = [];
+    window.__papLog = log;
+    let clicks = 0;
+    const count = el("button", { "data-pap-key": "count" }, "Clicked 0");
+    count.addEventListener("click", () => {
+      clicks++;
+      count.textContent = `Clicked ${clicks}`;
+      log.push("count clicked");
+    });
+    const off = el("div", { role: "button", tabindex: "0", "aria-disabled": "true", "data-pap-key": "off" }, "Off");
+    off.addEventListener("click", () => log.push("off clicked"));
+    const name = el("input", { "aria-label": "Name", "data-pap-key": "name" });
+    const pw = el("input", { type: "password", "aria-label": "Password", "data-pap-key": "pw" });
+    pw.value = "hunter2-secret";
+    for (const [key, field] of [
+      ["name", name],
+      ["pw", pw],
+    ] as const) {
+      for (const e of ["input", "change"]) field.addEventListener(e, () => log.push(`${key} ${e}`));
+    }
+    const more = el("button", { "aria-expanded": "false", "data-pap-key": "more" }, "More");
+    more.addEventListener("click", () => {
+      log.push("more clicked");
+      more.setAttribute("aria-expanded", more.getAttribute("aria-expanded") === "true" ? "false" : "true");
+    });
+    const lines = el("ul", { "aria-label": "Lines", "data-pap-key": "lines" });
+    host.append(count, off, name, pw, more, lines);
+  },
   // A 5,000-row grid that shows about 16 rows at a time.
   grid(host) {
     const grid = el("div", { role: "grid", "aria-label": "Marks", "data-pap-key": "marks" });
@@ -157,6 +192,7 @@ export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: n
     }
     frames.push(f);
   };
+  window.__papVerbs = { registerVerb, registerUndoVerb };
   window.__papProvider = startProvider({ root: host, send, maxPartBytes });
   if (observe) window.__papProvider.observed(true);
 }

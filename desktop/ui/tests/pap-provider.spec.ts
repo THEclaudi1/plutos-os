@@ -1,6 +1,7 @@
 // The PAP web provider (src/lib/pap): the page <-> host JSON contract against
-// docs/design/pap/pap-v1.proto, and the frames it sends for the fixture pages
-// in src/surfaces/testpage/pap/fixture.ts (window.__papFrames).
+// docs/design/pap/pap-v1.proto, the frames it sends for the fixture pages in
+// src/surfaces/testpage/pap/fixture.ts (window.__papFrames), and how it runs
+// the invokes it is sent (standard verbs and app verbs).
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -13,6 +14,8 @@ import type {
   PapSnapshotFrame,
   PapTextDeltaFrame,
   PapDiffFrame,
+  PapPageInvoke,
+  PapPageResult,
 } from "../src/lib/pap/types";
 import { cpLength, cpToUtf16, splitText, textDelta, utf16ToCp } from "../src/lib/pap/text";
 
@@ -777,4 +780,415 @@ test("a send that fails part way is followed by a snapshot", async ({ page }) =>
   const notes = nodesOf(after).find((n) => n.key === "notes")!;
   expect(notes.value).toEqual({ text: "abc" });
   await expectMirrorMatches(page, m, after);
+});
+
+// ---------------------------------------------------------------------------
+// Invokes: standard verbs and app verbs
+// ---------------------------------------------------------------------------
+
+type Invoke = Omit<PapPageInvoke, "requestId" | "params" | "deadlineUnixMs"> &
+  Partial<Pick<PapPageInvoke, "requestId" | "params" | "deadlineUnixMs">>;
+
+let nextRequest = 1;
+
+/** Sends one invoke to the page's provider; the deadline is 2 s from now,
+ * read in the page, unless the test gives one. */
+function invoke(page: Page, inv: Invoke): Promise<PapPageResult> {
+  const full = { requestId: nextRequest++, params: {}, ...inv };
+  return page.evaluate((i) => window.__papProvider!.invoke({ deadlineUnixMs: String(Date.now() + 2000), ...i }), full);
+}
+
+/** The node with data-pap-key `key` in a snapshot part sequence. */
+function keyed(seq: PapPageFrame[], key: string): PapPageNode {
+  const n = nodesOf(seq).find((x) => x.key === key);
+  expect(n, `node ${key}`).toBeDefined();
+  return n!;
+}
+
+function log(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...window.__papLog!]);
+}
+
+const V = pap.STANDARD_VERBS;
+
+test("press_clicks_without_focusing_window", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const count = keyed(seq, "count");
+  const off = keyed(seq, "off");
+  expect(off.states! & pap.STATE.ENABLED).toBe(0);
+  // The student is typing in the name field; count window.focus calls and
+  // any pointer movement.
+  await page.evaluate(() => {
+    const w = window as unknown as { __winFocus: number; __pointer: number };
+    w.__winFocus = 0;
+    w.__pointer = 0;
+    window.focus = () => void w.__winFocus++;
+    for (const e of ["pointermove", "mousemove", "pointerover", "mouseover"]) {
+      document.addEventListener(e, () => void w.__pointer++, { capture: true });
+    }
+    (document.querySelector("[data-pap-key=name]") as HTMLInputElement).focus();
+  });
+  expect(await invoke(page, { node: count.id, action: V.press })).toMatchObject({ status: "done" });
+  expect(await log(page)).toEqual(["count clicked"]);
+  await expect(page.locator("[data-pap-key=count]")).toHaveText("Clicked 1");
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-pap-key"))).toBe("name");
+  expect(await page.evaluate(() => (window as unknown as { __winFocus: number }).__winFocus)).toBe(0);
+  expect(await page.evaluate(() => (window as unknown as { __pointer: number }).__pointer)).toBe(0);
+
+  // A disabled control's verbs are refused, never run.
+  const r = await invoke(page, { node: off.id, action: V.press });
+  expect(r.status).toBe("refused");
+  expect(r.resultSeq).toBe(0);
+  // Disabled after the last frame: the page checks the element as it is now.
+  await page.locator("[data-pap-key=count]").evaluate((b) => ((b as HTMLButtonElement).disabled = true));
+  expect((await invoke(page, { node: count.id, action: V.press })).status).toBe("refused");
+  expect(await log(page)).toEqual(["count clicked"]);
+});
+
+test("set_value_fires_input_and_change", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const name = keyed(seq, "name");
+  const value = "Kavya வணக்கம் 😀";
+  expect(await invoke(page, { node: name.id, action: V.set_value, params: { value } })).toMatchObject({ status: "done" });
+  expect(await log(page)).toEqual(["name input", "name change"]);
+  expect(await page.locator("[data-pap-key=name]").inputValue()).toBe(value);
+  // The value never moved focus to the field.
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("data-pap-key") ?? null)).toBeNull();
+
+  // Without its value param, or with a param it doesn't take: refused.
+  expect((await invoke(page, { node: name.id, action: V.set_value })).status).toBe("refused");
+  expect((await invoke(page, { node: name.id, action: V.set_value, params: { value: "x", extra: 1 } })).status).toBe(
+    "refused",
+  );
+  // A secure field never gets a value set, even through the verb.
+  const pw = keyed(seq, "pw");
+  const r = await invoke(page, { node: pw.id, action: V.set_value, params: { value: "planted" } });
+  expect(r.status).toBe("refused");
+  expect(await page.locator("[data-pap-key=pw]").inputValue()).toBe("hunter2-secret");
+  expect(JSON.stringify(r)).not.toContain("hunter2");
+  expect(await log(page)).toEqual(["name input", "name change"]);
+});
+
+test("expand_is_idempotent", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const more = keyed(seq, "more");
+  expect(more.actions).toEqual(expect.arrayContaining([V.expand, V.collapse]));
+  for (let i = 0; i < 2; i++) expect((await invoke(page, { node: more.id, action: V.expand })).status).toBe("done");
+  await expect(page.locator("[data-pap-key=more]")).toHaveAttribute("aria-expanded", "true");
+  expect(await log(page)).toEqual(["more clicked"]);
+  for (let i = 0; i < 2; i++) expect((await invoke(page, { node: more.id, action: V.collapse })).status).toBe("done");
+  await expect(page.locator("[data-pap-key=more]")).toHaveAttribute("aria-expanded", "false");
+  expect(await log(page)).toEqual(["more clicked", "more clicked"]);
+});
+
+/** Registers doc.add_line (appends a line to the fixture's list, undone by
+ * the token it returns) and doc.undo, and counts their runs. */
+function registerLines(page: Page) {
+  return page.evaluate(() => {
+    const w = window as unknown as { __runs: string[] };
+    w.__runs = [];
+    const list = document.querySelector("[data-pap-key=lines]")!;
+    let n = 0;
+    window.__papVerbs!.registerVerb(
+      {
+        id: "doc.add_line",
+        label: "Add a line",
+        params: [{ name: "text", kind: "string" }],
+        risk: "change",
+        undo: "app",
+        shortcut: "Ctrl+L",
+      },
+      async (p) => {
+        w.__runs.push(`add ${String(p.text)}`);
+        const li = document.createElement("li");
+        li.id = `line-${++n}`;
+        li.textContent = String(p.text);
+        list.append(li);
+        return { status: "done", undoToken: li.id };
+      },
+    );
+    window.__papVerbs!.registerUndoVerb("doc", "Undo", async (token) => {
+      w.__runs.push(`undo ${token}`);
+      const li = document.getElementById(token);
+      if (!li) return { status: "failed", message: "Nothing to undo." };
+      li.remove();
+      return { status: "done" };
+    });
+  });
+}
+
+function runs(page: Page): Promise<string[]> {
+  return page.evaluate(() => [...(window as unknown as { __runs: string[] }).__runs]);
+}
+
+test("app_verb_runs_and_returns_undo_token", async ({ page }) => {
+  await open(page, "actions");
+  await firstSnapshot(page);
+  await settled(page);
+  const from = (await frames(page)).length;
+  await registerLines(page);
+  // Registered while observed: the descriptors follow in a diff.
+  await expect
+    .poll(async () => (await frames(page)).slice(from).flatMap((f) => (f.kind === "diff" ? (f.actions ?? []) : [])))
+    .toEqual([
+      {
+        index: 100,
+        id: "doc.add_line",
+        label: "Add a line",
+        params: [{ name: "text", kind: "string" }],
+        risk: "change",
+        undo: "app",
+        shortcut: "Ctrl+L",
+      },
+      { index: 101, id: "doc.undo", label: "Undo", params: [{ name: "token", kind: "string" }], risk: "change", undo: "none" },
+    ]);
+  // A fresh snapshot carries them too.
+  const at = (await frames(page)).length;
+  await page.evaluate(() => window.__papProvider!.snapshot());
+  const again = await firstSnapshot(page, at);
+  expect(again.flatMap((f) => (f.kind === "snapshot" ? (f.actions ?? []) : [])).map((a) => a.index)).toEqual([100, 101]);
+
+  // Called without a node; the same request sent twice runs once.
+  const inv = { requestId: 777, action: 100, params: { text: "Hello" } };
+  const [a, b] = await Promise.all([invoke(page, inv), invoke(page, inv)]);
+  expect(a).toMatchObject({ requestId: 777, status: "done", undoToken: "line-1" });
+  expect(b).toEqual(a);
+  expect(await invoke(page, inv)).toEqual(a);
+  expect(await runs(page)).toEqual(["add Hello"]);
+  await expect(page.locator("#line-1")).toHaveText("Hello");
+
+  // The app's undo verb is <namespace>.undo, called with { token }.
+  const undo = await invoke(page, { action: 101, params: { token: a.undoToken! } });
+  expect(undo.status).toBe("done");
+  expect(undo).not.toHaveProperty("undoToken");
+  await expect(page.locator("#line-1")).toHaveCount(0);
+  expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
+  // Its token is a string param: anything else is refused, never run.
+  expect((await invoke(page, { action: 101, params: { token: 1 } })).status).toBe("refused");
+  expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
+});
+
+test("late_invoke_is_refused", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  await registerLines(page);
+  const late = await page.evaluate(() => String(Date.now() - 1));
+  expect(await invoke(page, { requestId: 9001, action: 100, params: { text: "late" }, deadlineUnixMs: late })).toEqual({
+    requestId: 9001,
+    status: "refused",
+    resultSeq: 0,
+    message: "late",
+  });
+  const press = await invoke(page, { node: keyed(seq, "count").id, action: V.press, deadlineUnixMs: late });
+  expect(press).toMatchObject({ status: "refused", message: "late" });
+  // A deadline that is not a u64 in decimal counts as late.
+  for (const bad of ["", "soon", "-5", "1e30"]) {
+    expect(await invoke(page, { action: 100, params: { text: "bad" }, deadlineUnixMs: bad })).toMatchObject({
+      status: "refused",
+      message: "late",
+    });
+  }
+  // Late behind a slow verb: queued invokes start in order, and one whose
+  // deadline passes while it waits never starts.
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb(
+      { id: "doc.slow", label: "Slow", params: [], risk: "read", undo: "none" },
+      () => new Promise((r) => setTimeout(() => r({ status: "done" }), 300)),
+    );
+  });
+  const both = await page.evaluate(() => {
+    const p = window.__papProvider!;
+    const slow = p.invoke({ requestId: 9100, action: 102, params: {}, deadlineUnixMs: String(Date.now() + 2000) });
+    const after = p.invoke({ requestId: 9101, action: 100, params: { text: "queued" }, deadlineUnixMs: String(Date.now() + 100) });
+    return Promise.all([slow, after]);
+  });
+  expect(both.map((r) => [r.status, r.message])).toEqual([
+    ["done", undefined],
+    ["refused", "late"],
+  ]);
+  expect(await runs(page)).toEqual([]);
+  expect(await log(page)).toEqual([]);
+  await expect(page.locator("[data-pap-key=lines] li")).toHaveCount(0);
+});
+
+test("unknown_verb_is_refused", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const count = keyed(seq, "count");
+  // Nothing registered yet: 100 is unknown, as are 0, 10-99 and the rest.
+  for (const action of [100, 0, 10, 99, 4242]) {
+    expect((await invoke(page, { action })).status, `action ${action}`).toBe("refused");
+  }
+  // A standard verb with no node, an unknown node, or one the node doesn't offer.
+  expect((await invoke(page, { action: V.press })).status).toBe("refused");
+  expect((await invoke(page, { node: 999_999, action: V.press })).status).toBe("refused");
+  expect((await invoke(page, { node: count.id, action: V.set_value, params: { value: "x" } })).status).toBe("refused");
+  // An element that left the page.
+  const name = keyed(seq, "name");
+  await page.locator("[data-pap-key=name]").evaluate((e) => e.remove());
+  expect((await invoke(page, { node: name.id, action: V.focus })).status).toBe("refused");
+
+  // Unregistered verbs and bad params are refused before the verb runs.
+  await registerLines(page);
+  await page.evaluate(() => {
+    const stop = window.__papVerbs!.registerVerb(
+      { id: "doc.gone_too", label: "Gone too", params: [], risk: "read", undo: "none" },
+      async () => {
+        (window as unknown as { __runs: string[] }).__runs.push("gone too");
+        return { status: "done" };
+      },
+    );
+    stop();
+  });
+  expect((await invoke(page, { action: 102 })).status).toBe("refused");
+  for (const params of [{}, { text: 5 }, { text: "x", other: "y" }]) {
+    expect(await invoke(page, { action: 100, params }), JSON.stringify(params)).toMatchObject({ status: "refused" });
+  }
+  expect(await runs(page)).toEqual([]);
+  expect(await log(page)).toEqual([]);
+});
+
+test("invoke_reply_names_result_seq", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const count = keyed(seq, "count");
+  await settled(page);
+  const from = (await frames(page)).length;
+  const r = await invoke(page, { node: count.id, action: V.press });
+  expect(r.status).toBe("done");
+  const shown = (await frames(page))
+    .slice(from)
+    .find((f) => f.kind === "diff" && f.upserts.some((u) => u.id === count.id && u.name === "Clicked 1"));
+  expect(shown, "a diff shows the press").toBeDefined();
+  expect(r.resultSeq).toBeGreaterThanOrEqual(shown!.seq);
+  // The frame it names was sent before the reply.
+  expect(r.resultSeq).toBeLessThanOrEqual((await frames(page)).length);
+
+  // An app verb that changes nothing names no frame.
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb({ id: "doc.noop", label: "Nothing", params: [], risk: "read", undo: "none" }, async () => ({
+      status: "done",
+    }));
+  });
+  await settled(page);
+  expect(await invoke(page, { action: 100 })).toMatchObject({ status: "done", resultSeq: 0 });
+});
+
+test("path_param_is_refused_at_registration", async ({ page }) => {
+  await open(page, "actions");
+  await firstSnapshot(page);
+  const errors = await page.evaluate(() => {
+    const out: string[] = [];
+    const run = async () => ({ status: "done" as const });
+    for (const kind of ["path", "file", "directory", "url", ""]) {
+      try {
+        window.__papVerbs!.registerVerb(
+          {
+            id: "doc.open",
+            label: "Open",
+            params: [{ name: "where", kind: kind as "string" }],
+            risk: "read",
+            undo: "none",
+          },
+          run,
+        );
+        out.push(`${kind}: registered`);
+      } catch (e) {
+        out.push(`${kind}: ${(e as Error).message}`);
+      }
+    }
+    return out;
+  });
+  expect(errors).toEqual([
+    "path: Verbs take no raw paths.",
+    "file: Verbs take no raw paths.",
+    "directory: Verbs take no raw paths.",
+    "url: Verbs take no raw paths.",
+    ": Verbs take no raw paths.",
+  ]);
+  // A file token issued by Plutos is fine, and the failures used no index.
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb(
+      { id: "doc.insert_image", label: "Insert image", params: [{ name: "image", kind: "file_token" }], risk: "change", undo: "app" },
+      async () => ({ status: "done" }),
+    );
+  });
+  await expect
+    .poll(async () => (await frames(page)).flatMap((f) => (f.kind === "diff" ? (f.actions ?? []) : [])).map((a) => [a.index, a.id]))
+    .toEqual([[100, "doc.insert_image"]]);
+});
+
+test("long_undo_token_fails", async ({ page }) => {
+  const console: string[] = [];
+  page.on("console", (m) => console.push(m.text()));
+  await open(page, "actions");
+  await firstSnapshot(page);
+  // A token of `n` copies of `unit`, returned by verb doc.t<i>.
+  const tokens: [string, number][] = [
+    ["x", 300], // 300 bytes
+    ["த", 86], // 86 UTF-16 units, 258 bytes
+    ["த", 85], // 255 bytes, plus "a": 256, the most there may be
+  ];
+  await page.evaluate((ts) => {
+    ts.forEach(([unit, n], i) => {
+      window.__papVerbs!.registerVerb(
+        { id: `doc.t${i}`, label: `Token ${i}`, params: [], risk: "change", undo: "app" },
+        async () => ({ status: "done", undoToken: unit.repeat(n) + (i === 2 ? "a" : "") }),
+      );
+    });
+  }, tokens);
+  for (const i of [0, 1]) {
+    const r = await invoke(page, { action: 100 + i });
+    expect(r).toMatchObject({ status: "failed", message: "Undo token too long." });
+    expect(r).not.toHaveProperty("undoToken");
+  }
+  const ok = await invoke(page, { action: 102 });
+  expect(ok).toMatchObject({ status: "done", undoToken: `${"த".repeat(85)}a` });
+  // No token is ever logged.
+  const logged = console.join("\n");
+  expect(logged).not.toContain("xxxxxxxx");
+  expect(logged).not.toContain("தததத");
+});
+
+test("verb_indices_start_at_100_and_are_never_reused", async ({ page }) => {
+  await open(page, "actions");
+  await firstSnapshot(page);
+  const got = await page.evaluate(() => {
+    const reg = (id: string) =>
+      window.__papVerbs!.registerVerb({ id, label: id, params: [], risk: "read", undo: "none" }, async () => ({
+        status: "done",
+      }));
+    const out: string[] = [];
+    const stopA = reg("doc.a");
+    reg("doc.b");
+    try {
+      reg("doc.b");
+    } catch (e) {
+      out.push((e as Error).message);
+    }
+    stopA();
+    stopA();
+    reg("doc.c");
+    reg("doc.a");
+    return out;
+  });
+  expect(got).toEqual(["Verb doc.b is already registered."]);
+  await expect
+    .poll(async () => (await frames(page)).flatMap((f) => (f.kind === "diff" ? (f.actions ?? []) : [])).map((a) => [a.index, a.id]))
+    .toEqual([
+      [100, "doc.a"],
+      [101, "doc.b"],
+      [102, "doc.c"],
+      [103, "doc.a"],
+    ]);
+  // The old doc.a's index stays dead.
+  expect((await invoke(page, { action: 100 })).status).toBe("refused");
+  expect((await invoke(page, { action: 103 })).status).toBe("done");
+  const at = (await frames(page)).length;
+  await page.evaluate(() => window.__papProvider!.snapshot());
+  const snap = await firstSnapshot(page, at);
+  expect(snap.flatMap((f) => (f.kind === "snapshot" ? (f.actions ?? []) : [])).map((a) => a.index)).toEqual([101, 102, 103]);
 });

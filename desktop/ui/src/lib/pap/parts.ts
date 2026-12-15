@@ -236,18 +236,25 @@ export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: numb
  * One diff as consecutive diff frames, each at most `maxBytes` as JSON and
  * `maxNodes` upserts, in the order given (the caller puts the upserts in an
  * order that is valid after every frame). The removed ids follow the
- * upserts; focus rides on the last frame. Every frame but the last has
- * `more: true`: the host applies them as one change. Each frame's base seq
- * chains to the one before, as for any frame.
+ * upserts, then new action descriptors; focus rides on the last frame.
+ * Every frame but the last has `more: true`: the host applies them as one
+ * change. Each frame's base seq chains to the one before, as for any frame.
  */
-export function splitDiff(upserts: PapPageNode[], removed: number[], focus: number | undefined, maxBytes: number, maxNodes: number): OutFrame[] {
-  const skeleton = frameBytes({ kind: "diff", upserts: [], removed: [], focus: WIDEST, more: false });
+export function splitDiff(
+  upserts: PapPageNode[],
+  removed: number[],
+  focus: number | undefined,
+  maxBytes: number,
+  maxNodes: number,
+  actions: ActionDescriptorJson[] = [],
+): OutFrame[] {
+  const skeleton = frameBytes({ kind: "diff", upserts: [], removed: [], focus: WIDEST, more: false, actions: [] });
   const out: Unsent<PapDiffFrame>[] = [];
   const frame = (): Unsent<PapDiffFrame> => ({ kind: "diff", upserts: [], removed: [], more: true });
   let cur = frame();
   let size = skeleton;
   const room = (bytes: number, isNode: boolean) => {
-    const used = cur.upserts.length + cur.removed.length;
+    const used = cur.upserts.length + cur.removed.length + (cur.actions?.length ?? 0);
     if (used > 0 && (size + bytes + 1 > maxBytes || (isNode && cur.upserts.length >= maxNodes))) {
       out.push(cur);
       cur = frame();
@@ -262,6 +269,12 @@ export function splitDiff(upserts: PapPageNode[], removed: number[], focus: numb
   for (const id of removed) {
     room(String(id).length, false);
     cur.removed.push(id);
+  }
+  for (const a of actions) {
+    const b = utf8Bytes(JSON.stringify(a));
+    if (b > maxBytes - skeleton - 1) continue;
+    room(b, false);
+    (cur.actions ??= []).push(a);
   }
   if (focus !== undefined) cur.focus = focus;
   cur.more = false;
