@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import { Root } from "../../src/ui/Root";
 import { fake, states } from "../../tests/ui/fixtures";
 
@@ -26,4 +26,13 @@ test("the demo boot state shows Main with the banner", async () => {
   const f = fake({ boot: { name: "demo" }, demo: true });
   await render(<Root app={f.app} />);
   expect(screen.getByText("Demo: not connected to a computer")).toBeOnTheScreen();
+});
+
+test("Scan the code on your computer opens the scanner, Cancel returns", async () => {
+  const f = fake(states.welcome);
+  await render(<Root app={f.app} />);
+  await fireEvent.press(screen.getByRole("button", { name: "Scan the code on your computer" }));
+  expect(screen.getByText("Point the camera at the code on your computer.")).toBeOnTheScreen();
+  await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByText("Point the camera at the code on your computer.")).toBeNull();
 });
