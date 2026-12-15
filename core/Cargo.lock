@@ -3218,6 +3218,7 @@ dependencies = [
  "pap-tree",
  "pikko-agent",
  "pikko-wl-protocols",
+ "prost",
  "serde_json",
  "tokio",
  "wayland-client",

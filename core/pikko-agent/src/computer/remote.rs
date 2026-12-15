@@ -20,7 +20,7 @@ use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Pe
 use super::helper_protocol::{
     BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
 };
-use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapUpdate};
+use super::pap::{CANT_READ_TREES, PapConfig, PapRead, PapSettings, PapUpdate};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -81,6 +81,21 @@ impl ChildLauncher {
             remove_env: remove,
             ..self
         }
+    }
+
+    /// Sets what `[pap]` asks of the helper's environment: with `interim`
+    /// on, `PIKKO_PAP_INTERIM=1` (the stage 2 PAP socket); off, the variable
+    /// is removed, whatever this program's own environment says.
+    pub fn with_pap(mut self, pap: &PapSettings) -> Self {
+        const INTERIM: &str = "PIKKO_PAP_INTERIM";
+        self.env.retain(|(k, _)| k != INTERIM);
+        self.remove_env.retain(|k| k != INTERIM);
+        if pap.interim {
+            self.env.push((INTERIM.into(), "1".into()));
+        } else {
+            self.remove_env.push(INTERIM.into());
+        }
+        self
     }
 
     pub fn program(&self) -> &Path {
@@ -165,7 +180,10 @@ fn trusted_display(runtime_dir: &Path) -> std::io::Result<String> {
 /// the child only. Nothing else is removed or added.
 pub fn trusted_launcher(base: ChildLauncher, runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
     let display = trusted_display(runtime_dir)?;
-    Ok(base.with_env(vec![("WAYLAND_DISPLAY".into(), display)], Vec::new()))
+    let mut launcher = base;
+    launcher.env.retain(|(k, _)| k != "WAYLAND_DISPLAY");
+    launcher.env.push(("WAYLAND_DISPLAY".into(), display));
+    Ok(launcher)
 }
 
 /// The helper next to agentd, given the trusted display (R8).

@@ -238,7 +238,12 @@ To check the desktop session, run: pikko-input-helper --selftest";
             }
         };
         // Returns when agentd closes its end or goes away: nothing more to do.
-        runtime.block_on(crate::server::run(stream, &helper));
+        runtime.block_on(async {
+            // Stage 2's PAP socket, only while `PIKKO_PAP_INTERIM=1`; it goes
+            // (socket file and all) when the helper does.
+            let _interim = helper.start_interim();
+            crate::server::run(stream, &helper).await;
+        });
         ExitCode::SUCCESS
     }
 }

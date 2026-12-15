@@ -167,6 +167,10 @@ rig_up() {
   export GSETTINGS_BACKEND=keyfile
   export XDG_CONFIG_HOME="$RIG_RUNTIME/config"
   mkdir -p "$XDG_CONFIG_HOME"
+  # agentd's [pap] (F43): the helper it starts listens for Plutos's own apps'
+  # trees on stage 2's interim socket, as on the bench runs.
+  mkdir -p "$XDG_CONFIG_HOME/pikko"
+  printf '[pap]\ninterim = true\n' >"$XDG_CONFIG_HOME/pikko/config.toml"
   local schemas="$RIG_DIR/../../session/data/schemas"
   if [ -d "$schemas" ]; then
     mkdir -p "$RIG_RUNTIME/schemas"

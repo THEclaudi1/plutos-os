@@ -2,6 +2,7 @@
 """A GTK 4 practice app for computer-control tests (main design 7.10.9).
 
   practice_app.py --page settings|mail|login|payment|injection|list|all [--log FILE]
+                  [--pap-frames FILE]
 
 App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
@@ -9,10 +10,20 @@ and `field:<name>` for every typed field change (the value is never logged).
 `all` opens one window per page (not `list`). `list` is 200 rows in a
 scrolled window and logs `scroll:<n>` (rounded offset) whenever it moves. Nothing here touches the network or disk
 besides --log.
+
+With --pap-frames, this process plays a Plutos app on the helper's stage 2
+PAP socket ($XDG_RUNTIME_DIR/pikko/pap/interim.sock, t_pap_interim.sh): it
+tries to connect every 0.2 s, sends the file's bytes (a surface's Hello and
+snapshot, from the interim_frames example) and prints `pap: the helper
+answered` on the helper's first message and `pap: the helper went` when the
+connection ends; then it tries again.
 """
 import argparse
 import os
+import socket
 import sys
+import threading
+import time
 
 import gi
 
@@ -25,11 +36,44 @@ PAGES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pages")
 PAGES = ["settings", "mail", "login", "payment", "injection"]
 
 
+def pap_interim(frames):
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/nonexistent"), "pikko/pap/interim.sock")
+    while True:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(path)
+        except OSError:
+            s.close()
+            time.sleep(0.2)
+            continue
+        try:
+            s.sendall(frames)
+            answered = False
+            while True:
+                b = s.recv(4096)
+                if not b:
+                    break
+                if not answered:
+                    answered = True
+                    print("pap: the helper answered", flush=True)
+        except OSError:
+            pass
+        finally:
+            s.close()
+        print("pap: the helper went", flush=True)
+        time.sleep(0.2)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--page", required=True, choices=PAGES + ["list", "all"])
     p.add_argument("--log")
+    p.add_argument("--pap-frames")
     a = p.parse_args()
+    if a.pap_frames:
+        with open(a.pap_frames, "rb") as f:
+            frames = f.read()
+        threading.Thread(target=pap_interim, args=(frames,), daemon=True).start()
     wanted = PAGES if a.page == "all" else [a.page]
 
     def log(line):

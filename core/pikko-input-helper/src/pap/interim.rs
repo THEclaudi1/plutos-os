@@ -1,0 +1,812 @@
+//! The stage 2 interim carrier, helper side (Task 12): Plutos's own apps
+//! and shell send their PAP trees to the helper on a Unix socket, until the
+//! compositor carries them (stage 3, Task 22 deletes this file).
+//!
+//! - The listener exists only when `PikkoConfig.pap_interim` is on
+//!   (`PIKKO_PAP_INTERIM=1`, which agentd sets from `[pap] interim`). With
+//!   it off nothing is created: no folder, no socket file.
+//! - The socket is `$XDG_RUNTIME_DIR/pikko/pap/interim.sock` (folder 0700,
+//!   socket 0600).
+//! - A peer is kept only if it runs the installed `pikko-app` or
+//!   `pikko-shell` ([`AllowedExes::kind_of`]): `SO_PEERCRED` names its pid,
+//!   `SO_PEERPIDFD` pins that process, `/proc/<pid>/exe` must be exactly the
+//!   installed path *and* the same file (device and inode) as the installed
+//!   binary, and the pidfd must still be alive after the read (so the pid
+//!   was not reused meanwhile). Anything that can't be told for sure is
+//!   turned away.
+//! - Messages both ways are `[u32 surface_tag][u32 len][payload]`, little
+//!   endian, `len` at most [`MAX_MESSAGE`] (one PAP frame of the largest
+//!   part). The reader never buffers more than one message.
+//!   - Host to helper: PAP frames. The first is a `Hello` frame (the only
+//!     place Hello frames are used, F48) whose features name the surface:
+//!     `app_id=<id>` from `pikko-app`, `shell=<surface>` from `pikko-shell`.
+//!   - Helper to host: a `Hello` frame first (the helper's features); later
+//!     a `Hello` frame again asks for the whole tree once more (the helper's
+//!     copy fell out of step), and anything else is one encoded
+//!     `pb::Invoke` (it never starts with the frame magic).
+//! - One connection is one surface: every message on it carries the tag of
+//!   its Hello, and a message with another tag drops the connection. Its
+//!   frames go only to the source of (peer pid, that tag), through the
+//!   decoder's and the mirror's usual limits.
+//! - A source lives as long as its connection: when the app closes it (a
+//!   window closed, or its view destroyed while the app is hidden), the
+//!   source and its tree are removed, and pending invokes end unanswered.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pap_schema::{Body, Frame, HEADER_LEN, MAX_PART_BYTES, decode_frame, encode_frame, pb};
+use pap_tree::{Applied, Mirror, MirrorError};
+use prost::Message;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::{mpsc, oneshot};
+
+use crate::pikko::config::{InterimExes, PikkoConfig};
+use crate::pikko::windows::CompWindow;
+
+/// The socket, under `$XDG_RUNTIME_DIR`.
+pub const SOCKET: &str = "pikko/pap/interim.sock";
+/// The tag and length before each message.
+pub const PREFIX_LEN: usize = 8;
+/// The longest message: one frame of the largest part.
+pub const MAX_MESSAGE: usize = HEADER_LEN + MAX_PART_BYTES;
+/// The most sources (surfaces) at once, over every app.
+pub const MAX_SOURCES: usize = 32;
+/// The most invokes of one source waiting for their result.
+pub const MAX_PENDING: usize = 256;
+/// Invokes queued for one source's connection.
+pub const INVOKE_QUEUE: usize = 32;
+/// A peer that hasn't said hello by then is dropped.
+pub const HELLO_WITHIN: Duration = Duration::from_secs(5);
+/// What the helper reads (its Hello).
+pub const FEATURES: &[&str] = &["snapshot_parts", "text_delta"];
+/// The key of a shell surface's node under the desktop root (F15).
+pub const SHELL_KEY: &str = "shell.";
+
+const APP_ID: &str = "app_id=";
+const SHELL: &str = "shell=";
+
+// ---- framing ----------------------------------------------------------------
+
+/// `[tag][len][payload]`. None for a payload over [`MAX_MESSAGE`].
+pub fn message(tag: u32, payload: &[u8]) -> Option<Vec<u8>> {
+    if payload.len() > MAX_MESSAGE {
+        return None;
+    }
+    let len = u32::try_from(payload.len()).ok()?;
+    let mut out = Vec::with_capacity(PREFIX_LEN + payload.len());
+    out.extend_from_slice(&tag.to_le_bytes());
+    out.extend_from_slice(&len.to_le_bytes());
+    out.extend_from_slice(payload);
+    Some(out)
+}
+
+/// A message's length is over the limit: the connection is dropped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooBig(pub u32);
+
+/// Puts messages back together from reads of any size. It holds at most
+/// one unfinished message (its prefix is checked before its body is
+/// taken), and a reader that reads at most [`want`](Self::want) bytes at a
+/// time never makes it hold more than `PREFIX_LEN + max` bytes.
+#[derive(Debug)]
+pub struct Reassembler {
+    buf: Vec<u8>,
+    max: usize,
+}
+
+impl Reassembler {
+    pub fn new(max: usize) -> Reassembler {
+        Reassembler {
+            buf: Vec::new(),
+            max,
+        }
+    }
+
+    /// How many more bytes finish the prefix or message under way.
+    pub fn want(&self) -> usize {
+        if self.buf.len() < PREFIX_LEN {
+            return PREFIX_LEN - self.buf.len();
+        }
+        let len = prefix_len(&self.buf);
+        (PREFIX_LEN + len).saturating_sub(self.buf.len()).max(1)
+    }
+
+    /// Bytes held for an unfinished message.
+    pub fn buffered(&self) -> usize {
+        self.buf.len()
+    }
+
+    /// Takes `bytes`; returns the messages they finish, as (tag, payload).
+    /// A length over the limit is an error as soon as its prefix is in.
+    pub fn push(&mut self, mut bytes: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, TooBig> {
+        let mut out = Vec::new();
+        while !bytes.is_empty() {
+            let need = if self.buf.len() < PREFIX_LEN {
+                PREFIX_LEN - self.buf.len()
+            } else {
+                PREFIX_LEN + prefix_len(&self.buf) - self.buf.len()
+            };
+            let take = need.min(bytes.len());
+            self.buf.extend_from_slice(&bytes[..take]);
+            bytes = &bytes[take..];
+            if self.buf.len() < PREFIX_LEN {
+                continue;
+            }
+            let len = prefix_len(&self.buf);
+            if len > self.max {
+                self.buf.clear();
+                return Err(TooBig(u32::try_from(len).unwrap_or(u32::MAX)));
+            }
+            if self.buf.len() == PREFIX_LEN + len {
+                let tag = u32::from_le_bytes([self.buf[0], self.buf[1], self.buf[2], self.buf[3]]);
+                let payload = self.buf.split_off(PREFIX_LEN);
+                self.buf.clear();
+                out.push((tag, payload));
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn prefix_len(b: &[u8]) -> usize {
+    u32::from_le_bytes([b[4], b[5], b[6], b[7]]) as usize
+}
+
+/// A payload as one whole PAP frame within the usual limits (a body of at
+/// most `MAX_PART_BYTES`, at most `MAX_PART_NODES` nodes), with nothing
+/// after it.
+pub fn frame_of(payload: &[u8]) -> Option<Frame> {
+    let f = decode_frame(payload, MAX_PART_BYTES).ok()?;
+    (payload.len() == HEADER_LEN + f.header.body_len as usize).then_some(f)
+}
+
+/// The helper's Hello frame.
+pub fn hello_frame() -> Vec<u8> {
+    encode_frame(
+        1,
+        0,
+        &Body::Hello(pb::Hello {
+            features: FEATURES.iter().map(|s| (*s).to_owned()).collect(),
+        }),
+    )
+}
+
+// ---- who may connect --------------------------------------------------------
+
+/// Which installed program a peer runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeerKind {
+    /// `pikko-app`: an app's windows.
+    App,
+    /// `pikko-shell`: the shell's layer surfaces.
+    Shell,
+}
+
+/// The program a process runs: `/proc/<pid>/exe` as read, and the device
+/// and inode of the file it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExeId {
+    pub path: PathBuf,
+    pub dev: u64,
+    pub ino: u64,
+}
+
+/// The installed programs that may connect.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedExes {
+    pub app: PathBuf,
+    pub shell: PathBuf,
+}
+
+impl From<&InterimExes> for AllowedExes {
+    fn from(e: &InterimExes) -> AllowedExes {
+        AllowedExes {
+            app: e.app.clone(),
+            shell: e.shell.clone(),
+        }
+    }
+}
+
+impl AllowedExes {
+    /// What `exe` is, if it is one of the installed programs: its path is
+    /// exactly the installed path, and it is the very file there now
+    /// (`stat` answers the device and inode of a path). A copy or link
+    /// elsewhere, a binary replaced since it started (`… (deleted)`), or
+    /// another file mounted at that path in another namespace is none.
+    pub fn kind_of(
+        &self,
+        exe: &ExeId,
+        stat: impl Fn(&Path) -> Option<(u64, u64)>,
+    ) -> Option<PeerKind> {
+        let same =
+            |allowed: &Path| exe.path == allowed && stat(allowed) == Some((exe.dev, exe.ino));
+        if same(&self.app) {
+            Some(PeerKind::App)
+        } else if same(&self.shell) {
+            Some(PeerKind::Shell)
+        } else {
+            None
+        }
+    }
+}
+
+/// Tells who is on the other end of a connection.
+pub trait Peers: Send + Sync + 'static {
+    /// The peer's pid and program, or None when it can't be told for sure.
+    fn peer(&self, s: &UnixStream) -> Option<(i32, ExeId)>;
+
+    /// The device and inode of `p` (following links).
+    fn stat(&self, p: &Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(p).ok().map(|m| (m.dev(), m.ino()))
+    }
+}
+
+/// The real check, from the kernel (Linux).
+#[cfg(target_os = "linux")]
+pub struct ProcPeers;
+
+#[cfg(target_os = "linux")]
+impl Peers for ProcPeers {
+    fn peer(&self, s: &UnixStream) -> Option<(i32, ExeId)> {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::fs::MetadataExt;
+        /// asm-generic's number (x86_64 and aarch64), Linux 6.5 and later.
+        const SO_PEERPIDFD: libc::c_int = 77;
+        let fd = s.as_raw_fd();
+        let mut cred = libc::ucred {
+            pid: 0,
+            uid: 0,
+            gid: 0,
+        };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        // SAFETY: `cred` and `len` are valid for writes of their sizes.
+        let r = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                (&raw mut cred).cast(),
+                &mut len,
+            )
+        };
+        // SAFETY: geteuid has no preconditions.
+        if r != 0 || cred.pid <= 0 || cred.uid != unsafe { libc::geteuid() } {
+            return None;
+        }
+        let mut pidfd: libc::c_int = -1;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        // SAFETY: as above.
+        let r = unsafe {
+            libc::getsockopt(
+                fd,
+                libc::SOL_SOCKET,
+                SO_PEERPIDFD,
+                (&raw mut pidfd).cast(),
+                &mut len,
+            )
+        };
+        if r != 0 || pidfd < 0 {
+            // No pidfd (an older kernel): the pid can't be pinned.
+            return None;
+        }
+        // SAFETY: the kernel just gave us this descriptor; we own it.
+        let pidfd = unsafe { OwnedFd::from_raw_fd(pidfd) };
+        let link = format!("/proc/{}/exe", cred.pid);
+        let path = std::fs::read_link(&link).ok()?;
+        let meta = std::fs::metadata(&link).ok()?;
+        // Still the process that connected: then the pid wasn't reused
+        // while /proc was read.
+        // SAFETY: a signal-0 probe on a pidfd we own; null info is allowed.
+        let alive = unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                pidfd.as_raw_fd(),
+                0,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        } == 0;
+        alive.then(|| {
+            (
+                cred.pid,
+                ExeId {
+                    path,
+                    dev: meta.dev(),
+                    ino: meta.ino(),
+                },
+            )
+        })
+    }
+}
+
+/// What a surface says it is in its Hello.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SurfaceName {
+    /// An app window's surface, with the app's id.
+    App(String),
+    /// A shell layer surface (`dock`, `menubar`, …).
+    Shell(String),
+}
+
+/// The surface a peer's Hello names: exactly one `app_id=` (from an app)
+/// or `shell=` (from the shell) feature, well formed. None otherwise.
+pub fn hello_surface(kind: PeerKind, hello: &pb::Hello) -> Option<SurfaceName> {
+    let mut named = hello.features.iter().filter_map(|f| {
+        f.strip_prefix(APP_ID)
+            .map(|v| (PeerKind::App, v))
+            .or_else(|| f.strip_prefix(SHELL).map(|v| (PeerKind::Shell, v)))
+    });
+    let (said, value) = named.next()?;
+    if named.next().is_some() || said != kind {
+        return None;
+    }
+    match kind {
+        PeerKind::App => valid_app_id(value).then(|| SurfaceName::App(value.to_owned())),
+        PeerKind::Shell => valid_shell(value).then(|| SurfaceName::Shell(value.to_owned())),
+    }
+}
+
+fn valid_app_id(s: &str) -> bool {
+    (3..=255).contains(&s.len())
+        && s.contains('.')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn valid_shell(s: &str) -> bool {
+    (1..=32).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+}
+
+// ---- sources ----------------------------------------------------------------
+
+/// One surface's tree from a native provider, as the helper holds it
+/// (F46). Task 16 merges it into the desktop tree; Task 22 fills it from
+/// rings instead.
+pub struct NativeSource {
+    pub pid: i32,
+    /// The app's id; empty for a shell surface.
+    pub app_id: String,
+    /// The compositor's window, from `scene_added` (stage 3); None on the
+    /// interim carrier, which matches windows by pid and app id instead
+    /// ([`window_sources`]).
+    pub window_id: Option<u64>,
+    /// The shell surface's name (`dock`, …); None for an app window.
+    pub shell_surface: Option<String>,
+    pub mirror: Mirror,
+    /// Where invokes for the surface go.
+    pub invoke: mpsc::Sender<pb::Invoke>,
+    /// Invokes sent and not yet answered, by request id.
+    pub pending: HashMap<u64, oneshot::Sender<pb::InvokeResult>>,
+}
+
+/// What a frame from a source did.
+#[derive(Debug)]
+pub enum Taken {
+    /// The mirror took it.
+    Applied(Applied),
+    /// The mirror is out of step (or the frame broke a limit): only a new
+    /// snapshot applies now. An invoke result in it was still delivered.
+    OutOfStep(MirrorError),
+}
+
+/// Why an invoke wasn't sent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InvokeError {
+    /// That request id is waiting already (ids are never sent twice).
+    Again,
+    /// Too many are waiting, or the connection's queue is full.
+    Busy,
+    /// The connection has gone.
+    Gone,
+}
+
+impl NativeSource {
+    pub fn new(pid: i32, name: SurfaceName, invoke: mpsc::Sender<pb::Invoke>) -> NativeSource {
+        let (app_id, shell_surface) = match name {
+            SurfaceName::App(id) => (id, None),
+            SurfaceName::Shell(s) => (String::new(), Some(s)),
+        };
+        NativeSource {
+            pid,
+            app_id,
+            window_id: None,
+            shell_surface,
+            mirror: Mirror::new(),
+            invoke,
+            pending: HashMap::new(),
+        }
+    }
+
+    /// The name of the surface's root node, once it has a tree.
+    pub fn root_name(&self) -> Option<&str> {
+        self.mirror.root().map(|n| n.name.as_str())
+    }
+
+    /// One frame from the surface. An invoke result completes the pending
+    /// request it names, once (an unknown or answered id is ignored); every
+    /// frame then goes to the mirror, which keeps the seq chain.
+    pub fn take(&mut self, f: &Frame) -> Taken {
+        if let Body::InvokeResult(r) = &f.body
+            && let Some(tx) = self.pending.remove(&r.request_id)
+        {
+            // The asker may have stopped waiting; nothing to do then.
+            let _ = tx.send(r.clone());
+        }
+        match self.mirror.apply(f) {
+            Ok(a) => Taken::Applied(a),
+            Err(e) => Taken::OutOfStep(e),
+        }
+    }
+
+    /// Sends `inv` to the surface; its result arrives on the receiver (or
+    /// the receiver ends when the surface goes).
+    pub fn send_invoke(
+        &mut self,
+        inv: pb::Invoke,
+    ) -> Result<oneshot::Receiver<pb::InvokeResult>, InvokeError> {
+        // Askers that stopped waiting hold no place.
+        self.pending.retain(|_, tx| !tx.is_closed());
+        if self.pending.contains_key(&inv.request_id) {
+            return Err(InvokeError::Again);
+        }
+        if self.pending.len() >= MAX_PENDING {
+            return Err(InvokeError::Busy);
+        }
+        let id = inv.request_id;
+        match self.invoke.try_send(inv) {
+            Ok(()) => {
+                let (tx, rx) = oneshot::channel();
+                self.pending.insert(id, tx);
+                Ok(rx)
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => Err(InvokeError::Busy),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(InvokeError::Gone),
+        }
+    }
+}
+
+/// Every native source, by (peer pid, surface tag).
+#[derive(Default)]
+pub struct Sources {
+    map: BTreeMap<(i32, u32), NativeSource>,
+}
+
+pub type SharedSources = Arc<Mutex<Sources>>;
+
+impl Sources {
+    /// Adds a source; false (and nothing added) when (pid, tag) is taken
+    /// or [`MAX_SOURCES`] are there.
+    pub fn add(&mut self, pid: i32, tag: u32, s: NativeSource) -> bool {
+        if self.map.len() >= MAX_SOURCES || self.map.contains_key(&(pid, tag)) {
+            return false;
+        }
+        self.map.insert((pid, tag), s);
+        true
+    }
+
+    pub fn remove(&mut self, pid: i32, tag: u32) -> Option<NativeSource> {
+        self.map.remove(&(pid, tag))
+    }
+
+    pub fn get(&self, pid: i32, tag: u32) -> Option<&NativeSource> {
+        self.map.get(&(pid, tag))
+    }
+
+    pub fn get_mut(&mut self, pid: i32, tag: u32) -> Option<&mut NativeSource> {
+        self.map.get_mut(&(pid, tag))
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&(i32, u32), &NativeSource)> {
+        self.map.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+}
+
+/// Which window each app source's tree is (F46), as window id ->
+/// (pid, tag). A source with a tree matches the compositor's window with
+/// its pid and app id; when that pid has several windows of the app, its
+/// root's name must equal exactly one of their titles. A source that
+/// matches no window, or several, is not used, and neither is a window two
+/// sources match: the bridge reads those windows.
+pub fn window_sources(sources: &Sources, windows: &[CompWindow]) -> HashMap<u32, (i32, u32)> {
+    let mut claims: HashMap<u32, Vec<(i32, u32)>> = HashMap::new();
+    for (&key, s) in sources.iter() {
+        if s.shell_surface.is_some() || s.mirror.is_empty() {
+            continue;
+        }
+        let mine: Vec<&CompWindow> = windows
+            .iter()
+            .filter(|w| w.pid == s.pid && w.app_id == s.app_id)
+            .collect();
+        let chosen = match mine.as_slice() {
+            [one] => Some(*one),
+            [] => None,
+            several => {
+                let name = s.root_name().unwrap_or("");
+                let mut named = several.iter().filter(|w| w.title == name);
+                match (named.next(), named.next()) {
+                    (Some(w), None) => Some(*w),
+                    _ => None,
+                }
+            }
+        };
+        if let Some(w) = chosen {
+            claims.entry(w.id).or_default().push(key);
+        }
+    }
+    claims
+        .into_iter()
+        .filter_map(|(w, keys)| match keys.as_slice() {
+            [one] => Some((w, *one)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The shell's surfaces with a tree, as (key `shell.<surface>`, (pid,
+/// tag)). They sit under the desktop root, not in a window (F15).
+pub fn shell_sources(sources: &Sources) -> Vec<(String, (i32, u32))> {
+    sources
+        .iter()
+        .filter(|(_, s)| !s.mirror.is_empty())
+        .filter_map(|(&key, s)| {
+            s.shell_surface
+                .as_ref()
+                .map(|name| (format!("{SHELL_KEY}{name}"), key))
+        })
+        .collect()
+}
+
+// ---- the listener -----------------------------------------------------------
+
+/// The listening socket and its accept loop. Dropping it stops both and
+/// removes the socket file (if it is still this one's).
+pub struct Listener {
+    path: PathBuf,
+    ino: u64,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Listener {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        self.task.abort();
+        if std::fs::symlink_metadata(&self.path).is_ok_and(|m| m.ino() == self.ino) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// Starts the listener if `config.pap_interim` is on (inside a tokio
+/// runtime); Ok(None), touching nothing, when it is off. Its sources go to
+/// `sources`; `peers` tells who connected.
+pub fn listen(
+    config: &PikkoConfig,
+    sources: SharedSources,
+    peers: Arc<dyn Peers>,
+) -> std::io::Result<Option<Listener>> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    if !config.pap_interim {
+        return Ok(None);
+    }
+    let Some(runtime) = &config.runtime_dir else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no XDG_RUNTIME_DIR",
+        ));
+    };
+    let path = runtime.join(SOCKET);
+    let dir = path.parent().unwrap_or(runtime);
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    if std::fs::symlink_metadata(&path).is_ok() {
+        // Another helper serving it keeps it; a stale file goes.
+        if std::os::unix::net::UnixStream::connect(&path).is_ok() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AddrInUse,
+                "another helper serves the PAP socket",
+            ));
+        }
+        std::fs::remove_file(&path)?;
+    }
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+    let ino = std::fs::symlink_metadata(&path)?.ino();
+    let allowed = AllowedExes::from(&config.interim_exes);
+    let task = tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                continue;
+            };
+            tokio::spawn(serve_peer(
+                stream,
+                sources.clone(),
+                peers.clone(),
+                allowed.clone(),
+            ));
+        }
+    });
+    Ok(Some(Listener { path, ino, task }))
+}
+
+/// Messages read from one connection.
+struct Inbox {
+    read: OwnedReadHalf,
+    asm: Reassembler,
+    ready: VecDeque<(u32, Vec<u8>)>,
+    buf: Box<[u8]>,
+}
+
+impl Inbox {
+    /// The next message; None when the connection ends or breaks a rule.
+    async fn next(&mut self) -> Option<(u32, Vec<u8>)> {
+        while self.ready.is_empty() {
+            let want = self.asm.want().min(self.buf.len());
+            let n = self.read.read(&mut self.buf[..want]).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            self.ready.extend(self.asm.push(&self.buf[..n]).ok()?);
+        }
+        self.ready.pop_front()
+    }
+}
+
+/// One connection, from the peer check to its end.
+async fn serve_peer(
+    stream: UnixStream,
+    sources: SharedSources,
+    peers: Arc<dyn Peers>,
+    allowed: AllowedExes,
+) {
+    let kind = peers
+        .peer(&stream)
+        .and_then(|(pid, exe)| allowed.kind_of(&exe, |p| peers.stat(p)).map(|k| (pid, k)));
+    let Some((pid, kind)) = kind else {
+        eprintln!("pap interim: turned away a program that isn't a Plutos app");
+        return;
+    };
+    let (read, mut write) = stream.into_split();
+    let mut inbox = Inbox {
+        read,
+        asm: Reassembler::new(MAX_MESSAGE),
+        ready: VecDeque::new(),
+        buf: vec![0u8; 16 * 1024].into_boxed_slice(),
+    };
+    // The surface says who it is first.
+    let first = tokio::time::timeout(HELLO_WITHIN, inbox.next()).await;
+    let Ok(Some((tag, payload))) = first else {
+        return;
+    };
+    let name = match frame_of(&payload).map(|f| f.body) {
+        Some(Body::Hello(h)) => hello_surface(kind, &h),
+        _ => None,
+    };
+    let Some(name) = name else {
+        eprintln!("pap interim: a surface that didn't say what it is was dropped");
+        return;
+    };
+    let what = match &name {
+        SurfaceName::App(id) => id.clone(),
+        SurfaceName::Shell(s) => format!("shell {s}"),
+    };
+    let (invoke_tx, invoke_rx) = mpsc::channel(INVOKE_QUEUE);
+    let added = lock(&sources).add(pid, tag, NativeSource::new(pid, name, invoke_tx));
+    if !added {
+        eprintln!("pap interim: {what} surface {tag} was dropped: taken, or too many surfaces");
+        return;
+    }
+    eprintln!("pap interim: {what} surface {tag} connected");
+    let (resync_tx, resync_rx) = mpsc::channel::<()>(1);
+    let hello = message(tag, &hello_frame());
+    let writer = tokio::spawn(async move {
+        if let Some(h) = hello
+            && write.write_all(&h).await.is_ok()
+        {
+            write_out(write, tag, invoke_rx, resync_rx).await;
+        }
+    });
+    let why = read_in(&mut inbox, &sources, pid, tag, &resync_tx).await;
+    writer.abort();
+    // The source and its tree go; pending invokes end unanswered.
+    lock(&sources).remove(pid, tag);
+    eprintln!("pap interim: {what} surface {tag} {why}");
+}
+
+/// Reads frames into the source of (pid, tag) until the connection ends;
+/// says how it ended.
+async fn read_in(
+    inbox: &mut Inbox,
+    sources: &SharedSources,
+    pid: i32,
+    tag: u32,
+    resync: &mpsc::Sender<()>,
+) -> &'static str {
+    // Asked for the whole tree and not had it yet: don't ask again.
+    let mut asked = false;
+    while let Some((t, payload)) = inbox.next().await {
+        if t != tag {
+            return "was dropped: a message for another surface";
+        }
+        let Some(frame) = frame_of(&payload) else {
+            return "was dropped: a frame it couldn't read";
+        };
+        if matches!(frame.body, Body::Hello(_)) {
+            return "was dropped: a second hello";
+        }
+        let taken = match lock(sources).get_mut(pid, tag) {
+            Some(s) => s.take(&frame),
+            None => return "was removed",
+        };
+        match taken {
+            Taken::Applied(a) => {
+                if asked && a.complete && matches!(frame.body, Body::Snapshot(_)) {
+                    asked = false;
+                }
+            }
+            Taken::OutOfStep(_) if !asked => {
+                asked = true;
+                let _ = resync.try_send(());
+            }
+            Taken::OutOfStep(_) => {}
+        }
+    }
+    "closed"
+}
+
+/// Writes invokes, and asks for the whole tree when told to, until the
+/// source goes.
+async fn write_out(
+    mut write: OwnedWriteHalf,
+    tag: u32,
+    mut invokes: mpsc::Receiver<pb::Invoke>,
+    mut resync: mpsc::Receiver<()>,
+) {
+    loop {
+        let payload = tokio::select! {
+            inv = invokes.recv() => match inv {
+                Some(inv) => inv.encode_to_vec(),
+                None => return,
+            },
+            again = resync.recv() => match again {
+                Some(()) => hello_frame(),
+                None => return,
+            },
+        };
+        let Some(m) = message(tag, &payload) else {
+            continue;
+        };
+        if write.write_all(&m).await.is_err() {
+            return;
+        }
+    }
+}
+
+fn lock(s: &SharedSources) -> std::sync::MutexGuard<'_, Sources> {
+    s.lock().unwrap_or_else(|e| e.into_inner())
+}

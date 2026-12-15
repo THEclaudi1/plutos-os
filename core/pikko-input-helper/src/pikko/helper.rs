@@ -23,7 +23,22 @@ use super::windows::proc_scope_app_id;
 use super::wl::WlHandle;
 use super::xkb::XkbLookup;
 use crate::pap::desktop::{Desktop, View};
+use crate::pap::interim::{self, SharedSources};
 use crate::pap::serve::serve;
+
+/// Says how many windows and shell surfaces have their app's own tree
+/// (counts only). Task 16 puts those trees in the desktop tree.
+fn log_native(native: &SharedSources, view: &View) {
+    let sources = native.lock().unwrap_or_else(|e| e.into_inner());
+    if sources.is_empty() {
+        return;
+    }
+    let windows = interim::window_sources(&sources, view.windows).len();
+    let shell = interim::shell_sources(&sources).len();
+    eprintln!(
+        "pap read: {windows} window(s) and {shell} shell surface(s) have their app's own tree"
+    );
+}
 
 /// The virtual devices and the layout they type with, made on first use.
 struct Input {
@@ -54,6 +69,9 @@ pub struct PikkoHelper {
     /// agentd's `[pap]` values, from its last `PapConfig`.
     #[allow(dead_code)] // read by the settle and invoke stages (Tasks 17, 29)
     pap_config: std::sync::Mutex<PapConfig>,
+    /// Trees from Plutos's own apps and shell on the stage 2 socket
+    /// (`pap::interim`; empty while it is off).
+    native: SharedSources,
     /// Wait between choosing the output and requesting the copy.
     #[cfg(feature = "test-hooks")]
     pub(super) delay_before_copy: Option<std::time::Duration>,
@@ -88,6 +106,7 @@ impl PikkoHelper {
             atspi: Arc::new(std::sync::Mutex::new(None)),
             desktop: Arc::new(std::sync::Mutex::new(Desktop::new())),
             pap_config: std::sync::Mutex::new(PapConfig::default()),
+            native: SharedSources::default(),
             #[cfg(feature = "test-hooks")]
             delay_before_copy: std::env::var("PIKKO_HELPER_DELAY_BEFORE_COPY_MS")
                 .ok()
@@ -242,6 +261,22 @@ impl PikkoHelper {
         &self.config
     }
 
+    /// Starts the stage 2 PAP socket if the config turns it on (inside the
+    /// runtime). None when it is off or can't start (said on stderr).
+    pub fn start_interim(&self) -> Option<interim::Listener> {
+        match interim::listen(
+            &self.config,
+            self.native.clone(),
+            Arc::new(interim::ProcPeers),
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("pap interim: the socket didn't start: {e}");
+                None
+            }
+        }
+    }
+
     /// Whether the trusted display accepts a connection. Nothing is sent.
     pub fn display_reachable(&self) -> bool {
         std::os::unix::net::UnixStream::connect(&self.config.display).is_ok()
@@ -349,7 +384,9 @@ impl InputHelper for PikkoHelper {
         // The shell is asked first (R5): a locked or shared screen is refused.
         let state = elements::check(&*self.guard).await?;
         let screens = self.screens_now().await?;
+        let native = self.native.clone();
         self.on_desktop(&state, screens, move |desktop, tree, view| {
+            log_native(&native, view);
             serve(desktop, tree, view, &req)
         })
         .await?

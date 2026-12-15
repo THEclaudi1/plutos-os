@@ -4,7 +4,10 @@
 //!
 //! - [`wire`]: `PapRead`, `PapScope`, `PapConfig` and `PapUpdate`, the
 //!   requests and answer of `InputHelper::pap_read` and `pap_config`.
+//! - [`config`]: `PapSettings`, the `[pap]` values agentd uses itself.
 
+pub mod config;
 pub mod wire;
 
+pub use config::PapSettings;
 pub use wire::{CANT_READ_TREES, PapConfig, PapRead, PapScope, PapUpdate};

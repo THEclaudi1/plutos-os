@@ -2,8 +2,11 @@
 //! nodes. Stage 1 has one source, the AT-SPI bridge (`bridge`); node ids
 //! come from `ids`. `desktop` merges every window into one desktop tree and
 //! keeps the trees it sent; `serve` answers `PapRead` with frames.
+//! `interim` takes Plutos's own apps' and shell's trees on a socket (stage
+//! 2 only).
 
 pub mod bridge;
 pub mod desktop;
 pub mod ids;
+pub mod interim;
 pub mod serve;
