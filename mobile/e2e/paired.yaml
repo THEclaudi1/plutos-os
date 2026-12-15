@@ -1,8 +1,11 @@
 # Pair with the real desktop link (pikko-linkd through plutos-relay), send a
 # task and see its step and a question. Run it through run-paired.sh, which
-# starts the rig, allows the pairing code and passes -e LINK=<pairing link>.
-# It stops at the question showing: approving needs the phone's biometric, and
-# the signed approve is covered by the interop test.
+# starts the rig, allows the pairing code and passes -e LINK=<pairing link>
+# (a bare fragment in characters Maestro can type key by key: e2e/typeable.ts).
+# Pairing makes the approval key without any prompt; nothing before the end
+# asks for the PIN or a fingerprint. It stops at the question showing:
+# approving needs the phone's biometric or PIN, and the signed approve is
+# covered by the interop test.
 appId: org.plutos.phone
 env:
   LINK: ""

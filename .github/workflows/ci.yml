@@ -491,9 +491,10 @@ jobs:
         run: |
           changed=true
           # main's runs are builds of record: always run. Other pushes and pull
-          # requests run only when mobile/ or this workflow changed.
+          # requests run only when mobile/, the desktop link the app talks to
+          # (core/pikko-link/, core/Cargo.lock) or this workflow changed.
           if [ "$GITHUB_REF" != refs/heads/main ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if git diff --name-only "$BASE...$HEAD" | grep -qE '^(mobile/|\.github/workflows/ci\.yml$)'; then changed=true; else changed=false; fi
+            if git diff --name-only "$BASE...$HEAD" | grep -qE '^(mobile/|core/pikko-link/|core/Cargo\.lock$|\.github/workflows/ci\.yml$)'; then changed=true; else changed=false; fi
           fi
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
@@ -630,7 +631,7 @@ jobs:
         with:
           name: maestro-logs
           path: |
-            ~/.maestro/tests
+            /home/runner/.maestro/tests
             mobile/metro.log
           if-no-files-found: ignore
 

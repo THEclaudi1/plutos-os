@@ -2,7 +2,10 @@
 # Pair the debug app on an emulator (or device) with the real desktop link:
 # starts the rig (pikko-linkd + plutos-relay + a pretend agentd), reverses its
 # port with adb, runs paired.yaml with the pairing link, and stops the rig.
-# Needs: adb, maestro, node and cargo. The app must already be installed.
+# Needs: adb, maestro, node and cargo. The app must already be installed, and
+# the debug app can only make its approval key on a phone with a screen lock;
+# on an emulator, whose Keystore is software only, it also needs
+# `adb shell setprop debug.plutos.e2e 1` (e2e/ci-flows.sh does both).
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -14,9 +17,10 @@ rig_pid=""
 cleanup() {
   touch "$dir/stop"
   if [ -n "$rig_pid" ]; then
-    # Give the rig a moment to stop its children.
+    # Give the rig a moment to stop its children, then stop its whole process
+    # group (npx, jest, the relay and the link), not only npx.
     for _ in $(seq 1 20); do kill -0 "$rig_pid" 2>/dev/null || break; sleep 0.5; done
-    kill "$rig_pid" 2>/dev/null || true
+    kill -TERM -- "-$rig_pid" 2>/dev/null || true
   fi
   [ -z "${port:-}" ] || adb reverse --remove "tcp:$port" >/dev/null 2>&1 || true
   rm -rf "$dir"
@@ -24,8 +28,12 @@ cleanup() {
 trap cleanup EXIT
 
 cd "$mobile"
+# Job control on for this one job: it runs in its own process group (its id is
+# rig_pid), so the cleanup can stop everything it started.
+set -m
 E2E_DIR="$dir" npx jest -c jest.e2e.config.js >"$dir/rig.log" 2>&1 &
 rig_pid=$!
+set +m
 
 # The first run compiles the relay and the link, so wait a long while.
 for _ in $(seq 1 1800); do
@@ -41,6 +49,10 @@ done
 
 port="$(cat "$dir/port")"
 link="$(cat "$dir/link")"
+# Maestro types the link key by key; the rig keeps it to these characters.
+case "$link" in
+  *[!A-Za-z0-9=\&:/._-]*) echo "the pairing link has characters Maestro can't type" >&2; exit 1 ;;
+esac
 # The app's debug build only accepts ws://127.0.0.1, so point that at this machine.
 adb reverse "tcp:$port" "tcp:$port" >/dev/null
 

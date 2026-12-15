@@ -30,7 +30,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  * present). Its private half never leaves the Keystore, and every signature needs
  * the fingerprint, face or device credential at that moment (no time window).
  * There is no software fallback: a key that is not in secure hardware is deleted
- * and create() rejects with E_OTHER.
+ * and create() rejects with E_OTHER. The one exception is the CI emulator, whose
+ * Keystore is software only; see allowSoftwareKeyForE2e.
  *
  * JS reaches it as NativeModules.ApprovalKey (see src/native/approvalKey.ts). It
  * rejects with exactly E_CANCELLED, E_INVALIDATED or E_OTHER, and logs nothing.
@@ -108,20 +109,22 @@ class ApprovalKeyModule(context: ReactApplicationContext) : ReactContextBaseJava
           // onAuthenticationFailed (a finger or face that did not match) keeps the prompt up.
         }
 
-    val info =
-        BiometricPrompt.PromptInfo.Builder().setTitle(reason).apply {
-          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
-          } else {
-            // Before Android 11 a per-use key can only be unlocked by a strong biometric.
-            setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG)
-            setNegativeButtonText("Cancel")
-          }
-        }.build()
-
     // BiometricPrompt needs the UI thread and a FragmentActivity (ReactActivity is one).
     UiThreadUtil.runOnUiThread {
       try {
+        // build() throws on an empty title, so the title is fixed and the question,
+        // which may be empty, goes in the description. Inside the try: any failure rejects.
+        val info =
+            BiometricPrompt.PromptInfo.Builder().setTitle(PROMPT_TITLE).apply {
+              if (reason.isNotBlank()) setDescription(reason)
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG or Authenticators.DEVICE_CREDENTIAL)
+              } else {
+                // Before Android 11 a per-use key can only be unlocked by a strong biometric.
+                setAllowedAuthenticators(Authenticators.BIOMETRIC_STRONG)
+                setNegativeButtonText("Cancel")
+              }
+            }.build()
         BiometricPrompt(activity, ContextCompat.getMainExecutor(activity), callback)
             .authenticate(info, BiometricPrompt.CryptoObject(signature))
       } catch (e: Exception) {
@@ -152,7 +155,7 @@ class ApprovalKeyModule(context: ReactApplicationContext) : ReactContextBaseJava
 
     // Refuse a key the Keystore kept in software (an emulator, a broken phone).
     val info = KeyFactory.getInstance(pair.private.algorithm, KEYSTORE).getKeySpec(pair.private, KeyInfo::class.java)
-    if (!inSecureHardware(info)) throw IllegalStateException("not in secure hardware")
+    if (!inSecureHardware(info) && !allowSoftwareKeyForE2e()) throw IllegalStateException("not in secure hardware")
 
     // X.509 SubjectPublicKeyInfo for P-256 is a 26-byte header and the 65-byte point.
     val spki = pair.public.encoded
@@ -195,6 +198,30 @@ class ApprovalKeyModule(context: ReactApplicationContext) : ReactContextBaseJava
         @Suppress("DEPRECATION") info.isInsideSecureHardware
       }
 
+  /**
+   * True only on the CI emulator, whose Keystore keeps keys in software: a debug
+   * build AND the system property debug.plutos.e2e set to "1" (e2e/ci-flows.sh
+   * sets it with adb). Release builds never take this path: BuildConfig.DEBUG is
+   * a compile-time false there, so a release app always refuses a software key,
+   * whatever the phone's properties say. A software key would let anyone with the
+   * phone's files sign answers without the person, which defeats the approval key.
+   *
+   * The property is read by running `getprop` (a public, stable command any app
+   * may run) rather than by reflection on the hidden android.os.SystemProperties,
+   * which newer Android versions may block.
+   */
+  private fun allowSoftwareKeyForE2e(): Boolean {
+    if (!BuildConfig.DEBUG) return false
+    return try {
+      val p = ProcessBuilder("getprop", E2E_PROPERTY).redirectErrorStream(true).start()
+      val value = p.inputStream.bufferedReader().use { it.readText() }.trim()
+      p.waitFor()
+      value == "1"
+    } catch (e: Exception) {
+      false
+    }
+  }
+
   private fun keyStore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
   private fun deleteKey() {
@@ -215,5 +242,7 @@ class ApprovalKeyModule(context: ReactApplicationContext) : ReactContextBaseJava
     private const val E_CANCELLED = "E_CANCELLED"
     private const val E_INVALIDATED = "E_INVALIDATED"
     private const val E_OTHER = "E_OTHER"
+    private const val PROMPT_TITLE = "Confirm it's you"
+    private const val E2E_PROPERTY = "debug.plutos.e2e"
   }
 }
