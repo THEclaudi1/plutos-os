@@ -64,7 +64,8 @@
            "height": 34
           },
           "default": false,
-          "children": []
+          "children": [],
+          "value": "friend@example.org"
          },
          {
           "role": "text",
@@ -84,7 +85,8 @@
            "height": 34
           },
           "default": false,
-          "children": []
+          "children": [],
+          "value": "Hello"
          },
          {
           "role": "text",
@@ -104,7 +106,8 @@
            "height": 34
           },
           "default": false,
-          "children": []
+          "children": [],
+          "value": "See you at noon."
          },
          {
           "role": "button",
@@ -141,6 +144,10 @@
             "default": false,
             "children": []
            }
+          ],
+          "accessible_id": "send-btn",
+          "actions": [
+           "click"
           ]
          }
         ]

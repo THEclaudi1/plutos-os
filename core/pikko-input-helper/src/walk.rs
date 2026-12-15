@@ -336,7 +336,8 @@ pub fn hide_whole(windows: &[&ListedWindow], name: &str) -> Vec<Element> {
         .collect()
 }
 
-fn close(a: &Rect, b: &Rect) -> bool {
+/// Two frames that are the same within `FRAME_SLACK` on every side.
+pub fn close(a: &Rect, b: &Rect) -> bool {
     (a.x - b.x).abs() <= FRAME_SLACK
         && (a.y - b.y).abs() <= FRAME_SLACK
         && (a.width - b.width).abs() <= FRAME_SLACK

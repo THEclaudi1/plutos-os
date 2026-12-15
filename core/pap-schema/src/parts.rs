@@ -1,6 +1,6 @@
 //! Snapshots in parts (engineering call "Snapshots in parts", F2, F47).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use prost::Message;
 use prost::encoding::encoded_len_varint;
@@ -34,7 +34,9 @@ const DELTA_OVERHEAD: usize = 32;
 ///     viewport-only) loses its `text.line_starts`, then the end of its
 ///     `relations`, `actions` and, last, `children`. When children are cut,
 ///     `row_count` is set to the original child count if it was unset, and
-///     the cut children's subtrees are left out, so no node is unreachable;
+///     the cut children's subtrees are left out, so no node is unreachable.
+///     Nothing is left pointing at them: a focus inside them moves to the
+///     cut node, and relation targets among them are dropped;
 ///   - an action descriptor loses the end of its longest `choices` lists;
 ///     one that still can't fit (a huge id or shortcut), or whose choices
 ///     would be cut to none, is left out;
@@ -50,7 +52,7 @@ pub fn split_snapshot(s: pb::Snapshot, max_part_bytes: usize, max_part_nodes: us
     let pb::Snapshot {
         root,
         mut nodes,
-        focus,
+        mut focus,
         new_strings,
         actions,
         more: _,
@@ -69,10 +71,11 @@ pub fn split_snapshot(s: pb::Snapshot, max_part_bytes: usize, max_part_nodes: us
     }
 
     // Every part is costed as if it carried root, focus and more = true, so
-    // the last part can take focus without a second pass.
+    // the last part can take focus without a second pass. Focus is costed at
+    // its largest, since a cut may move it to another node.
     let skeleton = pb::Snapshot {
         root,
-        focus,
+        focus: focus.map(|_| u64::MAX),
         more: true,
         ..Default::default()
     };
@@ -99,12 +102,25 @@ pub fn split_snapshot(s: pb::Snapshot, max_part_bytes: usize, max_part_nodes: us
     let item_budget = max_bytes - parts.base_len - 4;
     let mut cut_children = Vec::new();
     for n in &mut nodes {
-        cut_children.extend(fit_node(n, item_budget));
+        let id = n.id;
+        cut_children.extend(fit_node(n, item_budget).into_iter().map(|c| (c, id)));
     }
     if !cut_children.is_empty() {
+        // Nothing may point at a node that is left out: drop the nodes and
+        // their long values, move focus to the node whose children were cut,
+        // and drop relation targets. (Documents are file paths, not ids.)
         let gone = subtrees(&nodes, cut_children, root);
-        nodes.retain(|n| !gone.contains(&n.id));
-        long.retain(|(id, _)| !gone.contains(id));
+        nodes.retain(|n| !gone.contains_key(&n.id));
+        long.retain(|(id, _)| !gone.contains_key(id));
+        focus = focus.map(|f| kept_ancestor(f, &gone));
+        for n in &mut nodes {
+            if let Some(rl) = &mut n.relations {
+                for r in &mut rl.relations {
+                    r.targets.retain(|t| !gone.contains_key(t));
+                }
+                rl.relations.retain(|r| !r.targets.is_empty());
+            }
+        }
     }
     for n in nodes {
         // fit_node leaves at most a value of half a part plus small fields.
@@ -232,24 +248,44 @@ fn fit_node(n: &mut pb::Node, budget: usize) -> Vec<u64> {
     }
 }
 
-/// The ids of `cut` and everything under them, by the nodes' children lists.
-/// The root is never in it, even if a hostile tree lists it as a child.
-fn subtrees(nodes: &[pb::Node], cut: Vec<u64>, root: u64) -> HashSet<u64> {
+/// Every node left out by a cut: the cut children `(child, cut node)` and
+/// everything under them, by the nodes' children lists, each mapped to the
+/// node whose children were cut.
+///
+/// A tree gives each node one parent, so each left-out node is reached from
+/// one cut only. A hostile "tree" that lists a node under two parents just
+/// loses that node (the first cut found wins); the root is never left out,
+/// even if it is listed as a child.
+fn subtrees(nodes: &[pb::Node], cut: Vec<(u64, u64)>, root: u64) -> HashMap<u64, u64> {
     let children: HashMap<u64, &[u64]> = nodes
         .iter()
         .map(|n| (n.id, n.children.as_ref().map_or(&[][..], |c| &c.ids[..])))
         .collect();
-    let mut gone = HashSet::new();
+    let mut gone = HashMap::new();
     let mut todo = cut;
-    while let Some(id) = todo.pop() {
-        if id == root || !gone.insert(id) {
+    while let Some((id, cut_node)) = todo.pop() {
+        if id == root || gone.contains_key(&id) {
             continue;
         }
+        gone.insert(id, cut_node);
         if let Some(kids) = children.get(&id) {
-            todo.extend_from_slice(kids);
+            todo.extend(kids.iter().map(|&k| (k, cut_node)));
         }
     }
     gone
+}
+
+/// `id`, or if it was left out, the nearest kept node whose children were
+/// cut above it. Nested cuts are followed; the walk is bounded so a hostile
+/// cycle can't loop.
+fn kept_ancestor(mut id: u64, gone: &HashMap<u64, u64>) -> u64 {
+    for _ in 0..=gone.len() {
+        match gone.get(&id) {
+            Some(&up) => id = up,
+            None => return id,
+        }
+    }
+    id
 }
 
 /// Cuts the longest `choices` lists of a descriptor that can't fit a part

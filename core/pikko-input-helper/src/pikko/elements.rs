@@ -23,11 +23,12 @@ use pikko_agent::computer::{
 };
 
 use super::atspi::{AtspiRead, AtspiTree};
-use super::windows::{CompWindow, match_windows, to_listed};
+use super::read_plan::{MAX_DEPTH, NODE_BUDGET, READ_TIME, plan};
+use super::windows::{CompWindow, to_listed};
 use crate::logic::{OUTLINE_CAP, element_id, hit_target, order_for_redaction, window_id};
 use crate::walk::{
-    AppCtx, Budget, FRAME_SLACK, ListedWindow, Tree, UNANSWERED_NAME, hidden_whole_app,
-    hide_unread_windows, hide_whole, read_app,
+    AppCtx, Budget, FRAME_SLACK, ListedWindow, UNANSWERED_NAME, hide_unread_windows, hide_whole,
+    read_app,
 };
 
 /// How long the shell has to answer `Guard()` (R5). No answer means refuse.
@@ -43,10 +44,7 @@ const SHARED: &str = "Your screen is being shared with someone else, so I stoppe
 const NO_ANSWER: &str = "I couldn't ask the Plutos desktop whether this is safe, so I stopped.";
 const NO_SHELL: &str = "I can't reach the Plutos desktop's guard, so I stopped.";
 
-const NODE_BUDGET: usize = 20_000;
-const READ_TIME: Duration = Duration::from_secs(5);
 pub(super) const FOCUS_CAP: usize = 5000;
-const MAX_DEPTH: usize = 64;
 
 // ---- The shell guard -------------------------------------------------------
 
@@ -426,12 +424,6 @@ pub struct Seen {
     pub focused: Option<ElementId>,
 }
 
-/// A window the never-show list hides whole, by app id or by title.
-fn private(w: &CompWindow, never_show: &NeverShow) -> bool {
-    let probe = bare(String::new(), "AXWindow", "", w.rect, &w.app_id, &w.title);
-    hidden_whole_app(&w.app_id, never_show) || never_show.hides(&probe)
-}
-
 fn hidden_elements(windows: &[CompWindow], ids: &[u32], name: &str) -> Vec<Element> {
     let listed: Vec<ListedWindow> = windows
         .iter()
@@ -449,86 +441,63 @@ fn hidden_elements(windows: &[CompWindow], ids: &[u32], name: &str) -> Vec<Eleme
 /// accessibility bus can't be reached: then nothing is read. Minimised
 /// windows are not on screen and are left out.
 pub fn collect<R: AtspiRead>(
-    tree: Option<&mut AtspiTree<R>>,
+    mut tree: Option<&mut AtspiTree<R>>,
     windows: &[CompWindow],
     never_show: &NeverShow,
     screens: &[Rect],
     scope: &dyn Fn(i32) -> Option<String>,
     want_focus: bool,
 ) -> Seen {
-    let on_screen: Vec<CompWindow> = windows.iter().filter(|w| !w.minimised()).cloned().collect();
-    let (private_windows, readable): (Vec<CompWindow>, Vec<CompWindow>) = on_screen
-        .iter()
-        .cloned()
-        .partition(|w| private(w, never_show));
-    let private_ids: Vec<u32> = private_windows.iter().map(|w| w.id).collect();
-    let mut unread_ids: Vec<u32> = Vec::new();
+    let plan = plan(tree.as_deref_mut(), windows, never_show, scope, false);
+    let mut unread_ids: Vec<u32> = plan.unmatched.clone();
     let mut elements: Vec<Element> = Vec::new();
     let mut partly: Vec<Element> = Vec::new();
     let mut focused = None;
 
-    match tree {
-        None => unread_ids.extend(readable.iter().map(|w| w.id)),
-        Some(tree) => {
-            tree.begin_read(windows.to_vec());
-            match tree.apps() {
-                None => unread_ids.extend(readable.iter().map(|w| w.id)),
-                Some(apps) => {
-                    let (matched, unmatched) = match_windows(&readable, &apps, scope);
-                    unread_ids.extend(unmatched);
-                    // The front window's app first, then the rest front to back.
-                    let mut order: Vec<usize> = Vec::new();
-                    for m in &matched {
-                        if !order.contains(&m.app) {
-                            order.push(m.app);
-                        }
-                    }
-                    let mut budget = Budget {
-                        nodes_left: NODE_BUDGET,
-                        deadline: Some(Instant::now() + READ_TIME),
-                    };
-                    for ai in order {
-                        let theirs: Vec<&CompWindow> = matched
-                            .iter()
-                            .filter(|m| m.app == ai)
-                            .filter_map(|m| readable.iter().find(|w| w.id == m.window))
-                            .collect();
-                        let Some(first) = theirs.first() else {
-                            continue;
-                        };
-                        let app = &apps[ai];
-                        let Some((_, roots)) = tree.read(&app.root) else {
-                            unread_ids.extend(theirs.iter().map(|w| w.id));
-                            continue;
-                        };
-                        let pid = app.pid.unwrap_or(first.pid);
-                        let ctx = AppCtx {
-                            pid,
-                            bundle: &first.app_id,
-                            never_show,
-                            screens,
-                            max_depth: MAX_DEPTH,
-                            list: true,
-                        };
-                        let read = read_app(tree, &roots, &ctx, &mut budget);
-                        elements.extend(read.elements);
-                        let listed: Vec<ListedWindow> =
-                            theirs.iter().map(|w| to_listed(w, "")).collect();
-                        let refs: Vec<&ListedWindow> = listed.iter().collect();
-                        partly.extend(hide_unread_windows(&refs, &read.surfaces, &[]));
-                        if want_focus && theirs.iter().any(|w| w.focused()) {
-                            focused = tree
-                                .focused_path(&roots, FOCUS_CAP)
-                                .map(|p| element_id(pid, &p));
-                        }
-                    }
-                }
+    if let Some(tree) = tree {
+        let mut budget = Budget {
+            nodes_left: NODE_BUDGET,
+            deadline: Some(Instant::now() + READ_TIME),
+        };
+        // The front window's app first, then the rest front to back.
+        for ai in plan.app_order() {
+            let theirs = plan.windows_of(ai);
+            let Some(first) = theirs.first() else {
+                continue;
+            };
+            let app = &plan.apps[ai];
+            let Some(roots) = &plan.roots[ai] else {
+                unread_ids.extend(theirs.iter().map(|w| w.id));
+                continue;
+            };
+            let pid = app.pid.unwrap_or(first.pid);
+            let ctx = AppCtx {
+                pid,
+                bundle: &first.app_id,
+                never_show,
+                screens,
+                max_depth: MAX_DEPTH,
+                list: true,
+            };
+            let read = read_app(tree, roots, &ctx, &mut budget);
+            elements.extend(read.elements);
+            let listed: Vec<ListedWindow> = theirs.iter().map(|w| to_listed(w, "")).collect();
+            let refs: Vec<&ListedWindow> = listed.iter().collect();
+            partly.extend(hide_unread_windows(&refs, &read.surfaces, &[]));
+            if want_focus && theirs.iter().any(|w| w.focused()) {
+                focused = tree
+                    .focused_path(roots, FOCUS_CAP)
+                    .map(|p| element_id(pid, &p));
             }
         }
     }
 
-    elements.extend(hidden_elements(&on_screen, &private_ids, ""));
-    elements.extend(hidden_elements(&on_screen, &unread_ids, UNANSWERED_NAME));
+    elements.extend(hidden_elements(&plan.on_screen, &plan.private, ""));
+    elements.extend(hidden_elements(
+        &plan.on_screen,
+        &unread_ids,
+        UNANSWERED_NAME,
+    ));
     elements.extend(partly);
     Seen {
         windows: windows.to_vec(),

@@ -177,7 +177,10 @@
                      "height": 40
                     },
                     "default": false,
-                    "children": []
+                    "children": [],
+                    "actions": [
+                     "click"
+                    ]
                    }
                   ]
                  },
@@ -215,7 +218,10 @@
                      "height": 20
                     },
                     "default": false,
-                    "children": []
+                    "children": [],
+                    "actions": [
+                     "jump"
+                    ]
                    }
                   ]
                  }

@@ -1,0 +1,16 @@
+[package]
+name = "pap-tree"
+description = "Plutos Agent Protocol: the consumer's mirror of a surface's tree, field-level diffs and the outline lines the model reads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pap-schema = { path = "../pap-schema" }
+bitflags = "~2.13"
+prost = "~0.14"
+serde = { version = "~1.0", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "~1.0"

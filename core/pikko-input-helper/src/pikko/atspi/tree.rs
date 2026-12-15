@@ -33,6 +33,9 @@ pub struct AtspiTree<R: AtspiRead> {
     /// The screen origin of the window each node is drawn in; `None` when
     /// that window did not check out.
     origin: HashMap<NodeRef, Option<Point>>,
+    /// This read asks for detail (the PAP bridge), and so follows children
+    /// on their parent's own bus only (`followed`).
+    detail: bool,
 }
 
 impl<R: AtspiRead> AtspiTree<R> {
@@ -44,17 +47,47 @@ impl<R: AtspiRead> AtspiTree<R> {
             dead: HashSet::new(),
             raws: HashMap::new(),
             origin: HashMap::new(),
+            detail: false,
         }
     }
 
     /// Starts a read: forgets what the last one saw and lets every app be
-    /// asked again.
+    /// asked again. The read is plain until `set_detail` asks for more.
     pub fn begin_read(&mut self, windows: Vec<CompWindow>) {
         self.windows = windows;
         self.dead.clear();
         self.raws.clear();
         self.origin.clear();
         self.reader.begin_read();
+        self.set_detail(false);
+    }
+
+    /// Makes this read also ask for the detail fields of `Raw` (the PAP
+    /// bridge). Call it right after `begin_read`, before anything is read.
+    /// A detailed read follows children on their parent's bus only.
+    pub fn set_detail(&mut self, on: bool) {
+        self.detail = on;
+        self.reader.set_detail(on);
+    }
+
+    /// The children of `parent` this read follows. An app names its own
+    /// children, and may name an object on another app's bus (an embedded
+    /// plug, or a hostile reference into a never-show app). A detailed read
+    /// never follows those: nothing at all is asked of the other app, and
+    /// the bridge marks the parent as cut. A plain read follows all, as
+    /// before.
+    fn followed(&self, parent: &NodeRef, kids: Vec<NodeRef>) -> Vec<NodeRef> {
+        if self.detail {
+            kids.into_iter().filter(|k| k.bus == parent.bus).collect()
+        } else {
+            kids
+        }
+    }
+
+    /// What this read already got for `n`, without asking the bus: None if
+    /// it wasn't asked for or didn't answer.
+    pub fn cached(&self, n: &NodeRef) -> Option<&Raw> {
+        self.raws.get(n).and_then(Option::as_ref)
     }
 
     /// The apps on the bus; remembers which process each one is.
@@ -101,7 +134,7 @@ impl<R: AtspiRead> AtspiTree<R> {
             if raw.states.iter().any(|s| s == "focused") {
                 return Some((path, n));
             }
-            for (i, k) in raw.children.iter().enumerate().rev() {
+            for (i, k) in self.followed(&n, raw.children).iter().enumerate().rev() {
                 let mut p = path.clone();
                 p.push(i);
                 stack.push((k.clone(), p));
@@ -203,7 +236,7 @@ impl<R: AtspiRead> Tree for AtspiTree<R> {
             frame,
             enabled,
         };
-        Some((info, raw.children))
+        Some((info, self.followed(n, raw.children)))
     }
 
     fn default_button(&mut self, window: &NodeRef) -> DefaultButton<NodeRef> {
@@ -231,7 +264,8 @@ impl<R: AtspiRead> Tree for AtspiTree<R> {
                     continue;
                 }
             }
-            stack.extend(raw.children.into_iter().rev());
+            let kids = self.followed(&n, raw.children);
+            stack.extend(kids.into_iter().rev());
         }
         if unknown {
             DefaultButton::Unknown

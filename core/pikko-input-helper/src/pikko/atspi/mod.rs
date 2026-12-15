@@ -43,6 +43,31 @@ pub struct Raw {
     /// drawn in. None if the object has no extents.
     pub rel_extents: Option<Rect>,
     pub is_default: bool,
+    // The rest is read only when the read asks for detail (the PAP bridge,
+    // `AtspiRead::set_detail`); a plain read leaves it empty.
+    /// `Accessible.Description`.
+    pub description: String,
+    /// `Text.GetText`: read only for an editable object that isn't secure
+    /// (`may_read_text`), so a password's text is never asked for.
+    pub value: Option<String>,
+    /// `Value.CurrentValue`, for sliders, spin buttons and level bars.
+    pub current_value: Option<f64>,
+    /// `Accessible.AccessibleId`: the app's own stable name for the object.
+    pub accessible_id: Option<String>,
+    /// `Action.GetActions`: the action names, e.g. "click".
+    pub actions: Vec<String>,
+}
+
+/// A password field (by role) or anything in the `secure` state: its text is
+/// never read.
+pub fn is_secure(role: &str, states: &[String]) -> bool {
+    crate::pikko::atspi_roles::is_secure_role(role) || states.iter().any(|s| s == "secure")
+}
+
+/// Whether a detailed read may ask for the object's text: only an editable
+/// object that isn't secure. Both readers ask this before `Text.GetText`.
+pub fn may_read_text(role: &str, states: &[String]) -> bool {
+    !is_secure(role, states) && states.iter().any(|s| s == "editable")
 }
 
 /// An application on the accessibility bus.
@@ -62,6 +87,11 @@ pub trait AtspiRead {
     fn insert_text(&mut self, n: &NodeRef, text: &str) -> Result<(), String>;
     /// A new read starts: per-read limits begin again.
     fn begin_read(&mut self) {}
+    /// Whether `raw` also reads the detail fields of `Raw` (description,
+    /// text, value, accessible id, actions). Off until asked for in each
+    /// read: `AtspiTree::begin_read` turns it off, so the screenshot loop's
+    /// reads cost what they did.
+    fn set_detail(&mut self, _on: bool) {}
 }
 
 struct FixtureNode {
@@ -73,8 +103,12 @@ struct FixtureNode {
 /// `{"apps":[{"name","pid","root":NODE}]}` with
 /// `NODE = {"role","name","states":[..],"extents":{"x","y","width","height"}|null,
 /// "default":bool,"children":[NODE..]}`. A node with `"unanswered":true`
-/// answers nothing (as a hung app). Nodes get bus `:fixture.<app index>` and
-/// the path `/0`, `/0/<child>`, `/0/<child>/<grandchild>`.
+/// answers nothing (as a hung app). Optional keys, given only to a detailed
+/// read: `"description"`, `"value"` (a string is the text, a number the
+/// current value), `"accessible_id"` and `"actions":[name..]`. Nodes get bus
+/// `:fixture.<app index>` and the path `/0`, `/0/<child>`,
+/// `/0/<child>/<grandchild>`. A child `{"ref":{"app":i,"path":p}}` names
+/// node `p` of app `i` instead of a node of its own.
 #[derive(Default)]
 pub struct FixtureAtspi {
     nodes: HashMap<NodeRef, FixtureNode>,
@@ -84,6 +118,10 @@ pub struct FixtureAtspi {
     pub raw_calls: Vec<NodeRef>,
     /// Every successful `insert_text`.
     pub inserted: Vec<(NodeRef, String)>,
+    /// The detail calls the real reader would have made, in order:
+    /// "Text.GetText", "Value.CurrentValue", "Action.GetActions".
+    pub detail_calls: Vec<(&'static str, NodeRef)>,
+    detail: bool,
 }
 
 fn rect_of(v: &Value) -> Option<Rect> {
@@ -143,14 +181,32 @@ impl FixtureAtspi {
             .get("children")
             .and_then(Value::as_array)
             .map_or(&[], Vec::as_slice);
-        let children: Vec<NodeRef> = (0..kids.len())
-            .map(|i| NodeRef {
-                bus: at.bus.clone(),
-                path: format!("{}/{i}", at.path),
+        // A child `{"ref":{"app":<index>,"path":<path>}}` is not a node of
+        // its own: it names another node, on any app's bus, as an app may.
+        let children: Vec<NodeRef> = kids
+            .iter()
+            .enumerate()
+            .map(|(i, k)| match k.get("ref") {
+                Some(r) => NodeRef {
+                    bus: format!(
+                        ":fixture.{}",
+                        r.get("app").and_then(Value::as_u64).unwrap_or(0)
+                    ),
+                    path: r
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                },
+                None => NodeRef {
+                    bus: at.bus.clone(),
+                    path: format!("{}/{i}", at.path),
+                },
             })
             .collect();
         let is_default = v.get("default").and_then(Value::as_bool).unwrap_or(false)
             || states.iter().any(|s| s == "default");
+        let value = v.get("value");
         let raw = Raw {
             role: str_of("role"),
             name: str_of("name"),
@@ -158,6 +214,22 @@ impl FixtureAtspi {
             children: children.clone(),
             rel_extents: v.get("extents").and_then(rect_of),
             is_default,
+            description: str_of("description"),
+            value: value.and_then(Value::as_str).map(str::to_string),
+            current_value: value.and_then(Value::as_f64),
+            accessible_id: v
+                .get("accessible_id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            actions: v
+                .get("actions")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|s| s.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
         let unanswered = v
             .get("unanswered")
@@ -167,7 +239,9 @@ impl FixtureAtspi {
         self.nodes
             .insert(at.clone(), FixtureNode { raw, unanswered });
         for (child, kv) in children.iter().zip(kids) {
-            self.add(child, kv)?;
+            if kv.get("ref").is_none() {
+                self.add(child, kv)?;
+            }
         }
         Ok(())
     }
@@ -206,10 +280,35 @@ impl AtspiRead for FixtureAtspi {
         self.raw_calls.push(n.clone());
         let f = self.nodes.get(n)?;
         if f.unanswered {
-            None
-        } else {
-            Some(f.raw.clone())
+            return None;
         }
+        let mut raw = f.raw.clone();
+        if !self.detail {
+            raw.description.clear();
+            raw.value = None;
+            raw.current_value = None;
+            raw.accessible_id = None;
+            raw.actions.clear();
+            return Some(raw);
+        }
+        // As the real reader does: the text only when it may be read, the
+        // other interfaces only when the object has them.
+        if may_read_text(&raw.role, &raw.states) {
+            self.detail_calls.push(("Text.GetText", n.clone()));
+        } else {
+            raw.value = None;
+        }
+        if raw.current_value.is_some() {
+            self.detail_calls.push(("Value.CurrentValue", n.clone()));
+        }
+        if !raw.actions.is_empty() {
+            self.detail_calls.push(("Action.GetActions", n.clone()));
+        }
+        Some(raw)
+    }
+
+    fn set_detail(&mut self, on: bool) {
+        self.detail = on;
     }
 
     fn app_roots(&mut self) -> Option<Vec<AtspiApp>> {

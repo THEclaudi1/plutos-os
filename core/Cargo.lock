@@ -2903,6 +2903,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pap-tree"
+version = "0.4.0"
+dependencies = [
+ "bitflags",
+ "pap-schema",
+ "prost",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3201,6 +3212,8 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-screen-capture-kit",
+ "pap-schema",
+ "pap-tree",
  "pikko-agent",
  "pikko-wl-protocols",
  "serde_json",
