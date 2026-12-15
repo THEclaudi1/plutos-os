@@ -12,6 +12,8 @@ declare global {
     __papProvider?: Provider;
     /** The text a fixture's long field holds, for the test to compare. */
     __papExpected?: string;
+    /** The next frame of this kind makes the host's send throw, once. */
+    __papFailKind?: string;
   }
 }
 
@@ -104,6 +106,17 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
     const wrap = el("div", { "data-pap-secure": "" });
     wrap.append(el("p", {}, "wrapped-555"));
     host.append(wrap);
+    // Labels and captions in secure places, naming things outside them.
+    const area = el("div", { "data-pap-secure": "" });
+    area.append(el("label", { for: "outside-in" }, "label-leak-42"));
+    host.append(area);
+    host.append(el("input", { id: "outside-in", "data-pap-key": "outside" }));
+    const set = el("fieldset", { "data-pap-key": "set" });
+    set.append(el("legend", { "data-pap-secure": "" }, "legend-leak-43"));
+    host.append(set);
+    const fig = el("figure", { "data-pap-key": "fig" });
+    fig.append(el("img", { alt: "chart" }), el("figcaption", { "data-pap-secure": "" }, "caption-leak-44"));
+    host.append(fig);
   },
   // A 5,000-row grid that shows about 16 rows at a time.
   grid(host) {
@@ -137,6 +150,13 @@ export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: n
   document.body.append(host);
   const frames: PapPageFrame[] = [];
   window.__papFrames = frames;
-  window.__papProvider = startProvider({ root: host, send: (f) => frames.push(f), maxPartBytes });
+  const send = (f: PapPageFrame) => {
+    if (window.__papFailKind === f.kind) {
+      window.__papFailKind = undefined;
+      throw new Error("the host refused the frame");
+    }
+    frames.push(f);
+  };
+  window.__papProvider = startProvider({ root: host, send, maxPartBytes });
   if (observe) window.__papProvider.observed(true);
 }

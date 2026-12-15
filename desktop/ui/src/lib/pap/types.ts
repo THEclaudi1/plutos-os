@@ -361,6 +361,9 @@ export interface PapSnapshotFrame extends PapFrameBase {
   documents?: string[];
 }
 
+/** One change. A change too big for one frame is sent as consecutive diff
+ * frames with `more: true` on all but the last; the host applies them as one
+ * change (it may hold orphans, or a node under two parents, in between). */
 export interface PapDiffFrame extends PapFrameBase {
   kind: "diff";
   upserts: PapPageNode[];
@@ -369,6 +372,8 @@ export interface PapDiffFrame extends PapFrameBase {
   /** Present when focus moved; 0 when nothing has focus now. */
   focus?: number;
   actions?: ActionDescriptorJson[];
+  /** More diff frames of this same change follow. */
+  more: boolean;
 }
 
 /** Delete `deleteLen` code points at `start`, then insert `insert` there. */

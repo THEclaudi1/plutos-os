@@ -68,6 +68,7 @@ fn diff(d: &pb::Diff, strings: &StringTable) -> Value {
         "actions".into(),
         d.actions.iter().map(|a| action(a, strings)).collect(),
     );
+    m.insert("more".into(), json!(d.more));
     Value::Object(m)
 }
 

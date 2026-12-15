@@ -484,7 +484,11 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
     if (v) return v;
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
-    const labels = [...(el.labels ?? [])].map(textIn).filter(Boolean).join(" ");
+    const labels = [...(el.labels ?? [])]
+      .filter((l) => !insideSecure(l))
+      .map(textIn)
+      .filter(Boolean)
+      .join(" ");
     if (labels) return clean(labels);
     const ph = clean(el.getAttribute("placeholder") ?? "");
     if (ph) return ph;
@@ -496,7 +500,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
   const caption = { FIELDSET: "legend", FIGURE: "figcaption", TABLE: "caption" }[el.tagName];
   if (caption) {
     const c = el.querySelector(`:scope > ${caption}`);
-    if (c) {
+    if (c && !insideSecure(c)) {
       const t = textIn(c);
       if (t) return t;
     }

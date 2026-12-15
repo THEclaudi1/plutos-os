@@ -61,7 +61,7 @@ export function wire(n: FullNode): PapPageNode {
  * frame alone. */
 function nodeBudget(maxBytes: number): number {
   const snapshot = frameBytes({ kind: "snapshot", root: WIDEST, nodes: [], focus: WIDEST, more: false, actions: [], documents: [] });
-  const diff = frameBytes({ kind: "diff", upserts: [], removed: [WIDEST], focus: WIDEST });
+  const diff = frameBytes({ kind: "diff", upserts: [], removed: [WIDEST], focus: WIDEST, more: false });
   return maxBytes - Math.max(snapshot, diff) - 1;
 }
 
@@ -236,13 +236,14 @@ export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: numb
  * One diff as consecutive diff frames, each at most `maxBytes` as JSON and
  * `maxNodes` upserts, in the order given (the caller puts the upserts in an
  * order that is valid after every frame). The removed ids follow the
- * upserts; focus rides on the last frame. The host chains each frame's base
- * seq to the one before, as for any frame.
+ * upserts; focus rides on the last frame. Every frame but the last has
+ * `more: true`: the host applies them as one change. Each frame's base seq
+ * chains to the one before, as for any frame.
  */
 export function splitDiff(upserts: PapPageNode[], removed: number[], focus: number | undefined, maxBytes: number, maxNodes: number): OutFrame[] {
-  const skeleton = frameBytes({ kind: "diff", upserts: [], removed: [], focus: WIDEST });
+  const skeleton = frameBytes({ kind: "diff", upserts: [], removed: [], focus: WIDEST, more: false });
   const out: Unsent<PapDiffFrame>[] = [];
-  const frame = (): Unsent<PapDiffFrame> => ({ kind: "diff", upserts: [], removed: [] });
+  const frame = (): Unsent<PapDiffFrame> => ({ kind: "diff", upserts: [], removed: [], more: true });
   let cur = frame();
   let size = skeleton;
   const room = (bytes: number, isNode: boolean) => {
@@ -263,6 +264,7 @@ export function splitDiff(upserts: PapPageNode[], removed: number[], focus: numb
     cur.removed.push(id);
   }
   if (focus !== undefined) cur.focus = focus;
+  cur.more = false;
   out.push(cur);
   return out;
 }

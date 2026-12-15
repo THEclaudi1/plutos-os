@@ -199,7 +199,10 @@ sleeping and looking again.
 
 - **Snapshot:** the full tree of a surface. Sent first and after any resync.
 - **Diff:** upserted nodes, removed ids, new focus. Unlike AccessKit, an
-  upsert carries only the fields that changed, plus the node id.
+  upsert carries only the fields that changed, plus the node id. A change
+  too big for one frame (scrolling a long page moves every node) is sent as
+  consecutive diff frames marked `more` until the last; the reader applies
+  them as one change.
 - **Text delta:** an insert or delete range inside one node's value, so
   typing in a long essay doesn't resend the essay.
 - **Settle:** the app reports busy or idle for the surface. A page load, a

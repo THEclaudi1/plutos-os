@@ -391,6 +391,7 @@ test("changing one attribute sends one field", async ({ page }) => {
   expect(diff.kind).toBe("diff");
   expect(diff.seq).toBe(before + 1);
   expect(diff.removed).toEqual([]);
+  expect(diff.more).toBe(false);
   expect(diff.upserts).toEqual([{ id: save.id, states: save.states! & ~pap.STATE.ENABLED }]);
 });
 
@@ -676,6 +677,8 @@ test("scrolling a 5,000-node page sends diffs only", async ({ page }) => {
     expect(d.upserts.length).toBeLessThanOrEqual(pap.MAX_PART_NODES);
     expect(jsonBytes(d)).toBeLessThanOrEqual(pap.MAX_PART_BYTES);
   }
+  // One change: more on every frame but the last.
+  expect(diffs.map((d) => d.more)).toEqual([...diffs.slice(1).map(() => true), false]);
   after.forEach((f, i) => expect(f.seq).toBe(from + i + 1));
   await expectMirrorMatches(page, m, after);
 });
@@ -735,7 +738,43 @@ test("secure text is never read", async ({ page }) => {
   await page.evaluate(() => window.__papProvider!.snapshot());
   await settled(page);
   const text = JSON.stringify(await frames(page));
-  for (const secret of ["777123", "pin-9911", "482913", "s3cr3t", "wrapped-555", "999000", "n3w-label"]) {
+  expect(nodes.find((n) => n.key === "outside")!.name ?? "").toBe("");
+  expect(nodes.find((n) => n.key === "set")!.name ?? "").toBe("");
+  expect(nodes.find((n) => n.key === "fig")!.name ?? "").toBe("");
+  const leaks = ["777123", "pin-9911", "482913", "s3cr3t", "wrapped-555", "999000", "n3w-label"];
+  for (const secret of [...leaks, "label-leak-42", "legend-leak-43", "caption-leak-44"]) {
     expect(text).not.toContain(secret);
   }
+});
+
+test("a send that fails part way is followed by a snapshot", async ({ page }) => {
+  await open(page, "basic");
+  const seq = await firstSnapshot(page);
+  const m = new Mirror();
+  for (const f of seq) m.apply(f);
+  await page.locator("[data-pap-key=notes]").evaluate((t) => (t as HTMLTextAreaElement).focus());
+  await page.keyboard.type("a");
+  await settled(page);
+  let from = (await frames(page)).length;
+  for (const f of (await frames(page)).slice(seq.length, from)) m.apply(f);
+  // The batch for "b" is a text delta, then a diff (the caret); the diff fails.
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.evaluate(() => (window.__papFailKind = "diff"));
+  await page.keyboard.type("b");
+  await settled(page);
+  expect(errors).toContain("the host refused the frame");
+  const partial = (await frames(page)).slice(from);
+  expect(partial.map((f) => f.kind)).toEqual(["text_delta"]);
+  for (const f of partial) m.apply(f);
+  from = (await frames(page)).length;
+  await page.keyboard.type("c");
+  await settled(page);
+  const after = (await frames(page)).slice(from);
+  // A fresh snapshot, not a delta on top of a copy that missed a frame; the
+  // refused frame kept no seq.
+  expect(after[0]).toMatchObject({ kind: "snapshot", seq: from + 1 });
+  const notes = nodesOf(after).find((n) => n.key === "notes")!;
+  expect(notes.value).toEqual({ text: "abc" });
+  await expectMirrorMatches(page, m, after);
 });

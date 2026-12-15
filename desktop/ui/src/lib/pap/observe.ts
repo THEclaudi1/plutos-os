@@ -96,8 +96,20 @@ class WebProvider implements Provider {
     const next = this.build();
     if (!next) return;
     this.retire(next);
-    this.sendSnapshot(next);
+    this.sending(() => this.sendSnapshot(next));
     this.last = next;
+  }
+
+  /** Sends a batch. If the host's send throws part way, the host's copy is
+   * unknown: the next change goes as a fresh snapshot, never as diffs or
+   * text deltas on top of a copy that missed frames. */
+  private sending(batch: () => void) {
+    try {
+      batch();
+    } catch (e) {
+      this.last = null;
+      throw e;
+    }
   }
 
   settle(busy: boolean) {
@@ -132,8 +144,10 @@ class WebProvider implements Provider {
     if (!next) return;
     const prev = this.last;
     this.retire(next);
-    if (prev) for (const f of this.diff(prev, next)) this.emit(f);
-    else this.sendSnapshot(next);
+    this.sending(() => {
+      if (prev) for (const f of this.diff(prev, next)) this.emit(f);
+      else this.sendSnapshot(next);
+    });
     this.last = next;
   };
 
@@ -178,8 +192,11 @@ class WebProvider implements Provider {
     for (const [id, el] of this.last.els) if (!next.byId.has(id)) this.builder.retire(el);
   }
 
+  /** A frame the host's send refused keeps no seq. */
   private emit(f: OutFrame) {
-    this.opts.send({ seq: ++this.seq, ...f } as PapPageFrame);
+    const seq = this.seq + 1;
+    this.opts.send({ seq, ...f } as PapPageFrame);
+    this.seq = seq;
   }
 
   private sendSnapshot(t: Tree) {

@@ -190,12 +190,19 @@ pub struct Snapshot {
     pub documents: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
 }
 /// Frame kind 3. What changed since the frame named by base_seq.
+///
+/// A change too big for one frame (64 KiB, 2,000 upserts) is sent as
+/// consecutive diff frames of that one change: every frame but the last has
+/// more = true. Each frame's base_seq is the previous frame's seq, as for any
+/// frame. A consumer applies the frames up to and including the first one
+/// with more = false as one change, and only then checks the tree (orphans,
+/// a node listed under two parents), since the tree may be in such a state
+/// between the frames of one change.
 #[derive(serde::Serialize)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Diff {
     /// Added or changed nodes: the id plus only the changed fields. At most
-    /// 2,000 per frame; a reader refuses a frame with more, so a bigger change
-    /// is sent as a snapshot.
+    /// 2,000 per frame; a reader refuses a frame with more.
     #[prost(message, repeated, tag = "1")]
     pub upserts: ::prost::alloc::vec::Vec<Node>,
     /// Ids of removed nodes. Removing a node removes its whole subtree.
@@ -212,6 +219,9 @@ pub struct Diff {
     /// same index. An index is never reused for a different verb.
     #[prost(message, repeated, tag = "5")]
     pub actions: ::prost::alloc::vec::Vec<ActionDescriptor>,
+    /// true when more diff frames of this same change follow (see above).
+    #[prost(bool, tag = "6")]
+    pub more: bool,
 }
 /// Frame kind 4. An edit inside one node's text value: delete delete_len code
 /// points at start, then insert `insert` there. Used for typing in long text
