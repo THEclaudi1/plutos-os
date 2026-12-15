@@ -407,6 +407,10 @@ export type PapPageFrame = PapSnapshotFrame | PapDiffFrame | PapTextDeltaFrame |
 export type U64String = string;
 
 export interface PapPageInvoke {
+  /** Unique for the page's lifetime. The page remembers an id until its
+   * deadline has passed: a repeat before then gets the first invoke's reply
+   * (the action runs once); after it the id is forgotten, so a repeat with
+   * the old deadline is refused "late". */
   requestId: number;
   /** Absent for an app verb called without a node. */
   node?: number;
@@ -421,6 +425,8 @@ export interface PapPageInvoke {
 }
 
 export interface PapPageResult {
+  /** The invoke's requestId; 0 for a malformed invoke that carried no
+   * readable one (answered `refused`, "Bad invoke."). */
   requestId: number;
   status: InvokeStatus;
   /** The page's own seq of the frame that shows the result; 0 when nothing

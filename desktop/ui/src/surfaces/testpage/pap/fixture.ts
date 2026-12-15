@@ -151,7 +151,9 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
       more.setAttribute("aria-expanded", more.getAttribute("aria-expanded") === "true" ? "false" : "true");
     });
     const lines = el("ul", { "aria-label": "Lines", "data-pap-key": "lines" });
-    host.append(count, off, name, pw, more, lines);
+    // An ARIA slider the app draws: no value the page can set.
+    const dial = el("div", { role: "slider", tabindex: "0", "aria-label": "Volume", "aria-valuenow": "5", "data-pap-key": "dial" });
+    host.append(count, off, name, pw, more, lines, dial);
   },
   // A 5,000-row grid that shows about 16 rows at a time.
   grid(host) {

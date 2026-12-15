@@ -869,6 +869,20 @@ test("set_value_fires_input_and_change", async ({ page }) => {
   expect(await page.locator("[data-pap-key=pw]").inputValue()).toBe("hunter2-secret");
   expect(JSON.stringify(r)).not.toContain("hunter2");
   expect(await log(page)).toEqual(["name input", "name change"]);
+  // Not offered where the page could never set it: an ARIA slider.
+  expect(keyed(seq, "dial").actions ?? []).not.toContain(V.set_value);
+  expect((await invoke(page, { node: keyed(seq, "dial").id, action: V.set_value, params: { value: 9 } })).status).toBe("refused");
+});
+
+test("set_value never overwrites a secure part", async ({ page }) => {
+  await open(page, "secure");
+  const seq = await firstSnapshot(page);
+  const draft = keyed(seq, "draft");
+  const r = await invoke(page, { node: draft.id, action: V.set_value, params: { value: "replaced" } });
+  expect(r.status).toBe("refused");
+  expect(JSON.stringify(r)).not.toContain("pin-9911");
+  expect(await page.locator("[data-pap-key=draft] [data-pap-secure]").textContent()).toBe("pin-9911");
+  expect(await page.locator("[data-pap-key=draft]").textContent()).toBe("hello pin-9911 world");
 });
 
 test("expand_is_idempotent", async ({ page }) => {
@@ -966,6 +980,17 @@ test("app_verb_runs_and_returns_undo_token", async ({ page }) => {
   expect(undo).not.toHaveProperty("undoToken");
   await expect(page.locator("#line-1")).toHaveCount(0);
   expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
+  // An undo verb is a change with no undo, whatever the app declares.
+  const at2 = (await frames(page)).length;
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb(
+      { id: "sheet.undo", label: "Undo", params: [{ name: "token", kind: "string" }], risk: "send", undo: "app" },
+      async () => ({ status: "done" }),
+    );
+  });
+  await expect
+    .poll(async () => (await frames(page)).slice(at2).flatMap((f) => (f.kind === "diff" ? (f.actions ?? []) : [])))
+    .toEqual([{ index: 102, id: "sheet.undo", label: "Undo", params: [{ name: "token", kind: "string" }], risk: "change", undo: "none" }]);
   // Its token is a string param: anything else is refused, never run.
   expect((await invoke(page, { action: 101, params: { token: 1 } })).status).toBe("refused");
   expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
@@ -1044,6 +1069,21 @@ test("unknown_verb_is_refused", async ({ page }) => {
     stop();
   });
   expect((await invoke(page, { action: 102 })).status).toBe("refused");
+  // An app verb is called without a node.
+  expect(await invoke(page, { node: count.id, action: 100, params: { text: "x" } })).toMatchObject({ status: "refused" });
+  // A malformed invoke is refused with the request id it carried, if any.
+  const bad = await page.evaluate(() => {
+    const p = window.__papProvider!;
+    const deadlineUnixMs = String(Date.now() + 2000);
+    return Promise.all([
+      p.invoke({ requestId: "x", action: 1, params: {}, deadlineUnixMs } as unknown as PapPageInvoke),
+      p.invoke({ requestId: 4321, action: "press", params: {}, deadlineUnixMs } as unknown as PapPageInvoke),
+    ]);
+  });
+  expect(bad).toEqual([
+    { requestId: 0, status: "refused", resultSeq: 0, message: "Bad invoke." },
+    { requestId: 4321, status: "refused", resultSeq: 0, message: "Bad invoke." },
+  ]);
   for (const params of [{}, { text: 5 }, { text: "x", other: "y" }]) {
     expect(await invoke(page, { action: 100, params }), JSON.stringify(params)).toMatchObject({ status: "refused" });
   }
@@ -1191,4 +1231,66 @@ test("verb_indices_start_at_100_and_are_never_reused", async ({ page }) => {
   await page.evaluate(() => window.__papProvider!.snapshot());
   const snap = await firstSnapshot(page, at);
   expect(snap.flatMap((f) => (f.kind === "snapshot" ? (f.actions ?? []) : [])).map((a) => a.index)).toEqual([101, 102, 103]);
+});
+
+test("a hung verb never keeps other invokes from a reply", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const count = keyed(seq, "count").id;
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb({ id: "doc.hang", label: "Hang", params: [], risk: "read", undo: "none" }, () => new Promise(() => {}));
+  });
+  // Queued behind it: answered late at its own deadline, never run.
+  const queued = await page.evaluate((node) => {
+    const p = window.__papProvider!;
+    const t0 = Date.now();
+    void p.invoke({ requestId: 1, action: 100, params: {}, deadlineUnixMs: String(t0 + 400) });
+    return p
+      .invoke({ requestId: 2, node, action: 1, params: {}, deadlineUnixMs: String(t0 + 100) })
+      .then((r) => ({ r, ms: Date.now() - t0 }));
+  }, count);
+  expect(queued.r).toEqual({ requestId: 2, status: "refused", resultSeq: 0, message: "late" });
+  expect(queued.ms).toBeLessThan(400);
+  // Past the hung verb's deadline: refused busy at once, the hung id too.
+  const busy = await page.evaluate(async (node) => {
+    await new Promise((r) => setTimeout(r, 450));
+    const p = window.__papProvider!;
+    const deadlineUnixMs = String(Date.now() + 2000);
+    const t0 = Date.now();
+    const rs = await Promise.all([
+      p.invoke({ requestId: 3, node, action: 1, params: {}, deadlineUnixMs }),
+      p.invoke({ requestId: 1, action: 100, params: {}, deadlineUnixMs }),
+    ]);
+    return { rs, ms: Date.now() - t0 };
+  }, count);
+  expect(busy.rs.map((r) => [r.requestId, r.status, r.message])).toEqual([
+    [3, "refused", "busy"],
+    [1, "refused", "busy"],
+  ]);
+  expect(busy.ms).toBeLessThan(100);
+  expect(await log(page)).toEqual([]);
+});
+
+test("a request id is forgotten once its deadline has passed", async ({ page }) => {
+  await open(page, "actions");
+  await firstSnapshot(page);
+  await registerLines(page);
+  const deadline = await page.evaluate(() => String(Date.now() + 150));
+  const first = await invoke(page, { requestId: 5000, action: 100, params: { text: "one" }, deadlineUnixMs: deadline });
+  expect(first).toMatchObject({ requestId: 5000, status: "done", undoToken: "line-1" });
+  await page.waitForTimeout(250);
+  // The same invoke again: late, never run.
+  expect(await invoke(page, { requestId: 5000, action: 100, params: { text: "one" }, deadlineUnixMs: deadline })).toEqual({
+    requestId: 5000,
+    status: "refused",
+    resultSeq: 0,
+    message: "late",
+  });
+  expect(await runs(page)).toEqual(["add one"]);
+  // A host that numbers its ids from 1 again is not refused for good.
+  expect(await invoke(page, { requestId: 5000, action: 100, params: { text: "two" } })).toMatchObject({
+    status: "done",
+    undoToken: "line-2",
+  });
+  expect(await runs(page)).toEqual(["add one", "add two"]);
 });
