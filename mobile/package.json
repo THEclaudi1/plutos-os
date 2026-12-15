@@ -19,6 +19,7 @@
     "@react-native/new-app-screen": "0.89.0",
     "react": "19.3.0",
     "react-native": "0.89.0",
+    "react-native-device-info": "^15.0.2",
     "react-native-get-random-values": "2.1.0",
     "react-native-keychain": "^11.0.0",
     "react-native-safe-area-context": "^5.5.2",
