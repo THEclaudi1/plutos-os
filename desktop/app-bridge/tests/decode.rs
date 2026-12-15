@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pikko_app_bridge::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppError, AppId, AppNs, CalcEvalReply, CalcState,
-    CalcTab, EvalMode, FileResultView, MAX_MESSAGE_BYTES, PasteMode, allowed, decode,
+    CalcTab, EvalMode, FileResultView, MAX_MESSAGE_BYTES, MAX_PAP_MESSAGE_BYTES, PasteMode,
+    allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -79,11 +80,12 @@ fn unknown_field_rejected() {
 #[test]
 fn over_64k_rejected_before_parsing() {
     assert_eq!(MAX_MESSAGE_BYTES, 65_536);
-    // Not even JSON: a size error proves nothing was parsed.
-    let raw = "x".repeat(MAX_MESSAGE_BYTES + 1);
+    // Not even JSON: a size error proves nothing was parsed. A PAP frame may
+    // be a little over 64 KiB (tests/pap.rs), so that is the parse cap.
+    let raw = "x".repeat(MAX_PAP_MESSAGE_BYTES + 1);
     assert_eq!(decode(AppId::Files, &raw), Err(AppError::TooLarge));
     // Exactly at the cap is parsed (and here is malformed, not too large).
-    let at = "x".repeat(MAX_MESSAGE_BYTES);
+    let at = "x".repeat(MAX_PAP_MESSAGE_BYTES);
     assert!(matches!(
         decode(AppId::Files, &at),
         Err(AppError::Malformed(_))
@@ -445,7 +447,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        273,
+        277,
         "{call_inline}"
     );
 
@@ -536,6 +538,7 @@ fn bindings_are_current() {
     pikko_app_bridge::NotesEvent::export_all(&cfg).unwrap();
     pikko_app_bridge::ViewerInfoReply::export_all(&cfg).unwrap();
     pikko_app_bridge::ViewerChunk::export_all(&cfg).unwrap();
+    pikko_app_bridge::PapHostEvent::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());

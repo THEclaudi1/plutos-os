@@ -26,6 +26,7 @@ mod input;
 mod language;
 mod net;
 mod notify;
+mod pap;
 mod phone;
 mod power;
 mod print;
@@ -51,12 +52,12 @@ pub use bluetooth::{BtDeviceView, BtKind, BtListReply, BtPromptKind, BtPromptVie
 pub use call::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppId, AppNs, CalcEvalReply, CalcGroupingReply,
     CalcLoadReply, CalcState, CalcTab, CamMode, ConvCategory, ConvertCall, ConvertState, EvalMode,
-    ExportFormat, FileResultView, GroupingView, HandoffStep, HistoryRow, HwCall, MixName, NoteRow,
-    NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary, OfficeTemplate,
-    PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered, Repeat,
-    SETTINGS_PAGES, ScanEnhance, SettingsEvent, SheetChartKind, SheetEdit, SheetExportFormat,
-    SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk, ViewerInfoReply,
-    ViewerPdfInfoReply, allowed,
+    ExportFormat, FileResultView, GroupingView, HandoffStep, HistoryRow, HwCall, MAX_OFFICE_TABS,
+    MixName, NoteRow, NoteView, NotesCloudChoice, NotesEvent, NotesListReply, NotesSummary,
+    OfficeTemplate, PasteMode, PhotoCrop, PhotoEdits, PhotoGroupBy, PrefKey, PrefValue, Recovered,
+    Repeat, SETTINGS_PAGES, ScanEnhance, SettingsEvent, SheetChartKind, SheetEdit,
+    SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk,
+    ViewerInfoReply, ViewerPdfInfoReply, allowed,
 };
 pub use decode::{
     AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
@@ -73,6 +74,14 @@ pub use language::{
 };
 pub use net::{HiddenSecurity, LinkView, ProxyMode, WifiListReply, WifiNetView};
 pub use notify::{NotifyAppView, NotifyRule, NotifyRulesReply};
+pub use pap::{
+    MAX_PAGE_ID, MAX_PAP_DOCUMENTS, MAX_PAP_MESSAGE_BYTES, MAX_PAP_REQUEST_ID,
+    MAX_PAP_RESULT_MESSAGE_BYTES, PapActivatedFrame, PapDiffFrame, PapHostEvent, PapInvokeStatus,
+    PapPageFrame, PapPageInvoke, PapPageNode, PapPageResult, PapParam, PapParamKind, PapRect,
+    PapRelationJson, PapRelationKind, PapRisk, PapRole, PapSettleFrame, PapSnapshotFrame,
+    PapTextDeltaFrame, PapTextInfoJson, PapUndoKind, PapValueJson, ParamSpecView,
+    VerbDescriptorView, pap_invoke_event, pap_observed_event, pap_resync_event,
+};
 pub use phone::{PhoneInfoReply, PhoneLevel, PhonePairing, PhoneQrReply, PhoneView};
 pub use pikko_bridge::PlugChoice;
 pub use pikko_bridge::{AgentCard, MAX_MESSAGE_BYTES, Reply};

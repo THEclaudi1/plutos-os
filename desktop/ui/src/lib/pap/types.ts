@@ -1,6 +1,9 @@
 // The PAP page <-> host JSON contract (F13): what a web page's provider
-// (src/lib/pap) sends its host, and what the host sends it. Written by hand
-// from docs/design/pap/pap-v1.proto, whose rules it follows:
+// (src/lib/pap) sends its host, and what the host sends it. The types are
+// the app bridge's own (desktop/app-bridge/src/pap.rs, exported by ts-rs to
+// src/gen/apps), so the page and the host that checks every frame share one
+// source; this file re-exports them under the provider's names and keeps the
+// constants and tables. The rules, from docs/design/pap/pap-v1.proto:
 //
 // - Field names are the proto's in camelCase. Strings go inline (`key`,
 //   `roleRaw`, `name`, `description`, `label`), never as string-table refs:
@@ -17,8 +20,19 @@
 // - Text offsets (text_delta, text info) count Unicode code points, never
 //   UTF-16 units (text.ts converts at the DOM boundary).
 //
-// tests/pap-provider.spec.ts checks every interface here against the proto's
-// field set, and the tables against the proto's enums and pap-schema.
+// tests/pap-provider.spec.ts checks every generated type against the proto's
+// field set, and the tables here against the proto's enums and pap-schema;
+// the checks at the end of this file hold the tables to the generated types.
+
+import type { PapPageFrame as GenPageFrame } from "../../gen/apps/PapPageFrame";
+import type { PapRole as GenRole } from "../../gen/apps/PapRole";
+import type { PapParamKind } from "../../gen/apps/PapParamKind";
+import type { PapRisk } from "../../gen/apps/PapRisk";
+import type { PapUndoKind } from "../../gen/apps/PapUndoKind";
+import type { PapInvokeStatus } from "../../gen/apps/PapInvokeStatus";
+import type { PapRelationKind } from "../../gen/apps/PapRelationKind";
+import type { VerbDescriptorView } from "../../gen/apps/VerbDescriptorView";
+import type { ParamSpecView } from "../../gen/apps/ParamSpecView";
 
 /** No frame is larger than this as JSON, in UTF-8 bytes. */
 export const MAX_PART_BYTES = 64 * 1024;
@@ -262,175 +276,61 @@ export const RELATION_KINDS = ["labelled_by", "controls", "error_message"] as co
 export type RelationKind = (typeof RELATION_KINDS)[number];
 
 // ---------------------------------------------------------------------------
-// The tree
+// The tree, actions, frames and invokes: the app bridge's types
 // ---------------------------------------------------------------------------
 
 /** A node's value: text or a number, at most one set. `{}` (in a diff) means
  * the node has no value now. Never sent on a node with STATE.SECURE. */
-export interface PapValueJson {
-  text?: string;
-  number?: number;
-}
-
+export type { PapValueJson } from "../../gen/apps/PapValueJson";
 /** Surface pixels (CSS px x devicePixelRatio), relative to the surface's
  * top-left corner; x and y may be negative, w and h never are. */
-export interface PapRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface PapRelationJson {
-  kind: RelationKind;
-  targets: number[];
-}
-
+export type { PapRect } from "../../gen/apps/PapRect";
+export type { PapRelationJson } from "../../gen/apps/PapRelationJson";
 /** Caret and selection of a text value, in code points; sent whole when any
  * of it changes. `{}` means no caret now. */
-export interface PapTextInfoJson {
-  caret?: number;
-  selectionStart?: number;
-  selectionEnd?: number;
-  lineStarts?: number[];
-}
-
+export type { PapTextInfoJson } from "../../gen/apps/PapTextInfoJson";
 /** One node. In a snapshot it has every field that is not at its default;
  * in a diff it is an upsert: the id plus only the fields that changed (a
- * field back at its default is sent as "", 0, [] or {}). */
-export interface PapPageNode {
-  id: number;
-  key?: string;
-  role?: PapRole;
-  roleRaw?: string;
-  name?: string;
-  description?: string;
-  value?: PapValueJson;
-  states?: number;
-  bounds?: PapRect;
-  children?: number[];
-  /** Action indices: STANDARD_VERBS (1-9), app verbs FIRST_APP_VERB and up. */
-  actions?: number[];
-  relations?: PapRelationJson[];
-  text?: PapTextInfoJson;
-  /** On a list, grid or table sent viewport-only: the total row count, of
-   * which only the visible rows are children. Also set to the original child
-   * count when a children list too long for a frame is cut. */
-  rowCount?: number;
-}
+ * field back at its default is sent as "", 0, [] or {}). On a list, grid or
+ * table sent viewport-only, `rowCount` is the total row count, of which only
+ * the visible rows are children; it is also set to the original child count
+ * when a children list too long for a frame is cut. */
+export type { PapPageNode } from "../../gen/apps/PapPageNode";
 
-// ---------------------------------------------------------------------------
-// Actions
-// ---------------------------------------------------------------------------
+export type ParamSpecJson = ParamSpecView;
+export type ActionDescriptorJson = VerbDescriptorView;
 
-export interface ParamSpecJson {
-  name: string;
-  kind: ParamKind;
-  /** For "one_of" only. */
-  choices?: string[];
-}
-
-export interface ActionDescriptorJson {
-  index: number;
-  id: string;
-  label: string;
-  params: ParamSpecJson[];
-  risk: Risk;
-  undo: UndoKind;
-  shortcut?: string;
-}
-
-// ---------------------------------------------------------------------------
-// Frames (page -> host)
-// ---------------------------------------------------------------------------
-
-interface PapFrameBase {
-  /** The page's own frame number, from 1. */
-  seq: number;
-}
-
-export interface PapSnapshotFrame extends PapFrameBase {
-  kind: "snapshot";
-  root: number;
-  nodes: PapPageNode[];
-  /** On the last part: the focused node, absent or 0 when none. */
-  focus?: number;
-  actions?: ActionDescriptorJson[];
-  /** true on every part but the last. */
-  more: boolean;
-  documents?: string[];
-}
-
+/** Every frame a page sends, tagged by `kind`, numbered from 1 in `seq`. */
+export type PapPageFrame = GenPageFrame;
+/** A snapshot part; `more` is true on every part but the last. */
+export type PapSnapshotFrame = Extract<PapPageFrame, { kind: "snapshot" }>;
 /** One change. A change too big for one frame is sent as consecutive diff
  * frames with `more: true` on all but the last; the host applies them as one
- * change (it may hold orphans, or a node under two parents, in between). */
-export interface PapDiffFrame extends PapFrameBase {
-  kind: "diff";
-  upserts: PapPageNode[];
-  /** Removed nodes; removing one removes its subtree. */
-  removed: number[];
-  /** Present when focus moved; 0 when nothing has focus now. */
-  focus?: number;
-  actions?: ActionDescriptorJson[];
-  /** More diff frames of this same change follow. */
-  more: boolean;
-}
-
+ * change (it may hold orphans, or a node under two parents, in between).
+ * `focus` is present when focus moved, 0 when nothing has focus now. */
+export type PapDiffFrame = Extract<PapPageFrame, { kind: "diff" }>;
 /** Delete `deleteLen` code points at `start`, then insert `insert` there. */
-export interface PapTextDeltaFrame extends PapFrameBase {
-  kind: "text_delta";
-  node: number;
-  start: number;
-  deleteLen: number;
-  insert: string;
-}
-
-export interface PapSettleFrame extends PapFrameBase {
-  kind: "settle";
-  busy: boolean;
-}
-
-export interface PapActivatedFrame extends PapFrameBase {
-  kind: "activated";
-  node: number;
-  byUser: boolean;
-}
-
-export type PapPageFrame = PapSnapshotFrame | PapDiffFrame | PapTextDeltaFrame | PapSettleFrame | PapActivatedFrame;
-
-// ---------------------------------------------------------------------------
-// Invokes (host -> page) and their results (page -> host)
-// ---------------------------------------------------------------------------
+export type PapTextDeltaFrame = Extract<PapPageFrame, { kind: "text_delta" }>;
+export type PapSettleFrame = Extract<PapPageFrame, { kind: "settle" }>;
+export type PapActivatedFrame = Extract<PapPageFrame, { kind: "activated" }>;
 
 /** A u64 as a decimal string, the proto3 JSON form of uint64: a JS number
  * would round past 2^53 without a word, a string can't. */
 export type U64String = string;
 
-export interface PapPageInvoke {
-  requestId: number;
-  /** Absent for an app verb called without a node. */
-  node?: number;
-  /** The action's index in this page's own space. */
-  action: number;
-  params: Record<string, string | number | boolean>;
-  /** The change (a UUID in text form) the action belongs to, if any. */
-  changeId?: string;
-  /** Wall-clock Unix ms (u64) after which the page must not start the
-   * action; see isLate. */
-  deadlineUnixMs: U64String;
-}
-
-export interface PapPageResult {
-  requestId: number;
-  status: InvokeStatus;
-  /** The page's own seq of the frame that shows the result; 0 when nothing
-   * changed. The host translates it. */
-  resultSeq: number;
-  /** For undo "app": a token of at most 256 bytes (UTF-8). */
-  undoToken?: string;
-  /** Why it was refused or failed; "late" for a late invoke. */
-  message?: string;
-}
+/** An action the host asks for (the `pap_invoke` event). `requestId` is
+ * unique for the page's lifetime: the page remembers it until its deadline
+ * has passed, so a repeat before then gets the first invoke's reply (the
+ * action runs once) and one after it is refused "late". `deadlineUnixMs` is
+ * a U64String; see isLate. */
+export type { PapPageInvoke } from "../../gen/apps/PapPageInvoke";
+/** How an invoke went (`pap_result`). `resultSeq` is the page's own seq of
+ * the frame that shows the result, 0 when nothing changed; an `undoToken` is
+ * at most 256 bytes (UTF-8); `message` says why it was refused or failed
+ * ("late" for a late invoke). */
+export type { PapPageResult } from "../../gen/apps/PapPageResult";
+/** What the host tells a page: `pap_invoke` and `pap_observed`. */
+export type { PapHostEvent } from "../../gen/apps/PapHostEvent";
 
 const U64_MAX = (1n << 64n) - 1n;
 
@@ -444,3 +344,19 @@ export function isLate(deadlineUnixMs: U64String, nowMs: number = Date.now()): b
   if (deadline > U64_MAX) return true;
   return BigInt(Math.floor(nowMs)) > deadline;
 }
+
+// ---------------------------------------------------------------------------
+// The tables are the generated types' values, no more and no fewer
+// ---------------------------------------------------------------------------
+
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+type Assert<T extends true> = T;
+/** Does not compile when a table here and the app bridge's type disagree. */
+export type TablesMatchTheBridge = [
+  Assert<Same<PapRole, GenRole>>,
+  Assert<Same<ParamKind, PapParamKind>>,
+  Assert<Same<Risk, PapRisk>>,
+  Assert<Same<UndoKind, PapUndoKind>>,
+  Assert<Same<InvokeStatus, PapInvokeStatus>>,
+  Assert<Same<RelationKind, PapRelationKind>>,
+];

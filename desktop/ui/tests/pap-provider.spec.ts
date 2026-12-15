@@ -1,4 +1,5 @@
-// The PAP web provider (src/lib/pap): the page <-> host JSON contract against
+// The PAP web provider (src/lib/pap): the page <-> host JSON contract (the
+// app bridge's types, generated into src/gen/apps) against
 // docs/design/pap/pap-v1.proto, the frames it sends for the fixture pages in
 // src/surfaces/testpage/pap/fixture.ts (window.__papFrames), and how it runs
 // the invokes it is sent (standard verbs and app verbs).
@@ -6,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
-import { mount } from "./harness";
+import { clearCalls, mount } from "./harness";
 import * as pap from "../src/lib/pap/types";
 import type {
   PapPageFrame,
@@ -22,10 +23,11 @@ import { cpLength, cpToUtf16, splitText, textDelta, utf16ToCp } from "../src/lib
 const REPO = resolve(import.meta.dirname, "../../..");
 const PROTO = readFileSync(resolve(REPO, "docs/design/pap/pap-v1.proto"), "utf8");
 const TYPES = readFileSync(resolve(import.meta.dirname, "../src/lib/pap/types.ts"), "utf8");
+const GEN = resolve(import.meta.dirname, "../src/gen/apps");
 const SCHEMA_LIB = readFileSync(resolve(REPO, "core/pap-schema/src/lib.rs"), "utf8");
 
 // ---------------------------------------------------------------------------
-// Reading the proto and types.ts
+// Reading the proto and the generated types
 // ---------------------------------------------------------------------------
 
 /** Every message's field names (oneof members included, reserved left out),
@@ -59,28 +61,34 @@ function protoEnum(name: string): [string, number][] {
   return [...block.matchAll(/(\w+)\s*=\s*(\d+)\s*;/g)].map((v) => [v[1]!, Number(v[2])]);
 }
 
-/** The property names an interface in types.ts declares (its own and those
- * of the interfaces it extends there). */
+/** The property names of a generated type (src/gen/apps/<name>.ts, an
+ * object type the app bridge exports with ts-rs). */
 function tsFields(name: string): string[] {
-  const file = ts.createSourceFile("types.ts", TYPES, ts.ScriptTarget.Latest, true);
-  const decls = new Map<string, ts.InterfaceDeclaration>();
+  const file = ts.createSourceFile(`${name}.ts`, readFileSync(resolve(GEN, `${name}.ts`), "utf8"), ts.ScriptTarget.Latest, true);
+  let lit: ts.TypeLiteralNode | undefined;
   file.forEachChild((n) => {
-    if (ts.isInterfaceDeclaration(n)) decls.set(n.name.text, n);
+    if (ts.isTypeAliasDeclaration(n) && n.name.text === name && ts.isTypeLiteralNode(n.type)) lit = n.type;
   });
-  const walk = (n: string): string[] => {
-    const d = decls.get(n);
-    if (!d) throw new Error(`types.ts has no interface ${n}`);
-    const own = d.members.flatMap((m) => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : []));
-    const inherited = (d.heritageClauses ?? []).flatMap((h) => h.types.flatMap((t) => walk(t.expression.getText(file))));
-    return [...inherited, ...own];
-  };
-  return walk(name);
+  if (!lit) throw new Error(`src/gen/apps has no object type ${name}`);
+  return lit.members.flatMap((m) => (m.name && (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) ? [m.name.text] : []));
+}
+
+/** The names types.ts declares itself (interfaces and type aliases), not
+ * those it re-exports. */
+function ownDeclarations(): string[] {
+  const file = ts.createSourceFile("types.ts", TYPES, ts.ScriptTarget.Latest, true);
+  const out: string[] = [];
+  file.forEachChild((n) => {
+    if (ts.isInterfaceDeclaration(n) || ts.isTypeAliasDeclaration(n)) out.push(n.name.text);
+  });
+  return out;
 }
 
 const camel = (s: string) => s.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase());
 const upperCamel = (s: string) => s.toLowerCase().replace(/(^|_)([a-z0-9])/g, (_, _u: string, c: string) => c.toUpperCase());
 
-/** Proto message -> the types.ts interface that is its JSON twin. */
+/** Proto message -> the generated type that is its JSON twin. A frame's twin
+ * is its body: types.ts adds `kind` (PapPageFrame is tagged by it). */
 const TWINS: Record<string, string> = {
   Node: "PapPageNode",
   Value: "PapValueJson",
@@ -92,8 +100,8 @@ const TWINS: Record<string, string> = {
   TextDelta: "PapTextDeltaFrame",
   Settle: "PapSettleFrame",
   Activated: "PapActivatedFrame",
-  ActionDescriptor: "ActionDescriptorJson",
-  ParamSpec: "ParamSpecJson",
+  ActionDescriptor: "VerbDescriptorView",
+  ParamSpec: "ParamSpecView",
   Invoke: "PapPageInvoke",
   InvokeResult: "PapPageResult",
 };
@@ -254,7 +262,7 @@ test("contract names match pap-v1.proto", () => {
   // has a twin or is listed as having none.
   for (const [message, fields] of messages) {
     expect(fields.length, `${message} field lines`).toBe(numbered.get(message));
-    expect(message in TWINS || NO_TWIN.has(message), `${message} has a twin in types.ts`).toBe(true);
+    expect(message in TWINS || NO_TWIN.has(message), `${message} has a twin in src/gen/apps`).toBe(true);
   }
   for (const [message, twin] of Object.entries(TWINS)) {
     const fields = messages.get(message);
@@ -266,6 +274,12 @@ test("contract names match pap-v1.proto", () => {
     expect([...got].sort(), `${twin} mirrors ${message}`).toEqual([...want].sort());
   }
   expect(tsFields("PapPageInvoke")).not.toContain("waitFor");
+  // types.ts declares none of the twins itself: it re-exports the bridge's.
+  const own = ownDeclarations();
+  for (const twin of [...Object.values(TWINS), "ActionDescriptorJson", "ParamSpecJson"]) {
+    if (own.includes(twin)) expect(TYPES, `${twin} in types.ts`).toMatch(new RegExp(`export type ${twin} = (Extract<|\\w+;)`));
+  }
+  expect(TYPES).not.toMatch(/^export interface /m);
 
   // Roles: AccessKit's variant names with the proto's numbers, ROLE_DESKTOP
   // = 1000 included.
@@ -869,6 +883,20 @@ test("set_value_fires_input_and_change", async ({ page }) => {
   expect(await page.locator("[data-pap-key=pw]").inputValue()).toBe("hunter2-secret");
   expect(JSON.stringify(r)).not.toContain("hunter2");
   expect(await log(page)).toEqual(["name input", "name change"]);
+  // Not offered where the page could never set it: an ARIA slider.
+  expect(keyed(seq, "dial").actions ?? []).not.toContain(V.set_value);
+  expect((await invoke(page, { node: keyed(seq, "dial").id, action: V.set_value, params: { value: 9 } })).status).toBe("refused");
+});
+
+test("set_value never overwrites a secure part", async ({ page }) => {
+  await open(page, "secure");
+  const seq = await firstSnapshot(page);
+  const draft = keyed(seq, "draft");
+  const r = await invoke(page, { node: draft.id, action: V.set_value, params: { value: "replaced" } });
+  expect(r.status).toBe("refused");
+  expect(JSON.stringify(r)).not.toContain("pin-9911");
+  expect(await page.locator("[data-pap-key=draft] [data-pap-secure]").textContent()).toBe("pin-9911");
+  expect(await page.locator("[data-pap-key=draft]").textContent()).toBe("hello pin-9911 world");
 });
 
 test("expand_is_idempotent", async ({ page }) => {
@@ -966,6 +994,17 @@ test("app_verb_runs_and_returns_undo_token", async ({ page }) => {
   expect(undo).not.toHaveProperty("undoToken");
   await expect(page.locator("#line-1")).toHaveCount(0);
   expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
+  // An undo verb is a change with no undo, whatever the app declares.
+  const at2 = (await frames(page)).length;
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb(
+      { id: "sheet.undo", label: "Undo", params: [{ name: "token", kind: "string" }], risk: "send", undo: "app" },
+      async () => ({ status: "done" }),
+    );
+  });
+  await expect
+    .poll(async () => (await frames(page)).slice(at2).flatMap((f) => (f.kind === "diff" ? (f.actions ?? []) : [])))
+    .toEqual([{ index: 102, id: "sheet.undo", label: "Undo", params: [{ name: "token", kind: "string" }], risk: "change", undo: "none" }]);
   // Its token is a string param: anything else is refused, never run.
   expect((await invoke(page, { action: 101, params: { token: 1 } })).status).toBe("refused");
   expect(await runs(page)).toEqual(["add Hello", "undo line-1"]);
@@ -1044,6 +1083,21 @@ test("unknown_verb_is_refused", async ({ page }) => {
     stop();
   });
   expect((await invoke(page, { action: 102 })).status).toBe("refused");
+  // An app verb is called without a node.
+  expect(await invoke(page, { node: count.id, action: 100, params: { text: "x" } })).toMatchObject({ status: "refused" });
+  // A malformed invoke is refused with the request id it carried, if any.
+  const bad = await page.evaluate(() => {
+    const p = window.__papProvider!;
+    const deadlineUnixMs = String(Date.now() + 2000);
+    return Promise.all([
+      p.invoke({ requestId: "x", action: 1, params: {}, deadlineUnixMs } as unknown as PapPageInvoke),
+      p.invoke({ requestId: 4321, action: "press", params: {}, deadlineUnixMs } as unknown as PapPageInvoke),
+    ]);
+  });
+  expect(bad).toEqual([
+    { requestId: 0, status: "refused", resultSeq: 0, message: "Bad invoke." },
+    { requestId: 4321, status: "refused", resultSeq: 0, message: "Bad invoke." },
+  ]);
   for (const params of [{}, { text: 5 }, { text: "x", other: "y" }]) {
     expect(await invoke(page, { action: 100, params }), JSON.stringify(params)).toMatchObject({ status: "refused" });
   }
@@ -1191,4 +1245,178 @@ test("verb_indices_start_at_100_and_are_never_reused", async ({ page }) => {
   await page.evaluate(() => window.__papProvider!.snapshot());
   const snap = await firstSnapshot(page, at);
   expect(snap.flatMap((f) => (f.kind === "snapshot" ? (f.actions ?? []) : [])).map((a) => a.index)).toEqual([101, 102, 103]);
+});
+
+test("a hung verb never keeps other invokes from a reply", async ({ page }) => {
+  await open(page, "actions");
+  const seq = await firstSnapshot(page);
+  const count = keyed(seq, "count").id;
+  await page.evaluate(() => {
+    window.__papVerbs!.registerVerb({ id: "doc.hang", label: "Hang", params: [], risk: "read", undo: "none" }, () => new Promise(() => {}));
+  });
+  // Queued behind it: answered late at its own deadline, never run.
+  const queued = await page.evaluate((node) => {
+    const p = window.__papProvider!;
+    const t0 = Date.now();
+    void p.invoke({ requestId: 1, action: 100, params: {}, deadlineUnixMs: String(t0 + 400) });
+    return p
+      .invoke({ requestId: 2, node, action: 1, params: {}, deadlineUnixMs: String(t0 + 100) })
+      .then((r) => ({ r, ms: Date.now() - t0 }));
+  }, count);
+  expect(queued.r).toEqual({ requestId: 2, status: "refused", resultSeq: 0, message: "late" });
+  expect(queued.ms).toBeLessThan(400);
+  // Past the hung verb's deadline: refused busy at once, the hung id too.
+  const busy = await page.evaluate(async (node) => {
+    await new Promise((r) => setTimeout(r, 450));
+    const p = window.__papProvider!;
+    const deadlineUnixMs = String(Date.now() + 2000);
+    const t0 = Date.now();
+    const rs = await Promise.all([
+      p.invoke({ requestId: 3, node, action: 1, params: {}, deadlineUnixMs }),
+      p.invoke({ requestId: 1, action: 100, params: {}, deadlineUnixMs }),
+    ]);
+    return { rs, ms: Date.now() - t0 };
+  }, count);
+  expect(busy.rs.map((r) => [r.requestId, r.status, r.message])).toEqual([
+    [3, "refused", "busy"],
+    [1, "refused", "busy"],
+  ]);
+  expect(busy.ms).toBeLessThan(100);
+  expect(await log(page)).toEqual([]);
+});
+
+test("a request id is forgotten once its deadline has passed", async ({ page }) => {
+  await open(page, "actions");
+  await firstSnapshot(page);
+  await registerLines(page);
+  const deadline = await page.evaluate(() => String(Date.now() + 150));
+  const first = await invoke(page, { requestId: 5000, action: 100, params: { text: "one" }, deadlineUnixMs: deadline });
+  expect(first).toMatchObject({ requestId: 5000, status: "done", undoToken: "line-1" });
+  await page.waitForTimeout(250);
+  // The same invoke again: late, never run.
+  expect(await invoke(page, { requestId: 5000, action: 100, params: { text: "one" }, deadlineUnixMs: deadline })).toEqual({
+    requestId: 5000,
+    status: "refused",
+    resultSeq: 0,
+    message: "late",
+  });
+  expect(await runs(page)).toEqual(["add one"]);
+  // A host that numbers its ids from 1 again is not refused for good.
+  expect(await invoke(page, { requestId: 5000, action: 100, params: { text: "two" } })).toMatchObject({
+    status: "done",
+    undoToken: "line-2",
+  });
+  expect(await runs(page)).toEqual(["add one", "add two"]);
+});
+
+// ---------------------------------------------------------------------------
+// On the app bridge (startAppProvider)
+// ---------------------------------------------------------------------------
+
+interface BridgeCall {
+  call: string;
+  args?: { frame?: PapPageFrame; result?: PapPageResult };
+}
+
+/** The calls the page made on its bridge, in order. */
+function bridgeCalls(page: Page): Promise<BridgeCall[]> {
+  return page.evaluate(() => structuredClone(window.__mockBridge!.calls) as unknown as BridgeCall[]);
+}
+
+const sentFrames = (cs: BridgeCall[]) => cs.filter((c) => c.call === "pap_frame").map((c) => c.args!.frame!);
+
+/** An event from the host, as JSON text, the way the host sends one. */
+function hostEvent(page: Page, e: unknown) {
+  return page.evaluate((ev) => window.__pikko!.onEvent(JSON.stringify(ev)), e);
+}
+
+/** The host's answer to every pap_frame from now on: refused, or taken. */
+function refuseFrames(page: Page, refuse: boolean) {
+  return page.evaluate((r) => {
+    const replies = window.__mockBridge!.replies as Record<string, unknown>;
+    replies.pap_frame = r ? { err: "I didn't understand that request." } : undefined;
+  }, refuse);
+}
+
+test("app provider talks to its host through the bridge", async ({ page }) => {
+  await mount(page, "testpage", [], {
+    query: "?probe=pap&fixture=actions&carrier=app",
+    replies: { pap_open: { ok: { on: false } } } as never,
+  });
+  // It opens, and builds nothing while nobody observes.
+  await expect.poll(async () => (await bridgeCalls(page)).some((c) => c.call === "pap_open")).toBe(true);
+  await settled(page);
+  expect(sentFrames(await bridgeCalls(page))).toEqual([]);
+
+  // Observed: a snapshot, as pap_frame calls numbered from 1.
+  await hostEvent(page, { event: "pap_observed", data: { on: true } });
+  await expect.poll(async () => sentFrames(await bridgeCalls(page)).some((f) => f.kind === "snapshot" && !f.more)).toBe(true);
+  const seq = sentFrames(await bridgeCalls(page));
+  expect(seq[0]).toMatchObject({ kind: "snapshot", seq: 1 });
+  const count = keyed(seq, "count");
+
+  // An invoke event runs once, and its result goes back as pap_result with
+  // the deadline read as a u64 string.
+  await hostEvent(page, {
+    event: "pap_invoke",
+    data: { requestId: 77, node: count.id, action: V.press, params: {}, deadlineUnixMs: "18446744073709551615" },
+  });
+  await expect
+    .poll(async () => (await bridgeCalls(page)).find((c) => c.call === "pap_result")?.args?.result)
+    .toMatchObject({ requestId: 77, status: "done" });
+  expect(await log(page)).toEqual(["count clicked"]);
+
+  // Office's own page hears its tabs' events too, tagged with their tab, to
+  // hand on: one for tab 5 never runs here, whatever node it names.
+  await hostEvent(page, {
+    event: "pap_invoke",
+    tab: 5,
+    data: { requestId: 78, node: count.id, action: V.press, params: {}, deadlineUnixMs: "18446744073709551615" },
+  });
+  await hostEvent(page, { event: "pap_observed", tab: 5, data: { on: false } });
+  await settled(page);
+  expect(await log(page)).toEqual(["count clicked"]);
+  expect((await bridgeCalls(page)).filter((c) => c.call === "pap_result")).toHaveLength(1);
+  await expect.poll(async () => sentFrames(await bridgeCalls(page)).some((f) => f.kind === "diff")).toBe(true);
+
+  // The host refuses a frame: the page opens again, then sends a snapshot,
+  // before anything else. Refused every time, it starts over three times
+  // and stops.
+  await refuseFrames(page, true);
+  await clearCalls(page);
+  await page.locator("[data-pap-key=count]").evaluate((b) => (b.textContent = "Changed"));
+  await expect.poll(async () => (await bridgeCalls(page)).filter((c) => c.call === "pap_open").length).toBe(3);
+  await settled(page);
+  await page.locator("[data-pap-key=count]").evaluate((b) => (b.textContent = "Changed again"));
+  await settled(page);
+  const order = (await bridgeCalls(page)).map((c) => (c.call === "pap_frame" ? c.args!.frame!.kind : c.call));
+  expect(order.filter((c) => c === "pap_open")).toHaveLength(3);
+  expect(order[0]).toBe("diff");
+  order.forEach((c, i) => {
+    if (c === "pap_open") expect(order[i + 1], `after pap_open ${i}`).toBe("snapshot");
+  });
+  expect(order.at(-1)).toBe("snapshot");
+
+  // Observed again, with a host that takes its frames: open, then a snapshot.
+  await refuseFrames(page, false);
+  await clearCalls(page);
+  await hostEvent(page, { event: "pap_observed", data: { on: true } });
+  await expect.poll(async () => (await bridgeCalls(page)).map((c) => (c.call === "pap_frame" ? c.args!.frame!.kind : c.call))).toEqual([
+    "pap_open",
+    "snapshot",
+  ]);
+  // The host dropped a change the page never finished: it opens again and
+  // sends a fresh snapshot, in that order.
+  await clearCalls(page);
+  await hostEvent(page, { event: "pap_resync" });
+  await expect.poll(async () => (await bridgeCalls(page)).map((c) => (c.call === "pap_frame" ? c.args!.frame!.kind : c.call))).toEqual([
+    "pap_open",
+    "snapshot",
+  ]);
+  // Not observed: nothing more is sent.
+  await hostEvent(page, { event: "pap_observed", data: { on: false } });
+  await clearCalls(page);
+  await page.locator("[data-pap-key=count]").evaluate((b) => (b.textContent = "Unseen"));
+  await settled(page);
+  expect(await bridgeCalls(page)).toEqual([]);
 });

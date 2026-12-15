@@ -160,18 +160,23 @@ function checked(d: VerbDescriptor): Omit<ActionDescriptorJson, "index"> {
     }
     return { name: p.name, kind: p.kind, choices: [...choices] };
   });
-  if (/\.undo$/.test(d.id) && !(params.length === 1 && params[0]!.name === "token" && params[0]!.kind === "string")) {
+  const isUndo = /\.undo$/.test(d.id);
+  if (isUndo && !(params.length === 1 && params[0]!.name === "token" && params[0]!.kind === "string")) {
     throw new Error("An undo verb takes one string param, token.");
   }
-  if (!(RISKS as readonly string[]).includes(d.risk)) throw new Error(`Verb ${d.id} has an unknown risk.`);
-  if (!(UNDO_KINDS as readonly string[]).includes(d.undo)) throw new Error(`Verb ${d.id} has an unknown undo kind.`);
-  if ((d.risk === "send" || d.risk === "spend") && d.undo !== "none") {
+  // `<namespace>.undo` is a change with no undo of its own, whatever the app
+  // says (F23).
+  const risk: Risk = isUndo ? "change" : d.risk;
+  const undo: UndoKind = isUndo ? "none" : d.undo;
+  if (!(RISKS as readonly string[]).includes(risk)) throw new Error(`Verb ${d.id} has an unknown risk.`);
+  if (!(UNDO_KINDS as readonly string[]).includes(undo)) throw new Error(`Verb ${d.id} has an unknown undo kind.`);
+  if ((risk === "send" || risk === "spend") && undo !== "none") {
     throw new Error("Send and spend verbs have no undo.");
   }
   if (d.shortcut !== undefined && (typeof d.shortcut !== "string" || d.shortcut.length > 64)) {
     throw new Error(`Verb ${d.id} has a bad shortcut.`);
   }
-  const out: Omit<ActionDescriptorJson, "index"> = { id: d.id, label: d.label, params, risk: d.risk, undo: d.undo };
+  const out: Omit<ActionDescriptorJson, "index"> = { id: d.id, label: d.label, params, risk, undo };
   if (d.shortcut) out.shortcut = d.shortcut;
   if (utf8Bytes(JSON.stringify(out)) > MAX_DESCRIPTOR_BYTES) {
     throw new Error(`Verb ${d.id}'s descriptor is too large.`);

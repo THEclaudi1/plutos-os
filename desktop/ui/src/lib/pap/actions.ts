@@ -1,10 +1,11 @@
 // Invokes: what the host asks the page to do, and the standard verbs.
 //
 // An invoke names an action by index: a standard verb (1-9) on a node, or an
-// app verb (100 and up, verbs.ts) with or without one. The page runs them
-// one at a time, in order, and each request id at most once. It never
-// starts one after its deadline (F10): that one is answered `refused` with
-// message "late" and never runs. It refuses, without running anything, an
+// app verb (100 and up, verbs.ts) without one. The page runs them one at a
+// time, in order, and each request id at most once while its deadline lasts
+// (Invoker.invoke has the rules). It never starts one after its deadline
+// (F10): that one is answered `refused` with message "late" and never runs,
+// and a verb that hangs never keeps the others from being answered. It refuses, without running anything, an
 // unknown index, an unknown or gone node, a verb the node does not offer
 // now, a disabled node, and params that don't match the verb's. After a
 // verb runs the page sends the frames that show its result and names the
@@ -16,7 +17,7 @@
 // moves the pointer (synthetic events carry no pointer), so the student can
 // keep typing in another window while the agent works. A secure field never
 // gets a value set and is never read.
-import { insideSecure, liveNode } from "./nodes";
+import { insideSecure, isSecure, liveNode } from "./nodes";
 import { isEditableRoot } from "./roles";
 import {
   FIRST_APP_VERB,
@@ -40,36 +41,111 @@ export interface InvokeHost {
   stopped(): boolean;
 }
 
-/** Results kept to answer a repeated request id with; older repeats are
- * refused, never run again. */
-const RESULTS_KEPT = 256;
 const VERB_AT = new Map<number, StandardVerb>(
   Object.entries(STANDARD_VERBS).map(([name, index]) => [index, name as StandardVerb]),
 );
+/** setTimeout's longest delay; a deadline further off needs no timer. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 type Prepared = { refused: string } | { start: () => Promise<VerbResult> };
 
+/** A request id the page remembers until its deadline has passed. */
+interface Seen {
+  deadline: bigint;
+  result: Promise<PapPageResult>;
+  finished: boolean;
+}
+
+/** An invoke waiting for the one running to finish. */
+interface Waiting {
+  inv: PapPageInvoke;
+  deadline: bigint;
+  answer: (r: PapPageResult) => void;
+  timer: number;
+}
+
+const now = () => BigInt(Date.now());
+const refusal = (requestId: number, message: string): PapPageResult => ({ requestId, status: "refused", resultSeq: 0, message });
+
+/** The request id an invoke carries, if it is one (a u53, as types.ts has
+ * it). */
+function readableId(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : undefined;
+}
+
 export class Invoker {
-  private queue: Promise<unknown> = Promise.resolve();
-  private readonly seen = new Set<number>();
-  private readonly results = new Map<number, Promise<PapPageResult>>();
+  /** Request ids whose deadline has not passed, or whose invoke still runs. */
+  private readonly seen = new Map<number, Seen>();
+  private readonly waiting: Waiting[] = [];
+  /** The deadline of the invoke running now. */
+  private running: bigint | null = null;
 
   constructor(private readonly host: InvokeHost) {}
 
+  /**
+   * Answers every invoke, at the latest at its deadline, except one whose
+   * verb hangs (the host times that one out):
+   * - a request id seen before its deadline passed gets that invoke's reply,
+   *   and it runs once; after the deadline the id is forgotten, so a host
+   *   that starts its ids over is not refused for good;
+   * - a late invoke is refused "late" at once;
+   * - while a verb runs past its own deadline (it hangs), a new invoke is
+   *   refused "busy" at once; the queue is never released while a verb runs;
+   * - a queued invoke whose deadline passes while it waits is refused "late"
+   *   then, by a timer, and never runs.
+   */
   invoke(inv: PapPageInvoke): Promise<PapPageResult> {
-    const id = inv?.requestId;
-    if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0) {
-      return Promise.resolve({ requestId: 0, status: "refused", resultSeq: 0, message: "Bad invoke." });
-    }
-    const kept = this.results.get(id);
-    if (kept) return kept.then((r) => ({ ...r }));
-    if (this.seen.has(id)) return Promise.resolve({ requestId: id, status: "refused", resultSeq: 0, message: "Already run." });
-    this.seen.add(id);
-    const p = this.queue.then(() => this.run(inv));
-    this.queue = p.catch(() => undefined);
-    this.results.set(id, p);
-    if (this.results.size > RESULTS_KEPT) this.results.delete(this.results.keys().next().value!);
-    return p.then((r) => ({ ...r }));
+    const id = inv && typeof inv === "object" ? readableId(inv.requestId) : undefined;
+    if (id === undefined) return Promise.resolve(refusal(0, "Bad invoke."));
+    this.forget();
+    const kept = this.seen.get(id);
+    if (kept && !kept.finished && now() > kept.deadline) return Promise.resolve(refusal(id, "busy"));
+    if (kept) return kept.result.then((r) => ({ ...r }));
+    if (typeof inv.deadlineUnixMs !== "string" || isLate(inv.deadlineUnixMs)) return Promise.resolve(refusal(id, "late"));
+    if (typeof inv.action !== "number" || !Number.isInteger(inv.action)) return Promise.resolve(refusal(id, "Bad invoke."));
+    if (this.running !== null && now() > this.running) return Promise.resolve(refusal(id, "busy"));
+    const deadline = BigInt(inv.deadlineUnixMs);
+    let answer!: (r: PapPageResult) => void;
+    const result = new Promise<PapPageResult>((r) => (answer = r));
+    const entry: Seen = { deadline, result, finished: false };
+    this.seen.set(id, entry);
+    void result.then(() => (entry.finished = true));
+    const w: Waiting = { inv, deadline, answer, timer: 0 };
+    const wait = Number(deadline - now()) + 1;
+    if (wait <= MAX_TIMER_MS) w.timer = window.setTimeout(() => this.expire(w), wait);
+    this.waiting.push(w);
+    this.next();
+    return result.then((r) => ({ ...r }));
+  }
+
+  /** Drops the ids whose deadline has passed and whose invoke is over. */
+  private forget() {
+    const t = now();
+    for (const [id, s] of this.seen) if (s.finished && t > s.deadline) this.seen.delete(id);
+  }
+
+  /** A queued invoke's deadline passed: it is answered late, never run. */
+  private expire(w: Waiting) {
+    const i = this.waiting.indexOf(w);
+    if (i < 0) return;
+    this.waiting.splice(i, 1);
+    w.answer(refusal(w.inv.requestId, "late"));
+  }
+
+  /** Starts the next queued invoke, if none runs. */
+  private next() {
+    if (this.running !== null) return;
+    const w = this.waiting.shift();
+    if (!w) return;
+    clearTimeout(w.timer);
+    this.running = w.deadline;
+    this.run(w.inv)
+      .catch((): PapPageResult => ({ requestId: w.inv.requestId, status: "failed", resultSeq: 0, message: "The app could not do it." }))
+      .then((r) => {
+        w.answer(r);
+        this.running = null;
+        this.next();
+      });
   }
 
   private async run(inv: PapPageInvoke): Promise<PapPageResult> {
@@ -130,7 +206,7 @@ export class Invoker {
     if (typeof action === "number" && action >= FIRST_APP_VERB) {
       const reg = verbAt(action);
       if (!reg) return { refused: "Unknown verb." };
-      if (node !== undefined && (typeof node !== "number" || !this.host.element(node))) return { refused: "Unknown node." };
+      if (node !== undefined) return { refused: "An app verb takes no node." };
       const c = checkParams(reg.descriptor.params, inv.params);
       if ("refused" in c) return c;
       return { start: async () => verbReply(reg.descriptor, await reg.run(c.ok)) };
@@ -246,6 +322,10 @@ function setValue(el: Element, value: string): VerbResult {
     return done;
   }
   if (isEditableRoot(el)) {
+    // Replacing the text would overwrite (and drop) a secure part inside it.
+    if ([...el.querySelectorAll("*")].some(isSecure)) {
+      return { status: "refused", message: "This text holds a secure part; its value is never set." };
+    }
     el.textContent = value;
     fire(el, value);
     return done;

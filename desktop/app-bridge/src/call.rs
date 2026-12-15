@@ -155,6 +155,23 @@ pub enum AppCall {
     AppSaveState {
         state: String,
     },
+    /// PAP: the page's tree is starting (or starting again after the host
+    /// refused a frame). The host forgets what it had from this page, and the
+    /// reply is `{"on": bool}`: whether anyone observes the tree now. Every
+    /// app may use the `Pap` calls but the hardware check and Convert.
+    PapOpen,
+    /// PAP: this page's tree is gone (Office sends it, with the tab, when it
+    /// closes a tab).
+    PapClose,
+    /// PAP: one frame of the page's tree (`desktop/ui/src/lib/pap`). The
+    /// host checks it, encodes it and passes it on.
+    PapFrame {
+        frame: crate::pap::PapPageFrame,
+    },
+    /// PAP: how an invoke the host sent (`pap_invoke`) went.
+    PapResult {
+        result: crate::pap::PapPageResult,
+    },
     /// Ask the assistant (Files only).
     AgentAsk {
         text: String,
@@ -1862,6 +1879,8 @@ pub enum AppNs {
     Storage,
     Account,
     Sys,
+    /// PAP's calls: the page's tree and its invoke results.
+    Pap,
 }
 
 /// What the Convert app's page may ask for: a fixed list, mirroring
@@ -1900,6 +1919,10 @@ impl AppCall {
             | AppCall::AppSetTitle { .. }
             | AppCall::AppRequestClose
             | AppCall::AppSaveState { .. } => AppNs::App,
+            AppCall::PapOpen
+            | AppCall::PapClose
+            | AppCall::PapFrame { .. }
+            | AppCall::PapResult { .. } => AppNs::Pap,
             AppCall::AgentAsk { .. }
             | AppCall::AgentApprove { .. }
             | AppCall::AgentDecline { .. }
@@ -2175,6 +2198,12 @@ impl AppCall {
 
 /// Whether app `a` may call namespace `ns`.
 pub fn allowed(a: AppId, ns: AppNs) -> bool {
+    // Every built-in app's page may publish its tree but the hardware
+    // check's and Convert's, which get none. A made app is untrusted code: it
+    // gets PAP rights with stage 3's.
+    if ns == AppNs::Pap {
+        return !matches!(a, AppId::HwCheck | AppId::Convert | AppId::MadeApp);
+    }
     match a {
         AppId::Calculator => matches!(ns, AppNs::App | AppNs::Calc),
         AppId::Notes => matches!(ns, AppNs::App | AppNs::Notes),

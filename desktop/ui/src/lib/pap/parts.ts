@@ -211,7 +211,10 @@ export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: numb
   }
   for (const a of s.actions ?? []) {
     const b = utf8Bytes(JSON.stringify(a));
-    if (b > budget) continue;
+    if (b > budget) {
+      console.warn(`pap: verb ${a.id} is too large for a frame; not sent`);
+      continue;
+    }
     room(b, false);
     (cur.actions ??= []).push(a);
   }
@@ -272,7 +275,10 @@ export function splitDiff(
   }
   for (const a of actions) {
     const b = utf8Bytes(JSON.stringify(a));
-    if (b > maxBytes - skeleton - 1) continue;
+    if (b > maxBytes - skeleton - 1) {
+      console.warn(`pap: verb ${a.id} is too large for a frame; not sent`);
+      continue;
+    }
     room(b, false);
     (cur.actions ??= []).push(a);
   }

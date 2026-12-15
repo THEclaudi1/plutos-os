@@ -151,7 +151,9 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
       more.setAttribute("aria-expanded", more.getAttribute("aria-expanded") === "true" ? "false" : "true");
     });
     const lines = el("ul", { "aria-label": "Lines", "data-pap-key": "lines" });
-    host.append(count, off, name, pw, more, lines);
+    // An ARIA slider the app draws: no value the page can set.
+    const dial = el("div", { role: "slider", tabindex: "0", "aria-label": "Volume", "aria-valuenow": "5", "data-pap-key": "dial" });
+    host.append(count, off, name, pw, more, lines, dial);
   },
   // A 5,000-row grid that shows about 16 rows at a time.
   grid(host) {
@@ -170,7 +172,10 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
 };
 
 /** Builds fixture `name` and starts the provider on it. */
-export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: number): void {
+/** `carrier` "app": the provider runs on the app bridge (startAppProvider),
+ * its frames going out as `pap_frame` calls the mock bridge records, and the
+ * host's events coming in as events; observing is the host's to say. */
+export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: number, carrier?: string): void {
   const host = el("section", { "aria-label": "PAP fixture" });
   Object.assign(host.style, {
     position: "fixed",
@@ -193,6 +198,13 @@ export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: n
     frames.push(f);
   };
   window.__papVerbs = { registerVerb, registerUndoVerb };
+  if (carrier === "app") {
+    // Loaded only here: the app bridge takes over the page's host events.
+    void import("../../../lib/appbridge").then((b) => {
+      window.__papProvider = b.startAppProvider({ root: host, maxPartBytes });
+    });
+    return;
+  }
   window.__papProvider = startProvider({ root: host, send, maxPartBytes });
   if (observe) window.__papProvider.observed(true);
 }

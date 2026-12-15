@@ -622,8 +622,12 @@ function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: bool
   const readOnly =
     el.getAttribute("aria-readonly") === "true" ||
     ((el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.readOnly);
+  // Only what the set_value verb can set: a native field or an editable
+  // root (an ARIA slider or spin button the app draws has no value to set).
+  const native = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement;
   const settable =
-    TEXT_ENTRY.has(role) || isEditableRoot(el) || ["Slider", "SpinButton", "ComboBox", "ColorWell"].includes(role);
+    isEditableRoot(el) ||
+    (native && (TEXT_ENTRY.has(role) || ["Slider", "SpinButton", "ComboBox", "ColorWell"].includes(role)));
   if (!secure && !readOnly && settable) a.push(V.set_value);
   if (SELECTABLE.has(role) || (el.hasAttribute("aria-selected") && ["Row", "Cell", "GridCell"].includes(role))) {
     a.push(V.select);
