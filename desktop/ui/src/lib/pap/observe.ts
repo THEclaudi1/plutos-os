@@ -1,10 +1,12 @@
 // The provider: while observed, it sends one snapshot, then per animation
 // frame a diff of what changed (a MutationObserver plus input, focus, scroll
-// and selection events mark the tree dirty). Text values change through
-// text_delta frames, never by resending the value. While not observed it
-// listens to nothing and builds nothing.
+// and selection events mark the tree dirty), split into consecutive diff
+// frames when it is big; a snapshot is sent only when observation starts or
+// the host asks for one. Text values change through text_delta frames, never
+// by resending the value. While not observed it listens to nothing and
+// builds nothing.
 import { TreeBuilder, type FullNode, type Tree } from "./nodes";
-import { deltaFrames, frameBytes, longLimit, splitSnapshot, type OutFrame } from "./parts";
+import { deltaFrames, fitTree, longLimit, splitDiff, splitSnapshot, wire, type OutFrame } from "./parts";
 import { jsonStringBytes, textDelta } from "./text";
 import { MAX_PART_BYTES, MAX_PART_NODES, type PapPageFrame, type PapPageNode, type PapValueJson } from "./types";
 
@@ -37,6 +39,8 @@ export const VIEWPORT_ROWS = 200;
 /** The tree stops growing here, whatever the DOM holds. */
 const MAX_TREE_NODES = 50_000;
 const MAX_DEPTH = 256;
+/** ... and stops walking (plain wrappers included) here. */
+const MAX_VISITS = 200_000;
 /** A diff is sent within this long even when animation frames stop (a
  * hidden surface). */
 const FALLBACK_MS = 250;
@@ -127,10 +131,9 @@ class WebProvider implements Provider {
     const next = this.build();
     if (!next) return;
     const prev = this.last;
-    const frames = prev ? this.diff(prev, next) : null;
     this.retire(next);
-    if (frames === null) this.sendSnapshot(next);
-    else for (const f of frames) this.emit(f);
+    if (prev) for (const f of this.diff(prev, next)) this.emit(f);
+    else this.sendSnapshot(next);
     this.last = next;
   };
 
@@ -150,13 +153,18 @@ class WebProvider implements Provider {
     window.removeEventListener("resize", this.schedule);
   }
 
+  /** A walk of the page, cut to what fits PAP's frames: the copy kept in
+   * `last` is exactly what the host holds. */
   private build(): Tree | null {
     try {
-      return this.builder.build(this.root, {
+      const t = this.builder.build(this.root, {
         viewportRows: this.viewportRows,
         maxNodes: MAX_TREE_NODES,
+        maxVisits: MAX_VISITS,
         maxDepth: MAX_DEPTH,
       });
+      fitTree(t, this.maxBytes);
+      return t;
     } catch (e) {
       // A bug here must not break the app; the next change tries again.
       console.error("pap: could not read the page", e);
@@ -179,22 +187,29 @@ class WebProvider implements Provider {
     for (const f of frames) this.emit(f);
   }
 
-  /** The frames that take the consumer from `prev` to `next`, or null when
-   * a snapshot must be sent instead (too big for one diff, or a node moved
-   * out of a removed subtree, which would take it along). */
-  private diff(prev: Tree, next: Tree): OutFrame[] | null {
+  /**
+   * The frames that take the host from `prev` to `next`, as consecutive diff
+   * frames when one would pass PAP's limits (scrolling moves every node's
+   * bounds). Each frame leaves the host a consistent tree:
+   *
+   * 1. text deltas of nodes the host has;
+   * 2. new nodes, children before parents, so no list names a node the host
+   *    lacks;
+   * 3. changed nodes (a parent's new children list among them);
+   * 4. removed nodes that a survivor moved out of, with only their removed
+   *    children, so removing them takes no survivor along;
+   * 5. the removed ids (the tops of removed subtrees) and focus;
+   * 6. the text deltas of new nodes with long values.
+   */
+  private diff(prev: Tree, next: Tree): OutFrame[] {
     const gone = new Set<number>();
     for (const id of prev.byId.keys()) if (!next.byId.has(id)) gone.add(id);
-    for (const n of next.order) {
-      const p = prev.parent.get(n.id);
-      if (p !== undefined && gone.has(p)) return null;
-    }
-    // Removing a node removes its subtree: only the tops are sent.
     const removed = [...gone].filter((id) => !gone.has(prev.parent.get(id) ?? 0));
     const limit = longLimit(this.maxBytes);
     const before: OutFrame[] = [];
     const after: OutFrame[] = [];
-    const upserts: PapPageNode[] = [];
+    const added: PapPageNode[] = [];
+    const changed: PapPageNode[] = [];
     for (const n of next.order) {
       const o = prev.byId.get(n.id);
       if (!o) {
@@ -204,7 +219,7 @@ class WebProvider implements Provider {
           w.value = { text: "" };
           after.push(...deltaFrames(n.id, 0, 0, text, this.maxBytes));
         }
-        upserts.push(w);
+        added.push(w);
         continue;
       }
       const u = changes(o, n);
@@ -221,38 +236,22 @@ class WebProvider implements Provider {
           u.value = n.value ?? {};
         }
       }
-      if (Object.keys(u).length > 1) upserts.push(u);
+      if (Object.keys(u).length > 1) changed.push(u);
     }
+    const detach: PapPageNode[] = [];
+    for (const id of gone) {
+      const kids = prev.byId.get(id)!.children;
+      if (kids.some((c) => !gone.has(c))) detach.push({ id, children: kids.filter((c) => gone.has(c)) });
+    }
+    added.reverse();
     const focus = next.focus !== prev.focus ? next.focus : undefined;
     const out: OutFrame[] = [...before];
-    if (upserts.length || removed.length || focus !== undefined) {
-      const d: OutFrame = { kind: "diff", upserts, removed };
-      if (focus !== undefined) d.focus = focus;
-      if (upserts.length > this.maxNodes || frameBytes(d) > this.maxBytes) return null;
-      out.push(d);
+    if (added.length || changed.length || detach.length || removed.length || focus !== undefined) {
+      out.push(...splitDiff([...added, ...changed, ...detach], removed, focus, this.maxBytes, this.maxNodes));
     }
     out.push(...after);
     return out;
   }
-}
-
-/** A node as a snapshot sends it: every field not at its default. */
-function wire(n: FullNode): PapPageNode {
-  const w: PapPageNode = { id: n.id };
-  if (n.key) w.key = n.key;
-  w.role = n.role;
-  if (n.roleRaw) w.roleRaw = n.roleRaw;
-  if (n.name) w.name = n.name;
-  if (n.description) w.description = n.description;
-  if (n.value) w.value = n.value;
-  if (n.states) w.states = n.states;
-  if (n.bounds.x || n.bounds.y || n.bounds.w || n.bounds.h) w.bounds = n.bounds;
-  if (n.children.length) w.children = n.children;
-  if (n.actions.length) w.actions = n.actions;
-  if (n.relations.length) w.relations = n.relations;
-  if (n.text) w.text = n.text;
-  if (n.rowCount) w.rowCount = n.rowCount;
-  return w;
 }
 
 /** The fields of `n` that differ from `o` (value aside), defaults sent as

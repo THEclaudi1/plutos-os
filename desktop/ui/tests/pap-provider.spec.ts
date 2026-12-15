@@ -25,9 +25,11 @@ const SCHEMA_LIB = readFileSync(resolve(REPO, "core/pap-schema/src/lib.rs"), "ut
 // Reading the proto and types.ts
 // ---------------------------------------------------------------------------
 
-/** Every message's field names (oneof members included, reserved left out). */
+/** Every message's field names (oneof members included, reserved left out),
+ * and how many `= N;` lines its block has. */
 function protoMessages(): Map<string, string[]> {
   const out = new Map<string, string[]>();
+  numbered.clear();
   const body = PROTO.replace(/\/\/[^\n]*/g, "");
   for (const m of body.matchAll(/\bmessage\s+(\w+)\s*\{/g)) {
     // The message's own block, braces balanced (oneof blocks sit inside).
@@ -41,9 +43,12 @@ function protoMessages(): Map<string, string[]> {
     const block = body.slice(start + 1, i);
     const fields = [...block.matchAll(/^\s*(?:optional\s+|repeated\s+)?[\w.]+\s+(\w+)\s*=\s*\d+\s*;/gm)].map((f) => f[1]!);
     out.set(m[1]!, fields);
+    numbered.set(m[1]!, [...block.matchAll(/=\s*\d+\s*;/g)].length);
   }
   return out;
 }
+
+const numbered = new Map<string, number>();
 
 /** An enum's value names, in order, with their numbers. */
 function protoEnum(name: string): [string, number][] {
@@ -89,6 +94,10 @@ const TWINS: Record<string, string> = {
   Invoke: "PapPageInvoke",
   InvokeResult: "PapPageResult",
 };
+/** Proto messages with no JSON twin of their own: list wrappers (sent as
+ * plain arrays), ParamValue (PapPageInvoke.params is a record) and Hello
+ * (the interim carrier's, between host and helper). */
+const NO_TWIN = new Set(["IdList", "U32List", "RelationList", "ParamValue", "Hello"]);
 /** Proto fields with no JSON twin: the page sends strings inline, so the
  * string table (new_strings) is the host's alone. */
 const HOST_ONLY = new Set(["new_strings"]);
@@ -99,8 +108,8 @@ const FRAME_HEADER = new Set(["seq", "kind"]);
 // Frames
 // ---------------------------------------------------------------------------
 
-async function open(page: Page, fixture: string, observe = true) {
-  await mount(page, "testpage", [], { query: `?probe=pap&fixture=${fixture}${observe ? "" : "&observe=0"}` });
+async function open(page: Page, fixture: string, observe = true, extra = "") {
+  await mount(page, "testpage", [], { query: `?probe=pap&fixture=${fixture}${observe ? "" : "&observe=0"}${extra}` });
 }
 
 function frames(page: Page): Promise<PapPageFrame[]> {
@@ -142,12 +151,108 @@ function applyDeltas(value: string, deltas: PapTextDeltaFrame[]): string {
   return cps.join("");
 }
 
+/** Default values, as an upsert sends them to unset a field. */
+function isDefault(v: unknown): boolean {
+  if (v === "" || v === 0 || v === undefined) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    if ("x" in o && "w" in o) return !o.x && !o.y && !o.w && !o.h;
+    return Object.keys(o).length === 0;
+  }
+  return false;
+}
+
+function normal(n: PapPageNode): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(n).filter(([, v]) => !isDefault(v)));
+}
+
+/** The host's copy of the tree, built from frames as pap-tree applies them,
+ * checking each frame names only nodes the host has. */
+class Mirror {
+  nodes = new Map<number, PapPageNode>();
+  root = 0;
+  focus = 0;
+  private staged: Map<number, PapPageNode> | null = null;
+
+  apply(f: PapPageFrame) {
+    if (f.kind === "snapshot") {
+      this.staged ??= new Map();
+      for (const n of f.nodes) this.staged.set(n.id, { ...n });
+      if (!f.more) {
+        this.nodes = this.staged;
+        this.staged = null;
+        this.root = f.root;
+        this.focus = f.focus ?? 0;
+      }
+      return;
+    }
+    if (f.kind === "text_delta") {
+      const n = (this.staged ?? this.nodes).get(f.node);
+      expect(n, `text_delta for unknown node ${f.node}`).toBeDefined();
+      const cps = [...(n!.value?.text ?? "")];
+      expect(f.start + f.deleteLen).toBeLessThanOrEqual(cps.length);
+      n!.value = { text: [...cps.slice(0, f.start), ...f.insert, ...cps.slice(f.start + f.deleteLen)].join("") };
+      return;
+    }
+    if (f.kind !== "diff") return;
+    for (const u of f.upserts) {
+      const old = this.nodes.get(u.id);
+      if (!old) expect(u.role, `upsert of unknown node ${u.id} is whole`).toBeDefined();
+      this.nodes.set(u.id, { ...old, ...u });
+    }
+    for (const id of f.removed) {
+      expect(this.nodes.has(id), `removed unknown node ${id}`).toBe(true);
+      const stack = [id];
+      while (stack.length) {
+        const n = this.nodes.get(stack.pop()!);
+        if (!n) continue;
+        this.nodes.delete(n.id);
+        stack.push(...(n.children ?? []));
+      }
+      for (const n of this.nodes.values()) if (n.children?.includes(id)) n.children = n.children.filter((c) => c !== id);
+    }
+    if (f.focus !== undefined) this.focus = f.focus;
+    // After every frame, every listed child is a node the host has.
+    const unknown: string[] = [];
+    for (const n of this.nodes.values()) {
+      for (const c of n.children ?? []) if (!this.nodes.has(c)) unknown.push(`${n.id} -> ${c}`);
+    }
+    expect(unknown, "children the host lacks").toEqual([]);
+  }
+
+  /** The nodes, defaults dropped, by id. */
+  view() {
+    return new Map([...this.nodes].map(([id, n]) => [id, normal(n)]));
+  }
+}
+
+/** Applies `fs` to `m`; then asks the page for a fresh snapshot and checks
+ * the host's copy equals it exactly. */
+async function expectMirrorMatches(page: Page, m: Mirror, fs: PapPageFrame[]) {
+  for (const f of fs) m.apply(f);
+  const from = (await frames(page)).length;
+  await page.evaluate(() => window.__papProvider!.snapshot());
+  const fresh = new Mirror();
+  for (const f of await firstSnapshot(page, from)) fresh.apply(f);
+  expect(m.root).toBe(fresh.root);
+  expect(m.focus).toBe(fresh.focus);
+  expect([...m.view().keys()].sort((a, b) => a - b)).toEqual([...fresh.view().keys()].sort((a, b) => a - b));
+  expect(m.view()).toEqual(fresh.view());
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
 test("contract names match pap-v1.proto", () => {
   const messages = protoMessages();
+  // Every field line was read (none missed by the parser), and every message
+  // has a twin or is listed as having none.
+  for (const [message, fields] of messages) {
+    expect(fields.length, `${message} field lines`).toBe(numbered.get(message));
+    expect(message in TWINS || NO_TWIN.has(message), `${message} has a twin in types.ts`).toBe(true);
+  }
   for (const [message, twin] of Object.entries(TWINS)) {
     const fields = messages.get(message);
     expect(fields, `proto message ${message}`).toBeDefined();
@@ -548,4 +653,89 @@ test("removed element's id is never reused", async ({ page }) => {
     expect(u.bounds).toBeDefined();
   }
   expect(back.id).not.toBe(added.id);
+});
+
+test("scrolling a 5,000-node page sends diffs only", async ({ page }) => {
+  await open(page, "many");
+  const seq = await firstSnapshot(page);
+  const m = new Mirror();
+  for (const f of seq) m.apply(f);
+  await settled(page);
+  const from = (await frames(page)).length;
+  for (const f of (await frames(page)).slice(seq.length, from)) m.apply(f);
+  // Every button moves: thousands of bounds and offscreen changes.
+  await page.locator("section[aria-label='PAP fixture']").evaluate((s) => (s.scrollTop = 3000));
+  await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(from);
+  await settled(page);
+  const after = (await frames(page)).slice(from);
+  expect(after.filter((f) => f.kind === "snapshot")).toEqual([]);
+  const diffs = after.filter((f): f is PapDiffFrame => f.kind === "diff");
+  expect(diffs.length).toBeGreaterThanOrEqual(3);
+  expect(diffs.reduce((k, d) => k + d.upserts.length, 0)).toBeGreaterThan(pap.MAX_PART_NODES);
+  for (const d of diffs) {
+    expect(d.upserts.length).toBeLessThanOrEqual(pap.MAX_PART_NODES);
+    expect(jsonBytes(d)).toBeLessThanOrEqual(pap.MAX_PART_BYTES);
+  }
+  after.forEach((f, i) => expect(f.seq).toBe(from + i + 1));
+  await expectMirrorMatches(page, m, after);
+});
+
+test("a children list too long for a frame is cut and the cut is forgotten", async ({ page }) => {
+  // 12,000 ids (about 61 kB as JSON) in frames of at most 32 KiB.
+  const MAX = 32 * 1024;
+  await open(page, "wide", true, `&maxPartBytes=${MAX}`);
+  const seq = await firstSnapshot(page);
+  for (const f of seq) {
+    expect(jsonBytes(f)).toBeLessThanOrEqual(MAX);
+    if (f.kind === "snapshot") expect(f.nodes.length).toBeLessThanOrEqual(pap.MAX_PART_NODES);
+  }
+  const nodes = nodesOf(seq);
+  const root = nodes.find((n) => n.id === (seq[0] as PapSnapshotFrame).root)!;
+  expect(root.rowCount).toBe(12_000);
+  expect(root.children!.length).toBeLessThan(12_000);
+  expect(root.children!.length).toBeGreaterThan(2_000);
+  // Only the kept children were sent.
+  expect(nodes).toHaveLength(root.children!.length + 1);
+  const m = new Mirror();
+  for (const f of seq) m.apply(f);
+  await settled(page);
+  const from = (await frames(page)).length;
+  // Remove two sent buttons and one never sent; one more now fits.
+  await page.evaluate(() => {
+    const bs = document.querySelectorAll("section[aria-label='PAP fixture'] button");
+    bs[0]!.remove();
+    bs[1]!.remove();
+    bs[11_999]!.remove();
+  });
+  await expect.poll(async () => (await frames(page)).length).toBeGreaterThan(from);
+  await settled(page);
+  const after = (await frames(page)).slice(from);
+  expect(after.filter((f) => f.kind === "snapshot")).toEqual([]);
+  await expectMirrorMatches(page, m, (await frames(page)).slice(seq.length));
+  expect(m.nodes.get(root.id)!.rowCount).toBe(11_997);
+});
+
+test("secure text is never read", async ({ page }) => {
+  await open(page, "secure");
+  const seq = await firstSnapshot(page);
+  const nodes = nodesOf(seq);
+  expect(nodes.find((n) => n.key === "draft")!.value!.text).toBe("hello  world");
+  const otp = nodes.find((n) => n.key === "otp")!;
+  expect(otp).toMatchObject({ name: "One-time code" });
+  expect(otp.states! & pap.STATE.SECURE).toBeTruthy();
+  expect(otp).not.toHaveProperty("value");
+  expect(nodes.find((n) => n.key === "labelled")!.name).toBe("Go");
+  expect(nodes.find((n) => n.role === "Paragraph" && n.name?.startsWith("Your code"))!.name).toBe("Your code is today");
+  // Changed while observed: still never read.
+  await page.evaluate(() => {
+    document.querySelector("[data-pap-key=otp]")!.textContent = "999000";
+    document.querySelector("#sec-label")!.textContent = "n3w-label";
+  });
+  await settled(page);
+  await page.evaluate(() => window.__papProvider!.snapshot());
+  await settled(page);
+  const text = JSON.stringify(await frames(page));
+  for (const secret of ["777123", "pin-9911", "482913", "s3cr3t", "wrapped-555", "999000", "n3w-label"]) {
+    expect(text).not.toContain(secret);
+  }
 });

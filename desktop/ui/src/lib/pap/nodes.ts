@@ -10,8 +10,10 @@
 //
 // Controls (buttons, fields, images…) are leaves. A list, grid or table with
 // more than `viewportRows` rows sends only the rows that show, plus the total
-// in rowCount. A secure field (a password) never carries its value or caret,
-// and stays secure for its element's lifetime.
+// in rowCount. A secure element (a password field, or anything marked
+// data-pap-secure) never carries its value or caret, its text is never read
+// (not for its own name, an ancestor's name, a label reference or an
+// editable's value), and it stays secure for its element's lifetime.
 import {
   LEAF,
   NAME_FROM_CONTENT,
@@ -70,6 +72,8 @@ export interface Limits {
   viewportRows: number;
   /** The walk stops adding nodes past this many (a huge DOM). */
   maxNodes: number;
+  /** ... and visiting elements past this many (plain wrappers included). */
+  maxVisits: number;
   /** ... and descending past this depth. */
   maxDepth: number;
 }
@@ -106,11 +110,26 @@ interface Ctx {
   inert: boolean;
 }
 
+/** Elements found secure once stay secure: a password field shown as text
+ * ("show password") still never sends its value. */
+const secureEls = new WeakSet<Element>();
+
+export function isSecure(el: Element): boolean {
+  if (secureEls.has(el)) return true;
+  if (
+    el.hasAttribute("data-pap-secure") ||
+    (el instanceof HTMLInputElement && (el.type === "password" || SECURE_AUTOCOMPLETE.test(el.autocomplete)))
+  ) {
+    secureEls.add(el);
+    return true;
+  }
+  return false;
+}
+
 /** Keeps ids for elements across walks: from 1, never reused. */
 export class TreeBuilder {
   private ids = new WeakMap<Element, number>();
   private next = 1;
-  private secure = new WeakSet<Element>();
 
   idOf(el: Element): number {
     let id = this.ids.get(el);
@@ -137,21 +156,6 @@ export class TreeBuilder {
     this.ids = new WeakMap();
   }
 
-  /** Secure for the element's lifetime: a password field shown as text
-   * ("show password") still never sends its value. */
-  isSecure(el: Element): boolean {
-    if (this.secure.has(el)) return true;
-    const input = el instanceof HTMLInputElement;
-    if (
-      el.hasAttribute("data-pap-secure") ||
-      (input && (el.type === "password" || SECURE_AUTOCOMPLETE.test(el.autocomplete)))
-    ) {
-      this.secure.add(el);
-      return true;
-    }
-    return false;
-  }
-
   build(root: Element, limits: Limits): Tree {
     return new Walk(this, root, limits).run();
   }
@@ -160,6 +164,7 @@ export class TreeBuilder {
 class Walk {
   private tree: Tree;
   private count = 0;
+  private visits = 0;
   private cut = false;
   private cutMarked = false;
   private readonly active: Element | null;
@@ -199,7 +204,7 @@ class Walk {
   /** Adds the ids of `el`'s nodes (itself, or its children's when it is a
    * plain wrapper) to `out`. */
   private visit(el: Element, clip: Box, ctx: Ctx, depth: number, out: number[]) {
-    if (this.count >= this.limits.maxNodes) {
+    if (this.count >= this.limits.maxNodes || ++this.visits > this.limits.maxVisits) {
       this.cut = true;
       return;
     }
@@ -219,7 +224,10 @@ class Walk {
     const rect = el.getBoundingClientRect();
     const sb = scrollBox(el);
     const inner = sb === "none" ? clip : intersect(clip, paddingBox(el, rect));
-    const include = isRoot || (shown === "box" && wanted(el, info, ownText, ctx));
+    // A secure element is always one node, and nothing in it is walked.
+    const secret = !isRoot && isSecure(el);
+    const include = isRoot || (shown === "box" && (secret || wanted(el, info, ownText, ctx)));
+    if (!include && secret) return;
     if (!include) {
       if (depth < this.limits.maxDepth) this.kids(el, inner, { ...ctx, inert }, depth + 1, out);
       return;
@@ -227,7 +235,7 @@ class Walk {
 
     const node = this.node(el, info, ownText, rect, clip, sb === "scroll", inert, isRoot);
     out.push(node.id);
-    if (LEAF.has(node.role) || depth >= this.limits.maxDepth) return;
+    if (LEAF.has(node.role) || isSecure(el) || depth >= this.limits.maxDepth) return;
 
     const kidCtx: Ctx = { named: ctx.named || NAME_FROM_CONTENT.has(node.role), inert, rows: ctx.rows, rowClip: ctx.rowClip };
     const rowRoles = VIEWPORT_ROWS[node.role];
@@ -247,7 +255,9 @@ class Walk {
     this.kids(el, inner, kidCtx, depth + 1, node.children);
     for (const c of node.children) this.tree.parent.set(c, node.id);
     if (this.cut && !this.cutMarked) {
-      // The innermost node whose children the cap cut.
+      // The innermost node whose children a cap cut. Its rowCount is the
+      // element's child count: an estimate of the original child count
+      // (the nodes under plain wrappers that were never walked are unknown).
       this.cutMarked = true;
       if (!node.rowCount) node.rowCount = el.childElementCount;
     }
@@ -268,12 +278,12 @@ class Walk {
     isRoot: boolean,
   ): FullNode {
     const id = this.b.idOf(el);
-    const secure = this.b.isSecure(el);
+    const secure = isSecure(el);
     let role = info.role;
     if (role === "GenericContainer" && ownText) role = "Label";
     if (secure && TEXT_ENTRY.has(role)) role = "PasswordInput";
     const focused = el === this.active;
-    const name = nameOf(el, role, isRoot);
+    const name = nameOf(el, role, isRoot, secure);
     const node: FullNode = {
       id,
       key: clean(el.getAttribute("data-pap-key") ?? ""),
@@ -290,7 +300,7 @@ class Walk {
     };
     if (!secure) {
       if (isEditableRoot(el)) {
-        const et = editableText(el, focused || el.contains(this.active) ? this.sel : null);
+        const et = editableText(el, focused || el.contains(this.active) ? this.sel : null, isSecure);
         node.value = { text: et.text };
         if (et.caret !== undefined) node.text = textInfo(et.caret, et.selectionStart, et.selectionEnd);
       } else {
@@ -408,7 +418,12 @@ function textIn(el: Element): string {
     }
     if (n.nodeType !== Node.ELEMENT_NODE) return true;
     const e = n as Element;
-    if (SKIP_TAGS.has(e.tagName.toUpperCase()) || e.hasAttribute("hidden") || e.getAttribute("aria-hidden") === "true") {
+    if (
+      SKIP_TAGS.has(e.tagName.toUpperCase()) ||
+      e.hasAttribute("hidden") ||
+      e.getAttribute("aria-hidden") === "true" ||
+      isSecure(e)
+    ) {
       return true;
     }
     if (e.tagName === "IMG") {
@@ -440,15 +455,22 @@ function idrefs(el: Element, attr: string): Element[] {
     });
 }
 
+/** `el` or an element around it is secure. */
+function insideSecure(el: Element): boolean {
+  for (let e: Element | null = el; e; e = e.parentElement) if (isSecure(e)) return true;
+  return false;
+}
+
 function refText(el: Element, attr: string): string {
   return clean(
     idrefs(el, attr)
+      .filter((t) => !insideSecure(t))
       .map((t) => clean(t.getAttribute("aria-label") ?? "") || textIn(t))
       .join(" "),
   );
 }
 
-function nameOf(el: Element, role: PapRole, isRoot: boolean): string {
+function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): string {
   const by = refText(el, "aria-labelledby");
   if (by) return by;
   const label = clean(el.getAttribute("aria-label") ?? "");
@@ -483,7 +505,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean): string {
     const t = el.querySelector(":scope > title");
     if (t) return clean(t.textContent ?? "");
   }
-  if (NAME_FROM_CONTENT.has(role)) {
+  if (NAME_FROM_CONTENT.has(role) && !secure) {
     const t = textIn(el);
     if (t) return t;
   }

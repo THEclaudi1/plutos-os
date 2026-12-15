@@ -175,8 +175,12 @@ export interface EditableText {
 /** The text of a contenteditable element: its text nodes in order, a line
  * break for each <br> and between blocks (one <p> per line, as ProseMirror
  * draws a document), with `sel`'s ends as code-point offsets when they lie
- * inside. */
-export function editableText(root: Element, sel: Selection | null): EditableText {
+ * inside. Elements `secret` names are left out, text and all. */
+export function editableText(
+  root: Element,
+  sel: Selection | null,
+  secret: (el: Element) => boolean = () => false,
+): EditableText {
   const parts: string[] = [];
   let len = 0; // code points so far
   let last = 0; // the last code unit pushed (0: none)
@@ -213,7 +217,8 @@ export function editableText(root: Element, sel: Selection | null): EditableText
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const el = node as Element;
-    if (SKIP.has(el.tagName)) return;
+    // A secure element's text is never read.
+    if (SKIP.has(el.tagName) || secret(el)) return;
     if (el.tagName === "BR") {
       lineFirst();
       newline();

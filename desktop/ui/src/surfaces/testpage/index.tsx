@@ -19,7 +19,8 @@ const params = new URLSearchParams(location.search);
 const probe = params.get("probe");
 
 if (probe === "pap") {
-  mountPapFixture(params.get("fixture") ?? "basic", params.get("observe") !== "0");
+  const max = Number(params.get("maxPartBytes"));
+  mountPapFixture(params.get("fixture") ?? "basic", params.get("observe") !== "0", max > 0 ? max : undefined);
 }
 
 function runNoloadProbes(): void {

@@ -1,11 +1,16 @@
-// Frames within PAP's limits: a snapshot in parts of at most maxBytes (as
-// JSON) and maxNodes nodes, long values as text deltas inside the part
-// sequence, and an edit cut into text_delta frames. Mirrors pap-schema's
-// split_snapshot (core/pap-schema/src/parts.rs) for the page's JSON.
+// Frames within PAP's limits: every frame at most maxBytes as JSON and
+// maxNodes nodes. A snapshot goes in parts with long values as text deltas
+// inside the part sequence (as pap-schema's split_snapshot does,
+// core/pap-schema/src/parts.rs); a big diff goes as consecutive diff frames;
+// an edit is cut into text_delta frames. fitTree first cuts any node too big
+// for a frame alone, in the tree itself, so the provider's copy of the tree
+// is exactly what the host holds.
+import type { FullNode, Tree } from "./nodes";
 import { cpLength, jsonStringBytes, splitText, utf8Bytes } from "./text";
 import {
   LONG_VALUE_BYTES,
   type ActionDescriptorJson,
+  type PapDiffFrame,
   type PapPageFrame,
   type PapPageNode,
   type PapSnapshotFrame,
@@ -15,13 +20,13 @@ import {
 export type Unsent<F> = F extends unknown ? Omit<F, "seq"> : never;
 export type OutFrame = Unsent<PapPageFrame>;
 
-/** The widest seq a frame can get (2^53 - 1). */
-const WIDEST_SEQ = Number.MAX_SAFE_INTEGER;
+/** The widest seq or id a frame can carry (2^53 - 1). */
+const WIDEST = Number.MAX_SAFE_INTEGER;
 const WIDEST_U32 = 0xffff_ffff;
 
 /** UTF-8 bytes of the frame as sent, with the widest seq. */
 export function frameBytes(f: OutFrame): number {
-  return utf8Bytes(JSON.stringify({ seq: WIDEST_SEQ, ...f }));
+  return utf8Bytes(JSON.stringify({ seq: WIDEST, ...f }));
 }
 
 const nodeBytes = (n: PapPageNode) => utf8Bytes(JSON.stringify(n));
@@ -30,6 +35,107 @@ const nodeBytes = (n: PapPageNode) => utf8Bytes(JSON.stringify(n));
  * `maxBytes`. */
 export function longLimit(maxBytes: number): number {
   return Math.min(LONG_VALUE_BYTES, Math.floor(maxBytes / 2));
+}
+
+/** A node as a snapshot (or a new node in a diff) sends it: every field not
+ * at its default. */
+export function wire(n: FullNode): PapPageNode {
+  const w: PapPageNode = { id: n.id };
+  if (n.key) w.key = n.key;
+  w.role = n.role;
+  if (n.roleRaw) w.roleRaw = n.roleRaw;
+  if (n.name) w.name = n.name;
+  if (n.description) w.description = n.description;
+  if (n.value) w.value = n.value;
+  if (n.states) w.states = n.states;
+  if (n.bounds.x || n.bounds.y || n.bounds.w || n.bounds.h) w.bounds = n.bounds;
+  if (n.children.length) w.children = n.children;
+  if (n.actions.length) w.actions = n.actions;
+  if (n.relations.length) w.relations = n.relations;
+  if (n.text) w.text = n.text;
+  if (n.rowCount) w.rowCount = n.rowCount;
+  return w;
+}
+
+/** The most bytes one node may take, so it fits a snapshot part or a diff
+ * frame alone. */
+function nodeBudget(maxBytes: number): number {
+  const snapshot = frameBytes({ kind: "snapshot", root: WIDEST, nodes: [], focus: WIDEST, more: false, actions: [], documents: [] });
+  const diff = frameBytes({ kind: "diff", upserts: [], removed: [WIDEST], focus: WIDEST });
+  return maxBytes - Math.max(snapshot, diff) - 1;
+}
+
+/** A cheap upper bound of wire(n)'s size, so most nodes are never
+ * stringified to be measured. */
+function roughBytes(n: FullNode, limit: number): number {
+  const strings = n.key.length + n.roleRaw.length + n.name.length + n.description.length;
+  const ids = n.children.length + n.actions.length + n.relations.reduce((k, r) => k + r.targets.length + 2, 0);
+  const value = n.value?.text !== undefined ? Math.min(limit, n.value.text.length * 6 + 2) : 32;
+  return 400 + strings * 6 + ids * 17 + value;
+}
+
+/** wire(n)'s size, with a long value sent as "" (it follows as deltas). */
+function sentBytes(n: FullNode, limit: number): number {
+  const w = wire(n);
+  if (w.value?.text !== undefined && jsonStringBytes(w.value.text) > limit) w.value = { text: "" };
+  return nodeBytes(w);
+}
+
+/**
+ * Cuts, in the tree, every node too big for a frame alone (a list of tens
+ * of thousands of children sent without viewport-only): its relations,
+ * then its description, then the end of its children, whose subtrees leave
+ * the tree; rowCount keeps the original child count. Anything still too big
+ * keeps only what places it. The tree is then exactly what will be sent.
+ */
+export function fitTree(t: Tree, maxBytes: number): void {
+  const budget = nodeBudget(maxBytes);
+  const limit = longLimit(maxBytes);
+  const dropped: number[] = [];
+  for (const n of t.order) {
+    if (roughBytes(n, limit) <= budget) continue;
+    let size = sentBytes(n, limit);
+    if (size <= budget) continue;
+    n.relations = [];
+    size = sentBytes(n, limit);
+    if (size <= budget) continue;
+    n.description = "";
+    size = sentBytes(n, limit);
+    if (size > budget && n.children.length) {
+      // Room for rowCount too.
+      const over = size - budget + 24;
+      let keep = n.children.length;
+      let saved = 0;
+      while (keep > 0 && saved < over) saved += String(n.children[--keep]).length + 1;
+      for (const id of n.children.slice(keep)) dropped.push(id);
+      n.rowCount ||= n.children.length;
+      n.children = n.children.slice(0, keep);
+      size = sentBytes(n, limit);
+    }
+    if (size > budget) {
+      n.key = "";
+      n.roleRaw = "";
+      n.name = "";
+      n.actions = [];
+    }
+  }
+  if (!dropped.length) return;
+  const gone = new Set<number>();
+  const stack = dropped;
+  while (stack.length) {
+    const id = stack.pop()!;
+    const n = t.byId.get(id);
+    if (!n || gone.has(id)) continue;
+    gone.add(id);
+    for (const c of n.children) stack.push(c);
+  }
+  t.order = t.order.filter((n) => !gone.has(n.id));
+  for (const id of gone) {
+    t.byId.delete(id);
+    t.parent.delete(id);
+    t.els.delete(id);
+  }
+  if (gone.has(t.focus)) t.focus = 0;
 }
 
 /** text_delta frames that delete `deleteLen` code points at `start` and
@@ -48,7 +154,7 @@ export function deltaFrames(node: number, start: number, deleteLen: number, inse
 
 export interface SnapshotInput {
   root: number;
-  /** Parents before children. */
+  /** Parents before children, each fitting a frame alone (fitTree). */
   nodes: PapPageNode[];
   focus: number;
   actions?: ActionDescriptorJson[];
@@ -60,15 +166,12 @@ export interface SnapshotInput {
  * but the last with `more: true`), each at most `maxBytes` as JSON and
  * `maxNodes` nodes. A text value over longLimit is sent "" on its node and
  * follows as text_delta inserts after the node parts; the last frame is then
- * an empty snapshot part with `more: false`. A node too big for a part alone
- * (a list of tens of thousands of children) loses its relations and
- * description, then the end of its children, with rowCount set to the
- * original count; the cut children's subtrees are left out.
+ * an empty snapshot part with `more: false`.
  */
 export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: number): OutFrame[] {
   const limit = longLimit(maxBytes);
-  let long: [number, string][] = [];
-  let nodes = s.nodes.map((n) => {
+  const long: [number, string][] = [];
+  const nodes = s.nodes.map((n) => {
     const text = n.value?.text;
     if (text === undefined || jsonStringBytes(text) <= limit) return n;
     long.push([n.id, text]);
@@ -80,20 +183,12 @@ export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: numb
     kind: "snapshot",
     root: s.root,
     nodes: [],
-    focus: s.focus || WIDEST_SEQ,
+    focus: s.focus || WIDEST,
     more: false,
     actions: [],
     documents: [],
   });
   const budget = maxBytes - skeleton - 1;
-  const cut = new Set<number>();
-  nodes = nodes.map((n) => fit(n, budget, cut));
-  if (cut.size) {
-    const gone = subtrees(nodes, cut);
-    nodes = nodes.filter((n) => !gone.has(n.id));
-    long = long.filter(([id]) => !gone.has(id));
-  }
-
   const out: OutFrame[] = [];
   const part = (): Unsent<PapSnapshotFrame> => ({ kind: "snapshot", root: s.root, nodes: [], more: true });
   let cur = part();
@@ -137,48 +232,37 @@ export function splitSnapshot(s: SnapshotInput, maxBytes: number, maxNodes: numb
   return out;
 }
 
-/** `n`, cut to at most `budget` bytes as JSON; ids of cut children go to
- * `cut`. */
-function fit(n: PapPageNode, budget: number, cut: Set<number>): PapPageNode {
-  let size = nodeBytes(n);
-  if (size <= budget) return n;
-  const m: PapPageNode = { ...n };
-  if (m.text?.lineStarts) m.text = { ...m.text, lineStarts: undefined };
-  for (const field of ["relations", "description"] as const) {
-    if (size <= budget) break;
-    delete m[field];
-    size = nodeBytes(m);
+/**
+ * One diff as consecutive diff frames, each at most `maxBytes` as JSON and
+ * `maxNodes` upserts, in the order given (the caller puts the upserts in an
+ * order that is valid after every frame). The removed ids follow the
+ * upserts; focus rides on the last frame. The host chains each frame's base
+ * seq to the one before, as for any frame.
+ */
+export function splitDiff(upserts: PapPageNode[], removed: number[], focus: number | undefined, maxBytes: number, maxNodes: number): OutFrame[] {
+  const skeleton = frameBytes({ kind: "diff", upserts: [], removed: [], focus: WIDEST });
+  const out: Unsent<PapDiffFrame>[] = [];
+  const frame = (): Unsent<PapDiffFrame> => ({ kind: "diff", upserts: [], removed: [] });
+  let cur = frame();
+  let size = skeleton;
+  const room = (bytes: number, isNode: boolean) => {
+    const used = cur.upserts.length + cur.removed.length;
+    if (used > 0 && (size + bytes + 1 > maxBytes || (isNode && cur.upserts.length >= maxNodes))) {
+      out.push(cur);
+      cur = frame();
+      size = skeleton;
+    }
+    size += bytes + 1;
+  };
+  for (const u of upserts) {
+    room(nodeBytes(u), true);
+    cur.upserts.push(u);
   }
-  const kids = m.children ?? [];
-  if (size > budget && kids.length) {
-    // Room for rowCount too.
-    const over = size - budget + 24;
-    let keep = kids.length;
-    let saved = 0;
-    while (keep > 0 && saved < over) saved += String(kids[--keep]).length + 1;
-    m.children = kids.slice(0, keep);
-    for (const id of kids.slice(keep)) cut.add(id);
-    m.rowCount ||= kids.length;
-    size = nodeBytes(m);
+  for (const id of removed) {
+    room(String(id).length, false);
+    cur.removed.push(id);
   }
-  if (size > budget) {
-    // Nothing else is this big; keep what places the node.
-    const { id, role, states, bounds, children, rowCount } = m;
-    return { id, role, states, bounds, children, rowCount };
-  }
-  return m;
-}
-
-/** The ids under (and of) `tops`. */
-function subtrees(nodes: PapPageNode[], tops: Set<number>): Set<number> {
-  const kids = new Map(nodes.map((n) => [n.id, n.children ?? []]));
-  const gone = new Set<number>();
-  const stack = [...tops];
-  while (stack.length) {
-    const id = stack.pop()!;
-    if (gone.has(id)) continue;
-    gone.add(id);
-    for (const k of kids.get(id) ?? []) stack.push(k);
-  }
-  return gone;
+  if (focus !== undefined) cur.focus = focus;
+  out.push(cur);
+  return out;
 }

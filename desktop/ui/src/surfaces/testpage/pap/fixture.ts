@@ -82,6 +82,29 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
     for (let i = 1; i <= 5000; i++) box.append(el("button", {}, `Item ${i}`));
     host.append(box);
   },
+  // 12,000 buttons in one plain wrapper: more children than one frame holds.
+  wide(host) {
+    const box = el("div", {});
+    for (let i = 1; i <= 12_000; i++) box.append(el("button", {}, `W${i}`));
+    host.append(box);
+  },
+  // Secret text in every place a name or value could read it from.
+  secure(host) {
+    const p = el("p", {}, "Your code is ");
+    p.append(el("span", { "data-pap-secure": "" }, "777123"), " today");
+    host.append(p);
+    const draft = el("div", { contenteditable: "true", "aria-label": "Draft", "data-pap-key": "draft" }, "hello ");
+    draft.append(el("span", { "data-pap-secure": "" }, "pin-9911"), " world");
+    host.append(draft);
+    host.append(
+      el("div", { "data-pap-secure": "", "data-pap-key": "otp", "aria-label": "One-time code", contenteditable: "true" }, "482913"),
+    );
+    host.append(el("span", { id: "sec-label", "data-pap-secure": "" }, "s3cr3t-label"));
+    host.append(el("button", { "aria-labelledby": "sec-label", "data-pap-key": "labelled" }, "Go"));
+    const wrap = el("div", { "data-pap-secure": "" });
+    wrap.append(el("p", {}, "wrapped-555"));
+    host.append(wrap);
+  },
   // A 5,000-row grid that shows about 16 rows at a time.
   grid(host) {
     const grid = el("div", { role: "grid", "aria-label": "Marks", "data-pap-key": "marks" });
@@ -99,7 +122,7 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
 };
 
 /** Builds fixture `name` and starts the provider on it. */
-export function mountPapFixture(name: string, observe: boolean): void {
+export function mountPapFixture(name: string, observe: boolean, maxPartBytes?: number): void {
   const host = el("section", { "aria-label": "PAP fixture" });
   Object.assign(host.style, {
     position: "fixed",
@@ -114,6 +137,6 @@ export function mountPapFixture(name: string, observe: boolean): void {
   document.body.append(host);
   const frames: PapPageFrame[] = [];
   window.__papFrames = frames;
-  window.__papProvider = startProvider({ root: host, send: (f) => frames.push(f) });
+  window.__papProvider = startProvider({ root: host, send: (f) => frames.push(f), maxPartBytes });
   if (observe) window.__papProvider.observed(true);
 }
