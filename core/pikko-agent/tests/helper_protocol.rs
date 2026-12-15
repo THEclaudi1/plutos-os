@@ -624,6 +624,7 @@ async fn an_oversized_request_is_refused_and_the_connection_closed() {
         id: 1,
         body: Request::Perform {
             action: ComputerAction::Type { text },
+            pap_seq: None,
         },
     })
     .unwrap();
@@ -655,6 +656,7 @@ fn the_wire_format_is_fixed() {
             button: Button::Left,
             count: 2,
         },
+        pap_seq: None,
     };
     assert_eq!(
         serde_json::to_string(&Envelope { id: 7, body: req }).unwrap(),
@@ -1167,4 +1169,37 @@ async fn default_pap_read_says_cant_read_trees() {
         shape: pap_tree::Shape::default(),
     };
     assert_eq!(fake.pap_read(req).await, Err(cant));
+}
+
+#[tokio::test]
+async fn perform_carries_the_seq_of_the_tree_the_model_saw() {
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let click = ComputerAction::Click {
+        target: Target::Element(ElementId("[save]".into())),
+        button: Button::Left,
+        count: 1,
+    };
+    remote.perform_seen(&click, Some(42)).await.unwrap();
+    remote.perform(&click).await.unwrap();
+    assert_eq!(fake.performed(), vec![click.clone(), click.clone()]);
+    assert_eq!(fake.perform_seqs(), vec![Some(42), None]);
+
+    // On the wire: present when known, left out otherwise, so an older
+    // caller's request (no pap_seq) still reads.
+    let with = Request::Perform {
+        action: ComputerAction::Look { window: None },
+        pap_seq: Some(42),
+    };
+    let text = serde_json::to_string(&with).unwrap();
+    assert!(text.ends_with(r#","pap_seq":42}"#), "{text}");
+    let old: Request =
+        serde_json::from_str(r#"{"op":"perform","action":{"kind":"look"}}"#).unwrap();
+    assert_eq!(
+        old,
+        Request::Perform {
+            action: ComputerAction::Look { window: None },
+            pap_seq: None,
+        }
+    );
 }

@@ -788,8 +788,15 @@ fn back_mail() -> CompWindow {
     w
 }
 
-/// What `perform` asks: the element a ref names now.
-fn ref_now(d: &mut Desktop, json: &str, windows: &[CompWindow], r: &str) -> Option<Element> {
+/// What `perform` asks: the element a ref names now, for a model that saw
+/// the tree of seq `seen`.
+fn ref_now(
+    d: &mut Desktop,
+    json: &str,
+    windows: &[CompWindow],
+    r: &str,
+    seen: Option<u64>,
+) -> Option<Element> {
     let mut tree = AtspiTree::new(FixtureAtspi::from_json(json).unwrap(), windows.to_vec());
     let never_show = NeverShow::default();
     let view = View {
@@ -800,7 +807,7 @@ fn ref_now(d: &mut Desktop, json: &str, windows: &[CompWindow], r: &str) -> Opti
         system_prompt: false,
         protected: &[],
     };
-    d.ref_now(Some(&mut tree), &view, r)
+    d.ref_now(Some(&mut tree), &view, r, seen)
 }
 
 #[test]
@@ -810,46 +817,111 @@ fn a_key_resolves_in_the_tree_the_model_saw_and_an_id_desktop_wide() {
     let windows = [mail_window(), back_mail()];
     let front = r(116.0, 192.0, 448.0, 34.0);
     let back = r(716.0, 242.0, 448.0, 34.0);
-    // Nothing answered yet: the key is in both windows, so names nothing.
-    assert!(ref_now(&mut d, &json, &windows, "[send-btn]").is_none());
+    // No tree seen: the key is in both windows, so names nothing.
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]", None).is_none());
 
     // The model saw the whole desktop: still in both.
-    let all = mirror_of(&read(&mut d, &json, &windows, &req(None, PapScope::All)));
+    let u = read(&mut d, &json, &windows, &req(None, PapScope::All));
+    let all_seq = last_seq(&u);
+    let all = mirror_of(&u);
     let back_send = all
         .iter()
         .find(|n| n.name == "Send" && n.bounds.is_some_and(|b| b.x == 716))
         .expect("the back window's Send")
         .id;
-    assert!(ref_now(&mut d, &json, &windows, "[send-btn]").is_none());
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]", Some(all_seq)).is_none());
 
     // The model saw the focused window: the key names its Send.
-    read(&mut d, &json, &windows, &req(None, PapScope::Focused));
+    let focused = last_seq(&read(
+        &mut d,
+        &json,
+        &windows,
+        &req(None, PapScope::Focused),
+    ));
     for k in ["send-btn", "[send-btn]"] {
-        let e = ref_now(&mut d, &json, &windows, k).expect(k);
+        let e = ref_now(&mut d, &json, &windows, k, Some(focused)).expect(k);
         assert_eq!(e.frame, front, "{k}");
         assert!(!e.secure);
     }
     // An id names a node anywhere on the desktop, read as it is now.
-    let e = ref_now(&mut d, &json, &windows, &format!("#{back_send}")).unwrap();
-    assert_eq!(e.frame, back);
-    assert_eq!(e.app_bundle, "org.example.Mail2");
+    for seen in [Some(focused), None, Some(1)] {
+        let e = ref_now(&mut d, &json, &windows, &format!("#{back_send}"), seen).unwrap();
+        assert_eq!(e.frame, back);
+        assert_eq!(e.app_bundle, "org.example.Mail2");
+    }
 
     // The front window is now a never-show app's: the Send the model saw
     // is gone from the tree, and the window itself is refused.
     let mut hidden = mail_window();
     hidden.app_id = KEEPASS.into();
     let now = [hidden, back_mail()];
-    assert!(ref_now(&mut d, &json, &now, "[send-btn]").is_none());
-    let seen = mirror_of(&read(
+    assert!(ref_now(&mut d, &json, &now, "[send-btn]", Some(focused)).is_none());
+    let seen = d.kept(focused).unwrap();
+    let win1 = root_children(seen)[0].id;
+    let e = ref_now(&mut d, &json, &now, &format!("#{win1}"), Some(focused)).unwrap();
+    assert!(e.secure, "a hidden window is refused");
+    assert_eq!(e.window_title, "");
+}
+
+/// Two reads race: the model saw window A (Focused, front), then another
+/// reader was answered with window B alone. The model's key goes to A,
+/// never to B.
+#[test]
+fn a_key_never_resolves_in_a_tree_another_reader_was_answered() {
+    let mut d = Desktop::new();
+    let json = two_mails();
+    let windows = [mail_window(), back_mail()];
+    let a = r(116.0, 192.0, 448.0, 34.0);
+    let b = r(716.0, 242.0, 448.0, 34.0);
+    let model_saw = last_seq(&read(
         &mut d,
         &json,
         &windows,
         &req(None, PapScope::Focused),
     ));
-    let win1 = root_children(&seen)[root_children(&seen).len() - 1].id;
-    let e = ref_now(&mut d, &json, &now, &format!("#{win1}")).unwrap();
-    assert!(e.secure, "a hidden window is refused");
-    assert_eq!(e.window_title, "");
+    // `pikko pap dump app:org.example.Mail2`: only B, where the key is
+    // unique too. It is now the newest tree answered.
+    let dump = read(
+        &mut d,
+        &json,
+        &windows,
+        &req(None, PapScope::App("org.example.Mail2".into())),
+    );
+    let dump_seq = last_seq(&dump);
+    assert_eq!(root_children(&mirror_of(&dump)).len(), 1);
+    assert_eq!(d.kept_seqs().last(), Some(&dump_seq));
+
+    let e = ref_now(&mut d, &json, &windows, "[send-btn]", Some(model_saw)).unwrap();
+    assert_eq!(e.frame, a, "the Send the model saw");
+    assert_ne!(e.frame, b);
+    // Focus moved and the model's next read is of B: then B.
+    let e = ref_now(&mut d, &json, &windows, "[send-btn]", Some(dump_seq)).unwrap();
+    assert_eq!(e.frame, b);
+}
+
+#[test]
+fn with_an_unknown_seq_a_key_must_be_unique_on_the_desktop() {
+    let mut d = Desktop::new();
+    let json = two_mails();
+    let windows = [mail_window(), back_mail()];
+    let seq = last_seq(&read(
+        &mut d,
+        &json,
+        &windows,
+        &req(None, PapScope::Focused),
+    ));
+    let unknown = Some(seq + 1_000);
+    assert!(d.kept(seq + 1_000).is_none());
+    // In both windows: refused, whichever the model may have meant.
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]", unknown).is_none());
+    assert!(ref_now(&mut d, &json, &windows, "[send-btn]", None).is_none());
+    // With one window, unique: found.
+    let one = [mail_window()];
+    let mail = fixture("practice-mail.json");
+    for seen in [unknown, None] {
+        let e = ref_now(&mut d, &mail, &one, "[send-btn]", seen).unwrap();
+        assert_eq!(e.frame, r(116.0, 192.0, 448.0, 34.0));
+    }
 }
 
 #[test]

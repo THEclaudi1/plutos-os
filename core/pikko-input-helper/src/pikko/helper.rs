@@ -300,6 +300,13 @@ impl InputHelper for PikkoHelper {
         elements::focused_after_guard(&state, &screens, self.read_seen(screens.clone(), true)).await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
         // The shell opens apps and needs no screen; everything else does.
         let on_screen = !matches!(
             a,
@@ -312,7 +319,7 @@ impl InputHelper for PikkoHelper {
         if on_screen && !self.display_reachable() {
             return Err(HelperError::Unreachable);
         }
-        perform::perform(&*self.guard, &Live(self), a).await
+        perform::perform_seen(&*self.guard, &Live(self), a, pap_seq).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         self.ensure_activity();
@@ -403,12 +410,13 @@ impl perform::Surface for Live<'_> {
         state: &elements::GuardState,
         screens: &[Rect],
         r: &str,
+        pap_seq: Option<u64>,
     ) -> Result<Option<Element>, HelperError> {
         // Read now, not the last tree sent: a window may have moved since.
         let r = r.to_string();
         self.0
             .on_desktop(state, screens.to_vec(), move |desktop, tree, view| {
-                desktop.ref_now(tree, view, &r)
+                desktop.ref_now(tree, view, &r, pap_seq)
             })
             .await
     }

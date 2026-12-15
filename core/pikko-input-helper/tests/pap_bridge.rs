@@ -544,6 +544,8 @@ fn a_text_field_two_levels_above_a_password_field_is_secure_too() {
         "its text is never asked for: {:?}",
         reader.detail_calls
     );
+    // Counted, for the read's log line (only this test takes the count).
+    assert!(pikko::atspi::take_wrapped_passwords() >= 1);
 }
 
 #[test]

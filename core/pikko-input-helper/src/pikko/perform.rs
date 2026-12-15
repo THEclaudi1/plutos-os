@@ -45,16 +45,18 @@ pub trait Surface: Send + Sync {
     /// Does the action with the points found.
     async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError>;
     /// The element a PAP ref (`#45`, `[save]`) names in the desktop as it
-    /// is now, read after the guard answered (F1; see
-    /// `pap::desktop::ref_element_seen`). None for a ref it doesn't name,
-    /// and from a helper that reads no app trees.
+    /// is now, read after the guard answered (F1; see `Desktop::ref_now`):
+    /// a key in the tree of seq `pap_seq` (the one the model saw), or
+    /// unique on the whole desktop when that tree isn't known. None for a
+    /// ref it doesn't name, and from a helper that reads no app trees.
     async fn pap_ref(
         &self,
         state: &GuardState,
         screens: &[Rect],
         r: &str,
+        pap_seq: Option<u64>,
     ) -> Result<Option<Element>, HelperError> {
-        let _ = (state, screens, r);
+        let _ = (state, screens, r, pap_seq);
         Ok(None)
     }
 }
@@ -94,9 +96,10 @@ async fn target(
     state: &GuardState,
     screens: &[Rect],
     id: &pikko_agent::computer::ElementId,
+    pap_seq: Option<u64>,
 ) -> Result<Element, HelperError> {
     if !logic::is_element_id(&id.0)
-        && let Some(e) = surface.pap_ref(state, screens, &id.0).await?
+        && let Some(e) = surface.pap_ref(state, screens, &id.0, pap_seq).await?
     {
         return Ok(e);
     }
@@ -110,6 +113,17 @@ pub async fn perform(
     guard: &dyn ShellGuard,
     surface: &dyn Surface,
     a: &ComputerAction,
+) -> Result<(), HelperError> {
+    perform_seen(guard, surface, a, None).await
+}
+
+/// `perform`, with `pap_seq` the seq of the PAP tree the model saw: a key
+/// ref in `a` is resolved in that tree (see `Surface::pap_ref`).
+pub async fn perform_seen(
+    guard: &dyn ShellGuard,
+    surface: &dyn Surface,
+    a: &ComputerAction,
+    pap_seq: Option<u64>,
 ) -> Result<(), HelperError> {
     if matches!(
         a,
@@ -157,7 +171,7 @@ pub async fn perform(
             button,
             count,
         } => {
-            let e = target(surface, &state, &screens, id).await?;
+            let e = target(surface, &state, &screens, id, pap_seq).await?;
             if let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show()) {
                 return Err(refused);
             }
@@ -182,7 +196,7 @@ pub async fn perform(
         } => {
             let at = match element {
                 Some(id) => {
-                    let e = target(surface, &state, &screens, id).await?;
+                    let e = target(surface, &state, &screens, id, pap_seq).await?;
                     // A node of the PAP tree is judged as a click on it is.
                     if !logic::is_element_id(&id.0)
                         && let Some(refused) = logic::refuse_hidden_target(&e, surface.never_show())
@@ -234,8 +248,8 @@ mod tests {
         ran: Mutex<Vec<Act>>,
         never: NeverShow,
         pap: Option<pap_tree::Mirror>,
-        /// The tree of the newest PapRead answered.
-        pap_seen: Option<pap_tree::Mirror>,
+        /// A tree the helper keeps, by seq.
+        pap_seen: Option<(u64, pap_tree::Mirror)>,
         pap_reads: Mutex<usize>,
     }
     impl FakeSurface {
@@ -274,11 +288,18 @@ mod tests {
             _: &GuardState,
             _: &[Rect],
             r: &str,
+            pap_seq: Option<u64>,
         ) -> Result<Option<Element>, HelperError> {
             *self.pap_reads.lock().unwrap() += 1;
-            Ok(self.pap.as_ref().and_then(|now| {
-                crate::pap::desktop::ref_element_seen(now, self.pap_seen.as_ref(), r)
-            }))
+            let seen = self
+                .pap_seen
+                .as_ref()
+                .filter(|(seq, _)| Some(*seq) == pap_seq)
+                .map(|(_, m)| m);
+            Ok(self
+                .pap
+                .as_ref()
+                .and_then(|now| crate::pap::desktop::ref_element_seen(now, seen, r)))
         }
     }
 
@@ -668,8 +689,10 @@ mod tests {
         assert_eq!(*s.pap_reads.lock().unwrap(), reads);
     }
 
-    /// A key is resolved in the tree the model last saw (the newest PapRead
-    /// answered, here only the practice window), an id desktop-wide.
+    /// A key is resolved in the tree the model saw (the request's
+    /// `pap_seq`; here a Focused read of the practice window), an id
+    /// desktop-wide. With no seq, or one the helper doesn't keep, a key must
+    /// be unique on the whole desktop.
     #[tokio::test]
     async fn perform_resolves_a_key_where_the_model_looked() {
         use pap_tree::{Node, RectI, Role, States};
@@ -681,8 +704,15 @@ mod tests {
             key: Some("window.org.example.Other".into()),
             name: "Other".into(),
             bounds: rect(900, 450, 400, 300),
-            children: vec![61],
+            children: vec![61, 62],
             ..Node::new(6, Role::Window)
+        });
+        now.push(Node {
+            key: Some("close".into()),
+            name: "Close".into(),
+            states: States::ENABLED,
+            bounds: rect(1010, 460, 100, 40),
+            ..Node::new(62, Role::Button)
         });
         now.push(Node {
             key: Some("save".into()),
@@ -707,14 +737,28 @@ mod tests {
             button: Button::Left,
             count: 1,
         };
-        // No tree answered yet: "save" is in two windows, so names nothing.
-        assert_eq!(
-            words(perform(&g, &s, &click("[save]")).await.unwrap_err()),
-            "I can't find that on screen."
-        );
-        s.pap_seen = Some(pap_tree::Mirror::from_tree(8, 1, seen, Some(45)));
+        s.pap_seen = Some((8, pap_tree::Mirror::from_tree(8, 1, seen, Some(45))));
+        // No seq, or one not kept: "save" is in two windows, so names
+        // nothing; "close" only in one, so names it.
+        for seq in [None, Some(7)] {
+            assert_eq!(
+                words(
+                    perform_seen(&g, &s, &click("[save]"), seq)
+                        .await
+                        .unwrap_err()
+                ),
+                "I can't find that on screen.",
+                "{seq:?}"
+            );
+            perform_seen(&g, &s, &click("[close]"), seq).await.unwrap();
+            assert_eq!(
+                s.ran().last(),
+                Some(&Act::Click(pt(1060.0, 480.0), Button::Left, 1)),
+                "{seq:?}"
+            );
+        }
         for r in ["save", "[save]"] {
-            perform(&g, &s, &click(r)).await.unwrap();
+            perform_seen(&g, &s, &click(r), Some(8)).await.unwrap();
             assert_eq!(
                 s.ran().last(),
                 Some(&Act::Click(pt(160.0, 80.0), Button::Left, 1)),

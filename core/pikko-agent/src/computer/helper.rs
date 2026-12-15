@@ -129,6 +129,19 @@ pub trait InputHelper: Send + Sync {
     async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError>;
     async fn focused(&self) -> Result<Option<Element>, HelperError>;
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError>;
+    /// `perform`, for an action that may name a node by a PAP key
+    /// (`[save]`): `pap_seq` is the seq of the last `PapUpdate` shown to the
+    /// model (the tree it saw), and a key is resolved in that tree. None (or
+    /// a seq the helper no longer keeps) means the key must be unique on the
+    /// whole desktop. A helper without PAP ignores it.
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let _ = pap_seq;
+        self.perform(a).await
+    }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError>;
     async fn bar(&self, state: BarState) -> Result<(), HelperError>;
     /// Stop, pause and resume requests since the last call.
@@ -180,6 +193,8 @@ struct State {
     fail: Option<HelperError>,
     perform_fail: Option<HelperError>,
     performed: Vec<ComputerAction>,
+    /// The `pap_seq` each `perform_seen` call carried (None for `perform`).
+    perform_seqs: Vec<Option<u64>>,
     bars: Vec<BarState>,
     captures: usize,
     shared: bool,
@@ -293,6 +308,10 @@ impl FakeHelper {
     pub fn performed(&self) -> Vec<ComputerAction> {
         self.st().performed.clone()
     }
+    /// The `pap_seq` of each action in `performed`, in order.
+    pub fn perform_seqs(&self) -> Vec<Option<u64>> {
+        self.st().perform_seqs.clone()
+    }
     pub fn bar_states(&self) -> Vec<BarState> {
         self.st().bars.clone()
     }
@@ -345,11 +364,19 @@ impl InputHelper for FakeHelper {
         Ok(self.st().focused.clone())
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
         self.check()?;
         if let Some(e) = self.st().perform_fail.take() {
             return Err(e);
         }
         self.st().performed.push(a.clone());
+        self.st().perform_seqs.push(pap_seq);
         Ok(())
     }
     async fn user_active_since(&self, _t: Instant) -> Result<bool, HelperError> {

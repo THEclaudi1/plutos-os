@@ -360,8 +360,18 @@ impl InputHelper for RemoteHelper {
         .await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        self.ask(&Request::Perform { action: a.clone() }, done)
-            .await
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let req = Request::Perform {
+            action: a.clone(),
+            pap_seq,
+        };
+        self.ask(&req, done).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let window_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);

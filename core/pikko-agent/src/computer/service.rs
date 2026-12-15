@@ -956,6 +956,14 @@ impl InputHelper for Tee {
         let _call = self.call();
         self.note(self.inner.perform(a).await)
     }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let _call = self.call();
+        self.note(self.inner.perform_seen(a, pap_seq).await)
+    }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let _call = self.call();
         self.note(self.inner.user_active_since(t).await)

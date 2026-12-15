@@ -115,18 +115,22 @@ impl Desktop {
 
     /// The element a PAP ref names now (see `ref_element_seen`): the
     /// desktop is read again (All scope), so a window that moved since the
-    /// last answer is clicked where it is, and a key is resolved in the
-    /// tree of the newest `PapRead` answered, the one the model saw.
+    /// last answer is clicked where it is. A key is resolved in the tree
+    /// kept under `pap_seq`, the one the model saw; with no seq, or one no
+    /// longer kept, it must be unique on the whole desktop. The newest tree
+    /// answered is never assumed: another reader (`pikko pap dump`, or a
+    /// read after focus moved) may have been answered since.
     pub fn ref_now<R: AtspiRead>(
         &mut self,
         tree: Option<&mut AtspiTree<R>>,
         view: &View,
         r: &str,
+        pap_seq: Option<u64>,
     ) -> Option<Element> {
         let now = self
             .build(tree, view, &PapScope::All, &Shape::default())
             .mirror;
-        let seen = self.kept.back().map(|k| &k.mirror);
+        let seen = pap_seq.and_then(|seq| self.kept(seq));
         ref_element_seen(&now, seen, r)
     }
 
@@ -520,8 +524,8 @@ pub fn ref_element(m: &Mirror, r: &str) -> Option<Element> {
 }
 
 /// As `ref_element`, where the model looked: a key (`save`, `[save]`) is
-/// resolved in `seen`, the tree of the newest `PapRead` answered (unique in
-/// that tree, which may be one window's), and an id (`#45`) desktop-wide.
+/// resolved in `seen`, the tree the model saw (unique in that tree, which
+/// may be one window's), and an id (`#45`) desktop-wide.
 /// Either way the node is then looked up in `now`, the desktop as it is,
 /// for its bounds and every check. With no `seen`, a key must be unique in
 /// `now`.

@@ -54,7 +54,10 @@ field() { last_win "$1" | jq -r ".$2"; }
 start_page() { # PAGE TITLE: start a practice page and wait until it is mapped and focused
   rig_spawn python3 desktop/docker/rig/practice/practice_app.py --page "$1" >"$TMP/$1.out" 2>&1
   rig_wait "grep -q '^ready' '$TMP/$1.out'" 30 || { cat "$TMP/$1.out" >&2; echo "the $1 page did not start" >&2; exit 1; }
-  rig_wait '[ -n "$(last_win "$2")" ] && [ "$(( $(field "$2" state) & 1 ))" -eq 1 ]' 20 \
+  # rig_wait evals its condition in its own function, where $1 and $2 are
+  # its own arguments: the title goes in by a name it doesn't use.
+  local want_title="$2"
+  rig_wait '[ -n "$(last_win "$want_title")" ] && [ "$(( $(field "$want_title" state) & 1 ))" -eq 1 ]' 20 \
     || { cat "$TMP/probe.out" "$TMP/probe.err" >&2; echo "the $1 page never showed up focused" >&2; exit 1; }
   sleep 1
 }
@@ -115,9 +118,10 @@ rig_assert_eq "$(printf '%s' "$PW" | secure)" true "the password field is SECURE
 rig_assert_eq "$(printf '%s' "$PW" | jq -r 'has("value")')" false "and carries no value"
 # Every text field above the password field (one level up, two, or more)
 # is secure too, with no value. Which layer marked it is printed for the
-# record: the reader logs (once, no names) when it finds a text field holding
-# a password field and leaves its text unread; otherwise it was the bridge's
-# rule (a node with a password field within two levels below it).
+# record: each PAP read logs how many text fields around a password field the
+# reader found and left unread (a count, no names; this dump's read is the
+# helper's only one); with none, it was the bridge's rule (a node with a
+# password field within two levels below it).
 PW_ID="$(printf '%s' "$PW" | jq -r .id)"
 parent_of() { nodes | jq -c --argjson id "$1" 'select((.children // []) | index($id))' | head -n 1; }
 wrappers=0
@@ -135,8 +139,8 @@ while :; do
 done
 if [ "$wrappers" -eq 0 ]; then
   echo "password wrapper: none (the password field is not inside a text field)"
-elif grep -q "a text field holds a password field" "$TMP/dump.err"; then
-  echo "password wrapper: $wrappers text field(s); SECURE from the reader (its text was never asked for)"
+elif READER="$(grep -o 'pap read: [0-9]* text field(s) around a password field' "$TMP/dump.err" | tail -n 1)" && [ -n "$READER" ]; then
+  echo "password wrapper: $wrappers text field(s); SECURE from the reader ($READER; its text was never asked for)"
 else
   echo "password wrapper: $wrappers text field(s); SECURE from the bridge's rule (the reader didn't see the password field below it)"
 fi

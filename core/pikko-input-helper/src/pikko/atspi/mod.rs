@@ -58,14 +58,20 @@ pub struct Raw {
     pub actions: Vec<String>,
 }
 
-/// Says once per helper run, on stderr, that a text field around a password
-/// field was found and its text left unread (no names: the live test reads
-/// it to tell which layer marked the field).
+static WRAPPED_PASSWORDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A text field around a password field was found and its text left
+/// unread. Counted; each PAP read logs and resets the count
+/// (`take_wrapped_passwords`), so the live test can tell which layer marked
+/// the field.
 pub fn note_wrapped_password() {
-    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if !SAID.swap(true, std::sync::atomic::Ordering::Relaxed) {
-        eprintln!("atspi: a text field holds a password field; its text is not read");
-    }
+    WRAPPED_PASSWORDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// How many text fields around a password field were found since the last
+/// call.
+pub fn take_wrapped_passwords() -> usize {
+    WRAPPED_PASSWORDS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// A password field (by role) or anything in the `secure` state: its text is

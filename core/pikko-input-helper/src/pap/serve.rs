@@ -31,7 +31,15 @@ pub fn serve<R: AtspiRead>(
     view: &View,
     req: &PapRead,
 ) -> Result<PapUpdate, HelperError> {
+    crate::pikko::atspi::take_wrapped_passwords();
     let built = desktop.build(tree, view, &req.scope, &req.shape);
+    let wrapped = crate::pikko::atspi::take_wrapped_passwords();
+    if wrapped > 0 {
+        // A count, never names: the live test reads it.
+        eprintln!(
+            "pap read: {wrapped} text field(s) around a password field; their text was not read"
+        );
+    }
     if built.hidden_unread > 0 {
         // Counts only, never names (Task 8 measures it).
         eprintln!(

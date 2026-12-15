@@ -43,6 +43,11 @@ pub enum Request {
     Focused,
     Perform {
         action: ComputerAction,
+        /// The seq of the PAP tree the model saw, for a key ref in
+        /// `action` (`InputHelper::perform_seen`). Left out when None, so
+        /// an older helper reads the request as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pap_seq: Option<u64>,
     },
     /// "Was there hardware input in the last `window_ms` milliseconds?"
     UserActiveSince {
@@ -245,12 +250,15 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         Request::Elements => helper.elements().await.map(Response::Elements),
         Request::ElementAt { at } => helper.element_at(at).await.map(Response::Element),
         Request::Focused => helper.focused().await.map(Response::Element),
-        Request::Perform { action } => match &action {
+        Request::Perform { action, pap_seq } => match &action {
             // The helper's own limit: it never types more, whoever asks.
             ComputerAction::Type { text } if text.chars().nth(MAX_TYPED_CHARS).is_some() => {
                 Err(HelperError::Failed(TOO_MUCH_TO_TYPE.into()))
             }
-            _ => helper.perform(&action).await.map(|()| Response::Done),
+            _ => helper
+                .perform_seen(&action, pap_seq)
+                .await
+                .map(|()| Response::Done),
         },
         Request::UserActiveSince { window_ms } => {
             match Instant::now().checked_sub(Duration::from_millis(window_ms)) {
