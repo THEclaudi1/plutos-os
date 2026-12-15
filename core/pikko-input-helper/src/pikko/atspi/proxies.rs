@@ -410,8 +410,58 @@ async fn read_detail(conn: &Connection, n: &NodeRef, raw: &mut Raw) -> Option<()
             .and_then(|m| m.body().deserialize::<String>().ok()),
             _ => None,
         };
+        // The object may have turned into a password field (or secure)
+        // between the first look and the text: look again, and drop the text
+        // if it is secure now or can't be told.
+        if raw.value.is_some() {
+            let now = match read_role(conn, n).await {
+                Some(role) => read_state_bits(conn, n)
+                    .await
+                    .map(|bits| (role, state_names(&bits))),
+                None => None,
+            };
+            match now {
+                Some((role, states)) => {
+                    if !may_read_text(&role, &states) {
+                        raw.value = None;
+                    }
+                    raw.role = role;
+                    raw.states = states;
+                }
+                None => raw.value = None,
+            }
+        }
     }
     Some(())
+}
+
+/// The role (GetRole), named as libatspi names it; an enum value beyond the
+/// table falls back to the app's own role name.
+async fn read_role(conn: &Connection, n: &NodeRef) -> Option<String> {
+    let role_id: u32 = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRole", &())
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()?;
+    match ROLE_NAMES.get(role_id as usize) {
+        Some(name) => Some((*name).to_string()),
+        None => call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRoleName", &())
+            .await
+            .ok()?
+            .body()
+            .deserialize()
+            .ok(),
+    }
+}
+
+async fn read_state_bits(conn: &Connection, n: &NodeRef) -> Option<Vec<u32>> {
+    call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetState", &())
+        .await
+        .ok()?
+        .body()
+        .deserialize()
+        .ok()
 }
 
 fn state_names(bits: &[u32]) -> Vec<String> {
@@ -430,29 +480,8 @@ async fn read_raw(conn: &Connection, n: &NodeRef, detail: bool) -> Option<Raw> {
     let name = property_string(conn, n, IFACE_ACCESSIBLE, "Name")
         .await
         .ok()?;
-    // The role comes from the enum (GetRole), named as libatspi names it; an
-    // enum value beyond the table falls back to the app's own role name.
-    let role_id: u32 = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRole", &())
-        .await
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
-    let role: String = match ROLE_NAMES.get(role_id as usize) {
-        Some(name) => (*name).to_string(),
-        None => call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetRoleName", &())
-            .await
-            .ok()?
-            .body()
-            .deserialize()
-            .ok()?,
-    };
-    let bits: Vec<u32> = call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetState", &())
-        .await
-        .ok()?
-        .body()
-        .deserialize()
-        .ok()?;
+    let role = read_role(conn, n).await?;
+    let bits = read_state_bits(conn, n).await?;
     let kids: Vec<(String, OwnedObjectPath)> =
         call(conn, &n.bus, &n.path, IFACE_ACCESSIBLE, "GetChildren", &())
             .await

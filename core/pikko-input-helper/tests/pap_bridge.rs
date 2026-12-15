@@ -782,3 +782,147 @@ fn a_plain_read_asks_for_no_detail() {
     tree.begin_read(Vec::new());
     assert_eq!(tree.reader_mut().raw(&username).unwrap().value, None);
 }
+
+/// App 0 (pid 7, "Made up") holds a button of its own and a reference to
+/// app 1's text field; app 1 (`pid`, `app_name`) is a frame holding that
+/// field, whose value is a secret.
+fn cross_bus(pid: i32, app_name: &str) -> String {
+    let mut field = node("text", "Secret field", &["editable", "sensitive"], 10);
+    field["value"] = json!("secret-value");
+    field["description"] = json!("secret description");
+    json!({"apps": [
+        {"name": "made-up", "pid": 7, "root": {
+            "role": "application", "name": "made-up", "states": [], "extents": null,
+            "children": [{
+                "role": "frame", "name": "Made up", "states": ["sensitive"],
+                "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
+                "children": [node("push button", "Mine", &["sensitive"], 10),
+                             {"ref": {"app": 1, "path": "/0/0/0"}}]
+            }]
+        }},
+        {"name": app_name, "pid": pid, "root": {
+            "role": "application", "name": app_name, "states": [], "extents": null,
+            "children": [{
+                "role": "frame", "name": app_name, "states": ["sensitive"],
+                "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
+                "children": [field]
+            }]
+        }}
+    ]})
+    .to_string()
+}
+
+fn window_nodes(out: &[(u32, BridgeRead)], id: u32) -> Vec<Node> {
+    match &out.iter().find(|(w, _)| *w == id).unwrap().1 {
+        BridgeRead::Read(nodes, _) => nodes.clone(),
+        other => panic!("window {id}: {other:?}"),
+    }
+}
+
+fn assert_no_secret(nodes: &[Node]) {
+    let all = format!("{nodes:?}");
+    assert!(!all.contains("Secret") && !all.contains("secret"), "{all}");
+}
+
+#[test]
+fn a_child_on_another_apps_bus_is_never_asked_for_or_shown() {
+    let mut ids = IdAlloc::new();
+    let (out, reader) = bridge_with(
+        &cross_bus(8, "Other"),
+        &[made_up_window()],
+        &mut ids,
+        Caps::desktop(),
+    );
+    let nodes = window_nodes(&out, 5);
+    assert_whole(&nodes, nodes[0].id);
+    assert_no_secret(&nodes);
+    named(&nodes, Role::Button, "Mine");
+    // The window node lost a child: it says it has two.
+    assert_eq!(nodes[0].children.len(), 1);
+    assert_eq!(nodes[0].row_count, Some(2));
+    assert!(
+        reader.raw_calls.iter().all(|n| n.bus == ":fixture.0"),
+        "{:?}",
+        reader.raw_calls
+    );
+    assert!(
+        reader
+            .detail_calls
+            .iter()
+            .all(|(_, n)| n.bus == ":fixture.0"),
+        "{:?}",
+        reader.detail_calls
+    );
+}
+
+#[test]
+fn a_never_show_apps_node_referenced_from_another_app_never_appears() {
+    let mut ids = IdAlloc::new();
+    let keepass = win(3, 500, KEEPASS, "KeePassXC");
+    let (out, reader) = bridge_with(
+        &cross_bus(500, "KeePassXC"),
+        &[keepass, made_up_window()],
+        &mut ids,
+        Caps::desktop(),
+    );
+    assert!(matches!(
+        out[0].1,
+        BridgeRead::HiddenWhole {
+            reason: Hidden::NeverShow
+        }
+    ));
+    assert_no_secret(&window_nodes(&out, 5));
+    assert!(
+        reader.raw_calls.iter().all(|n| n.bus == ":fixture.0"),
+        "nothing of KeePassXC's is asked for: {:?}",
+        reader.raw_calls
+    );
+}
+
+#[test]
+fn another_apps_node_is_shown_only_under_its_own_window() {
+    // App 1's window is read too, so its field is in this read's cache; it
+    // still isn't shown under app 0's window, which only refers to it.
+    let mut ids = IdAlloc::new();
+    let other = win(6, 8, "org.example.Other", "Other");
+    // App 1's window is in front, so it is read first.
+    let out = bridge(&cross_bus(8, "Other"), &[other, made_up_window()], &mut ids);
+    assert_no_secret(&window_nodes(&out, 5));
+    let theirs = window_nodes(&out, 6);
+    assert_eq!(
+        named(&theirs, Role::TextInput, "Secret field").value,
+        Some(NodeValue::Text("secret-value".into()))
+    );
+}
+
+#[test]
+fn the_same_object_under_two_windows_appears_once() {
+    // One app, two frames; the second names the first's button as its own
+    // child. One response may hold an object (and so its id) only once.
+    let json = json!({"apps": [{"name": "made-up", "pid": 7, "root": {
+        "role": "application", "name": "made-up", "states": [], "extents": null,
+        "children": [
+            {"role": "frame", "name": "One", "states": ["sensitive"],
+             "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
+             "children": [node("push button", "Shared", &["sensitive"], 10)]},
+            {"role": "frame", "name": "Two", "states": ["sensitive"],
+             "extents": {"x": 0, "y": 0, "width": 480, "height": 360},
+             "children": [{"ref": {"app": 0, "path": "/0/0/0"}}]}
+        ]
+    }}]})
+    .to_string();
+    let one = win(5, 7, "org.example.MadeUp", "One");
+    let two = CompWindow {
+        rect: r(700.0, 50.0, 480.0, 360.0),
+        ..win(6, 7, "org.example.MadeUp", "Two")
+    };
+    let mut ids = IdAlloc::new();
+    let out = bridge(&json, &[one, two], &mut ids);
+    let (a, b) = (window_nodes(&out, 5), window_nodes(&out, 6));
+    let all: Vec<u64> = a.iter().chain(&b).map(|n| n.id).collect();
+    let unique: HashSet<u64> = all.iter().copied().collect();
+    assert_eq!(all.len(), unique.len(), "an id twice in one response");
+    let shared = a.iter().chain(&b).filter(|n| n.name == "Shared").count();
+    assert_eq!(shared, 1);
+    assert_eq!(b[0].row_count, Some(1), "window Two says it has one child");
+}

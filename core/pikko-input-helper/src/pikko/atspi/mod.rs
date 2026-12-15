@@ -107,7 +107,8 @@ struct FixtureNode {
 /// read: `"description"`, `"value"` (a string is the text, a number the
 /// current value), `"accessible_id"` and `"actions":[name..]`. Nodes get bus
 /// `:fixture.<app index>` and the path `/0`, `/0/<child>`,
-/// `/0/<child>/<grandchild>`.
+/// `/0/<child>/<grandchild>`. A child `{"ref":{"app":i,"path":p}}` names
+/// node `p` of app `i` instead of a node of its own.
 #[derive(Default)]
 pub struct FixtureAtspi {
     nodes: HashMap<NodeRef, FixtureNode>,
@@ -180,10 +181,27 @@ impl FixtureAtspi {
             .get("children")
             .and_then(Value::as_array)
             .map_or(&[], Vec::as_slice);
-        let children: Vec<NodeRef> = (0..kids.len())
-            .map(|i| NodeRef {
-                bus: at.bus.clone(),
-                path: format!("{}/{i}", at.path),
+        // A child `{"ref":{"app":<index>,"path":<path>}}` is not a node of
+        // its own: it names another node, on any app's bus, as an app may.
+        let children: Vec<NodeRef> = kids
+            .iter()
+            .enumerate()
+            .map(|(i, k)| match k.get("ref") {
+                Some(r) => NodeRef {
+                    bus: format!(
+                        ":fixture.{}",
+                        r.get("app").and_then(Value::as_u64).unwrap_or(0)
+                    ),
+                    path: r
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                },
+                None => NodeRef {
+                    bus: at.bus.clone(),
+                    path: format!("{}/{i}", at.path),
+                },
             })
             .collect();
         let is_default = v.get("default").and_then(Value::as_bool).unwrap_or(false)
@@ -221,7 +239,9 @@ impl FixtureAtspi {
         self.nodes
             .insert(at.clone(), FixtureNode { raw, unanswered });
         for (child, kv) in children.iter().zip(kids) {
-            self.add(child, kv)?;
+            if kv.get("ref").is_none() {
+                self.add(child, kv)?;
+            }
         }
         Ok(())
     }

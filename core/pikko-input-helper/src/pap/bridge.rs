@@ -126,13 +126,58 @@ impl Caps {
     }
 }
 
-/// What one response has used of its caps.
+/// What one response has used of its caps, and the AT-SPI objects it holds
+/// (each at most once, so no id is in it twice). The logs let a window that
+/// ends up hidden give back what it took (`Mark`, `rollback`).
 #[derive(Debug, Default)]
 struct Used {
     nodes: usize,
     bytes: usize,
     strings: HashSet<String>,
     string_bytes: usize,
+    seen: HashSet<NodeRef>,
+    string_log: Vec<String>,
+    seen_log: Vec<NodeRef>,
+}
+
+/// Where `Used` stood before a window was built.
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    nodes: usize,
+    bytes: usize,
+    string_bytes: usize,
+    strings: usize,
+    seen: usize,
+}
+
+impl Used {
+    fn mark(&self) -> Mark {
+        Mark {
+            nodes: self.nodes,
+            bytes: self.bytes,
+            string_bytes: self.string_bytes,
+            strings: self.string_log.len(),
+            seen: self.seen_log.len(),
+        }
+    }
+
+    fn rollback(&mut self, m: Mark) {
+        self.nodes = m.nodes;
+        self.bytes = m.bytes;
+        self.string_bytes = m.string_bytes;
+        for s in self.string_log.drain(m.strings..) {
+            self.strings.remove(&s);
+        }
+        for n in self.seen_log.drain(m.seen..) {
+            self.seen.remove(&n);
+        }
+    }
+
+    fn see(&mut self, n: &NodeRef) {
+        if self.seen.insert(n.clone()) {
+            self.seen_log.push(n.clone());
+        }
+    }
 }
 
 /// What one read needs besides the tree: the rules, the walker's budget
@@ -204,7 +249,10 @@ impl<'a> BridgeCtx<'a> {
         used.nodes += 1;
         used.bytes += cost;
         used.string_bytes += new_bytes;
-        used.strings.extend(new.into_iter().map(str::to_string));
+        for s in new {
+            used.strings.insert(s.to_string());
+            used.string_log.push(s.to_string());
+        }
         true
     }
 }
@@ -232,8 +280,12 @@ pub fn bridge_windows<R: AtspiRead>(
     if let Some(tree) = tree {
         for ai in plan.app_order() {
             let theirs = plan.windows_of(ai);
+            let Some(first) = theirs.first() else {
+                continue;
+            };
+            let pid = plan.apps[ai].pid.unwrap_or(first.pid);
             match &plan.roots[ai] {
-                Some(roots) => answers.extend(bridge_app(tree, roots, &theirs, ids, cx)),
+                Some(roots) => answers.extend(bridge_app(tree, roots, pid, &theirs, ids, cx)),
                 None => answers.extend(theirs.iter().map(|w| (w.id, hidden(Hidden::Unread)))),
             }
         }
@@ -247,28 +299,16 @@ pub fn bridge_windows<R: AtspiRead>(
         .collect()
 }
 
-/// Reads one window whose app has no other window on screen. (With more,
-/// use `bridge_app` or `bridge_windows`: the rules need all of them.)
-/// `roots` are the app's top-level children.
-pub fn bridge_window<R: AtspiRead>(
-    tree: &mut AtspiTree<R>,
-    roots: &[NodeRef],
-    win: &CompWindow,
-    ids: &mut IdAlloc,
-    cx: &mut BridgeCtx,
-) -> BridgeRead {
-    bridge_app(tree, roots, &[win], ids, cx)
-        .pop()
-        .map_or(hidden(Hidden::Unread), |(_, r)| r)
-}
-
 /// Reads the on-screen windows of one app (front to back), whose top-level
-/// children are `roots`. The walker reads the app as the screenshot loop
-/// does; a window it didn't account for completely is hidden whole, and so
-/// is one whose accessibility window can't be told apart from another's.
+/// children are `roots` and whose process is `pid` (as `collect` takes it:
+/// the app's, else its first window's). The walker reads the app as the
+/// screenshot loop does; a window it didn't account for completely is
+/// hidden whole, and so is one whose accessibility window can't be told
+/// apart from another's.
 pub fn bridge_app<R: AtspiRead>(
     tree: &mut AtspiTree<R>,
     roots: &[NodeRef],
+    pid: i32,
     windows: &[&CompWindow],
     ids: &mut IdAlloc,
     cx: &mut BridgeCtx,
@@ -277,7 +317,7 @@ pub fn bridge_app<R: AtspiRead>(
         return Vec::new();
     };
     let ctx = AppCtx {
-        pid: first.pid,
+        pid,
         bundle: &first.app_id,
         never_show: cx.never_show,
         screens: cx.screens,
@@ -345,9 +385,26 @@ fn window_root<R: AtspiRead>(
 }
 
 /// Turns what this read saw under `root` into nodes, breadth first, within
-/// the caps. Children the walker didn't read (under something off screen)
-/// are left out like cut ones.
+/// the caps. Children the walker didn't read (under something off screen),
+/// children on another app's bus and objects this response already holds
+/// are left out like cut ones. A window that ends up hidden gives back what
+/// it took of the caps.
 fn build<R: AtspiRead>(
+    tree: &AtspiTree<R>,
+    root: &NodeRef,
+    win: &CompWindow,
+    ids: &mut IdAlloc,
+    cx: &mut BridgeCtx,
+) -> BridgeRead {
+    let mark = cx.used.mark();
+    let read = build_nodes(tree, root, win, ids, cx);
+    if matches!(read, BridgeRead::HiddenWhole { .. }) {
+        cx.used.rollback(mark);
+    }
+    read
+}
+
+fn build_nodes<R: AtspiRead>(
     tree: &AtspiTree<R>,
     root: &NodeRef,
     win: &CompWindow,
@@ -358,11 +415,10 @@ fn build<R: AtspiRead>(
     // Per node: how many children it has in the tree, and whether any of
     // them was left out.
     let mut kids_of: Vec<(usize, bool)> = Vec::new();
-    let mut seen: HashSet<&NodeRef> = HashSet::new();
     let mut queue: VecDeque<(&NodeRef, Option<usize>)> = VecDeque::from([(root, None)]);
     let mut full = false;
     while let Some((n, parent)) = queue.pop_front() {
-        let raw = tree.cached(n).filter(|_| seen.insert(n));
+        let raw = tree.cached(n).filter(|_| !cx.used.seen.contains(n));
         let taken = match raw {
             None => None,
             Some(raw) => {
@@ -397,6 +453,7 @@ fn build<R: AtspiRead>(
             }
             continue;
         };
+        cx.used.see(n);
         node.id = match parent {
             None => ids.id_for(SourceKey::Window { id: win.id }),
             Some(_) => ids.id_for(SourceKey::Atspi {
@@ -409,8 +466,13 @@ fn build<R: AtspiRead>(
         }
         let at = nodes.len();
         nodes.push(node);
-        kids_of.push((raw.children.len(), false));
-        queue.extend(raw.children.iter().map(|k| (k, Some(at))));
+        // Only children on the window's own bus: the read never followed
+        // the others (`AtspiTree::followed`), and an object of another app's
+        // that this read did see for that app's own window isn't this one's.
+        let (own, foreign): (Vec<&NodeRef>, Vec<&NodeRef>) =
+            raw.children.iter().partition(|k| k.bus == root.bus);
+        kids_of.push((raw.children.len(), !foreign.is_empty()));
+        queue.extend(own.into_iter().map(|k| (k, Some(at))));
     }
     for (n, (count, cut)) in nodes.iter_mut().zip(kids_of) {
         if cut && n.row_count.is_none() {
@@ -691,6 +753,31 @@ mod tests {
         assert!(outside(&r(-20.0, 0.0, 10.0, 10.0), (480.0, 360.0)));
         assert!(!outside(&r(470.0, 350.0, 20.0, 20.0), (480.0, 360.0)));
         assert!(!outside(&r(f64::NAN, 0.0, 10.0, 10.0), (480.0, 360.0)));
+    }
+
+    #[test]
+    fn a_hidden_window_gives_back_what_it_took() {
+        let never_show = NeverShow::default();
+        let mut cx = BridgeCtx::new(&never_show, &[]);
+        let node = |name: &str| Node {
+            name: name.into(),
+            ..Node::default()
+        };
+        let at = |p: &str| NodeRef {
+            bus: ":1.1".into(),
+            path: p.into(),
+        };
+        assert!(cx.admit(&node("kept"), 0));
+        cx.used.see(&at("/kept"));
+        let before = (cx.used.nodes, cx.used.bytes, cx.used.string_bytes);
+        let mark = cx.used.mark();
+        assert!(cx.admit(&node("dropped"), 1));
+        assert!(cx.admit(&node("kept"), 2));
+        cx.used.see(&at("/dropped"));
+        cx.used.rollback(mark);
+        assert_eq!((cx.used.nodes, cx.used.bytes, cx.used.string_bytes), before);
+        assert!(cx.used.strings.contains("kept") && !cx.used.strings.contains("dropped"));
+        assert!(cx.used.seen.contains(&at("/kept")) && !cx.used.seen.contains(&at("/dropped")));
     }
 
     #[test]
