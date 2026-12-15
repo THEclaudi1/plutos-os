@@ -163,6 +163,8 @@ export class App {
   private abort: AbortController | null = null;
   /** True once a new approval key has replaced the old one while a computer was already paired. */
   private oldKeyReplaced = false;
+  /** True once the computer has accepted this phone: too late to cancel. */
+  private pairDone = false;
   private seq = 0;
   private lastShotAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -331,6 +333,7 @@ export class App {
         { onCode: (code, computer) => this.set({ boot: { name: "pairing", stage: "code", code, computer } }), signal: this.abort.signal },
         { WS: this.deps.WS },
       );
+      this.pairDone = true;
       const rec: PairingRecord = {
         version: 2,
         linkKey,
@@ -375,6 +378,7 @@ export class App {
     } finally {
       this.abort = null;
       this.oldKeyReplaced = false;
+      this.pairDone = false;
     }
   }
 
@@ -393,6 +397,8 @@ export class App {
   }
 
   cancelPairing() {
+    // Once the computer has allowed this phone, only the save is left; let it finish.
+    if (this.pairDone) return;
     this.abort?.abort();
     if (this.oldKeyReplaced) {
       this.dropOldPairing().catch(() => {});

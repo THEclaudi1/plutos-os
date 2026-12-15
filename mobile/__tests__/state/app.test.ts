@@ -320,6 +320,27 @@ describe("pairing", () => {
     expect(app.get().boot.name).toBe("pair-failed");
     expect(forget).not.toHaveBeenCalled();
   });
+  it("cancelling after pair finished, while the record is being saved, changes nothing", async () => {
+    pairMock.mockResolvedValue({ protocol: 2, name: "PC", room, level: "view_and_approve" });
+    let finish: () => void = () => {};
+    const save = jest.fn(() => new Promise<void>((r) => (finish = r)));
+    const forget = jest.fn(async () => {});
+    const remove = jest.fn(async () => {});
+    const app = new App(deps({ save, forget, load: async () => ({ ...old }), approvalKey: keys(async () => "NEW", remove) }));
+    await app.init();
+    app.useScannedLink(link);
+    const running = app.startPairing();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    expect(save).toHaveBeenCalled();
+    app.cancelPairing();
+    finish();
+    await running;
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ approvalKey: "NEW" }));
+    expect(remove).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "main" });
+    app.dispose();
+  });
   it("a failed key creation also ends the old pairing", async () => {
     const { ApprovalKeyError } = jest.requireActual("../../src/native/approvalKey");
     const forget = jest.fn(async () => {});
