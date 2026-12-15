@@ -14,6 +14,9 @@ stop_metro() { [ -z "$metro_pid" ] || kill -TERM -- "-$metro_pid" 2>/dev/null ||
 trap stop_metro EXIT
 
 adb wait-for-device
+# A cold CI emulator's own launcher sometimes stops responding for a while, and
+# its "isn't responding" dialog then covers the app. Hide those system dialogs.
+adb shell settings put global hide_error_dialogs 1
 adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 
 # The debug app loads its JavaScript from Metro at 127.0.0.1:8081.
