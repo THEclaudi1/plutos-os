@@ -7,6 +7,7 @@ import { color, font, space } from "./theme";
 
 const PROBLEMS: Record<string, string> = {
   unreadable: "That link isn't a Plutos pairing link. Scan the QR again, or make a new one.",
+  unpaired: "Pairing didn't finish, so this phone isn't paired any more. Scan the code on your computer again.",
   newer: "That link is from a newer version of Plutos. Update this app, then scan again.",
 };
 

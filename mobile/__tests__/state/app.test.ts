@@ -1,7 +1,10 @@
 jest.mock("react-native-keychain", () => ({}));
+jest.mock("../../src/link/pairing", () => ({ ...jest.requireActual("../../src/link/pairing"), pair: jest.fn() }));
 jest.mock("react-native-device-info", () => ({ getDeviceName: async () => "Test phone" }));
 
 import { App, type Deps } from "../../src/state/app";
+import { LinkError } from "../../src/link/room";
+import { pair } from "../../src/link/pairing";
 import type { Ev } from "../../src/link/protocol";
 
 function deps(over: Partial<Deps> = {}): Deps & { clock: { t: number } } {
@@ -206,6 +209,22 @@ describe("answering with the approval key", () => {
     await app.answer(q.id, true);
     expect(app.get().questions[0]).toMatchObject({ error: "Your phone couldn't confirm it's you. Try again." });
   });
+  it("treats a sign that throws as unavailable and clears busy", async () => {
+    const { app } = setup(async () => {
+      throw new Error("boom");
+    });
+    await app.answer(q.id, true);
+    expect(app.get().questions[0]).toMatchObject({ error: "Your phone couldn't confirm it's you. Try again." });
+    expect(app.get().questions[0]!.busy).toBeUndefined();
+  });
+  it("doesn't ask for a fingerprint when there is no connection", async () => {
+    const sign = jest.fn<ReturnType<Sign>, Parameters<Sign>>(async () => ({ ok: true, sig: "S" }));
+    const { app } = setup(sign);
+    (app as unknown as { client: unknown }).client = null;
+    await app.answer(q.id, true);
+    expect(sign).not.toHaveBeenCalled();
+    expect(app.get().questions[0]).toMatchObject({ error: "Not connected to your computer." });
+  });
   it("treats a prompt that never returns as unavailable after two minutes", async () => {
     jest.useFakeTimers();
     const { app, request } = setup(() => new Promise(() => {}));
@@ -235,19 +254,78 @@ describe("forgetting", () => {
 });
 
 describe("pairing", () => {
-  it("stores the key the approval key made", async () => {
-    // Pairing itself is covered by the interop rig; here the key must be made first and stored.
-    const create = jest.fn(async () => "BASE64POINT");
-    const app = new App(deps({ approvalKey: { create, sign: async () => ({ ok: false, error: "unavailable" }), remove: async () => {} } }));
+  const pairMock = pair as jest.MockedFunction<typeof pair>;
+  const old = { version: 2, linkKey: "A".repeat(43) + "=", approvalKey: "OLD", computerKey: "A".repeat(43) + "=", room, relay: "wss://r", computerName: "PC", level: "view_only", pairedAt: 0 } as const;
+  const keys = (create: () => Promise<string>, remove: () => Promise<void> = async () => {}) => ({ create, sign: async () => ({ ok: false as const, error: "unavailable" as const }), remove });
+  beforeEach(() => pairMock.mockReset());
+
+  it("makes the key first, hands it to pair, and stores it in the record", async () => {
+    pairMock.mockResolvedValue({ protocol: 2, name: "PC", room, level: "view_and_approve" });
+    const save = jest.fn(async () => {});
+    const app = new App(deps({ save, approvalKey: keys(async () => "BASE64POINT") }));
     app.useScannedLink(link);
     await app.startPairing();
-    expect(create).toHaveBeenCalled();
+    expect(pairMock.mock.calls[0]![3]).toBe("BASE64POINT");
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ approvalKey: "BASE64POINT", room }));
+    app.dispose();
+  });
+  it("a failure after the key replaced an old one ends the old pairing", async () => {
+    pairMock.mockRejectedValue(new LinkError("no-reply", "x"));
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ forget, load: async () => ({ ...old }), approvalKey: keys(async () => "NEW") }));
+    await app.init();
+    app.retryPairing();
+    app.useScannedLink(link);
+    await app.startPairing();
+    expect(forget).toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "welcome", problem: "unpaired" });
+    app.dispose();
+  });
+  it("cancelling after the key replaced an old one ends the old pairing", async () => {
+    pairMock.mockImplementation((_q, _n, _k, _a, hooks) => new Promise((_, rej) => hooks.signal?.addEventListener("abort", () => rej(new LinkError("closed", "x")))));
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ forget, load: async () => ({ ...old }), approvalKey: keys(async () => "NEW") }));
+    await app.init();
+    app.useScannedLink(link);
+    const running = app.startPairing();
+    await new Promise<void>((r) => setTimeout(r, 0));
+    app.cancelPairing();
+    await running;
+    await new Promise<void>((r) => setTimeout(r, 0));
+    expect(forget).toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "welcome", problem: "unpaired" });
+    app.dispose();
+  });
+  it("cancelling while the key is being made never reaches pair, and drops the old pairing", async () => {
+    let release: (k: string) => void = () => {};
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ forget, load: async () => ({ ...old }), approvalKey: keys(() => new Promise<string>((r) => (release = r))) }));
+    await app.init();
+    app.useScannedLink(link);
+    const running = app.startPairing();
+    app.cancelPairing();
+    release("NEW");
+    await running;
+    expect(pairMock).not.toHaveBeenCalled();
+    expect(forget).toHaveBeenCalled();
+    expect(app.get().boot).toEqual({ name: "welcome", problem: "unpaired" });
+    app.dispose();
+  });
+  it("a failure with nothing paired before is the ordinary failure screen", async () => {
+    pairMock.mockRejectedValue(new LinkError("no-reply", "x"));
+    const forget = jest.fn(async () => {});
+    const app = new App(deps({ forget, approvalKey: keys(async () => "NEW") }));
+    app.useScannedLink(link);
+    await app.startPairing();
+    expect(app.get().boot.name).toBe("pair-failed");
+    expect(forget).not.toHaveBeenCalled();
   });
   it("tells the person when making the key fails", async () => {
     const { ApprovalKeyError } = jest.requireActual("../../src/native/approvalKey");
-    const app = new App(deps({ approvalKey: { create: async () => { throw new ApprovalKeyError("unavailable"); }, sign: async () => ({ ok: false, error: "unavailable" }), remove: async () => {} } }));
+    const app = new App(deps({ approvalKey: keys(async () => { throw new ApprovalKeyError("unavailable"); }) }));
     app.useScannedLink(link);
     await app.startPairing();
     expect(app.get().boot).toMatchObject({ name: "pair-failed" });
+    expect(pairMock).not.toHaveBeenCalled();
   });
 });

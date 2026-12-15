@@ -60,7 +60,7 @@ export type Shot =
 
 export type Boot =
   | { name: "loading" }
-  | { name: "welcome"; problem?: QrError }
+  | { name: "welcome"; problem?: QrError | "unpaired" }
   | { name: "invite"; replaces?: string }
   | { name: "pairing"; stage: "connecting" | "code"; code?: string; computer?: string }
   | { name: "pair-failed"; reason: string; again: boolean }
@@ -83,7 +83,6 @@ export interface AppState {
   demo: boolean;
 }
 
-/** What the app needs from a connection; LinkClient is one, and demo mode can stand in. */
 /** How long to wait for the fingerprint or face prompt before giving up. */
 const SIGN_MS = 120_000;
 
@@ -98,6 +97,7 @@ function signWithin(p: Promise<Signed>, ms: number): Promise<Signed> {
   return Promise.race([p, late]).finally(() => clearTimeout(timer));
 }
 
+/** What the app needs from a connection; LinkClient is one, and demo mode can stand in. */
 export interface Connection {
   start(): void;
   stop(): void;
@@ -161,6 +161,8 @@ export class App {
   private rec: PairingRecord | null = null;
   private invite: QrLink | null = null;
   private abort: AbortController | null = null;
+  /** True once a new approval key has replaced the old one while a computer was already paired. */
+  private oldKeyReplaced = false;
   private seq = 0;
   private lastShotAt = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -312,6 +314,14 @@ export class App {
       const linkKey = toBase64(secret);
       // The hardware key comes first: the computer needs its public half at pairing.
       const approvalPublic = await this.deps.approvalKey.create();
+      // Making the key replaced any old one, so the old pairing can't answer any more.
+      this.oldKeyReplaced = this.rec !== null;
+      if (this.abort.signal.aborted) {
+        // Cancelled while the key was being made.
+        if (this.oldKeyReplaced) await this.dropOldPairing();
+        else await this.deps.approvalKey.remove().catch(() => {});
+        return;
+      }
       const paired = await pair(
         qr,
         name,
@@ -340,6 +350,10 @@ export class App {
     } catch (e) {
       const err = e instanceof LinkError ? e : null;
       if (err?.reason === "closed" && this.abort?.signal.aborted) return;
+      if (this.oldKeyReplaced) {
+        await this.dropOldPairing();
+        return;
+      }
       const message =
         err?.reason === "no-reply"
           ? "The computer didn't answer. The QR may have expired (it lasts 5 minutes) or already been used. Make a new one in Plutos settings."
@@ -354,16 +368,35 @@ export class App {
                   : e instanceof ApprovalKeyError
                     ? "This phone couldn't make its approval key. Check that a screen lock, fingerprint or face is set up, then try again."
                     : err?.reason === "newer"
-                  ? "This computer needs a newer version of this app."
-                  : "Pairing didn't work. Make a new QR in Plutos settings and try again.";
+                      ? "This computer needs a newer version of this app."
+                      : "Pairing didn't work. Make a new QR in Plutos settings and try again.";
       this.set({ boot: { name: "pair-failed", reason: message, again: err?.reason === "network" } });
     } finally {
       this.abort = null;
+      this.oldKeyReplaced = false;
     }
+  }
+
+  /** The new approval key replaced the old one, so the old pairing is dead: forget it. */
+  private async dropOldPairing() {
+    this.oldKeyReplaced = false;
+    this.client?.stop();
+    this.client = null;
+    this.rec = null;
+    this.invite = null;
+    // The new key was never given to a computer.
+    await this.deps.approvalKey.remove().catch(() => {});
+    await this.deps.forget().catch(() => {});
+    this.tasksReset();
+    this.set({ boot: { name: "welcome", problem: "unpaired" }, conn: "connecting", computerName: "" });
   }
 
   cancelPairing() {
     this.abort?.abort();
+    if (this.oldKeyReplaced) {
+      this.dropOldPairing().catch(() => {});
+      return;
+    }
     this.set({ boot: this.rec ? { name: "main" } : { name: "welcome" } });
     if (this.rec && !this.client) this.connect(this.rec);
   }
@@ -565,9 +598,14 @@ export class App {
     // The computer only believes an answer the phone's hardware key signed (the demo has no computer to check).
     let sig = "";
     if (!this.state.demo) {
-      const room = this.rec?.room ?? "";
+      if (!this.client || !this.rec) {
+        // No computer to send it to: don't ask for a fingerprint first.
+        mark({ busy: undefined, error: "Not connected to your computer." });
+        return;
+      }
       const reason = this.state.questions.find((q) => q.id === id)?.summary ?? "";
-      const signed = await signWithin(this.deps.approvalKey.sign(answerMessage(room, id, yes), reason), SIGN_MS);
+      const asked = this.deps.approvalKey.sign(answerMessage(this.rec.room, id, yes), reason).catch((): Signed => ({ ok: false, error: "unavailable" }));
+      const signed = await signWithin(asked, SIGN_MS);
       if (!signed.ok) {
         const error =
           signed.error === "cancelled"

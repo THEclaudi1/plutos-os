@@ -43,6 +43,10 @@ export async function pair(
   const sock = await RoomSocket.open(qr.relay, qr.room, { WS: opts.WS });
   const abort = () => sock.close();
   hooks.signal?.addEventListener("abort", abort);
+  if (hooks.signal?.aborted) {
+    sock.close();
+    throw new LinkError("closed", "Pairing was cancelled.");
+  }
   try {
     const hs = new Handshake(XXPSK3, { s: key, psk: qr.secret, prologue: prologue(qr.room) });
     sock.send(handshakeFrame(KIND_PAIR, 1, await hs.writeMessage()));
@@ -66,15 +70,17 @@ export async function pair(
       throw new LinkError("wrong-computer", "This isn't the computer in the QR.");
     }
     let computerName = "Your computer";
+    let p: { v?: number; name?: string };
     try {
-      const p = JSON.parse(new TextDecoder().decode(hello)) as { v?: number; name?: string };
-      if (typeof p.name === "string" && p.name) computerName = p.name;
-      if (typeof p.v === "number" && p.v > PROTOCOL) throw new LinkError("newer", "This computer needs a newer version of the phone app.");
-      // A computer that doesn't know protocol 2 can't check this phone's answers.
-      if (typeof p.v !== "number" || p.v < 2) throw new LinkError("older", "Update Plutos on your computer");
-    } catch (e) {
-      if (e instanceof LinkError) throw e;
+      p = JSON.parse(new TextDecoder().decode(hello)) as { v?: number; name?: string };
+      if (p === null || typeof p !== "object") throw new Error("not an object");
+    } catch {
+      throw new LinkError("protocol", "The computer's answer didn't check out.");
     }
+    if (typeof p.name === "string" && p.name) computerName = p.name;
+    if (typeof p.v === "number" && p.v > PROTOCOL) throw new LinkError("newer", "This computer needs a newer version of the phone app.");
+    // A computer that doesn't know protocol 2 can't check this phone's answers.
+    if (typeof p.v !== "number" || p.v < 2) throw new LinkError("older", "Update Plutos on your computer");
     const name = cleanName(phoneName);
     sock.send(handshakeFrame(KIND_PAIR, 3, await hs.writeMessage(new TextEncoder().encode(JSON.stringify({ v: PROTOCOL, name, approval_key: approvalPublic })))));
     const code = compareCode(hs.handshakeHash);
