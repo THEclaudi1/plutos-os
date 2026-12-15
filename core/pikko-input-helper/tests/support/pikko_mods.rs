@@ -10,5 +10,7 @@ pub mod atspi;
 pub mod atspi_roles;
 #[path = "../../src/pikko/frames.rs"]
 pub mod frames;
+#[path = "../../src/pikko/read_plan.rs"]
+pub mod read_plan;
 #[path = "../../src/pikko/windows.rs"]
 pub mod windows;

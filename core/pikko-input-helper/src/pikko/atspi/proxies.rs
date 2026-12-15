@@ -1,6 +1,7 @@
 //! `ZbusAtspi`: the real AT-SPI reader (Linux). Connects to the accessibility
 //! bus whose address `org.a11y.Bus.GetAddress` gives on the session bus, and
 //! asks `org.a11y.atspi.Accessible`, `Component`, `EditableText` and `Text`
+//! (and, in a detailed read for the PAP bridge, `Action` and `Value`)
 //! directly. No Wayland is involved.
 //!
 //! zbus 6 has no blocking API, so the reader owns a small tokio runtime and
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 use pikko_agent::computer::{HelperError, Rect};
 use zbus::{Connection, Message, OwnedObjectPath, OwnedVariant};
 
-use super::{AtspiApp, AtspiRead, NodeRef, Raw};
+use super::{AtspiApp, AtspiRead, NodeRef, Raw, may_read_text};
 
 pub const CALL_TIMEOUT: Duration = Duration::from_millis(300);
 pub const READ_BUDGET: Duration = Duration::from_secs(3);
@@ -27,6 +28,11 @@ const IFACE_ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const IFACE_COMPONENT: &str = "org.a11y.atspi.Component";
 const IFACE_EDITABLE: &str = "org.a11y.atspi.EditableText";
 const IFACE_TEXT: &str = "org.a11y.atspi.Text";
+const IFACE_ACTION: &str = "org.a11y.atspi.Action";
+const IFACE_VALUE: &str = "org.a11y.atspi.Value";
+/// At most this many characters of one object's text are read, so the value
+/// stays within the PAP mirror's per-node limit (4 bytes a character at most).
+const MAX_TEXT_CHARS: i32 = (pap_tree::MAX_VALUE_BYTES / 4) as i32;
 const IFACE_PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// `Component.GetExtents` coord type WINDOW.
 const COORD_WINDOW: u32 = 1;
@@ -35,16 +41,23 @@ const COORD_WINDOW: u32 = 1;
 /// ones the helper looks at are named; the rest keep their numbers out.
 const STATE_NAMES: &[(u32, &str)] = &[
     (1, "active"),
+    (3, "busy"),
     (4, "checked"),
     (7, "editable"),
     (8, "enabled"),
+    (9, "expandable"),
+    (10, "expanded"),
     (11, "focusable"),
     (12, "focused"),
     (17, "multi line"),
+    (20, "pressed"),
+    (23, "selected"),
     (24, "sensitive"),
     (25, "showing"),
     (26, "single line"),
     (30, "visible"),
+    (33, "required"),
+    (36, "invalid entry"),
     (39, "default"),
 ];
 
@@ -197,6 +210,8 @@ pub struct ZbusAtspi {
     rt: tokio::runtime::Runtime,
     conn: Connection,
     read_started: Option<Instant>,
+    /// This read also asks for the detail fields (`AtspiRead::set_detail`).
+    detail: bool,
 }
 
 impl ZbusAtspi {
@@ -239,6 +254,7 @@ impl ZbusAtspi {
             rt,
             conn,
             read_started: None,
+            detail: false,
         })
     }
 
@@ -299,15 +315,16 @@ mod serde_like {
     body!((u32,));
     body!((&str,));
     body!((&str, &str));
+    body!((i32, i32));
     body!((i32, &str, i32));
 }
 
-async fn property_string(
+async fn property(
     conn: &Connection,
     n: &NodeRef,
     iface: &str,
     name: &str,
-) -> Result<String, Miss> {
+) -> Result<OwnedVariant, Miss> {
     let m = call(
         conn,
         &n.bus,
@@ -317,8 +334,84 @@ async fn property_string(
         &(iface, name),
     )
     .await?;
-    let v: OwnedVariant = m.body().deserialize().map_err(|_| Miss::Error)?;
-    String::try_from(v).map_err(|_| Miss::Error)
+    m.body().deserialize().map_err(|_| Miss::Error)
+}
+
+async fn property_string(
+    conn: &Connection,
+    n: &NodeRef,
+    iface: &str,
+    name: &str,
+) -> Result<String, Miss> {
+    String::try_from(property(conn, n, iface, name).await?).map_err(|_| Miss::Error)
+}
+
+/// A call whose error is normal (the object lacks the interface or the
+/// property): `Some(None)`. A timeout is a miss of the whole object: `None`.
+fn optional<T>(r: Result<T, Miss>) -> Option<Option<T>> {
+    match r {
+        Ok(v) => Some(Some(v)),
+        Err(Miss::Error) => Some(None),
+        Err(Miss::Timeout) => None,
+    }
+}
+
+/// The detail fields the PAP bridge needs. Only the interfaces the object
+/// says it has are asked, and its text only when `may_read_text` allows it,
+/// so a password's text is never asked for. None if any call timed out.
+async fn read_detail(conn: &Connection, n: &NodeRef, raw: &mut Raw) -> Option<()> {
+    raw.description = optional(property_string(conn, n, IFACE_ACCESSIBLE, "Description").await)?
+        .unwrap_or_default();
+    raw.accessible_id = optional(property_string(conn, n, IFACE_ACCESSIBLE, "AccessibleId").await)?
+        .filter(|s| !s.is_empty());
+    let interfaces: Vec<String> = optional(
+        call(
+            conn,
+            &n.bus,
+            &n.path,
+            IFACE_ACCESSIBLE,
+            "GetInterfaces",
+            &(),
+        )
+        .await,
+    )?
+    .and_then(|m| m.body().deserialize().ok())
+    .unwrap_or_default();
+    let has = |i: &str| interfaces.iter().any(|x| x == i);
+    if has(IFACE_ACTION) {
+        let m = optional(call(conn, &n.bus, &n.path, IFACE_ACTION, "GetActions", &()).await)?;
+        raw.actions = m
+            .and_then(|m| m.body().deserialize::<Vec<(String, String, String)>>().ok())
+            .map(|all| all.into_iter().map(|(name, _, _)| name).collect())
+            .unwrap_or_default();
+    }
+    if has(IFACE_VALUE) {
+        raw.current_value = optional(property(conn, n, IFACE_VALUE, "CurrentValue").await)?
+            .and_then(|v| f64::try_from(v).ok())
+            .filter(|x| x.is_finite());
+    }
+    if has(IFACE_TEXT) && may_read_text(&raw.role, &raw.states) {
+        // Offsets are in characters (code points), as AT-SPI counts them.
+        let count = optional(property(conn, n, IFACE_TEXT, "CharacterCount").await)?
+            .and_then(|v| i32::try_from(v).ok());
+        raw.value = match count {
+            Some(0) => Some(String::new()),
+            Some(c) if c > 0 => optional(
+                call(
+                    conn,
+                    &n.bus,
+                    &n.path,
+                    IFACE_TEXT,
+                    "GetText",
+                    &(0i32, c.min(MAX_TEXT_CHARS)),
+                )
+                .await,
+            )?
+            .and_then(|m| m.body().deserialize::<String>().ok()),
+            _ => None,
+        };
+    }
+    Some(())
 }
 
 fn state_names(bits: &[u32]) -> Vec<String> {
@@ -333,7 +426,7 @@ fn state_names(bits: &[u32]) -> Vec<String> {
         .collect()
 }
 
-async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
+async fn read_raw(conn: &Connection, n: &NodeRef, detail: bool) -> Option<Raw> {
     let name = property_string(conn, n, IFACE_ACCESSIBLE, "Name")
         .await
         .ok()?;
@@ -394,7 +487,7 @@ async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
     };
     let states = state_names(&bits);
     let is_default = states.iter().any(|s| s == "default");
-    Some(Raw {
+    let mut raw = Raw {
         role,
         name,
         states,
@@ -407,7 +500,12 @@ async fn read_raw(conn: &Connection, n: &NodeRef) -> Option<Raw> {
             .collect(),
         rel_extents,
         is_default,
-    })
+        ..Raw::default()
+    };
+    if detail {
+        read_detail(conn, n, &mut raw).await?;
+    }
+    Some(raw)
 }
 
 async fn pid_of(conn: &Connection, bus: &str) -> Option<i32> {
@@ -431,7 +529,7 @@ impl AtspiRead for ZbusAtspi {
             return None;
         }
         let conn = self.conn.clone();
-        self.rt.block_on(read_raw(&conn, n))
+        self.rt.block_on(read_raw(&conn, n, self.detail))
     }
 
     fn app_roots(&mut self) -> Option<Vec<AtspiApp>> {
@@ -512,6 +610,10 @@ impl AtspiRead for ZbusAtspi {
     fn begin_read(&mut self) {
         self.read_started = Some(Instant::now());
     }
+
+    fn set_detail(&mut self, on: bool) {
+        self.detail = on;
+    }
 }
 
 #[cfg(test)]
@@ -526,6 +628,21 @@ mod tests {
         assert_eq!(ROLE_NAMES[61], "text");
         assert_eq!(ROLE_NAMES[95], "document web");
         assert_eq!(ROLE_NAMES[130], "switch");
+    }
+
+    #[test]
+    fn state_table_names_the_bits_the_bridge_reads() {
+        let bit = |name: &str| {
+            STATE_NAMES
+                .iter()
+                .find(|(_, n)| *n == name)
+                .map(|(b, _)| *b)
+        };
+        assert_eq!(bit("busy"), Some(3));
+        assert_eq!(bit("expanded"), Some(10));
+        assert_eq!(bit("selected"), Some(23));
+        assert_eq!(bit("required"), Some(33));
+        assert_eq!(bit("invalid entry"), Some(36));
     }
 
     #[test]

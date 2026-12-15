@@ -9,6 +9,9 @@ mod mac;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 // the Pikko backend is Linux; only its pure parts build here
 mod pikko;
+// Wired into the helper's requests by Task 4 (`PapRead`).
+#[allow(dead_code)]
+mod pap;
 #[cfg(target_os = "macos")]
 mod selftest;
 #[cfg(any(target_os = "macos", target_os = "linux"))]

@@ -15,5 +15,21 @@ Two edits by hand, on purpose:
 - `hung-app.json` is `practice-mail.json` with `"unanswered": true` on the
   window: the fixture reader answers nothing for it, as a hung app.
 
+Optional keys added by hand for the PAP bridge (`tests/pap_bridge.rs`). The
+recorder doesn't write them; `FixtureAtspi` reads them only when a read asks
+for detail, as the real reader does:
+
+- `"value"`: a string is the text `Text.GetText` gives (read only for an
+  `editable` node that isn't secure); a number is `Value.CurrentValue`. The
+  mail fields and the sign-in page's username carry one. The sign-in page's
+  password field carries `"hunter2"` on purpose: the tests check it is never
+  read.
+- `"accessible_id"`: `Accessible.AccessibleId`, on the "Send" and "Sign in"
+  buttons (`send-btn`, `sign-in-btn`).
+- `"actions"`: the names `Action.GetActions` gives (GTK 4 buttons say
+  `click`, links `jump`).
+- `"description"`: `Accessible.Description`.
+- The state name `"secure"` marks a secure node, as `password text` does.
+
 The `extents` map and `window_size` at the top of each file are the recorder's
 `--extents` output for Tasks 27 and 29.

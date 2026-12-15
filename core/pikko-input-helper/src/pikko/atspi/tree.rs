@@ -48,13 +48,26 @@ impl<R: AtspiRead> AtspiTree<R> {
     }
 
     /// Starts a read: forgets what the last one saw and lets every app be
-    /// asked again.
+    /// asked again. The read is plain until `set_detail` asks for more.
     pub fn begin_read(&mut self, windows: Vec<CompWindow>) {
         self.windows = windows;
         self.dead.clear();
         self.raws.clear();
         self.origin.clear();
         self.reader.begin_read();
+        self.reader.set_detail(false);
+    }
+
+    /// Makes this read also ask for the detail fields of `Raw` (the PAP
+    /// bridge). Call it right after `begin_read`, before anything is read.
+    pub fn set_detail(&mut self, on: bool) {
+        self.reader.set_detail(on);
+    }
+
+    /// What this read already got for `n`, without asking the bus: None if
+    /// it wasn't asked for or didn't answer.
+    pub fn cached(&self, n: &NodeRef) -> Option<&Raw> {
+        self.raws.get(n).and_then(Option::as_ref)
     }
 
     /// The apps on the bus; remembers which process each one is.
