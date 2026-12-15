@@ -578,11 +578,15 @@ impl AppWindow {
     }
 }
 
+/// How often a window's PAP surface ends what has run out of time (results
+/// waiting for a change that never came, a change never finished).
+const PAP_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+
 /// Runs `f` on the window's PAP surface, made on first use. Its frames go
 /// to a carrier that drops them until stage 2 gives it a reader; events for
 /// a page (invokes, observed) go to that page (an Office tab's to its editor).
 /// A document a page names is a token this window issued for a file.
-fn with_pap<R>(env: &AppEnv, win: &AppWindow, f: impl FnOnce(&mut PapSurface) -> R) -> R {
+fn with_pap<R>(env: &AppEnv, win: &Rc<AppWindow>, f: impl FnOnce(&mut PapSurface) -> R) -> R {
     let mut slot = win.pap.borrow_mut();
     let surface = slot.get_or_insert_with(|| {
         let name = format!("{:?}", env.app);
@@ -601,6 +605,18 @@ fn with_pap<R>(env: &AppEnv, win: &AppWindow, f: impl FnOnce(&mut PapSurface) ->
         surface.set_documents(move |token| match tokens.borrow().get(token) {
             Some(TokenTarget::Path(p)) => Some(p.to_string_lossy().into_owned()),
             _ => None,
+        });
+        let weak = Rc::downgrade(win);
+        glib::timeout_add_local(PAP_TICK, move || {
+            let Some(win) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if let Ok(slot) = win.pap.try_borrow()
+                && let Some(surface) = slot.as_ref()
+            {
+                surface.tick();
+            }
+            glib::ControlFlow::Continue
         });
         surface
     });

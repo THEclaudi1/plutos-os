@@ -1286,13 +1286,14 @@ mod tests {
 
     #[test]
     fn result_seq_inside_a_held_change_waits_for_it() {
-        let (mut s, rec, _) = surface_at(Layout::Single, 41);
+        let (s, rec, _) = surface_at(Layout::Single, 41);
+        let (mut s, _clock) = clocked(s, 30_000);
         s.page_frame(page(save_snapshot(1))).unwrap();
         rec.invoke(pb::Invoke {
             request_id: 4,
             node: Some(2),
             action: 1,
-            deadline_unix_ms: 9,
+            deadline_unix_ms: T0 + 5_000,
             ..pb::Invoke::default()
         });
         s.page_frame(page(
@@ -1322,21 +1323,198 @@ mod tests {
         };
         assert_eq!((r.request_id, r.result_seq), (4, change));
 
-        // A seq the page never sent names the latest frame, not an earlier one.
+        // A seq the page has not sent yet waits too, for that frame.
         rec.invoke(pb::Invoke {
             request_id: 5,
             node: Some(2),
             action: 1,
-            deadline_unix_ms: 9,
+            deadline_unix_ms: T0 + 5_000,
             ..pb::Invoke::default()
         });
         s.page_result(result(
-            json!({"requestId": 5, "status": "done", "resultSeq": 99}),
+            json!({"requestId": 5, "status": "done", "resultSeq": 4}),
         ));
-        let Body::InvokeResult(r) = &rec.take()[0].body else {
-            panic!()
+        assert!(rec.take().is_empty());
+        s.page_frame(page(json!({"kind": "settle", "seq": 4, "busy": true})))
+            .unwrap();
+        let sent = rec.take();
+        let Body::InvokeResult(r) = &sent[1].body else {
+            panic!("{sent:?}")
         };
-        assert_eq!(r.result_seq, change);
+        assert_eq!(r.result_seq, sent[0].header.seq);
+    }
+
+    /// The tests' wall clock, in Unix ms.
+    const T0: u64 = 1_765_000_000_000;
+
+    /// `s` on a clock the test moves, with `timeout` ms for invokes that
+    /// have no deadline and for changes that never finish.
+    fn clocked(s: PapSurface, timeout: u64) -> (PapSurface, Rc<std::cell::Cell<u64>>) {
+        let clock = Rc::new(std::cell::Cell::new(T0));
+        let c = clock.clone();
+        (s.with_clock(move || c.get()).invoke_timeout(timeout), clock)
+    }
+
+    fn invoke_at(rec: &Rec, id: u64, deadline: u64) {
+        rec.invoke(pb::Invoke {
+            request_id: id,
+            node: Some(2),
+            action: 1,
+            deadline_unix_ms: deadline,
+            ..pb::Invoke::default()
+        });
+    }
+
+    fn statuses(frames: &[Frame]) -> Vec<(u64, i32, u64, Option<String>)> {
+        frames
+            .iter()
+            .filter_map(|f| match &f.body {
+                Body::InvokeResult(r) => {
+                    Some((r.request_id, r.status, r.result_seq, r.message.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    const UNFINISHED: &str = "The app didn't finish its change.";
+
+    #[test]
+    fn a_stuck_change_fails_its_waiting_result_at_the_deadline() {
+        let (s, rec, events) = surface(Layout::Single);
+        let (mut s, clock) = clocked(s, 10_000);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        invoke_at(&rec, 1, T0 + 1_000);
+        // No deadline: the configured timeout.
+        invoke_at(&rec, 2, 0);
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 2, "more": true, "removed": [],
+            "upserts": [{"id": 2, "name": "Saving"}]}),
+        ))
+        .unwrap();
+        rec.take();
+        s.page_result(result(
+            json!({"requestId": 1, "status": "done", "resultSeq": 2, "undoToken": "u"}),
+        ));
+        s.page_result(result(
+            json!({"requestId": 2, "status": "done", "resultSeq": 2}),
+        ));
+        clock.set(T0 + 999);
+        s.tick();
+        assert!(rec.take().is_empty());
+        clock.set(T0 + 1_000);
+        s.tick();
+        let failed = pb::InvokeStatus::Failed as i32;
+        assert_eq!(
+            statuses(&rec.take()),
+            [(1, failed, 0, Some(UNFINISHED.into()))]
+        );
+        // The change itself is dropped at the timeout, and the page is asked
+        // for a fresh snapshot; what it sends before it opens again is dropped.
+        clock.set(T0 + 10_000);
+        s.tick();
+        assert_eq!(
+            statuses(&rec.take()),
+            [(2, failed, 0, Some(UNFINISHED.into()))]
+        );
+        assert_eq!(
+            events.borrow().last().map(|(_, e)| e.clone()),
+            Some(json!({"event": "pap_resync"}))
+        );
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 3, "more": false, "removed": [],
+            "upserts": [{"id": 2, "name": "Saved"}]}),
+        ))
+        .unwrap();
+        assert!(rec.take().is_empty());
+        let m = consumer(&rec.frames());
+        assert_eq!(name_of(&m, 2), "Save");
+        s.page_open();
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        assert_eq!(rec.take().len(), 1);
+    }
+
+    #[test]
+    fn one_stuck_tab_doesnt_hold_up_another() {
+        let (s, rec, _) = surface(Layout::Tabs { tabs: 4 });
+        let (mut s, _clock) = clocked(s, 10_000);
+        s.source_frame(1, page(tab_snapshot("Essay", 100))).unwrap();
+        s.source_frame(2, page(tab_snapshot("Budget", 100)))
+            .unwrap();
+        // Tab 0 (source 1) starts a change and never finishes it; 40 of its
+        // invokes' results wait on it.
+        s.source_frame(
+            1,
+            page(
+                json!({"kind": "diff", "seq": 2, "more": true, "removed": [],
+            "upserts": [{"id": 2, "name": "Saving"}]}),
+            ),
+        )
+        .unwrap();
+        let node = |source: u64| Some((source << 48) | 2);
+        for id in 1..=40 {
+            rec.invoke(pb::Invoke {
+                request_id: id,
+                node: node(1),
+                action: 1,
+                deadline_unix_ms: T0 + 5_000,
+                ..pb::Invoke::default()
+            });
+        }
+        rec.take();
+        for id in 1..=40 {
+            s.source_result(
+                1,
+                result(json!({"requestId": id, "status": "done", "resultSeq": 2})),
+            );
+        }
+        // Past 32 waiting, the rest are answered FAILED now, never early.
+        let failed = pb::InvokeStatus::Failed as i32;
+        let got = statuses(&rec.take());
+        assert_eq!(got.len(), 8);
+        assert!(got.iter().all(|(id, st, seq, m)| *id > 32
+            && *st == failed
+            && *seq == 0
+            && m.as_deref() == Some(UNFINISHED)));
+        // Tab 1's results go at once, naming their own frame.
+        s.source_frame(
+            2,
+            page(
+                json!({"kind": "diff", "seq": 2, "more": false, "removed": [],
+            "upserts": [{"id": 2, "name": "Saved"}]}),
+            ),
+        )
+        .unwrap();
+        let change = rec.take()[0].header.seq;
+        rec.invoke(pb::Invoke {
+            request_id: 50,
+            node: node(2),
+            action: 1,
+            deadline_unix_ms: T0 + 5_000,
+            ..pb::Invoke::default()
+        });
+        s.source_result(
+            2,
+            result(json!({"requestId": 50, "status": "done", "resultSeq": 2})),
+        );
+        assert_eq!(
+            statuses(&rec.take()),
+            [(50, pb::InvokeStatus::Done as i32, change, None)]
+        );
+    }
+
+    #[test]
+    fn undo_token_with_control_characters_fails() {
+        let (mut s, rec, _) = surface(Layout::Single);
+        s.page_frame(page(save_snapshot(1))).unwrap();
+        rec.take();
+        invoke_at(&rec, 1, 0);
+        s.page_result(result(
+            json!({"requestId": 1, "status": "done", "resultSeq": 1, "undoToken": "line\n1"}),
+        ));
+        let got = statuses(&rec.take());
+        assert_eq!(got[0].1, pb::InvokeStatus::Failed as i32);
+        assert_eq!(got[0].3.as_deref(), Some("Bad undo token."));
     }
 
     #[test]

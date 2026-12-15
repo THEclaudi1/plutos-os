@@ -80,7 +80,7 @@ pub use pap::{
     PapPageFrame, PapPageInvoke, PapPageNode, PapPageResult, PapParam, PapParamKind, PapRect,
     PapRelationJson, PapRelationKind, PapRisk, PapRole, PapSettleFrame, PapSnapshotFrame,
     PapTextDeltaFrame, PapTextInfoJson, PapUndoKind, PapValueJson, ParamSpecView,
-    VerbDescriptorView, pap_invoke_event, pap_observed_event,
+    VerbDescriptorView, pap_invoke_event, pap_observed_event, pap_resync_event,
 };
 pub use phone::{PhoneInfoReply, PhoneLevel, PhonePairing, PhoneQrReply, PhoneView};
 pub use pikko_bridge::PlugChoice;

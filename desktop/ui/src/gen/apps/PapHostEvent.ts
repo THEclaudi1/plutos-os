@@ -3,6 +3,7 @@ import type { PapPageInvoke } from "./PapPageInvoke";
 
 /**
  * What the host tells a page about PAP: `{"event": "pap_invoke", "data":
- * PapPageInvoke}` and `{"event": "pap_observed", "data": {"on": bool}}`.
+ * PapPageInvoke}`, `{"event": "pap_observed", "data": {"on": bool}}` and
+ * `{"event": "pap_resync"}`.
  */
-export type PapHostEvent = { "event": "pap_invoke", "data": PapPageInvoke } | { "event": "pap_observed", "data": { on: boolean, } };
+export type PapHostEvent = { "event": "pap_invoke", "data": PapPageInvoke } | { "event": "pap_observed", "data": { on: boolean, } } | { "event": "pap_resync" };

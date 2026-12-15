@@ -1405,6 +1405,14 @@ test("app provider talks to its host through the bridge", async ({ page }) => {
     "pap_open",
     "snapshot",
   ]);
+  // The host dropped a change the page never finished: it opens again and
+  // sends a fresh snapshot, in that order.
+  await clearCalls(page);
+  await hostEvent(page, { event: "pap_resync" });
+  await expect.poll(async () => (await bridgeCalls(page)).map((c) => (c.call === "pap_frame" ? c.args!.frame!.kind : c.call))).toEqual([
+    "pap_open",
+    "snapshot",
+  ]);
   // Not observed: nothing more is sent.
   await hostEvent(page, { event: "pap_observed", data: { on: false } });
   await clearCalls(page);

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use pikko_app_bridge::{
     AppCall, AppError, AppId, AppNs, MAX_MESSAGE_BYTES, MAX_PAGE_ID, MAX_PAP_MESSAGE_BYTES,
     PapHostEvent, PapInvokeStatus, PapPageFrame, PapPageInvoke, PapPageNode, PapPageResult,
-    PapParam, PapRole, allowed, decode, pap_invoke_event, pap_observed_event,
+    PapParam, PapRole, allowed, decode, pap_invoke_event, pap_observed_event, pap_resync_event,
 };
 use serde_json::{Value, json};
 use ts_rs::{Config, TS};
@@ -336,6 +336,11 @@ fn invoke_event_carries_the_deadline_as_a_decimal_string() {
         observed,
         json!({"event": "pap_observed", "data": {"on": true}})
     );
+    // The host asks a page for a fresh snapshot (a change it never finished).
+    let resync: Value = serde_json::from_str(&pap_resync_event()).unwrap();
+    assert_eq!(resync, json!({"event": "pap_resync"}));
+    let back: PapHostEvent = serde_json::from_value(resync).unwrap();
+    assert_eq!(back, PapHostEvent::PapResync);
 }
 
 #[test]

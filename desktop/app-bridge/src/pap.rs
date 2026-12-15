@@ -779,7 +779,8 @@ pub struct PapPageResult {
 }
 
 /// What the host tells a page about PAP: `{"event": "pap_invoke", "data":
-/// PapPageInvoke}` and `{"event": "pap_observed", "data": {"on": bool}}`.
+/// PapPageInvoke}`, `{"event": "pap_observed", "data": {"on": bool}}` and
+/// `{"event": "pap_resync"}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
@@ -790,6 +791,9 @@ pub enum PapHostEvent {
     PapObserved {
         on: bool,
     },
+    /// The host dropped a change the page never finished: the page opens
+    /// again (`pap_open`) and sends a fresh snapshot.
+    PapResync,
 }
 
 /// The `pap_invoke` event's JSON text.
@@ -800,6 +804,11 @@ pub fn pap_invoke_event(inv: &PapPageInvoke) -> String {
 /// The `pap_observed` event's JSON text.
 pub fn pap_observed_event(on: bool) -> String {
     serde_json::to_string(&PapHostEvent::PapObserved { on }).unwrap_or_default()
+}
+
+/// The `pap_resync` event's JSON text.
+pub fn pap_resync_event() -> String {
+    serde_json::to_string(&PapHostEvent::PapResync).unwrap_or_default()
 }
 
 /// A u64 as a decimal string (the proto3 JSON form of uint64), read back

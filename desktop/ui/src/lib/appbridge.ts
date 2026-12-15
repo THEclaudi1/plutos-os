@@ -204,6 +204,11 @@ export function startAppProvider(opts: Omit<ProviderOptions, "send"> = {}): Prov
         void appCall({ call: "pap_open" }).catch(() => undefined);
       }
       setObserved(ev.data.on);
+    } else if (ev?.event === "pap_resync") {
+      // The host dropped a change this page never finished: start over.
+      epoch++;
+      void appCall({ call: "pap_open" }).catch(() => undefined);
+      if (on) provider.snapshot();
     } else if (ev?.event === "pap_invoke" && ev.data && typeof ev.data === "object") {
       provider
         .invoke(ev.data)

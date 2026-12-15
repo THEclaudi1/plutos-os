@@ -45,7 +45,7 @@ use pap_tree::{Action, Mirror, Node, Role};
 use pikko_app_bridge::{
     AppError, MAX_PAP_DOCUMENTS, MAX_PAP_REQUEST_ID, MAX_PAP_RESULT_MESSAGE_BYTES, PapDiffFrame,
     PapPageFrame, PapPageInvoke, PapPageResult, PapParam, PapSnapshotFrame, pap_invoke_event,
-    pap_observed_event,
+    pap_observed_event, pap_resync_event,
 };
 
 mod encode;
@@ -91,6 +91,15 @@ const MAX_PARAMS: usize = 64;
 const MAX_CHANGE_ID: usize = 128;
 /// An undo token longer than this (bytes) is answered FAILED.
 pub const MAX_UNDO_TOKEN_BYTES: usize = 256;
+/// The most results of one source that may wait for its frames; past it a
+/// result is answered FAILED, never sent naming an earlier frame.
+pub const MAX_WAITING_PER_SOURCE: usize = 32;
+/// How long an invoke with no deadline, or a change split over frames, may
+/// take by default (ms): past it a waiting result is answered FAILED and an
+/// unfinished change is dropped.
+pub const DEFAULT_INVOKE_TIMEOUT_MS: u64 = 30_000;
+/// What the helper hears when a result waited for a change that never came.
+const UNFINISHED: &str = "The app didn't finish its change.";
 
 /// One page's tree, a window's or an Office tab's, as the surface sees it.
 #[derive(Default)]
@@ -104,6 +113,8 @@ struct Source {
     held: Vec<PapDiffFrame>,
     /// About the memory `held` takes ([`held_cost`]).
     held_cost: usize,
+    /// When its first frame was held (Unix ms).
+    held_since: Option<u64>,
     /// Page seq -> the surface seq that shows it.
     seqs: BTreeMap<u64, u64>,
     /// The source's root in the surface's ids, once its tree went out.
@@ -183,11 +194,35 @@ struct Inner {
     busy: bool,
     sink: Option<Sink>,
     documents: Option<Resolver>,
-    /// Invokes sent to a page and not yet answered: (request id, source).
-    outstanding: VecDeque<(u64, u16)>,
-    /// Results naming a page frame not sent yet (part of a change still
-    /// arriving): (source, page seq, the result). They go once it is sent.
-    waiting: Vec<(u16, u64, pb::InvokeResult)>,
+    /// Invokes sent to a page and not yet answered.
+    outstanding: VecDeque<Outstanding>,
+    /// Results naming a page frame not sent yet. They go once it is, or are
+    /// answered FAILED when their invoke's time is up.
+    waiting: Vec<Waiting>,
+    /// Unix ms now (the system clock; tests set their own).
+    clock: Rc<dyn Fn() -> u64>,
+    timeout_ms: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Outstanding {
+    request_id: u64,
+    source: u16,
+    /// When its time is up (Unix ms).
+    expires: u64,
+}
+
+struct Waiting {
+    source: u16,
+    page_seq: u64,
+    result: pb::InvokeResult,
+    expires: u64,
+}
+
+fn system_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// Something that reached the surface from its carrier, handled once the
@@ -232,6 +267,8 @@ impl PapSurface {
             documents: None,
             outstanding: VecDeque::new(),
             waiting: Vec::new(),
+            clock: Rc::new(system_ms),
+            timeout_ms: DEFAULT_INVOKE_TIMEOUT_MS,
         }));
         let queue: Rc<RefCell<VecDeque<Queued>>> = Rc::default();
         let hook = |inner: Weak<RefCell<Inner>>, queue: Weak<RefCell<VecDeque<Queued>>>| {
@@ -254,6 +291,27 @@ impl PapSurface {
     pub fn first_seq(self, seq: u64) -> PapSurface {
         self.inner.borrow_mut().next_seq = seq.max(1);
         self
+    }
+
+    /// Reads the time (Unix ms) from `f` instead of the system clock.
+    pub fn with_clock(self, f: impl Fn() -> u64 + 'static) -> PapSurface {
+        self.inner.borrow_mut().clock = Rc::new(f);
+        self
+    }
+
+    /// How long (ms) an invoke with no deadline, or a split change, may take
+    /// (default [`DEFAULT_INVOKE_TIMEOUT_MS`]).
+    pub fn invoke_timeout(self, ms: u64) -> PapSurface {
+        self.inner.borrow_mut().timeout_ms = ms.max(1);
+        self
+    }
+
+    /// Ends what has run out of time: results that waited for a frame that
+    /// never came are answered FAILED, and a change split over frames that
+    /// never finished is dropped (its page is asked for a fresh snapshot).
+    /// The host calls this every few hundred ms; every other call does too.
+    pub fn tick(&self) {
+        self.run(|_| ());
     }
 
     /// Where events for a page go: `f(source, event JSON)`.
@@ -297,8 +355,8 @@ impl PapSurface {
                     ..Source::default()
                 },
             );
-            // What it said before it started over is all it will show.
-            i.release_waiting(source);
+            // What it said before it started over never comes now.
+            i.fail_waiting(source);
             Ok(i.observed)
         })
     }
@@ -334,7 +392,11 @@ impl PapSurface {
     }
 
     fn run<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
-        let r = f(&mut self.inner.borrow_mut());
+        let r = {
+            let mut i = self.inner.borrow_mut();
+            i.expire();
+            f(&mut i)
+        };
         drain(&self.inner, &self.queue);
         r
     }
@@ -397,6 +459,7 @@ impl Inner {
             | (Phase::Live, PapPageFrame::Snapshot(_)) => {
                 src.held.clear();
                 src.held_cost = 0;
+                src.held_since = None;
                 src.scratch = Some(Scratch::new());
                 src.phase = Phase::InSnapshot;
                 Ok(())
@@ -438,8 +501,11 @@ impl Inner {
             src.scratch = None;
             src.held.clear();
             src.held_cost = 0;
+            src.held_since = None;
+            self.fail_waiting(source);
+        } else {
+            self.release_waiting(source);
         }
-        self.release_waiting(source);
         result
     }
 
@@ -631,8 +697,10 @@ impl Inner {
     }
 
     fn diff(&mut self, source: u16, d: PapDiffFrame) -> Result<(), String> {
+        let now = (self.clock)();
         let src = self.source_mut(source);
         let more = d.more;
+        src.held_since.get_or_insert(now);
         src.held_cost += held_cost(&d);
         src.held.push(d);
         if more {
@@ -642,6 +710,7 @@ impl Inner {
             return Ok(());
         }
         src.held_cost = 0;
+        src.held_since = None;
         let batch = std::mem::take(&mut src.held);
         let seqs: Vec<u64> = batch.iter().map(|d| d.seq).collect();
         let layout = self.layout;
@@ -867,12 +936,8 @@ impl Inner {
         if self.check_source(source).is_err() {
             return;
         }
-        self.outstanding.retain(|&(_, s)| s != source);
-        if let Some(src) = self.sources.get_mut(&source) {
-            src.held.clear();
-            src.phase = Phase::Broken;
-        }
-        self.release_waiting(source);
+        self.outstanding.retain(|o| o.source != source);
+        self.fail_waiting(source);
         let had_tree = self.sources.get(&source).is_some_and(|s| s.root.is_some());
         if had_tree
             && self.layout.merged()
@@ -937,13 +1002,28 @@ impl Inner {
             change_id: (!inv.change_id.is_empty()).then_some(inv.change_id),
             deadline_unix_ms: inv.deadline_unix_ms,
         };
-        self.outstanding.retain(|&(r, _)| r != inv.request_id);
-        self.outstanding.push_back((inv.request_id, source));
+        // Its time is up at its deadline, and never later than the timeout
+        // from now (a deadline far off must not keep a result waiting).
+        let cap = (self.clock)().saturating_add(self.timeout_ms);
+        let expires = match inv.deadline_unix_ms {
+            0 => cap,
+            d => d.min(cap),
+        };
+        self.outstanding.retain(|o| o.request_id != inv.request_id);
+        self.outstanding.push_back(Outstanding {
+            request_id: inv.request_id,
+            source,
+            expires,
+        });
         while self.outstanding.len() > MAX_OUTSTANDING {
             // Too many at once: the oldest is answered now, never left to
             // its deadline.
-            if let Some((old, _)) = self.outstanding.pop_front() {
-                self.answer(old, pb::InvokeStatus::Failed, "Too many actions at once.");
+            if let Some(old) = self.outstanding.pop_front() {
+                self.answer(
+                    old.request_id,
+                    pb::InvokeStatus::Failed,
+                    "Too many actions at once.",
+                );
             }
         }
         self.emit_page_event(source, &pap_invoke_event(&page));
@@ -953,16 +1033,23 @@ impl Inner {
         let Some(at) = self
             .outstanding
             .iter()
-            .position(|&(id, s)| id == r.request_id && s == source)
+            .position(|o| o.request_id == r.request_id && o.source == source)
         else {
             return;
         };
-        self.outstanding.remove(at);
+        let Some(invoke) = self.outstanding.remove(at) else {
+            return;
+        };
         let (status, undo_token, message) = match r.undo_token {
             Some(t) if t.len() > MAX_UNDO_TOKEN_BYTES => (
                 pb::InvokeStatus::Failed,
                 None,
                 Some("Undo token too long.".to_owned()),
+            ),
+            Some(t) if t.chars().any(char::is_control) => (
+                pb::InvokeStatus::Failed,
+                None,
+                Some("Bad undo token.".to_owned()),
             ),
             t => (
                 status(r.status),
@@ -977,52 +1064,94 @@ impl Inner {
             undo_token,
             message,
         };
-        match self.shown_at(source, r.result_seq) {
-            Some(seq) => self.send_result(result, seq),
-            None if self.waiting.len() < MAX_OUTSTANDING => {
-                self.waiting.push((source, r.result_seq, result));
-            }
-            None => {
-                let seq = self.last_sent;
-                self.send_result(result, seq);
-            }
+        if let Some(seq) = self.shown_at(source, r.result_seq) {
+            return self.send_result(result, seq);
         }
+        // It names a frame not sent yet: it waits for it, until its time is
+        // up, and only so many of one page's wait.
+        let waiting = self.waiting.iter().filter(|w| w.source == source).count();
+        if waiting >= MAX_WAITING_PER_SOURCE
+            || invoke.expires <= (self.clock)()
+            || !self.sources.contains_key(&source)
+        {
+            return self.answer(r.request_id, pb::InvokeStatus::Failed, UNFINISHED);
+        }
+        self.waiting.push(Waiting {
+            source,
+            page_seq: r.result_seq,
+            result,
+            expires: invoke.expires,
+        });
     }
 
     /// The surface frame that shows page frame `page` of `source`: that
-    /// frame's, or else the next one sent after it. `None` while it is part
-    /// of a change or snapshot still arriving. A seq the page never sent
-    /// names the latest frame it did.
+    /// frame's, or else the next one sent after it. `None` while no frame
+    /// sent shows it yet.
     fn shown_at(&self, source: u16, page: u64) -> Option<u64> {
         if page == 0 {
             return Some(0);
         }
-        let Some(src) = self.sources.get(&source) else {
-            return Some(self.last_sent);
-        };
-        if let Some((_, &surface)) = src.seqs.range(page..).next() {
-            return Some(surface);
-        }
-        let arriving = !src.held.is_empty() || src.phase == Phase::InSnapshot;
-        if arriving && page <= src.last {
-            return None;
-        }
-        Some(
-            src.seqs
-                .last_key_value()
-                .map_or(self.last_sent, |(_, &s)| s),
-        )
+        let src = self.sources.get(&source)?;
+        src.seqs.range(page..).next().map(|(_, &surface)| surface)
     }
 
-    /// Sends the results waiting for `source`'s frames that are out now (or
-    /// that never will be).
+    /// Sends the results waiting for `source`'s frames that are out now.
     fn release_waiting(&mut self, source: u16) {
         let waiting = std::mem::take(&mut self.waiting);
-        for (s, page, result) in waiting {
-            match (s == source).then(|| self.shown_at(s, page)).flatten() {
-                Some(seq) => self.send_result(result, seq),
-                None => self.waiting.push((s, page, result)),
+        for w in waiting {
+            match (w.source == source)
+                .then(|| self.shown_at(w.source, w.page_seq))
+                .flatten()
+            {
+                Some(seq) => self.send_result(w.result, seq),
+                None => self.waiting.push(w),
             }
+        }
+    }
+
+    /// Answers FAILED every result waiting for `source`'s frames: the page
+    /// started over, was refused, or is gone, so they never come.
+    fn fail_waiting(&mut self, source: u16) {
+        let (gone, kept) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|w| w.source == source);
+        self.waiting = kept;
+        for w in gone {
+            self.answer(w.result.request_id, pb::InvokeStatus::Failed, UNFINISHED);
+        }
+    }
+
+    /// What has run out of time: waiting results are answered FAILED, and a
+    /// split change held past the timeout is dropped, its page broken until
+    /// it opens again and asked to.
+    fn expire(&mut self) {
+        let now = (self.clock)();
+        let (late, kept): (Vec<Waiting>, Vec<Waiting>) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|w| w.expires <= now);
+        self.waiting = kept;
+        for w in late {
+            self.answer(w.result.request_id, pb::InvokeStatus::Failed, UNFINISHED);
+        }
+        let timeout = self.timeout_ms;
+        let stuck: Vec<u16> = self
+            .sources
+            .iter()
+            .filter(|(_, s)| {
+                s.held_since
+                    .is_some_and(|t| now >= t.saturating_add(timeout))
+            })
+            .map(|(&source, _)| source)
+            .collect();
+        for source in stuck {
+            eprintln!("pap: {} dropped a change it never finished", self.app_id);
+            let src = self.source_mut(source);
+            src.held.clear();
+            src.held_cost = 0;
+            src.held_since = None;
+            src.phase = Phase::Broken;
+            self.fail_waiting(source);
+            self.emit_page_event(source, &pap_resync_event());
         }
     }
 
