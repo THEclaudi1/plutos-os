@@ -16,6 +16,8 @@
 //! max_lines = 400           # outline lines; 0 is no cap
 //! max_children = 40         # children of one parent; 0 is no cap
 //! bench_log = "/path/to/bench.jsonl"
+//! bench_task = "mail-send"  # the bench's labels for its lines (Task 7)
+//! bench_run = 3
 //! interim = false           # the stage 2 PAP socket
 //! ```
 
@@ -57,6 +59,12 @@ pub struct PapSettings {
     pub tile_px: u16,
     /// Where the benchmark writes its step timings (Task 7); none by default.
     pub bench_log: Option<PathBuf>,
+    /// `[pap] bench_task`: the benchmark's task id on each line it logs.
+    /// Only a short plain label (ASCII letters, digits, `.`, `_`, `-`; at
+    /// most 64) is taken, so no screen text can ride in it; else empty.
+    pub bench_task: String,
+    /// `[pap] bench_run`: the benchmark's run number on each line.
+    pub bench_run: u32,
     /// The outline's line budget; `None` is no cap (`max_lines = 0`).
     pub max_lines: Option<u32>,
     /// How many children of one parent the outline shows; `None` is no cap
@@ -77,6 +85,8 @@ impl Default for PapSettings {
             canvas_fps: 5,
             tile_px: 64,
             bench_log: None,
+            bench_task: String::new(),
+            bench_run: 0,
             max_lines: Some(DEFAULT_MAX_LINES),
             max_children: Some(DEFAULT_MAX_CHILDREN),
         }
@@ -98,6 +108,13 @@ fn int<T: TryFrom<i64>>(
         .and_then(toml::Value::as_integer)
         .filter(|v| range.contains(v))
         .and_then(|v| T::try_from(v).ok())
+}
+
+/// A bench label: 1 to 64 ASCII letters, digits, `.`, `_` or `-`.
+fn is_plain_label(t: &str) -> bool {
+    (1..=64).contains(&t.len())
+        && t.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
 /// An outline cap: a positive number, or 0 for none.
@@ -153,6 +170,16 @@ impl PapSettings {
             .filter(|p| !p.trim().is_empty())
         {
             s.bench_log = Some(PathBuf::from(v));
+        }
+        if let Some(v) = pap
+            .get("bench_task")
+            .and_then(toml::Value::as_str)
+            .filter(|t| is_plain_label(t))
+        {
+            s.bench_task = v.to_string();
+        }
+        if let Some(v) = int(pap, "bench_run", 0..=i64::from(u32::MAX)) {
+            s.bench_run = v;
         }
         if let Some(v) = cap(pap, "max_lines") {
             s.max_lines = v;

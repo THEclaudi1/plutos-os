@@ -206,22 +206,7 @@ impl VisionModel for OpenAiVisionModel {
         outline: &str,
         history: &[String],
     ) -> Result<(String, Value), ModelError> {
-        let steps = if history.is_empty() {
-            "(none yet)".to_string()
-        } else {
-            // Step texts hold on-screen element names, so they are data too.
-            let list = history
-                .iter()
-                .enumerate()
-                .map(|(i, h)| format!("{}. {h}", i + 1))
-                .collect::<Vec<_>>()
-                .join("\n");
-            wrap_untrusted("step history", &list)
-        };
-        let text = format!(
-            "Goal: {goal}\n\nSteps so far:\n{steps}\n\nElements on screen:\n{}\n\nChoose the next action.",
-            wrap_untrusted("screen outline", outline)
-        );
+        let text = screenshot_turn_text(goal, outline, history);
         self.ignored.store(0, Ordering::Relaxed);
         let msgs = [
             Msg::system(&system_prompt()),
@@ -252,6 +237,27 @@ impl VisionModel for OpenAiVisionModel {
         self.client.last_usage()
     }
 
+    /// The path's own prompt and tools, the goal, an empty outline, no
+    /// picture and no history. Whatever it answers is dropped.
+    async fn calibrate(&self, goal: &str, text_loop: bool) -> Result<Option<Usage>, ModelError> {
+        let (system, text, tools) = if text_loop {
+            (
+                text_loop_system_prompt(),
+                turns_text(goal, &[Turn::Outline(String::new())]),
+                text_loop_tool_schemas(),
+            )
+        } else {
+            (
+                system_prompt(),
+                screenshot_turn_text(goal, "", &[]),
+                computer_tool_schemas(),
+            )
+        };
+        let msgs = [Msg::system(&system), Msg::user(&text)];
+        self.client.chat(&msgs, &tools).await?;
+        Ok(self.client.last_usage())
+    }
+
     async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
         let text = format!(
             "Describe in a few plain sentences what is on this screen: which apps and windows are open and what \
@@ -272,6 +278,26 @@ impl VisionModel for OpenAiVisionModel {
     fn ignored_extra_actions(&self) -> usize {
         self.ignored.swap(0, Ordering::Relaxed)
     }
+}
+
+/// What the screenshot loop's model reads besides the picture.
+fn screenshot_turn_text(goal: &str, outline: &str, history: &[String]) -> String {
+    let steps = if history.is_empty() {
+        "(none yet)".to_string()
+    } else {
+        // Step texts hold on-screen element names, so they are data too.
+        let list = history
+            .iter()
+            .enumerate()
+            .map(|(i, h)| format!("{}. {h}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        wrap_untrusted("step history", &list)
+    };
+    format!(
+        "Goal: {goal}\n\nSteps so far:\n{steps}\n\nElements on screen:\n{}\n\nChoose the next action.",
+        wrap_untrusted("screen outline", outline)
+    )
 }
 
 const DESCRIBE_PROMPT: &str = "You describe what is on the user's screen, in plain friendly words. You only describe; you never act. \

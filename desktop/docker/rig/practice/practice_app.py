@@ -7,9 +7,11 @@
 App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
 and `field:<name>` for every typed field change (the value is never logged).
-`all` opens one window per page (not `list`). `list` is 200 rows in a
-scrolled window and logs `scroll:<n>` (rounded offset) whenever it moves. Nothing here touches the network or disk
-besides --log.
+A switch logs `field:<name>` and then `toggle:<name>=on|off` when it flips.
+`all` opens one window per page (not `list`). `list` is 200 rows ("Item 0"
+to "Item 199") in a scrolled window; it logs `scroll:<n>` (rounded offset)
+whenever it moves and `row:<n>` when row n is selected. Nothing here touches
+the network or disk besides --log.
 
 With --pap-frames, this process plays a Plutos app on the helper's stage 2
 PAP socket ($XDG_RUNTIME_DIR/pikko/pap/interim.sock, t_pap_interim.sh): it
@@ -231,7 +233,12 @@ def main():
         row = Gtk.Box(spacing=8)
         row.append(Gtk.Label(label="Bluetooth"))
         row.append(sw)
-        sw.connect("notify::active", lambda s, _p: log("field:Bluetooth"))
+        def flipped(s, _p):
+            # t_cc_do.sh asserts the field line (F37); the bench reads the toggle line.
+            log("field:Bluetooth")
+            log(f"toggle:Bluetooth={'on' if s.get_active() else 'off'}")
+
+        sw.connect("notify::active", flipped)
         return "Practice Settings", form(row, button("Apply"))
 
     def mail():
@@ -259,6 +266,7 @@ def main():
         box = Gtk.ListBox()
         for i in range(200):
             box.append(Gtk.Label(label=f"Item {i}", xalign=0))
+        box.connect("row-selected", lambda _b, row: row is not None and log(f"row:{row.get_index()}"))
         sw = Gtk.ScrolledWindow(hexpand=True, vexpand=True)
         sw.set_child(box)
         label_it(sw, "Items")

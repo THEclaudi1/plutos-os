@@ -499,6 +499,8 @@ impl ComputerService {
         deps.never_show = self.never_show.clone();
         deps.clock = self.clock.clone();
         deps.pap = self.session_pap();
+        // `[pap] bench_log`: each step's timings go there (Task 7).
+        deps.bench = super::bench::sink_for(&deps.pap);
         deps.policy = self.session_policy();
         // The cloud indicator is on for as long as the session can send a picture.
         let _cloud = self.events.cloud_use();

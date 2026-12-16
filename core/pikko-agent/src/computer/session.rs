@@ -10,7 +10,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
-use super::bench::Fallback;
+use super::bench::{BenchPath, BenchSink, Fallback, NoBench, StepTiming};
 use super::helper::{
     BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
 };
@@ -71,6 +71,15 @@ pub trait VisionModel: Send + Sync {
     /// after the call.
     fn last_usage(&self) -> Option<Usage> {
         None
+    }
+
+    /// The benchmark's calibration call (Task 7): the loop's own prompt and
+    /// tools (`text_loop`), the goal, an empty outline, no picture and no
+    /// history. The tokens it used are the fixed part of every call; its
+    /// answer is dropped. `None` when the model doesn't say.
+    async fn calibrate(&self, goal: &str, text_loop: bool) -> Result<Option<Usage>, ModelError> {
+        let _ = (goal, text_loop);
+        Ok(None)
     }
 }
 
@@ -161,6 +170,9 @@ pub struct SessionDeps {
     pub pap: PapSettings,
     /// The person's tiers: named actions go by `screen.<risk>`.
     pub policy: Policy,
+    /// Where each step's timings go (`[pap] bench_log`, Task 7); by
+    /// default nowhere.
+    pub bench: Arc<dyn BenchSink>,
 }
 
 impl SessionDeps {
@@ -182,6 +194,7 @@ impl SessionDeps {
             budget: Arc::new(NoBudget),
             pap: PapSettings::default(),
             policy: Policy::defaults(),
+            bench: Arc::new(NoBench),
         }
     }
 }
@@ -248,6 +261,41 @@ pub struct Session {
     acted: bool,
     /// The text-first loop's own state.
     text: TextLoop,
+    /// The benchmark's calibration call was made (or skipped).
+    calibrated: bool,
+    /// This step's timings, for `deps.bench`.
+    lap: Lap,
+    /// How the last action was done when not by name (the PAP path).
+    fallback: Option<Fallback>,
+}
+
+/// One step's timings and what it sent (Task 7).
+struct Lap {
+    path: BenchPath,
+    read: Duration,
+    redact: Duration,
+    model: Duration,
+    act: Duration,
+    settle: Duration,
+    tokens: Option<u64>,
+    screen_bytes: usize,
+    picture: bool,
+}
+
+impl Lap {
+    fn new(path: BenchPath) -> Self {
+        Lap {
+            path,
+            read: Duration::ZERO,
+            redact: Duration::ZERO,
+            model: Duration::ZERO,
+            act: Duration::ZERO,
+            settle: Duration::ZERO,
+            tokens: None,
+            screen_bytes: 0,
+            picture: false,
+        }
+    }
 }
 
 /// The text-first loop (Task 5): agentd's copy of the helper's desktop
@@ -325,6 +373,9 @@ impl Session {
             look_next: false,
             acted: false,
             text: TextLoop::default(),
+            calibrated: false,
+            lap: Lap::new(BenchPath::Screenshot),
+            fallback: None,
         }
     }
 
@@ -485,6 +536,13 @@ impl Session {
 
         if let Some(yes) = self.approved.take() {
             let text = self.text_on(deps) && self.text.have_tree;
+            // The tail of the step that asked: no model call, same number.
+            self.lap = Lap::new(if text {
+                BenchPath::Pap
+            } else {
+                BenchPath::Screenshot
+            });
+            let t = Instant::now();
             let elements = match (&self.pap, text) {
                 (Some(v), true) => tree_elements(&v.mirror),
                 _ => deps.helper.elements().await?,
@@ -492,12 +550,17 @@ impl Session {
             let mut agreed = yes.agreed;
             agreed.push(yes.preview);
             self.acted = false;
+            self.fallback = None;
             self.check_and_act(deps, yes.action, &elements, &agreed, now)
                 .await?;
+            self.lap.act = t.elapsed();
             if text && std::mem::take(&mut self.acted) {
+                let t = Instant::now();
                 self.settle(deps).await?;
+                self.lap.settle = t.elapsed();
             }
             self.since = Some(deps.clock.now());
+            self.bench_step(deps);
             return Ok(());
         }
 
@@ -515,6 +578,12 @@ impl Session {
                 format!("I stopped because I'd been at it for {mins} minutes, the longest I take for one job."),
             );
         }
+        if !self.calibrated {
+            self.calibrated = true;
+            if deps.bench.on() {
+                self.calibrate(deps).await;
+            }
+        }
         if self.text_on(deps) {
             if self.run_text(deps, now).await? {
                 return Ok(());
@@ -526,9 +595,13 @@ impl Session {
         // Look. The picture stays in memory and is dropped at the end of the step.
         // A window the model asked for applies to this one look only.
         self.look_next = false;
+        self.lap = Lap::new(BenchPath::Screenshot);
+        let t = Instant::now();
         let window = self.window.take();
         let capture = deps.helper.capture(window.as_deref()).await?;
         let elements = deps.helper.elements().await?;
+        self.lap.read = t.elapsed();
+        let t = Instant::now();
         // Redaction gets every element; only the outline is capped.
         let png = redact(&capture, &elements, &deps.never_show);
         drop(capture);
@@ -539,6 +612,9 @@ impl Session {
             return Ok(());
         }
         let outline = outline(&elements, &deps.never_show);
+        self.lap.redact = t.elapsed();
+        self.lap.screen_bytes = png.len() + outline.len();
+        self.lap.picture = true;
         let mut history: Vec<String> = self.steps.iter().map(|s| s.text.clone()).collect();
         // A read the model asked for reaches it with its next look, once.
         history.extend(self.read_out.take());
@@ -551,13 +627,54 @@ impl Session {
 
         // Decide.
         self.decisions += 1;
+        let t = Instant::now();
         let reply = deps
             .model
             .next_action(&self.goal, &png, &outline, &history)
             .await;
+        self.lap.model = t.elapsed();
+        self.lap.tokens = deps.model.last_usage().map(|u| u.prompt_tokens);
         drop(png);
         drop(hold);
-        self.act_on_reply(deps, reply, &elements, now).await
+        let t = Instant::now();
+        self.fallback = None;
+        self.act_on_reply(deps, reply, &elements, now).await?;
+        self.lap.act = t.elapsed();
+        self.bench_step(deps);
+        Ok(())
+    }
+
+    /// The benchmark's calibration call, once per session, as step 0
+    /// (Task 7). Its answer is dropped; a failure only leaves no tokens.
+    async fn calibrate(&mut self, deps: &SessionDeps) {
+        let text_loop = self.text_on(deps);
+        let Some(hold) = deps.budget.hold_step(0) else {
+            return;
+        };
+        let t = Instant::now();
+        let used = deps.model.calibrate(&self.goal, text_loop).await;
+        let model = t.elapsed();
+        drop(hold);
+        let mut lap = Lap::new(if text_loop {
+            BenchPath::Pap
+        } else {
+            BenchPath::Screenshot
+        });
+        lap.model = model;
+        lap.tokens = used.ok().flatten().map(|u| u.prompt_tokens);
+        deps.bench.step(&timing(deps, 0, &lap, None));
+    }
+
+    /// Hands this step's timings to `deps.bench`.
+    fn bench_step(&self, deps: &SessionDeps) {
+        if deps.bench.on() {
+            let fallback = match self.lap.path {
+                BenchPath::Pap => self.fallback,
+                BenchPath::Screenshot => None,
+            };
+            deps.bench
+                .step(&timing(deps, self.decisions, &self.lap, fallback));
+        }
     }
 
     /// The text-first step (Task 5): read the desktop tree, show the model
@@ -567,6 +684,8 @@ impl Session {
     /// helper can't read app trees (nothing was done).
     async fn run_text(&mut self, deps: &SessionDeps, now: Instant) -> Result<bool, HelperError> {
         let h = &deps.helper;
+        self.lap = Lap::new(BenchPath::Pap);
+        let t = Instant::now();
         if !self.text.config_sent {
             // Once, before the first read (F28).
             match h.pap_config(deps.pap.helper_config()).await {
@@ -578,6 +697,8 @@ impl Session {
         if !std::mem::take(&mut self.text.settled) && !self.read_tree(deps).await? {
             return Ok(false);
         }
+        self.lap.read = t.elapsed();
+        let t = Instant::now();
         let shape = deps.pap.shape();
         let tree = self.text.mirror.clone();
         let refs = Refs::new(&tree);
@@ -610,38 +731,51 @@ impl Session {
             .text
             .ctx
             .get_or_insert_with(|| TextContext::new(deps.pap.fresh_outline_every));
-        match before {
+        let screen = match before {
             Some(before) if !ctx.needs_fresh(moved) => {
-                let diff = outline_diff(before, &tree, &refs, &shape);
-                ctx.push_step(did, with_read(diff));
+                let diff = with_read(outline_diff(before, &tree, &refs, &shape));
+                let n = diff.len();
+                ctx.push_step(did, diff);
+                n
             }
             _ => {
                 if !ctx.turns().is_empty() {
                     // Its words stay in the history.
                     ctx.push_step(did, String::new());
                 }
-                ctx.reset(with_read(compact_outline(&tree, &shape, &refs)));
+                let outline = with_read(compact_outline(&tree, &shape, &refs));
+                let n = outline.len();
+                ctx.reset(outline);
+                n
             }
-        }
+        };
+        self.lap.redact = t.elapsed();
+        self.lap.screen_bytes = screen;
 
         // A picture only when the tree can't show enough, or the model asked.
         let thin = focus.is_none_or(|w| is_thin(&tree, w, deps.pap.thin_min_nodes));
         let look = std::mem::take(&mut self.look_next);
         let window = self.window.take();
         let picture = if thin || look {
+            let t = Instant::now();
             let capture = h.capture(window.as_deref()).await?;
             let mut hide = h.elements().await?;
+            self.lap.read += t.elapsed();
+            let t = Instant::now();
             // The tree's hidden windows and password fields are blacked out
             // too, whatever the helper's element list says.
             hide.extend(hidden_elements(&tree));
             let png = redact(&capture, &hide, &deps.never_show);
             drop(capture);
+            self.lap.redact += t.elapsed();
             if png.is_empty() {
                 self.end(SessionState::GaveUp {
                     reason: CANT_HIDE.into(),
                 });
                 return Ok(true);
             }
+            self.lap.screen_bytes += png.len();
+            self.lap.picture = true;
             Some(png)
         } else {
             None
@@ -657,17 +791,26 @@ impl Session {
         self.decisions += 1;
         self.text.logged_upto = self.steps.len();
         let turns = self.text.ctx.as_ref().map_or(&[][..], |c| c.turns());
+        let t = Instant::now();
         let reply = deps
             .model
             .next_action_turns(&self.goal, turns, picture.as_deref())
             .await;
+        self.lap.model = t.elapsed();
+        self.lap.tokens = deps.model.last_usage().map(|u| u.prompt_tokens);
         drop(picture);
         drop(hold);
         self.acted = false;
+        self.fallback = None;
+        let t = Instant::now();
         self.act_on_reply(deps, reply, &elements, now).await?;
+        self.lap.act = t.elapsed();
         if std::mem::take(&mut self.acted) && self.state == SessionState::Running {
+            let t = Instant::now();
             self.settle(deps).await?;
+            self.lap.settle = t.elapsed();
         }
+        self.bench_step(deps);
         Ok(true)
     }
 
@@ -1018,7 +1161,10 @@ impl Session {
         // A key ref is resolved in the tree the model saw.
         let seen = self.pap.as_ref().map(|v| v.mirror.seq());
         match h.perform_seen(&action, seen).await {
-            Ok(()) => self.acted = true,
+            Ok(()) => {
+                self.acted = true;
+                self.fallback = self.pap.as_ref().and_then(|v| click_fallback(v, &action));
+            }
             // The person's own key or mouse cut a long type or drag short: that
             // is a pause (a Stop that came with it still wins), not a failure.
             Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
@@ -1156,6 +1302,9 @@ impl Session {
                 | PapInvokeOutcome::FellBack(_)
                 | PapInvokeOutcome::Failed(_))
         );
+        if let Ok(PapInvokeOutcome::FellBack(f)) = &answer {
+            self.fallback = Some(*f);
+        }
         let mut text = match answer {
             Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
             Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut)) => {
@@ -1356,6 +1505,50 @@ fn as_press(v: &PapView, action: &ComputerAction) -> Option<ComputerAction> {
         action: "press".into(),
         params: Value::Object(Default::default()),
     })
+}
+
+/// How a click the helper did by input stands for the benchmark, on the
+/// PAP path: on a ref, a click at the node's centre; at a point over a
+/// node (not its window, the desktop or a canvas), a guessed point (the
+/// model had a node it could have named); at a point over nothing named,
+/// a click on what the picture showed. Not a click: none.
+fn click_fallback(v: &PapView, action: &ComputerAction) -> Option<Fallback> {
+    let ComputerAction::Click { target, .. } = action else {
+        return None;
+    };
+    Some(match target {
+        Target::Element(_) => Fallback::Point,
+        Target::Point(p) => {
+            let on_node = path_at(&v.mirror, *p)
+                .last()
+                .is_some_and(|n| !matches!(n.role, Role::Canvas | Role::Window | Role::Desktop));
+            if on_node {
+                Fallback::GuessedPoint
+            } else {
+                Fallback::Picture
+            }
+        }
+    })
+}
+
+/// One line for the bench log. Nothing in it is screen text.
+fn timing(deps: &SessionDeps, step: u32, lap: &Lap, fallback: Option<Fallback>) -> StepTiming {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    StepTiming {
+        path: lap.path,
+        task: deps.pap.bench_task.clone(),
+        run: deps.pap.bench_run,
+        step,
+        read_ms: ms(lap.read),
+        redact_ms: ms(lap.redact),
+        model_ms: ms(lap.model),
+        act_ms: ms(lap.act),
+        settle_ms: ms(lap.settle),
+        prompt_tokens: lap.tokens,
+        screen_bytes: lap.screen_bytes as u64,
+        picture: lap.picture,
+        fallback,
+    }
 }
 
 /// Judges one end of a drag as if it were a click there. Letting go on the
@@ -1627,6 +1820,12 @@ pub struct FakeVisionModel {
     last_extra: Mutex<usize>,
     calls: Mutex<Vec<ModelCall>>,
     hook: Mutex<Option<Hook>>,
+    /// What each answer says it used, in order (none: no usage).
+    usages: Mutex<VecDeque<Option<Usage>>>,
+    last_usage: Mutex<Option<Usage>>,
+    /// The `text_loop` of each calibration call, in order.
+    calibrations: Mutex<Vec<bool>>,
+    calibration_usage: Mutex<Option<Usage>>,
 }
 
 impl FakeVisionModel {
@@ -1680,6 +1879,27 @@ impl FakeVisionModel {
     }
     pub fn calls(&self) -> Vec<ModelCall> {
         self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    /// Queues what the next answer says it used (`last_usage`).
+    pub fn push_usage(&self, usage: Option<Usage>) {
+        self.usages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(usage);
+    }
+    /// What every calibration call says it used.
+    pub fn set_calibration_usage(&self, usage: Option<Usage>) {
+        *self
+            .calibration_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = usage;
+    }
+    /// The `text_loop` of each calibration call so far.
+    pub fn calibrations(&self) -> Vec<bool> {
+        self.calibrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
@@ -1739,6 +1959,24 @@ impl VisionModel for FakeVisionModel {
     fn ignored_extra_actions(&self) -> usize {
         std::mem::take(&mut *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()))
     }
+
+    fn last_usage(&self) -> Option<Usage> {
+        self.last_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    async fn calibrate(&self, _goal: &str, text_loop: bool) -> Result<Option<Usage>, ModelError> {
+        self.calibrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(text_loop);
+        Ok(*self
+            .calibration_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))
+    }
 }
 
 impl FakeVisionModel {
@@ -1758,6 +1996,12 @@ impl FakeVisionModel {
             .unwrap_or_else(|e| e.into_inner())
             .pop_front()
             .unwrap_or(0);
+        *self.last_usage.lock().unwrap_or_else(|e| e.into_inner()) = self
+            .usages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .flatten();
         self.replies
             .lock()
             .unwrap_or_else(|e| e.into_inner())
