@@ -189,7 +189,8 @@ async fn in_run<T>(run: &Option<RunCtx>, fut: impl std::future::Future<Output = 
 }
 
 pub struct Executor {
-    policy: Mutex<Policy>,
+    /// Shared with the computer service, whose sessions judge by it.
+    policy: Arc<Mutex<Policy>>,
     registry: Registry,
     undo: Box<dyn UndoStore>,
     pending: Mutex<HashMap<Uuid, Pending>>,
@@ -207,9 +208,14 @@ pub struct Executor {
 }
 
 impl Executor {
+    /// The tiers, as `set_tier` keeps them, for the computer service.
+    pub fn policy_handle(&self) -> Arc<Mutex<Policy>> {
+        self.policy.clone()
+    }
+
     pub fn new(policy: Policy, registry: Registry, undo: Box<dyn UndoStore>) -> Self {
         Executor {
-            policy: Mutex::new(policy),
+            policy: Arc::new(Mutex::new(policy)),
             registry,
             undo,
             pending: Mutex::new(HashMap::new()),

@@ -212,6 +212,8 @@ struct State {
     pap_last: Option<Vec<Vec<u8>>>,
     pap_reads: Vec<PapRead>,
     pap_configs: Vec<PapConfig>,
+    /// "config" and "read", in the order they came.
+    pap_calls: Vec<&'static str>,
     invokes: Vec<PapInvoke>,
     invoke_answers: VecDeque<Result<PapInvokeOutcome, HelperError>>,
 }
@@ -304,6 +306,10 @@ impl FakeHelper {
     /// What `pap_read` was asked, in order.
     pub fn pap_reads(&self) -> Vec<PapRead> {
         self.st().pap_reads.clone()
+    }
+    /// The PAP calls ("config", "read"), in order.
+    pub fn pap_calls(&self) -> Vec<&'static str> {
+        self.st().pap_calls.clone()
     }
     /// What `pap_config` was told, in order.
     pub fn pap_configs(&self) -> Vec<PapConfig> {
@@ -429,6 +435,7 @@ impl InputHelper for FakeHelper {
         self.check()?;
         let mut s = self.st();
         s.pap_reads.push(req);
+        s.pap_calls.push("read");
         if let Some(next) = s.pap.pop_front() {
             s.pap_last = Some(next);
         }
@@ -441,7 +448,9 @@ impl InputHelper for FakeHelper {
     }
     async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
         self.check()?;
-        self.st().pap_configs.push(c);
+        let mut s = self.st();
+        s.pap_configs.push(c);
+        s.pap_calls.push("config");
         Ok(())
     }
     async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {

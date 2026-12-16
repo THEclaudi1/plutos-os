@@ -15,15 +15,19 @@ use super::helper::{
     BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
 };
 use super::pap::read::{fence, read_window};
-use super::pap::{CANT_INVOKE, PapInvoke, PapInvokeOutcome, PapSettings};
+use super::pap::{
+    CANT_INVOKE, CANT_READ_TREES, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapSettings,
+    PapUpdate, TextContext, Turn, focused_window, hidden_elements, is_thin, node_to_element,
+    tree_elements,
+};
 use super::redact::{is_notification_owner, redact};
 use super::rules::{
     NeverShow, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused, judge, judge_pap_in,
     path_at, path_to, plan_pap,
 };
-use crate::model::ModelError;
+use crate::model::{ModelError, Usage};
 use crate::tier::Policy;
-use pap_tree::{Mirror, Refs, Role};
+use pap_tree::{Mirror, Refs, Role, Shape, compact_outline, is_element_id, outline_diff};
 
 /// Picks the next on-screen action. Returns the wire tool name and its arguments.
 #[async_trait]
@@ -47,6 +51,26 @@ pub trait VisionModel: Send + Sync {
     /// were not used (only the first is). Read once, right after the call.
     fn ignored_extra_actions(&self) -> usize {
         0
+    }
+
+    /// Picks the next action in the text-first loop (Task 5): the model
+    /// reads `turns` (an outline of the desktop tree, then what each step
+    /// did and changed; see `pap::turns_text`), and a picture only when one
+    /// is given. A model without it can't be used there.
+    async fn next_action_turns(
+        &self,
+        goal: &str,
+        turns: &[Turn],
+        picture: Option<&[u8]>,
+    ) -> Result<(String, Value), ModelError> {
+        let _ = (goal, turns, picture);
+        Err(ModelError::BadReply)
+    }
+
+    /// The tokens the last call used, if the model said. Read once, right
+    /// after the call.
+    fn last_usage(&self) -> Option<Usage> {
+        None
     }
 }
 
@@ -218,12 +242,61 @@ pub struct Session {
     pap: Option<PapView>,
     /// Text `computer.node.read_text` read, for the model's next turn.
     read_out: Option<String>,
+    /// The model asked to look: the next step takes a picture.
+    look_next: bool,
+    /// The last action did something on screen (the step then settles).
+    acted: bool,
+    /// The text-first loop's own state.
+    text: TextLoop,
+}
+
+/// The text-first loop (Task 5): agentd's copy of the helper's desktop
+/// tree, and the turns the model was shown.
+#[derive(Default)]
+struct TextLoop {
+    /// The helper can't read app trees: today's loop from here on.
+    off: bool,
+    /// `pap_config` went to the helper.
+    config_sent: bool,
+    /// agentd's copy of the tree (`have_tree` once it holds one).
+    mirror: Mirror,
+    have_tree: bool,
+    /// The mirror was read by a settle just now: the next step uses it.
+    settled: bool,
+    ctx: Option<TextContext>,
+    /// The step log's length at the last model call: what came after is
+    /// what the next turn says was done.
+    logged_upto: usize,
 }
 
 /// The tree the model saw, with the refs it was shown.
 struct PapView {
     mirror: Mirror,
     refs: Refs,
+}
+
+impl TextLoop {
+    /// Applies one answer of the helper's. Each answer carries its own
+    /// strings (F5). False when a frame is bad or out of step, or the
+    /// answer leaves a snapshot unfinished: then read a snapshot.
+    fn apply(&mut self, u: &PapUpdate) -> bool {
+        if u.frames.is_empty() {
+            return false;
+        }
+        self.mirror.clear_strings();
+        let mut complete = false;
+        for f in &u.frames {
+            let Ok(frame) = pap_schema::decode_frame(f, pap_schema::MAX_PART_BYTES) else {
+                return false;
+            };
+            match self.mirror.apply(&frame) {
+                Ok(a) => complete = a.complete,
+                Err(_) => return false,
+            }
+        }
+        self.have_tree |= complete;
+        complete
+    }
 }
 
 impl Session {
@@ -249,6 +322,9 @@ impl Session {
             pause_held: false,
             pap: None,
             read_out: None,
+            look_next: false,
+            acted: false,
+            text: TextLoop::default(),
         }
     }
 
@@ -408,11 +484,19 @@ impl Session {
         }
 
         if let Some(yes) = self.approved.take() {
-            let elements = deps.helper.elements().await?;
+            let text = self.text_on(deps) && self.text.have_tree;
+            let elements = match (&self.pap, text) {
+                (Some(v), true) => tree_elements(&v.mirror),
+                _ => deps.helper.elements().await?,
+            };
             let mut agreed = yes.agreed;
             agreed.push(yes.preview);
+            self.acted = false;
             self.check_and_act(deps, yes.action, &elements, &agreed, now)
                 .await?;
+            if text && std::mem::take(&mut self.acted) {
+                self.settle(deps).await?;
+            }
             self.since = Some(deps.clock.now());
             return Ok(());
         }
@@ -431,8 +515,17 @@ impl Session {
                 format!("I stopped because I'd been at it for {mins} minutes, the longest I take for one job."),
             );
         }
+        if self.text_on(deps) {
+            if self.run_text(deps, now).await? {
+                return Ok(());
+            }
+            // The helper can't read app trees (an old helper, the Mac's):
+            // today's loop, from this step on (F25).
+            self.text.off = true;
+        }
         // Look. The picture stays in memory and is dropped at the end of the step.
         // A window the model asked for applies to this one look only.
+        self.look_next = false;
         let window = self.window.take();
         let capture = deps.helper.capture(window.as_deref()).await?;
         let elements = deps.helper.elements().await?;
@@ -464,6 +557,195 @@ impl Session {
             .await;
         drop(png);
         drop(hold);
+        self.act_on_reply(deps, reply, &elements, now).await
+    }
+
+    /// The text-first step (Task 5): read the desktop tree, show the model
+    /// its outline (or what changed since the last turn), with a picture
+    /// only when the tree is thin or the model asked to look, then check
+    /// and act as ever, and wait for the screen to settle. False when the
+    /// helper can't read app trees (nothing was done).
+    async fn run_text(&mut self, deps: &SessionDeps, now: Instant) -> Result<bool, HelperError> {
+        let h = &deps.helper;
+        if !self.text.config_sent {
+            // Once, before the first read (F28).
+            match h.pap_config(deps.pap.helper_config()).await {
+                Ok(()) => self.text.config_sent = true,
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => return Ok(false),
+                Err(e) => return Err(e),
+            }
+        }
+        if !std::mem::take(&mut self.text.settled) && !self.read_tree(deps).await? {
+            return Ok(false);
+        }
+        let shape = deps.pap.shape();
+        let tree = self.text.mirror.clone();
+        let refs = Refs::new(&tree);
+        let focus = focused_window(&tree);
+
+        // The turn: a whole outline, or what changed since the last one shown.
+        let moved = self
+            .pap
+            .as_ref()
+            .is_some_and(|v| focused_window(&v.mirror) != focus);
+        let did = self.steps[self.text.logged_upto.min(self.steps.len())..]
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let did = if did.is_empty() {
+            "Nothing".to_string()
+        } else {
+            did
+        };
+        // A read the model asked for reaches it with this turn, once.
+        let read = self.read_out.take();
+        let with_read = |text: String| match &read {
+            Some(r) if text.is_empty() => r.clone(),
+            Some(r) => format!("{text}\n{r}"),
+            None => text,
+        };
+        let before = self.pap.as_ref().map(|v| &v.mirror);
+        let ctx = self
+            .text
+            .ctx
+            .get_or_insert_with(|| TextContext::new(deps.pap.fresh_outline_every));
+        match before {
+            Some(before) if !ctx.needs_fresh(moved) => {
+                let diff = outline_diff(before, &tree, &refs, &shape);
+                ctx.push_step(did, with_read(diff));
+            }
+            _ => {
+                if !ctx.turns().is_empty() {
+                    // Its words stay in the history.
+                    ctx.push_step(did, String::new());
+                }
+                ctx.reset(with_read(compact_outline(&tree, &shape, &refs)));
+            }
+        }
+
+        // A picture only when the tree can't show enough, or the model asked.
+        let thin = focus.is_none_or(|w| is_thin(&tree, w, deps.pap.thin_min_nodes));
+        let look = std::mem::take(&mut self.look_next);
+        let window = self.window.take();
+        let picture = if thin || look {
+            let capture = h.capture(window.as_deref()).await?;
+            let mut hide = h.elements().await?;
+            // The tree's hidden windows and password fields are blacked out
+            // too, whatever the helper's element list says.
+            hide.extend(hidden_elements(&tree));
+            let png = redact(&capture, &hide, &deps.never_show);
+            drop(capture);
+            if png.is_empty() {
+                self.end(SessionState::GaveUp {
+                    reason: CANT_HIDE.into(),
+                });
+                return Ok(true);
+            }
+            Some(png)
+        } else {
+            None
+        };
+        let elements = tree_elements(&tree);
+        // From here, refs and named actions mean this tree.
+        self.show_tree(tree);
+
+        let Some(hold) = deps.budget.hold_step(picture.as_ref().map_or(0, Vec::len)) else {
+            self.limit(Limit::Spending, SPENT.into())?;
+            return Ok(true);
+        };
+        self.decisions += 1;
+        self.text.logged_upto = self.steps.len();
+        let turns = self.text.ctx.as_ref().map_or(&[][..], |c| c.turns());
+        let reply = deps
+            .model
+            .next_action_turns(&self.goal, turns, picture.as_deref())
+            .await;
+        drop(picture);
+        drop(hold);
+        self.acted = false;
+        self.act_on_reply(deps, reply, &elements, now).await?;
+        if std::mem::take(&mut self.acted) && self.state == SessionState::Running {
+            self.settle(deps).await?;
+        }
+        Ok(true)
+    }
+
+    /// True while the text-first loop is on and the helper can read trees.
+    fn text_on(&self, deps: &SessionDeps) -> bool {
+        deps.pap.text_loop && !self.text.off
+    }
+
+    /// Reads the desktop tree into agentd's copy: a diff from where the copy
+    /// is, or a snapshot. A copy out of step with the helper starts again
+    /// from a snapshot. False when the helper can't read app trees.
+    async fn read_tree(&mut self, deps: &SessionDeps) -> Result<bool, HelperError> {
+        let req = |since| PapRead {
+            since,
+            scope: PapScope::All,
+            shape: deps.pap.shape(),
+        };
+        let since = self.text.have_tree.then(|| self.text.mirror.seq());
+        for since in [since, None] {
+            match deps.helper.pap_read(req(since)).await {
+                Ok(u) => {
+                    if self.text.apply(&u) {
+                        return Ok(true);
+                    }
+                }
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            if since.is_none() {
+                break;
+            }
+            self.text.mirror = Mirror::new();
+            self.text.have_tree = false;
+        }
+        Err(HelperError::Failed(CANT_READ_SCREEN.into()))
+    }
+
+    /// After an action: re-reads every 50 ms until two reads `settle_ms`
+    /// apart show the model the same, for at most `settle_max_ms` (F28).
+    /// The last read is the next step's.
+    async fn settle(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        let quiet = Duration::from_millis(u64::from(deps.pap.settle_ms));
+        let most = Duration::from_millis(u64::from(deps.pap.settle_max_ms));
+        let start = tokio::time::Instant::now();
+        if !self.read_tree(deps).await? {
+            self.text.off = true;
+            return Ok(());
+        }
+        let mut last = self.text.mirror.clone();
+        let mut quiet_from = tokio::time::Instant::now();
+        loop {
+            let t = tokio::time::Instant::now();
+            if t - quiet_from >= quiet || t - start >= most {
+                break;
+            }
+            tokio::time::sleep(SETTLE_POLL).await;
+            if !self.read_tree(deps).await? {
+                self.text.off = true;
+                return Ok(());
+            }
+            if differs(&last, &self.text.mirror) {
+                last = self.text.mirror.clone();
+                quiet_from = tokio::time::Instant::now();
+            }
+        }
+        self.text.settled = true;
+        Ok(())
+    }
+
+    /// What follows the model's answer, on either loop: notes, the person's
+    /// input, Stop and Pause, then the action checked and done.
+    async fn act_on_reply(
+        &mut self,
+        deps: &SessionDeps,
+        reply: Result<(String, Value), ModelError>,
+        elements: &[Element],
+        now: Instant,
+    ) -> Result<(), HelperError> {
         if reply.is_ok() {
             let extra = deps.model.ignored_extra_actions();
             if extra > 0 {
@@ -491,10 +773,7 @@ impl Session {
             return Ok(());
         }
         match parse_action(&name, &args) {
-            Ok(action) => {
-                self.check_and_act(deps, action, &elements, &[], now)
-                    .await?
-            }
+            Ok(action) => self.check_and_act(deps, action, elements, &[], now).await?,
             Err(reason) => self.log(format!("Skipped: {reason}")),
         }
         self.since = Some(deps.clock.now());
@@ -536,6 +815,7 @@ impl Session {
             }
             ComputerAction::Look { window } => {
                 self.window = window.clone();
+                self.look_next = true;
                 self.log("Looked at the screen again.".into());
                 return Ok(());
             }
@@ -575,7 +855,11 @@ impl Session {
                 target: Target::Element(id),
                 ..
             } => {
-                if let Some(meant) = elements.iter().find(|e| &e.id == id) {
+                if let Some(node) = self.pap_element(&id.0) {
+                    // A ref: the helper finds the node where it is now, in
+                    // the tree the model saw (F1), so nothing to hit-test.
+                    target = Some(node);
+                } else if let Some(meant) = elements.iter().find(|e| &e.id == id) {
                     // Hit-test right before clicking: if something else is there now, look again.
                     let there = h.element_at(centre(&meant.frame)).await?;
                     if there.as_ref().map(|e| &e.id) != Some(id) {
@@ -588,8 +872,11 @@ impl Session {
             ComputerAction::Scroll {
                 element: Some(id), ..
             } => {
-                // Read live: the area may have changed since the look.
-                target = h.elements().await?.into_iter().find(|e| &e.id == id);
+                target = match self.pap_element(&id.0) {
+                    Some(node) => Some(node),
+                    // Read live: the area may have changed since the look.
+                    None => h.elements().await?.into_iter().find(|e| &e.id == id),
+                };
             }
             ComputerAction::Drag { from, to } => {
                 // Both ends are judged like click targets: pressing down on an unknown
@@ -723,7 +1010,7 @@ impl Session {
         // A key ref is resolved in the tree the model saw.
         let seen = self.pap.as_ref().map(|v| v.mirror.seq());
         match h.perform_seen(&action, seen).await {
-            Ok(()) => {}
+            Ok(()) => self.acted = true,
             // The person's own key or mouse cut a long type or drag short: that
             // is a pause (a Stop that came with it still wins), not a failure.
             Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
@@ -853,7 +1140,15 @@ impl Session {
             wait_for: None,
             timeout_ms: deps.pap.invoke_timeout_ms,
         };
-        let mut text = match h.pap_invoke(inv).await {
+        let answer = h.pap_invoke(inv).await;
+        // Something may have changed on screen: the step settles.
+        self.acted = matches!(
+            answer,
+            Ok(PapInvokeOutcome::Done { .. }
+                | PapInvokeOutcome::FellBack(_)
+                | PapInvokeOutcome::Failed(_))
+        );
+        let mut text = match answer {
             Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
             Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut)) => {
                 format!("{} with its shortcut", plan.done)
@@ -930,6 +1225,8 @@ impl Session {
         self.pending = None;
         self.approved = None;
         self.pause_held = false;
+        // The screen is read again on resume.
+        self.text.settled = false;
     }
 
     fn end(&mut self, state: SessionState) {
@@ -937,6 +1234,20 @@ impl Session {
         self.pending = None;
         self.approved = None;
         self.pause_held = false;
+        self.text.settled = false;
+    }
+
+    /// A PAP ref (`#45`, `[save]`) in the tree the model saw, as an element
+    /// today's rules judge. None for anything else (a screenshot element id
+    /// never names a node).
+    fn pap_element(&self, r: &str) -> Option<Element> {
+        if is_element_id(r) {
+            return None;
+        }
+        let v = self.pap.as_ref()?;
+        let path = path_to(&v.mirror, v.refs.resolve(r)?);
+        let window = path.get(1)?;
+        Some(node_to_element(path.last()?, window))
     }
 
     /// Ends the session at a limit. Returns Ok so callers can `return` it.
@@ -983,9 +1294,23 @@ const START_NOTE: &str =
 const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
 const UNKNOWN_FIELD: &str = "I can't tell where this will be typed.";
 const NO_TREE: &str = "I can't use apps' named actions here.";
+/// What a step says when the helper's trees can't be read even afresh.
+const CANT_READ_SCREEN: &str = "I couldn't read the screen.";
+/// How often a settle reads the screen again (F28).
+const SETTLE_POLL: Duration = Duration::from_millis(50);
 static DROP_DELETES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin)\b").expect("fixed pattern"));
 const SPENT: &str = "I stopped because you've reached your spending limit for cloud AI.";
+
+/// True when the model would read `b` differently from `a`.
+fn differs(a: &Mirror, b: &Mirror) -> bool {
+    let shape = Shape {
+        max_lines: Some(1),
+        max_children: None,
+        ..Shape::default()
+    };
+    !outline_diff(a, b, &Refs::new(b), &shape).is_empty()
+}
 
 /// How strict a verdict is. A hand-over beats a skip: stopping for the person
 /// is the safer answer.
@@ -1278,12 +1603,18 @@ impl Clock for FakeClock {
 }
 
 /// What the fake model was shown on one call.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ModelCall {
     pub goal: String,
     pub png: Vec<u8>,
     pub outline: String,
     pub history: Vec<String>,
+    /// The text loop's turns (`next_action_turns`); empty otherwise.
+    pub turns: Vec<Turn>,
+    /// The picture sent, if any (`next_action` always sends one).
+    pub picture: Option<Vec<u8>>,
+    /// True for a `next_action_turns` call.
+    pub by_turns: bool,
 }
 
 type Hook = Box<dyn Fn(usize) + Send + Sync>;
@@ -1363,14 +1694,61 @@ impl VisionModel for FakeVisionModel {
         outline: &str,
         history: &[String],
     ) -> Result<(String, Value), ModelError> {
-        let n = {
-            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
-            calls.push(ModelCall {
-                goal: goal.into(),
+        self.answer(ModelCall {
+            goal: goal.into(),
+            png: screenshot_png.to_vec(),
+            outline: outline.into(),
+            history: history.to_vec(),
+            picture: Some(screenshot_png.to_vec()),
+            ..ModelCall::default()
+        })
+    }
+
+    async fn next_action_turns(
+        &self,
+        goal: &str,
+        turns: &[Turn],
+        picture: Option<&[u8]>,
+    ) -> Result<(String, Value), ModelError> {
+        self.answer(ModelCall {
+            goal: goal.into(),
+            png: picture.map(<[u8]>::to_vec).unwrap_or_default(),
+            turns: turns.to_vec(),
+            picture: picture.map(<[u8]>::to_vec),
+            by_turns: true,
+            ..ModelCall::default()
+        })
+    }
+
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        self.described
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ModelCall {
+                goal: String::new(),
                 png: screenshot_png.to_vec(),
                 outline: outline.into(),
-                history: history.to_vec(),
+                picture: Some(screenshot_png.to_vec()),
+                ..ModelCall::default()
             });
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Err(ModelError::BadReply))
+    }
+
+    fn ignored_extra_actions(&self) -> usize {
+        std::mem::take(&mut *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl FakeVisionModel {
+    /// Records `call`, runs the hook, then answers from the queue.
+    fn answer(&self, call: ModelCall) -> Result<(String, Value), ModelError> {
+        let n = {
+            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+            calls.push(call);
             calls.len() - 1
         };
         if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -1387,26 +1765,5 @@ impl VisionModel for FakeVisionModel {
             .unwrap_or_else(|e| e.into_inner())
             .pop_front()
             .unwrap_or(Err(ModelError::BadReply))
-    }
-
-    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
-        self.described
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(ModelCall {
-                goal: String::new(),
-                png: screenshot_png.to_vec(),
-                outline: outline.into(),
-                history: Vec::new(),
-            });
-        self.texts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop_front()
-            .unwrap_or(Err(ModelError::BadReply))
-    }
-
-    fn ignored_extra_actions(&self) -> usize {
-        std::mem::take(&mut *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()))
     }
 }

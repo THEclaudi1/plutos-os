@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
 pub use super::helper::HELPER_STOPPED;
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::pap::{PapConfig, PapRead, PapUpdate};
+use super::pap::{PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapSettings, PapUpdate};
 use super::redact::{redact, redact_image, to_snapshot_jpeg};
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
@@ -28,6 +28,7 @@ use crate::events::EventHub;
 use crate::ipc::{PendingQuestion, Response, SessionPhase, SessionView, Settled, Where};
 use crate::lock::{LOCKED_REFUSAL, LockWatch};
 use crate::model::{Used, VisionHandle, VisionRoute, VisionSetupError};
+use crate::tier::Policy;
 
 /// The sentence every look asks with (R11).
 pub const CLOUD_LOOK_SENTENCE: &str =
@@ -177,6 +178,12 @@ pub struct ComputerService {
     next_session: AtomicU64,
     /// The step log of the last session, kept in memory for `LOG_KEEP`.
     log: Mutex<Option<(Instant, Vec<StepLog>)>>,
+    /// agentd's config file, whose `[pap]` table each session reads at
+    /// its start; none: the defaults.
+    pap_config: Mutex<Option<PathBuf>>,
+    /// The student's saved tiers (the executor's own), read at each
+    /// session's start; none: the defaults.
+    policy: Mutex<Option<Arc<Mutex<Policy>>>>,
 }
 
 impl ComputerService {
@@ -206,7 +213,40 @@ impl ComputerService {
             active: Mutex::new(None),
             next_session: AtomicU64::new(1),
             log: Mutex::new(None),
+            pap_config: Mutex::new(None),
+            policy: Mutex::new(None),
         })
+    }
+
+    /// Sessions read their `[pap]` values from this config file (the one
+    /// with `[models]`), each at its start.
+    pub fn set_pap_config(&self, path: PathBuf) {
+        *self.pap_config.lock().unwrap_or_else(|e| e.into_inner()) = Some(path);
+    }
+
+    /// Sessions judge by these tiers (the ones the student saved, which
+    /// `set_tier` changes), as they are when each session starts.
+    pub fn use_policy(&self, policy: Arc<Mutex<Policy>>) {
+        *self.policy.lock().unwrap_or_else(|e| e.into_inner()) = Some(policy);
+    }
+
+    fn session_pap(&self) -> PapSettings {
+        self.pap_config
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_deref()
+            .map(PapSettings::load)
+            .unwrap_or_default()
+    }
+
+    fn session_policy(&self) -> Policy {
+        self.policy
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map_or_else(Policy::defaults, |p| {
+                p.lock().unwrap_or_else(|e| e.into_inner()).clone()
+            })
     }
 
     /// True while a helper process exists.
@@ -454,6 +494,8 @@ impl ComputerService {
         let mut deps = SessionDeps::from_route(tee.clone(), route);
         deps.never_show = self.never_show.clone();
         deps.clock = self.clock.clone();
+        deps.pap = self.session_pap();
+        deps.policy = self.session_policy();
         // The cloud indicator is on for as long as the session can send a picture.
         let _cloud = self.events.cloud_use();
         let mut session = Session::new(&goal);
@@ -993,5 +1035,9 @@ impl InputHelper for Tee {
     async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
         let _call = self.call();
         self.note(self.inner.pap_config(c).await)
+    }
+    async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        let _call = self.call();
+        self.note(self.inner.pap_invoke(inv).await)
     }
 }

@@ -5,15 +5,23 @@
 //! - [`wire`]: `PapRead`, `PapScope`, `PapConfig` and `PapUpdate`, the
 //!   requests and answer of `InputHelper::pap_read` and `pap_config`; and
 //!   `PapInvoke` and `PapInvokeOutcome`, of `pap_invoke` (Task 17).
-//! - [`config`]: `PapSettings`, the `[pap]` values agentd uses itself.
+//! - [`config`]: `PapSettings`, agentd's `[pap]` values (some it tells the
+//!   helper at session start, `PapConfig`).
+//! - [`context`]: the text-first loop's turns, what the model reads of
+//!   them, and when a picture goes too (Task 5).
 //! - [`read`]: `computer.node.read_text`, answered from agentd's own copy
 //!   of the tree.
 
 pub mod config;
+pub mod context;
 pub mod read;
 pub mod wire;
 
-pub use config::PapSettings;
+pub use config::{PapSettings, load_pap_settings};
+pub use context::{
+    TextContext, Turn, focused_window, hidden_elements, is_thin, node_to_element, tree_elements,
+    turns_text,
+};
 pub use read::{CANT_READ_FIELD, MAX_READ_CHARS, read_text};
 pub use wire::{
     CANT_INVOKE, CANT_READ_TREES, CHANGED, INVOKE_ANSWER_WITHIN, INVOKE_INPUT_BY,

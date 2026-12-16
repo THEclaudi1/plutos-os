@@ -1657,3 +1657,110 @@ async fn progress_events_follow_the_session_views() {
     assert_eq!(progress.last().unwrap().0, SessionPhase::Done);
     assert_eq!(progress.last().unwrap().2, "Bluetooth is on.");
 }
+
+// ---- the text loop through the service (Task 5) ---------------------------------
+
+/// The practice window (2) on the desktop (1), with an "Apply" button (5)
+/// and a few named fields, as the helper's snapshot at seq 10.
+fn pap_frames() -> Vec<Vec<u8>> {
+    use pap_tree::{Mirror, Node, RectI, Role, States};
+    let named = |id: u64, role: Role, name: &str, actions: Vec<u32>| Node {
+        name: name.into(),
+        states: States::ENABLED,
+        bounds: Some(RectI {
+            x: 10,
+            y: 10 * id as i32,
+            w: 50,
+            h: 8,
+        }),
+        actions,
+        ..Node::new(id, role)
+    };
+    let mut nodes = vec![
+        Node {
+            key: Some("desktop".into()),
+            children: vec![2],
+            ..Node::new(1, Role::Desktop)
+        },
+        Node {
+            key: Some("window.org.pikkoos.CcPractice".into()),
+            name: "Practice".into(),
+            bounds: Some(RectI {
+                x: 0,
+                y: 0,
+                w: 200,
+                h: 150,
+            }),
+            children: vec![5, 6, 7, 8, 9],
+            ..Node::new(2, Role::Window)
+        },
+        named(5, Role::Button, "Apply", vec![1]),
+    ];
+    for (id, name) in [(6, "To"), (7, "Subject"), (8, "Cc"), (9, "Body")] {
+        nodes.push(named(id, Role::TextInput, name, vec![2]));
+    }
+    let m = Mirror::from_tree(10, 1, nodes, Some(6));
+    let mut strings = pap_schema::StringTable::default();
+    let parts = m.to_snapshot(&mut strings);
+    pap_schema::encode_parts(11 - parts.len() as u64, &parts)
+}
+
+#[tokio::test]
+async fn do_reads_the_saved_tiers_and_pap_settings() {
+    let r = rig();
+    let config = r.dir.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "[pap]\ntext_loop = true\ninvoke_timeout_ms = 3000\nsettle_ms = 0\n",
+    )
+    .unwrap();
+    r.computer.set_pap_config(config);
+    // The student's saved tiers: even reading asks first.
+    let mut policy = Policy::defaults();
+    policy
+        .set("screen.read", pikko_agent::tier::Tier::AsksFirst)
+        .unwrap();
+    let undo = FallbackUndo::new(r.dir.path().join("staging"));
+    let svc = Service::new(
+        Executor::new(policy, Registry::new(), Box::new(undo)),
+        ModelChooser::new(
+            Arc::new(ScriptedChat),
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            Arc::new(MemoryStore::default()),
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        r.locked.clone(),
+    )
+    .with_computer(r.computer.clone());
+    r.helper.push_pap(pap_frames());
+    r.model.push(
+        "computer__node__act",
+        json!({ "node": "#5", "action": "press" }),
+    );
+    r.model.push(DONE, json!({ "summary": "Applied." }));
+    started(&r, "Press Apply").await;
+    until("the press question", || !r.computer.pending().is_empty()).await;
+    let q = r.computer.pending().remove(0);
+    assert!(q.summary.contains("Apply"), "{}", q.summary);
+    assert!(r.helper.invokes().is_empty(), "asked first");
+    r.computer.approve(q.id).await.expect("ours");
+    session_over(&r).await;
+    let inv = r.helper.invokes();
+    assert_eq!(inv.len(), 1, "through the session's helper to the app");
+    assert_eq!(inv[0].timeout_ms, 3000, "[pap] invoke_timeout_ms");
+    assert_eq!(inv[0].pap_seq, 10);
+    assert!(r.model.calls().iter().all(|c| c.by_turns), "the text loop");
+    // A tier changed after start is read at the next session's start.
+    svc.executor
+        .set_tier("screen.read", pikko_agent::tier::Tier::JustDoesIt)
+        .unwrap();
+    r.model.push(
+        "computer__node__act",
+        json!({ "node": "#5", "action": "press" }),
+    );
+    r.model.push(DONE, json!({ "summary": "Applied." }));
+    started(&r, "Press Apply").await;
+    session_over(&r).await;
+    assert_eq!(r.helper.invokes().len(), 2, "no question this time");
+}

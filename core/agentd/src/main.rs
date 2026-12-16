@@ -209,6 +209,9 @@ fn with_computer(service: Service, args: &Args, config_file: &Path) -> std::io::
         Arc::new(SystemClock),
         idle,
     );
+    // Each session reads `[pap]` again at its start (the text loop, settle,
+    // the outline caps); the tiers come from the executor (`with_computer`).
+    computer.set_pap_config(config_file.to_path_buf());
     Ok(service.with_computer(computer))
 }
 

@@ -390,6 +390,8 @@ impl Service {
 
     /// Adds screen looking.
     pub fn with_computer(mut self, computer: Arc<ComputerService>) -> Service {
+        // Its sessions judge by the tiers the student saved.
+        computer.use_policy(self.executor.policy_handle());
         self.computer = Some(computer);
         self
     }
