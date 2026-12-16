@@ -83,10 +83,26 @@ enum Cmd {
     },
     /// Let Pikko see and use the screen, or stop it. Without a word: show which.
     ScreenAccess { state: Option<ScreenState> },
+    /// See what the assistant sees on the screen.
+    Pap {
+        #[command(subcommand)]
+        action: PapCmd,
+    },
     /// Show or choose the model that reads your screen.
     Models {
         #[command(subcommand)]
         action: Option<ModelsCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PapCmd {
+    /// Print the screen as the assistant reads it, as JSON. Passwords and
+    /// private windows are left out. Nothing leaves this computer.
+    Dump {
+        /// Only the window with this title.
+        #[arg(long)]
+        window: Option<String>,
     },
 }
 
@@ -269,6 +285,10 @@ fn show(resp: Response) -> u8 {
             println!("{}", block(&v.text));
             0
         }
+        Response::PapDump { json } => {
+            println!("{json}");
+            0
+        }
         // Replies this command never asks for.
         Response::Working { .. }
         | Response::Status(_)
@@ -428,6 +448,9 @@ fn main() -> ExitCode {
                 allow_while_shared: even_while_sharing,
             }
         }
+        Cmd::Pap {
+            action: PapCmd::Dump { window },
+        } => Request::PapDump { window },
         Cmd::Stop => Request::Stop,
         Cmd::Pending { ids } => {
             ids_only = ids;

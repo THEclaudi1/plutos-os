@@ -697,6 +697,13 @@ impl Service {
                     place: None,
                 },
             },
+            Request::PapDump { window } => match &self.computer {
+                Some(c) => c.pap_dump(window).await,
+                None => Response::Refused {
+                    message: NO_SCREEN.into(),
+                    place: None,
+                },
+            },
             Request::QuestionDetails { id } => Response::Pending(
                 self.computer
                     .as_ref()

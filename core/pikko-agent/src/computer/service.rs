@@ -16,10 +16,14 @@ use uuid::Uuid;
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
 pub use super::helper::HELPER_STOPPED;
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::pap::{PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapSettings, PapUpdate};
+use super::pap::{
+    CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapSettings,
+    PapUpdate,
+};
 use super::redact::{redact, redact_image, to_snapshot_jpeg};
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
+use super::session::CANT_READ_SCREEN;
 use super::session::{
     CANT_HIDE, Clock, Session, SessionDeps, SessionState, StepLog, outline, start_preview,
 };
@@ -801,6 +805,61 @@ impl ComputerService {
         }
     }
 
+    /// `pikko pap dump`: the merged desktop tree as JSON, redacted the way
+    /// the model's own reads are (see [`dump_tree`]). It is refused whenever
+    /// a look would be (screen access off, locked), asks nothing (nothing
+    /// goes to a model or off this device) and leaves no trace in a running
+    /// session: its answer carries its own strings (F5) and it reads into a
+    /// mirror of its own. `window` keeps only windows with that title.
+    pub async fn pap_dump(&self, window: Option<String>) -> Response {
+        if let Some(refusal) = self.gate() {
+            return refusal;
+        }
+        let _one = self.busy.lock().await;
+        let helper = match self.helper() {
+            Ok(h) => h,
+            Err(words) => return Self::refused(words),
+        };
+        // The "looking" dot shows while the tree is read, unless a session
+        // is running (its own bar is up, and must not be hidden here).
+        let session = self.session_active();
+        let result = self.dump_with(&*helper, window.as_deref(), !session).await;
+        if !session {
+            let _ = helper.bar(BarState::Hidden).await;
+        }
+        drop(helper);
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).uses += 1;
+        self.schedule_idle_close();
+        result
+    }
+
+    async fn dump_with(
+        &self,
+        helper: &dyn InputHelper,
+        window: Option<&str>,
+        dot: bool,
+    ) -> Response {
+        if dot && let Err(e) = helper.bar(BarState::Looking).await {
+            return helper_failure(e);
+        }
+        let read = PapRead {
+            since: None,
+            scope: PapScope::All,
+            shape: self.session_pap().shape(),
+        };
+        let update = match helper.pap_read(read).await {
+            Ok(u) => u,
+            Err(HelperError::Failed(w)) if w == CANT_READ_TREES => {
+                return Self::refused("I can't read what's on the screen on this computer yet.");
+            }
+            Err(e) => return helper_failure(e),
+        };
+        match dump_tree(&update, window) {
+            Some(json) => Response::PapDump { json },
+            None => Self::refused(CANT_READ_SCREEN),
+        }
+    }
+
     async fn do_look(&self, window: Option<String>, route: VisionRoute) -> Response {
         let _one = self.busy.lock().await;
         let helper = match self.helper() {
@@ -853,6 +912,64 @@ impl ComputerService {
             },
         }
     }
+}
+
+/// The dump's text: the helper's tree, applied to a mirror of its own (so a
+/// secure node has no value, as for the model), then
+/// - nothing under a node the helper hid (`HIDDEN`: a never-show window, a
+///   window it couldn't read, a system prompt), which keeps the helper's
+///   name for it (empty for never-show);
+/// - with `window`, only windows named so (other children of the desktop,
+///   such as Plutos's own panes, stay);
+///
+/// then written as the debug JSON of `pap_schema::frame_to_json`, a list of
+/// snapshot frames. `None` when the answer isn't a whole, valid snapshot.
+pub fn dump_tree(update: &PapUpdate, window: Option<&str>) -> Option<String> {
+    use pap_schema::{Body, StringTable, decode_frame, encode_parts, frame_to_json};
+    use pap_tree::{Mirror, States};
+    if update.frames.is_empty() {
+        return None;
+    }
+    let mut got = Mirror::new();
+    let mut complete = false;
+    for f in &update.frames {
+        let frame = decode_frame(f, pap_schema::MAX_PART_BYTES).ok()?;
+        complete = got.apply(&frame).ok()?.complete;
+    }
+    if !complete {
+        return None;
+    }
+    let root_id = got.root_id();
+    let mut nodes: Vec<pap_tree::Node> = got.iter().cloned().collect();
+    for n in &mut nodes {
+        if n.states.contains(States::HIDDEN) {
+            n.children.clear();
+        }
+        if n.id == root_id
+            && let Some(title) = window
+        {
+            n.children.retain(|c| {
+                got.node(*c)
+                    .is_none_or(|w| w.role != pap_tree::Role::Window || w.name == title)
+            });
+        }
+    }
+    let focus = got.focus();
+    let mut shown = Mirror::from_tree(got.seq(), root_id, nodes, focus);
+    shown.set_actions(got.actions().to_vec());
+    let mut strings = StringTable::default();
+    let parts = shown.to_snapshot(&mut strings);
+    let frames = encode_parts(1, &parts);
+    let mut table = StringTable::default();
+    let mut out = Vec::new();
+    for f in &frames {
+        let frame = decode_frame(f, pap_schema::MAX_PART_BYTES).ok()?;
+        if let Body::Snapshot(s) = &frame.body {
+            table.extend(&s.new_strings).ok()?;
+        }
+        out.push(frame_to_json(&frame, &table));
+    }
+    serde_json::to_string_pretty(&out).ok()
 }
 
 fn helper_failure(e: HelperError) -> Response {

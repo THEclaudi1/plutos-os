@@ -1302,7 +1302,7 @@ const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
 const UNKNOWN_FIELD: &str = "I can't tell where this will be typed.";
 const NO_TREE: &str = "I can't use apps' named actions here.";
 /// What a step says when the helper's trees can't be read even afresh.
-const CANT_READ_SCREEN: &str = "I couldn't read the screen.";
+pub(crate) const CANT_READ_SCREEN: &str = "I couldn't read the screen.";
 /// How often a settle reads the screen again (F28).
 const SETTLE_POLL: Duration = Duration::from_millis(50);
 static DROP_DELETES: LazyLock<Regex> =
