@@ -9,6 +9,9 @@ mod mac;
 #[cfg_attr(target_os = "macos", allow(dead_code))]
 // the Pikko backend is Linux; only its pure parts build here
 mod pikko;
+// `PapRead` (Task 4); the Mac helper stays on screenshots.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+mod pap;
 #[cfg(target_os = "macos")]
 mod selftest;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -235,7 +238,12 @@ To check the desktop session, run: pikko-input-helper --selftest";
             }
         };
         // Returns when agentd closes its end or goes away: nothing more to do.
-        runtime.block_on(crate::server::run(stream, &helper));
+        runtime.block_on(async {
+            // Stage 2's PAP socket, only while `PIKKO_PAP_INTERIM=1`; it goes
+            // (socket file and all) when the helper does.
+            let _interim = helper.start_interim();
+            crate::server::run(stream, &helper).await;
+        });
         ExitCode::SUCCESS
     }
 }

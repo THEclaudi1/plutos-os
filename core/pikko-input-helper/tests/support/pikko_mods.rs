@@ -8,7 +8,11 @@ pub mod a11y_switch;
 pub mod atspi;
 #[path = "../../src/pikko/atspi_roles.rs"]
 pub mod atspi_roles;
+#[path = "../../src/pikko/config.rs"]
+pub mod config;
 #[path = "../../src/pikko/frames.rs"]
 pub mod frames;
+#[path = "../../src/pikko/read_plan.rs"]
+pub mod read_plan;
 #[path = "../../src/pikko/windows.rs"]
 pub mod windows;

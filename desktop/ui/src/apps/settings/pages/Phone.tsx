@@ -151,6 +151,7 @@ export function PhoneControl() {
           id="phone-on"
           type="checkbox"
           role="switch"
+          data-pap-key="settings.ai.phone_control"
           disabled={!info.available || busy}
           checked={info.on}
           onChange={(e) => change({ call: "phone_set_on", args: { on: (e.target as HTMLInputElement).checked } })}
@@ -172,7 +173,7 @@ export function PhoneControl() {
             <span class="phone-name">{request.name}</span> wants to control this computer.
           </p>
           <p id="phone-allow-d" class="phone-allow-d">
-            Check this code: <strong class="phone-code">{request.code}</strong>
+            Check this code: <strong class="phone-code" data-pap-secure="">{request.code}</strong>
           </p>
           <p class="ai-note">
             It must be the same on your phone. It will be able to view and approve, not more. Allow only if you just

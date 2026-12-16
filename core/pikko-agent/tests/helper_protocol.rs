@@ -345,6 +345,79 @@ async fn the_child_gets_its_end_of_the_pair_as_fd_3() {
     assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
 }
 
+/// A stand-in child that answers one request on fd 3, then runs `after`.
+fn answers_once_then(after: &str) -> ChildLauncher {
+    let script = format!(
+        r#"read line <&3; id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/'); printf '{{"id":%s,"kind":"active","value":true}}\n' "$id" >&3; {after}"#
+    );
+    ChildLauncher::new("/bin/sh").with_args(["-c", script.as_str()])
+}
+
+#[tokio::test]
+async fn letting_go_of_the_helper_lets_it_end_by_itself() {
+    // The helper cleans up when agentd hangs up (its PAP socket file, for
+    // one): it must get that chance, not a SIGKILL.
+    let dir = tempfile::tempdir().unwrap();
+    let done = dir.path().join("cleaned-up");
+    let remote = RemoteHelper::new(Box::new(answers_once_then(&format!(
+        "cat <&3 >/dev/null; touch {}",
+        done.display()
+    ))));
+    assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
+    let start = std::time::Instant::now();
+    drop(remote);
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "letting go waited for the helper"
+    );
+    let mut ended = false;
+    for _ in 0..200 {
+        if done.exists() {
+            ended = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(ended, "the helper was killed before it saw the hang-up");
+}
+
+#[tokio::test]
+async fn a_helper_that_ignores_the_hang_up_is_still_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let remote = RemoteHelper::new(Box::new(answers_once_then(&format!(
+        "echo $$ > {}; exec 3<&-; sleep 30",
+        pid_file.display()
+    ))));
+    assert_eq!(remote.user_active_since(Instant::now()).await, Ok(true));
+    let mut pid = String::new();
+    for _ in 0..200 {
+        pid = std::fs::read_to_string(&pid_file).unwrap_or_default();
+        if pid.ends_with('\n') {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid: i32 = pid.trim().parse().unwrap();
+    let start = std::time::Instant::now();
+    drop(remote);
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "letting go waited for the helper"
+    );
+    // Killed and reaped after the grace (a zombie still answers signal 0).
+    let mut gone = false;
+    while start.elapsed() < Duration::from_secs(3) {
+        // SAFETY: a signal-0 probe of a pid.
+        if unsafe { libc::kill(pid, 0) } == -1 {
+            gone = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(gone, "the helper still runs");
+}
+
 /// First launch: a real child that holds its end and never answers. Later
 /// launches: FakeHelper in process.
 struct SilentThenFake {
@@ -624,6 +697,7 @@ async fn an_oversized_request_is_refused_and_the_connection_closed() {
         id: 1,
         body: Request::Perform {
             action: ComputerAction::Type { text },
+            pap_seq: None,
         },
     })
     .unwrap();
@@ -655,6 +729,7 @@ fn the_wire_format_is_fixed() {
             button: Button::Left,
             count: 2,
         },
+        pap_seq: None,
     };
     assert_eq!(
         serde_json::to_string(&Envelope { id: 7, body: req }).unwrap(),
@@ -934,5 +1009,438 @@ async fn ask_does_not_drop_a_healthy_new_connection_on_mismatch() {
         launcher.launches.load(Ordering::SeqCst),
         2,
         "one bad helper, one good one, kept"
+    );
+}
+
+// ---- PAP reads (Task 4) ------------------------------------------------------
+
+/// Two real frames: a one-part snapshot of a window with a button, then a
+/// diff that renames the button.
+fn pap_frames() -> Vec<Vec<u8>> {
+    use pap_schema::{Body, encode_frame, pb};
+    let snap = pb::Snapshot {
+        root: 1,
+        nodes: vec![
+            pb::Node {
+                id: 1,
+                role: Some(pb::Role::Window as i32),
+                name_ref: Some(1),
+                children: Some(pb::IdList { ids: vec![2] }),
+                ..pb::Node::default()
+            },
+            pb::Node {
+                id: 2,
+                role: Some(pb::Role::Button as i32),
+                name_ref: Some(2),
+                actions: Some(pb::U32List { values: vec![1] }),
+                ..pb::Node::default()
+            },
+        ],
+        new_strings: vec!["Practice Mail".into(), "Send".into()],
+        ..pb::Snapshot::default()
+    };
+    let diff = pb::Diff {
+        upserts: vec![pb::Node {
+            id: 2,
+            name_ref: Some(1),
+            ..pb::Node::default()
+        }],
+        new_strings: vec!["Send now".into()],
+        ..pb::Diff::default()
+    };
+    vec![
+        encode_frame(41, 0, &Body::Snapshot(snap)),
+        encode_frame(42, 41, &Body::Diff(diff)),
+    ]
+}
+
+#[tokio::test]
+async fn pap_read_round_trips_base64_frames() {
+    use pikko_agent::computer::pap::{PapRead, PapScope};
+    let fake = Arc::new(FakeHelper::new());
+    let frames = pap_frames();
+    fake.push_pap(frames.clone());
+
+    // The request line as another process writes it, straight to the server.
+    let mut stream = pair_with_server(fake.clone());
+    let line = ask(
+        &mut stream,
+        b"{\"id\":5,\"op\":\"pap_read\",\"since\":null,\"scope\":\"focused\",\"shape\":{}}\n",
+    )
+    .await;
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(answer["id"], 5);
+    assert_eq!(answer["kind"], "pap_frames", "{line}");
+    let sent: Vec<Vec<u8>> = answer["value"]["frames"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| {
+            use base64::Engine;
+            base64::engine::general_purpose::STANDARD
+                .decode(f.as_str().unwrap())
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(sent, frames, "the frames arrive byte for byte");
+    for f in &sent {
+        pap_schema::decode_frame(f, pap_schema::MAX_PART_BYTES).unwrap();
+    }
+
+    // And through RemoteHelper, as agentd reads it.
+    let (remote, _) = in_process(fake.clone());
+    let req = PapRead {
+        keep: true,
+        since: Some(41),
+        scope: PapScope::App("org.pikkoos.CcPractice".into()),
+        shape: pap_tree::Shape::default(),
+    };
+    let update = remote.pap_read(req.clone()).await.unwrap();
+    assert_eq!(update.frames, frames);
+    assert_eq!(
+        fake.pap_reads().last(),
+        Some(&req),
+        "the request arrives whole"
+    );
+
+    // The wire shape is pinned: other processes speak it.
+    assert_eq!(
+        serde_json::to_string(&Envelope {
+            id: 9,
+            body: Request::PapRead {
+                since: Some(3),
+                scope: PapScope::All,
+                shape: pap_tree::Shape {
+                    max_lines: None,
+                    ..pap_tree::Shape::default()
+                },
+                keep: true,
+            },
+        })
+        .unwrap(),
+        r#"{"id":9,"op":"pap_read","since":3,"scope":"all","shape":{"depth":null,"skip_roles":[],"viewport_only":false,"max_lines":null,"max_children":40}}"#
+    );
+    // A pure look says so; a line without `keep` still means keep.
+    let look = serde_json::to_string(&Envelope {
+        id: 9,
+        body: Request::PapRead {
+            since: None,
+            scope: PapScope::All,
+            shape: pap_tree::Shape::default(),
+            keep: false,
+        },
+    })
+    .unwrap();
+    assert!(look.ends_with(r#","keep":false}"#), "{look}");
+    let old = r#"{"op":"pap_read","scope":"all"}"#;
+    assert!(matches!(
+        serde_json::from_str::<Request>(old),
+        Ok(Request::PapRead { keep: true, .. })
+    ));
+    assert_eq!(
+        serde_json::to_string(&PapScope::App("x".into())).unwrap(),
+        r#"{"app":"x"}"#
+    );
+}
+
+#[tokio::test]
+async fn pap_config_round_trips_and_is_recorded() {
+    use pikko_agent::computer::pap::PapConfig;
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let c = PapConfig {
+        invoke_timeout_ms: 2500,
+        settle_ms: 300,
+        canvas_fps: 4,
+        thin_min_nodes: 7,
+        tile_px: 32,
+    };
+    remote.pap_config(c.clone()).await.unwrap();
+    assert_eq!(fake.pap_configs(), vec![c]);
+    assert_eq!(
+        PapConfig::default(),
+        PapConfig {
+            invoke_timeout_ms: 2000,
+            settle_ms: 150,
+            canvas_fps: 5,
+            thin_min_nodes: 5,
+            tile_px: 64,
+        },
+        "the [pap] defaults"
+    );
+}
+
+#[tokio::test]
+async fn old_helper_bad_request_says_cant_read_trees() {
+    use pikko_agent::computer::pap::{PapConfig, PapRead, PapScope};
+    // A helper from before PAP: it can't parse the new requests, so it
+    // answers each with its "didn't understand" error.
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |_, s| {
+            answer_each_request_with(
+                s,
+                r#""kind":"error","value":{"error":"failed","detail":"The screen helper didn't understand that request."}"#,
+            )
+        },
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone())));
+    let cant = Err(HelperError::Failed(
+        "This helper can't read app trees.".into(),
+    ));
+    let req = PapRead {
+        keep: true,
+        since: None,
+        scope: PapScope::Focused,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(remote.pap_read(req).await, cant);
+    assert_eq!(
+        remote.pap_config(PapConfig::default()).await,
+        cant.map(|_: pikko_agent::computer::pap::PapUpdate| ())
+    );
+    assert_eq!(
+        launcher.launches.load(Ordering::SeqCst),
+        1,
+        "an old helper is not a broken one"
+    );
+}
+
+#[tokio::test]
+async fn default_pap_read_says_cant_read_trees() {
+    use pikko_agent::computer::pap::{PapConfig, PapRead, PapScope};
+
+    /// Only the methods every helper must have.
+    struct Bare;
+    #[async_trait::async_trait]
+    impl InputHelper for Bare {
+        async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+            Ok(vec![])
+        }
+        async fn capture(&self, _: Option<&str>) -> Result<Capture, HelperError> {
+            Err(HelperError::Unreachable)
+        }
+        async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+            Ok(vec![])
+        }
+        async fn element_at(&self, _: Point) -> Result<Option<Element>, HelperError> {
+            Ok(None)
+        }
+        async fn focused(&self) -> Result<Option<Element>, HelperError> {
+            Ok(None)
+        }
+        async fn perform(&self, _: &ComputerAction) -> Result<(), HelperError> {
+            Ok(())
+        }
+        async fn user_active_since(&self, _: Instant) -> Result<bool, HelperError> {
+            Ok(false)
+        }
+        async fn bar(&self, _: BarState) -> Result<(), HelperError> {
+            Ok(())
+        }
+        async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+            Ok(vec![])
+        }
+    }
+    let cant = HelperError::Failed("This helper can't read app trees.".into());
+    let req = PapRead {
+        keep: true,
+        since: None,
+        scope: PapScope::All,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(Bare.pap_read(req).await, Err(cant.clone()));
+    assert_eq!(
+        Bare.pap_config(PapConfig::default()).await,
+        Err(cant.clone())
+    );
+    // A FakeHelper with nothing pushed answers the same, so a session test
+    // can stand for an old helper.
+    let fake = FakeHelper::new();
+    let req = PapRead {
+        keep: true,
+        since: None,
+        scope: PapScope::All,
+        shape: pap_tree::Shape::default(),
+    };
+    assert_eq!(fake.pap_read(req).await, Err(cant));
+}
+
+#[tokio::test]
+async fn perform_carries_the_seq_of_the_tree_the_model_saw() {
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let click = ComputerAction::Click {
+        target: Target::Element(ElementId("[save]".into())),
+        button: Button::Left,
+        count: 1,
+    };
+    remote.perform_seen(&click, Some(42)).await.unwrap();
+    remote.perform(&click).await.unwrap();
+    assert_eq!(fake.performed(), vec![click.clone(), click.clone()]);
+    assert_eq!(fake.perform_seqs(), vec![Some(42), None]);
+
+    // On the wire: present when known, left out otherwise, so an older
+    // caller's request (no pap_seq) still reads.
+    let with = Request::Perform {
+        action: ComputerAction::Look { window: None },
+        pap_seq: Some(42),
+    };
+    let text = serde_json::to_string(&with).unwrap();
+    assert!(text.ends_with(r#","pap_seq":42}"#), "{text}");
+    let old: Request =
+        serde_json::from_str(r#"{"op":"perform","action":{"kind":"look"}}"#).unwrap();
+    assert_eq!(
+        old,
+        Request::Perform {
+            action: ComputerAction::Look { window: None },
+            pap_seq: None,
+        }
+    );
+}
+
+#[tokio::test]
+async fn pap_invoke_round_trips_and_is_recorded() {
+    use pikko_agent::computer::bench::Fallback;
+    use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome};
+    let fake = Arc::new(FakeHelper::new());
+    let (remote, _) = in_process(fake.clone());
+    let inv = PapInvoke {
+        node: Some(70_213),
+        action: "sheet.insert_row".into(),
+        params: serde_json::json!({ "above": 3 }),
+        change_id: uuid::Uuid::new_v4(),
+        pap_seq: 41,
+        risk: pap_tree::Risk::Change,
+        wait_for: Some("settled 150".into()),
+        timeout_ms: 2000,
+    };
+    // With nothing scripted, the fake answers done.
+    assert_eq!(
+        remote.pap_invoke(inv.clone()).await,
+        Ok(PapInvokeOutcome::Done {
+            result_seq: 0,
+            undo_token: None
+        })
+    );
+    for out in [
+        PapInvokeOutcome::Done {
+            result_seq: 7,
+            undo_token: Some(vec![0, 255, 9]),
+        },
+        PapInvokeOutcome::Refused("late".into()),
+        PapInvokeOutcome::Failed("no".into()),
+        PapInvokeOutcome::FellBack(Fallback::Shortcut),
+        PapInvokeOutcome::HandOver("yours".into()),
+        PapInvokeOutcome::Paused,
+        PapInvokeOutcome::Gone,
+    ] {
+        fake.push_invoke(Ok(out.clone()));
+        assert_eq!(remote.pap_invoke(inv.clone()).await, Ok(out));
+    }
+    assert_eq!(fake.invokes().len(), 8);
+    assert_eq!(fake.invokes()[0], inv, "the request arrives whole");
+
+    // The wire shape is pinned: other processes speak it.
+    let line = serde_json::to_string(&Envelope {
+        id: 3,
+        body: Request::PapInvoke {
+            invoke: PapInvoke {
+                node: None,
+                action: "notes.new".into(),
+                params: serde_json::json!({}),
+                change_id: uuid::Uuid::nil(),
+                pap_seq: 9,
+                risk: pap_tree::Risk::Send,
+                wait_for: None,
+                timeout_ms: 2000,
+            },
+        },
+    })
+    .unwrap();
+    assert_eq!(
+        line,
+        r#"{"id":3,"op":"pap_invoke","invoke":{"node":null,"action":"notes.new","params":{},"change_id":"00000000-0000-0000-0000-000000000000","pap_seq":9,"risk":"send","wait_for":null,"timeout_ms":2000}}"#
+    );
+    // A request without the judged tree and risk isn't one: nothing is done.
+    let old = r#"{"id":3,"op":"pap_invoke","invoke":{"node":5,"action":"press","params":{},"change_id":"00000000-0000-0000-0000-000000000000","timeout_ms":2000}}"#;
+    assert!(serde_json::from_str::<Envelope<Request>>(old).is_err());
+    assert_eq!(
+        serde_json::to_string(&Response::PapInvoked(PapInvokeOutcome::FellBack(
+            Fallback::Point
+        )))
+        .unwrap(),
+        r#"{"kind":"pap_invoked","value":{"fell_back":"point"}}"#
+    );
+}
+
+#[tokio::test]
+async fn old_helper_says_it_cant_use_named_actions() {
+    use pikko_agent::computer::pap::{CANT_INVOKE, PapInvoke};
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |_, s| {
+            answer_each_request_with(
+                s,
+                r#""kind":"error","value":{"error":"failed","detail":"The screen helper didn't understand that request."}"#,
+            )
+        },
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone())));
+    let inv = PapInvoke {
+        node: Some(5),
+        action: "press".into(),
+        params: serde_json::json!({}),
+        change_id: uuid::Uuid::new_v4(),
+        pap_seq: 1,
+        risk: pap_tree::Risk::Read,
+        wait_for: None,
+        timeout_ms: 2000,
+    };
+    assert_eq!(
+        remote.pap_invoke(inv).await,
+        Err(HelperError::Failed(CANT_INVOKE.into()))
+    );
+    assert_eq!(CANT_INVOKE, "This helper can't use apps' named actions.");
+    assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn agentd_waits_for_an_invoke_past_the_helpers_last_input() {
+    use pikko_agent::computer::pap::{
+        INVOKE_ANSWER_WITHIN, INVOKE_INPUT_BY, MAX_INVOKE_TIMEOUT_MS, PapInvoke, PapInvokeOutcome,
+    };
+    // The app's longest wait, then the helper's checks, then input that
+    // starts no later than INVOKE_INPUT_BY, all inside agentd's wait.
+    let longest = Duration::from_millis(u64::from(MAX_INVOKE_TIMEOUT_MS));
+    assert!(INVOKE_INPUT_BY >= longest + Duration::from_secs(1));
+    assert!(INVOKE_ANSWER_WITHIN >= INVOKE_INPUT_BY + Duration::from_secs(5));
+    assert!(INVOKE_ANSWER_WITHIN > RemoteHelper::DEFAULT_TIMEOUT);
+    // A helper that answers each request after 300 ms: too slow for an
+    // ordinary request with a 100 ms limit, in time for an invoke.
+    let launcher = Arc::new(Scripted {
+        launches: AtomicUsize::new(0),
+        what: |_, s| {
+            answer_each(s, Duration::from_millis(300), &|_| {
+                r#""kind":"pap_invoked","value":"gone""#.to_string()
+            })
+        },
+    });
+    let remote = RemoteHelper::new(Box::new(ArcLaunch(launcher.clone())))
+        .with_timeout(Duration::from_millis(100));
+    let inv = PapInvoke {
+        node: Some(5),
+        action: "press".into(),
+        params: serde_json::json!({}),
+        change_id: uuid::Uuid::new_v4(),
+        pap_seq: 1,
+        risk: pap_tree::Risk::Read,
+        wait_for: None,
+        timeout_ms: 2000,
+    };
+    assert_eq!(remote.pap_invoke(inv).await, Ok(PapInvokeOutcome::Gone));
+    assert!(
+        remote.events().await.is_err(),
+        "an ordinary request is slow"
     );
 }

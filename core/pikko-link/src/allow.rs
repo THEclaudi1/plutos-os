@@ -200,6 +200,8 @@ pub fn is_phone_request(r: &Request) -> bool {
         | Request::GroupWindows { .. }
         | Request::Look { .. }
         | Request::QuestionDetails { .. }
+        // The tree dump is a tool at the computer; the screen's text never goes to a phone.
+        | Request::PapDump { .. }
         | Request::OnBehalf { .. }
         // Standing jobs are managed at the computer, not from a phone (yet).
         | Request::JobCreate { .. }

@@ -66,6 +66,10 @@ const XML: &str = r#"<node>
       <arg name="envelope" type="s" direction="in"/>
       <arg name="reply" type="s" direction="out"/>
     </method>
+    <method name="PapInject">
+      <arg name="surface" type="s" direction="in"/>
+      <arg name="frame" type="s" direction="in"/>
+    </method>
   </interface>
 </node>"#;
 
@@ -90,6 +94,7 @@ pub fn register(
             }
             "GlassSlice" => glass_slice(&params, invocation),
             "CallAs" => call_as(&host, &params, invocation),
+            "PapInject" => pap_inject(&host, &params, invocation),
             "NativeSlotState" => native_slot_state(&host, &params, invocation),
             "Window" => window(&host, &params, invocation),
             "DomInputTypes" => dom_input_types(&host, invocation),
@@ -486,6 +491,40 @@ fn call_as(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodI
         let json = serde_json::to_string(&reply).unwrap_or_default();
         invocation.return_value(Some(&(json,).to_variant()));
     });
+}
+
+/// `PapInject(surface, frame)`: holds the surface's page (it is told
+/// nobody observes, and what it sends is dropped) and sends `frame` (a
+/// `PapPageFrame`'s JSON) as if the page had, through every check a page's
+/// frame passes. A D-Bus error says why one was refused.
+fn pap_inject(host: &Rc<Host>, params: &glib::Variant, invocation: gio::DBusMethodInvocation) {
+    let Some((name, frame)) = params.get::<(String, String)>() else {
+        invocation.return_dbus_error(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "PapInject takes (surface, frame)",
+        );
+        return;
+    };
+    let Ok(surface) = serde_json::from_value::<Surface>(serde_json::Value::String(name.clone()))
+    else {
+        invocation.return_dbus_error(
+            "org.pikkoos.ShellTest1.Error.UnknownSurface",
+            &format!("no surface named {name:?}"),
+        );
+        return;
+    };
+    let result = serde_json::from_str::<serde_json::Value>(&frame)
+        .map_err(|e| e.to_string())
+        .and_then(|frame| {
+            let window = host
+                .window_of(surface)
+                .ok_or_else(|| "that surface isn't open".to_owned())?;
+            crate::pap::inject(host, surface, &window, &frame)
+        });
+    match result {
+        Ok(()) => invocation.return_value(None),
+        Err(e) => invocation.return_dbus_error("org.pikkoos.ShellTest1.Error.Refused", &e),
+    }
 }
 
 /// The bridge surface named in a one-string call, or a D-Bus error.

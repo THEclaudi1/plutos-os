@@ -64,7 +64,8 @@
            "height": 34
           },
           "default": false,
-          "children": []
+          "children": [],
+          "value": "student"
          },
          {
           "role": "password text",
@@ -83,7 +84,8 @@
            "height": 34
           },
           "default": false,
-          "children": []
+          "children": [],
+          "value": "hunter2"
          },
          {
           "role": "button",
@@ -119,6 +121,10 @@
             "default": false,
             "children": []
            }
+          ],
+          "accessible_id": "sign-in-btn",
+          "actions": [
+           "click"
           ]
          }
         ]

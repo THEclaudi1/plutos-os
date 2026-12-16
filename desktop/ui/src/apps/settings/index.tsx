@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChild } from "preact";
 import { startApp } from "../_shell";
+import { startPap } from "../_shell/pap";
 import { onHostEvent } from "../../lib/appbridge";
 import { Accounts } from "./pages/Accounts";
 import { Ai } from "./pages/Ai";
@@ -143,6 +144,10 @@ function SettingsApp({ launch }: { launch: unknown }) {
   const wantSearch = useRef(false);
   const moved = useRef(false);
 
+  // The agent reads Settings by its keys (PAP). It registers no verbs, and
+  // the page offers nothing to act with but the sidebar (data-pap-see-only).
+  useEffect(() => void startPap(), []);
+
   const page = current ?? (narrow ? null : (SHOWN[0]?.id ?? null));
   const info = SHOWN.find((p) => p.id === page);
   const showList = narrow && !info;
@@ -243,6 +248,7 @@ function SettingsApp({ launch }: { launch: unknown }) {
             type="search"
             placeholder="Search settings"
             aria-label="Search settings"
+            data-pap-key="settings.search"
             autocomplete="off"
             spellcheck={false}
             value={q}
@@ -269,6 +275,7 @@ function SettingsApp({ launch }: { launch: unknown }) {
                       class="settings-row"
                       role="option"
                       data-page={p.id}
+                      data-pap-key={`settings.page.${p.id}`}
                       aria-selected={p.id === page}
                       tabIndex={p.id === stop?.id ? 0 : -1}
                       onFocus={() => setTab(p.id)}
@@ -290,17 +297,22 @@ function SettingsApp({ launch }: { launch: unknown }) {
         {info && Body ? (
           <div class="settings-column">
             {narrow ? (
-              <button type="button" class="settings-back" onClick={() => { moved.current = true; go(null); }}>
+              <button type="button" class="settings-back" data-pap-key="settings.back" onClick={() => { moved.current = true; go(null); }}>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M15 5l-7 7 7 7" />
                 </svg>
                 Settings
               </button>
             ) : null}
-            <h1 ref={heading} tabIndex={-1}>
-              {info.label}
-            </h1>
-            <Body key={info.id} />
+            {/* The page is published to be read, never acted on: every change in
+                Settings goes through agentd's set_pref tiers, so the tree offers
+                nothing here but scrolling. The back button above stays usable. */}
+            <div class="settings-page" data-pap-key="settings.content" data-pap-see-only="">
+              <h1 ref={heading} tabIndex={-1}>
+                {info.label}
+              </h1>
+              <Body key={info.id} />
+            </div>
           </div>
         ) : null}
       </div>

@@ -9,6 +9,7 @@ mod dbus_shell;
 mod hc;
 mod host;
 mod native;
+mod pap;
 mod protect;
 mod services;
 mod surfaces;

@@ -187,6 +187,7 @@ export function Ai() {
             id="ai-device-only"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.ai.device_only"
             checked={status.device_only}
             onChange={(e) =>
               void act({ call: "ai_set_device_only", args: { on: (e.target as HTMLInputElement).checked } })
@@ -293,6 +294,7 @@ export function Ai() {
             id="ai-show-me-how"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.ai.show_me_how"
             checked={prefs.show_me_how}
             onChange={(e) => setPref({ show_me_how: (e.target as HTMLInputElement).checked })}
           />
@@ -320,6 +322,7 @@ export function Ai() {
             id="ai-window-sort"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.ai.window_sort"
             checked={prefs.window_sort}
             onChange={(e) => setPref({ window_sort: (e.target as HTMLInputElement).checked })}
           />
@@ -399,6 +402,7 @@ export function Ai() {
             id="ai-screen-access"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.ai.screen_access"
             disabled={screen.value === undefined}
             checked={screen.value === true}
             onChange={(e) => void screen.set((e.target as HTMLInputElement).checked)}

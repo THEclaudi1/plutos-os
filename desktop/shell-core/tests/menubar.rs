@@ -2,8 +2,8 @@ use pikko_bridge::NetworkKind;
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::menubar::{
     ABOUT_NAME, ClockFormat, FrontTracker, LocalTime, MAX_APP_NAME, MAX_DETAIL, MAX_SSID,
-    ask_placeholder, battery_view, clock_text, front_app, network_kind, offline_or_connecting,
-    plain_text, wifi_view, with_connectivity,
+    ask_placeholder, ask_placeholder_for, battery_view, clock_text, front_app, network_kind,
+    offline_or_connecting, plain_text, wifi_view, with_connectivity,
 };
 use pikko_shell_core::toplevel::Toplevel;
 use unicode_segmentation::UnicodeSegmentation;
@@ -242,6 +242,23 @@ fn front_tracker_follows_focus_and_keeps_the_last_while_nothing_has_it() {
 fn ask_placeholder_names_the_app_only_on_screen() {
     assert_eq!(ask_placeholder(Some("Firefox")), "Ask to change Firefox");
     assert_eq!(ask_placeholder(None), "Ask your computer anything");
+}
+
+/// A never-show app in front is never named in the ask bar either.
+#[test]
+fn ask_placeholder_never_names_a_never_show_app() {
+    assert_eq!(
+        ask_placeholder_for(Some("KeePassXC"), true),
+        "Ask to change this app"
+    );
+    assert_eq!(
+        ask_placeholder_for(Some("Firefox"), false),
+        "Ask to change Firefox"
+    );
+    assert_eq!(
+        ask_placeholder_for(None, true),
+        "Ask your computer anything"
+    );
 }
 
 // -------------------------------------------------------------------- clock

@@ -40,4 +40,4 @@ pub use home::{
     HomeReviewAsk, HomeReviewLine, HomeReviewState, HomeSchedule, HomeScope,
 };
 pub use pikko_syscore::canned::CannedAsk;
-pub use surface::{Namespace, Surface, allowed};
+pub use surface::{Namespace, Surface, allowed, pap_surface_name};

@@ -72,6 +72,7 @@ export function Time() {
             id="time-auto"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.time.auto"
             disabled={info === null || !info.can_ntp}
             checked={info?.ntp === true}
             onChange={(e) => setAuto((e.target as HTMLInputElement).checked)}

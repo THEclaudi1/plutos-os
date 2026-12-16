@@ -36,6 +36,10 @@ const DEFAULTS: &[(&str, Tier)] = &[
     // Going back to a kept version of a made app takes nothing away.
     ("apps.revert", Tier::JustDoesIt),
     ("files.find", Tier::JustDoesIt),
+    // Named actions on screen (Task 17), by risk: the higher of the app's
+    // and Plutos's own reading of its words.
+    ("screen.read", Tier::JustDoesIt),
+    ("screen.change", Tier::JustDoesIt),
     // Asks first.
     // Agent mode's file tools. Deleting always asks; the others ask until the
     // run grant lets a job's reversible changes run on their own.
@@ -52,6 +56,9 @@ const DEFAULTS: &[(&str, Tier)] = &[
     ("apps.remove_made", Tier::AsksFirst),
     ("network.disconnect", Tier::AsksFirst),
     ("online.send", Tier::AsksFirst),
+    ("screen.send", Tier::AsksFirst),
+    ("screen.delete", Tier::AsksFirst),
+    ("screen.spend", Tier::AsksFirst),
 ];
 
 /// The stricter of two tiers: `UserOnly`, then `Off`, then `AsksFirst`, then `JustDoesIt`.
@@ -100,6 +107,8 @@ fn must_ask(action: &str) -> bool {
         && action != "apps.revert")
         || action == "network.disconnect"
         || action == "files.delete"
+        // Sending, deleting and spending on screen can't be taken back.
+        || matches!(action, "screen.send" | "screen.delete" | "screen.spend")
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -26,6 +26,7 @@ pub mod layout;
 pub mod lock;
 pub mod mem;
 pub mod menubar;
+pub mod nevershow;
 pub mod notify;
 pub mod osd;
 pub mod outputs;

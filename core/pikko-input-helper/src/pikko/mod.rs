@@ -31,6 +31,7 @@ pub mod atspi;
 pub mod atspi_roles;
 pub mod frames;
 pub mod layout;
+pub mod read_plan;
 #[cfg(target_os = "linux")]
 pub mod selftest;
 #[cfg(target_os = "linux")]

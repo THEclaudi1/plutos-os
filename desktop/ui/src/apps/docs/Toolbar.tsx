@@ -29,6 +29,7 @@ import {
   toggleList,
 } from "./commands";
 import { ALIGNS, type Align, FONT_LABEL, FONTS, type Font, schema } from "./schema";
+import { word } from "../office/words";
 
 const COLOURS: { label: string; rgb: { r: number; g: number; b: number } | null }[] = [
   { label: "Automatic", rgb: null },
@@ -66,11 +67,12 @@ function useRun(view: EditorView | null) {
 /** Keeps the text's selection while a button is pressed with the mouse. */
 const keep = (e: MouseEvent) => e.preventDefault();
 
-function Btn(p: { label: string; on?: boolean; off?: boolean; onClick: () => void; children: string }) {
+function Btn(p: { label: string; on?: boolean; off?: boolean; onClick: () => void; children: string; papKey?: string }) {
   return (
     <button
       type="button"
       class="tb"
+      data-pap-key={p.papKey}
       aria-label={p.label}
       title={p.label}
       aria-pressed={p.on === undefined ? undefined : p.on}
@@ -162,10 +164,10 @@ export function Toolbar({ view, rev, onAddImage, onProblem }: Props) {
   return (
     <div class="toolbar" role="toolbar" aria-label="Formatting" data-rev={rev} ref={bar} onKeyDown={onKeyDown}>
       <div class="tb-group" role="group" aria-label="History">
-        <Btn label="Undo" off={!state || undoDepth(state) === 0} onClick={() => run(undo)}>
+        <Btn label={word("undo")} papKey="undo" off={!state || undoDepth(state) === 0} onClick={() => run(undo)}>
           ↶
         </Btn>
-        <Btn label="Redo" off={!state || redoDepth(state) === 0} onClick={() => run(redo)}>
+        <Btn label={word("redo")} papKey="redo" off={!state || redoDepth(state) === 0} onClick={() => run(redo)}>
           ↷
         </Btn>
       </div>
@@ -236,10 +238,10 @@ export function Toolbar({ view, rev, onAddImage, onProblem }: Props) {
         </select>
       </div>
       <div class="tb-group" role="group" aria-label="Character">
-        <Btn label="Bold" on={mark("strong")} onClick={() => run(toggleMark(m.strong!))}>
+        <Btn label={word("bold")} papKey="bold" on={mark("strong")} onClick={() => run(toggleMark(m.strong!))}>
           B
         </Btn>
-        <Btn label="Italic" on={mark("em")} onClick={() => run(toggleMark(m.em!))}>
+        <Btn label={word("italic")} papKey="italic" on={mark("em")} onClick={() => run(toggleMark(m.em!))}>
           I
         </Btn>
         <Btn label="Underline" on={mark("underline")} onClick={() => run(toggleMark(m.underline!))}>

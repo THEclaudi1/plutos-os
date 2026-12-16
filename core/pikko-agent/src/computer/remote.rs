@@ -17,7 +17,13 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
-use super::helper_protocol::{Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response};
+use super::helper_protocol::{
+    BAD_REQUEST, Envelope, GARBLED, MAX_RESPONSE_BYTES, Request, Response,
+};
+use super::pap::{
+    CANT_INVOKE, CANT_NAME_FILES, CANT_READ_TREES, INVOKE_ANSWER_WITHIN, PapConfig, PapFiles,
+    PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapSettings, PapUpdate,
+};
 
 const SLOW: &str = "The screen helper took too long to answer.";
 
@@ -78,6 +84,21 @@ impl ChildLauncher {
             remove_env: remove,
             ..self
         }
+    }
+
+    /// Sets what `[pap]` asks of the helper's environment: with `interim`
+    /// on, `PIKKO_PAP_INTERIM=1` (the stage 2 PAP socket); off, the variable
+    /// is removed, whatever this program's own environment says.
+    pub fn with_pap(mut self, pap: &PapSettings) -> Self {
+        const INTERIM: &str = "PIKKO_PAP_INTERIM";
+        self.env.retain(|(k, _)| k != INTERIM);
+        self.remove_env.retain(|k| k != INTERIM);
+        if pap.interim {
+            self.env.push((INTERIM.into(), "1".into()));
+        } else {
+            self.remove_env.push(INTERIM.into());
+        }
+        self
     }
 
     pub fn program(&self) -> &Path {
@@ -162,7 +183,10 @@ fn trusted_display(runtime_dir: &Path) -> std::io::Result<String> {
 /// the child only. Nothing else is removed or added.
 pub fn trusted_launcher(base: ChildLauncher, runtime_dir: &Path) -> std::io::Result<ChildLauncher> {
     let display = trusted_display(runtime_dir)?;
-    Ok(base.with_env(vec![("WAYLAND_DISPLAY".into(), display)], Vec::new()))
+    let mut launcher = base;
+    launcher.env.retain(|(k, _)| k != "WAYLAND_DISPLAY");
+    launcher.env.push(("WAYLAND_DISPLAY".into(), display));
+    Ok(launcher)
 }
 
 /// The helper next to agentd, given the trusted display (R8).
@@ -231,6 +255,42 @@ impl Conn {
     }
 }
 
+impl Conn {
+    /// Hangs up and gives the helper [`STOP_GRACE`] to end by itself (it
+    /// cleans up on the hang-up: its PAP socket file, for one), then kills
+    /// it. Never blocks: the hang-up is now, the wait is on a thread of its
+    /// own. Only when the helper is let go of; a helper that failed a call
+    /// is killed at once (dropped).
+    fn stop(mut self) {
+        use std::os::fd::AsRawFd;
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let fd = AsRef::<tokio::net::UnixStream>::as_ref(&self.writer).as_raw_fd();
+        // SAFETY: shutdown of a socket this connection owns and still holds.
+        unsafe { libc::shutdown(fd, libc::SHUT_RDWR) };
+        // The helper has its end-of-file already: if this thread can't run
+        // (or this process exits first), it still ends by itself.
+        let _ = std::thread::Builder::new()
+            .name("helper-stop".into())
+            .spawn(move || {
+                let deadline = Instant::now() + STOP_GRACE;
+                while Instant::now() < deadline {
+                    match child.try_wait() {
+                        Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+                        // Ended (or can't be waited for): nothing to kill.
+                        _ => return,
+                    }
+                }
+                let _ = child.kill();
+                let _ = child.wait();
+            });
+    }
+}
+
+/// How long a helper let go of has to end by itself before it is killed.
+pub const STOP_GRACE: Duration = Duration::from_millis(500);
+
 impl Drop for Conn {
     fn drop(&mut self) {
         if let Some(child) = &mut self.child {
@@ -240,12 +300,22 @@ impl Drop for Conn {
     }
 }
 
+impl Drop for RemoteHelper {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.get_mut().take() {
+            conn.stop();
+        }
+    }
+}
+
 /// Talks to one helper child at a time, one request at a time.
 ///
 /// The helper is started on first use. If it stops answering in time, hangs
 /// up, or answers nonsense, it is killed, the call fails, and the next call
 /// starts a fresh one; nothing is retried by itself, so an action is never
-/// sent twice. If it can't be started, calls are `Unreachable`.
+/// sent twice. If it can't be started, calls are `Unreachable`. Letting go
+/// of it hangs up and gives the helper [`STOP_GRACE`] to end by itself
+/// (removing its PAP socket file) before it is killed.
 pub struct RemoteHelper {
     launcher: Box<dyn Launch>,
     timeout: Duration,
@@ -285,6 +355,16 @@ impl RemoteHelper {
         req: &Request,
         pick: impl FnOnce(Response) -> Option<T>,
     ) -> Result<T, HelperError> {
+        self.ask_within(req, self.timeout, pick).await
+    }
+
+    /// As `ask`, waiting at most `timeout`.
+    async fn ask_within<T>(
+        &self,
+        req: &Request,
+        timeout: Duration,
+        pick: impl FnOnce(Response) -> Option<T>,
+    ) -> Result<T, HelperError> {
         let mut slot = self.conn.lock().await;
         let mut conn = match slot.take() {
             Some(c) => c,
@@ -293,7 +373,7 @@ impl RemoteHelper {
         let id = self
             .next_id
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let answer = tokio::time::timeout(self.timeout, conn.exchange(id, req))
+        let answer = tokio::time::timeout(timeout, conn.exchange(id, req))
             .await
             .unwrap_or_else(|_| Err(HelperError::Failed(SLOW.into())))?;
         match answer {
@@ -357,8 +437,18 @@ impl InputHelper for RemoteHelper {
         .await
     }
     async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
-        self.ask(&Request::Perform { action: a.clone() }, done)
-            .await
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        let req = Request::Perform {
+            action: a.clone(),
+            pap_seq,
+        };
+        self.ask(&req, done).await
     }
     async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
         let window_ms = u64::try_from(t.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -390,6 +480,75 @@ impl InputHelper for RemoteHelper {
             _ => None,
         })
         .await
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        let req = Request::PapRead {
+            since: req.since,
+            scope: req.scope,
+            shape: req.shape,
+            keep: req.keep,
+        };
+        // Frames that aren't base64 are a garbled answer: the helper is replaced.
+        old_helper(
+            self.ask(&req, |r| match r {
+                Response::PapFrames { frames } => PapUpdate::from_base64(&frames),
+                _ => None,
+            })
+            .await,
+        )
+    }
+    async fn pap_config(&self, config: PapConfig) -> Result<(), HelperError> {
+        old_helper(self.ask(&Request::PapConfig { config }, done).await)
+    }
+    async fn pap_invoke(&self, invoke: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        // The helper may wait for the app and then press: it starts no
+        // input past INVOKE_INPUT_BY, well inside this wait.
+        let within = self.timeout.max(INVOKE_ANSWER_WITHIN);
+        let r = self
+            .ask_within(&Request::PapInvoke { invoke }, within, |r| match r {
+                Response::PapInvoked(o) => Some(o),
+                _ => None,
+            })
+            .await;
+        // A helper from before named actions can't do them.
+        match r {
+            Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+                Err(HelperError::Failed(CANT_INVOKE.into()))
+            }
+            other => other,
+        }
+    }
+    async fn pap_files(&self, query: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        self.files(query).await
+    }
+}
+
+impl RemoteHelper {
+    /// `pap_files` (Task 17a): a helper from before it can't name files.
+    async fn files(&self, query: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        let r = self
+            .ask(&Request::PapFiles { query }, |r| match r {
+                Response::PapFiles(f) => Some(f),
+                _ => None,
+            })
+            .await;
+        match r {
+            Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+                Err(HelperError::Failed(CANT_NAME_FILES.into()))
+            }
+            other => other,
+        }
+    }
+}
+
+/// A helper from before PAP doesn't know the PAP requests: it answers them
+/// with its "didn't understand" error, which here says what it means.
+fn old_helper<T>(r: Result<T, HelperError>) -> Result<T, HelperError> {
+    match r {
+        Err(HelperError::Failed(w)) if w == BAD_REQUEST => {
+            Err(HelperError::Failed(CANT_READ_TREES.into()))
+        }
+        other => other,
     }
 }
 

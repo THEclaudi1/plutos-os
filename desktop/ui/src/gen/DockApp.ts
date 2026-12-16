@@ -28,4 +28,9 @@ windows: Array<number>,
 /**
  * The one of them that has the keyboard, if any (a click minimises it).
  */
-active_window: number | null, };
+active_window: number | null, 
+/**
+ * The app is on the never-show list: the dock shows it, and leaves it
+ * out of what the assistant reads (its PAP tree). Left out otherwise.
+ */
+never_show?: boolean, };

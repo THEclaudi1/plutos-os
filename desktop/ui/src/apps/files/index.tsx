@@ -7,6 +7,15 @@
 // Nothing here decides what is allowed. A drop, a paste, a rename and a delete
 // are requests; the host checks each one and says in words why it refused.
 // Delete forever exists only in the Bin and asks first.
+//
+// The agent reads Files by its keys (PAP): each row carries its file token in
+// its key (`files.item.<token>`), and the verbs take those tokens, never a
+// path: files.open, files.new_folder (in the folder shown), files.move_to_bin
+// and files.rename, each on one row shown now. Their undo is Plutos's file
+// snapshot (the folder shown is the page's document), not a token. Cards
+// (the assistant's own approvals, Delete forever, Empty Bin) are see-only: the
+// agent may read them, never answer them. So are Connect to a server and
+// Eject/Disconnect: joining or leaving a network server is the student's to do.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -27,11 +36,13 @@ import type { Preview } from "../../gen/apps/Preview";
 import type { SmartFolder } from "../../gen/apps/SmartFolder";
 import type { Where } from "../../gen/Where";
 import { appCall, onAppMenu } from "../../lib/appbridge";
+import { registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import { Button } from "../../lib/components/Button";
 import { LogoMark } from "../../lib/components/Logo";
 import { Card } from "../../lib/components/Card";
 import { Menu } from "../../lib/components/Menu";
 import { type AppApi, startApp } from "../_shell";
+import { documentsChanged, failed, refused, startPap } from "../_shell/pap";
 import "./files.css";
 
 /** The one type a drag carries: a marker, never a path or a name. */
@@ -40,6 +51,18 @@ export const DRAG_MARK = "application/x-pikko-drag";
 export const STATUS_MS = 10_000;
 
 const LINK_OUTSIDE_WORDS = "That link leads outside your files.";
+const NOT_HERE = "That isn't one of the items shown here now. Use a files.item key from this window.";
+
+/** Why `name` can't name a file or folder, or null when it can (the host
+ * checks again, and finds a free name for a new folder). */
+export function nameProblem(name: string): string | null {
+  if (name.trim() === "") return "A name needs some letters.";
+  if (name.includes("/")) return "A name can't have / in it.";
+  if (name === "." || name === "..") return "That name can't be used.";
+  if (/[\u0000-\u001f\u007f]/.test(name)) return "A name can't have control characters in it.";
+  if (new TextEncoder().encode(name).length > 255) return "That name is too long.";
+  return null;
+}
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -219,14 +242,14 @@ function Files({ app }: { app: AppApi }) {
   const answering = useRef(false);
   const dragging = useRef<string[]>([]);
   const selectAfter = useRef<string | null>(null);
-  const latest = useRef({ view, rows: [] as Row[], selected, cursor, listToken, crumbs });
+  const latest = useRef({ view, rows: [] as Row[], selected, cursor, listToken, crumbs, renaming: null as string | null });
 
   const shown: Row[] = (() => {
     const f = filter.trim().toLowerCase();
     const base = rows.filter((r) => (showHidden || !r.hidden) && (f === "" || r.name.toLowerCase().includes(f)));
     return view.kind === "bin" ? base : sortRows(base, sort.key, sort.descending);
   })();
-  latest.current = { view, rows: shown, selected, cursor, listToken, crumbs };
+  latest.current = { view, rows: shown, selected, cursor, listToken, crumbs, renaming: renaming?.token ?? null };
 
   const say = (text: string, undo = false) => {
     window.clearTimeout(statusTimer.current);
@@ -1052,6 +1075,113 @@ function Files({ app }: { app: AppApi }) {
     }
   };
 
+  // ---- the agent's verbs (PAP) --------------------------------------------------------------------
+
+  /** The row `token` names among those shown now (never in the Bin). */
+  const shownRow = (token: string): Row | undefined =>
+    latest.current.view.kind === "bin" ? undefined : latest.current.rows.find((r) => r.token === token);
+
+  /** `files.open`: a folder opens here, a file in its program. */
+  const openVerb = async (token: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    if (r.link_outside) return refused(LINK_OUTSIDE_WORDS);
+    if (r.is_dir) return (await nav(r.token, { keepFocus: true })) ? { status: "done" } : failed("That folder couldn't be opened.");
+    try {
+      const o = (await appCall({ call: "files_open", args: { token: r.token } })) as OpenReply;
+      if (o.kind === "folder") await nav(r.token, { keepFocus: true });
+      return { status: "done", message: `Opened ${r.name}.` };
+    } catch (e) {
+      fail(e);
+      return failed(words(e));
+    }
+  };
+
+  /** `files.new_folder`: a folder in the folder shown (as New folder, but
+   * named at once, with no rename field left open). */
+  const newFolderVerb = async (name: string): Promise<VerbResult> => {
+    const parent = here();
+    if (parent === null) return refused("Open a folder first: a new folder goes in the folder shown.");
+    const why = nameProblem(name);
+    if (why) return refused(why);
+    try {
+      const e = (await appCall({ call: "files_new_folder", args: { parent, name } })) as Entry;
+      // Shown at once if its folder still is; else the next listing has it.
+      if (here() === parent) setRows((rs) => (rs.some((x) => x.token === e.token) ? rs : [...rs, e]));
+      return { status: "done", message: `Made the folder ${e.name}.` };
+    } catch (e) {
+      return failed(words(e));
+    }
+  };
+
+  /** `files.move_to_bin`: one item to the Bin (Undo here, and Plutos's snapshot). */
+  const binVerb = async (token: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    if (latest.current.renaming === token) return refused("That item is being renamed right now.");
+    try {
+      const d = (await appCall({ call: "files_trash", args: { tokens: [token] } })) as FilesDone;
+      done(d);
+      return d.count === 1 ? { status: "done", message: d.message } : failed(d.message || "That couldn't be moved to the Bin.");
+    } catch (e) {
+      fail(e);
+      return failed(words(e));
+    }
+  };
+
+  /** `files.rename`: the row then has a new token (the old one is gone). */
+  const renameVerb = async (token: string, name: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    const why = nameProblem(name);
+    if (why) return refused(why);
+    if (latest.current.renaming === token) return refused("That item is being renamed right now.");
+    if (name === r.name) return { status: "done", message: `It is already called ${name}.` };
+    try {
+      const e = (await appCall({ call: "files_rename", args: { token, name } })) as Entry;
+      setRows((all) => all.map((x) => (x.token === token ? e : x)));
+      setSelected((sel) => sel.map((t) => (t === token ? e.token : t)));
+      setCursor((c) => (c === token ? e.token : c));
+      return { status: "done", message: `Renamed to ${e.name}.` };
+    } catch (err) {
+      return failed(words(err));
+    }
+  };
+
+  const verbs = useRef({ openVerb, newFolderVerb, binVerb, renameVerb });
+  verbs.current = { openVerb, newFolderVerb, binVerb, renameVerb };
+
+  useEffect(() => {
+    // The folder shown is what the page has open: Plutos snapshots it before
+    // a change the agent makes here.
+    startPap(() => {
+      const v = latest.current.view;
+      const t = v.kind === "folder" ? latest.current.listToken || v.token : "";
+      return t === "" ? [] : [t];
+    });
+    const file = { name: "file", kind: "file_token" } as const;
+    const name = { name: "name", kind: "string" } as const;
+    const off = [
+      // Opening a file starts a program, so it is a change (asked first), not a read.
+      registerVerb({ id: "files.open", label: "Open", params: [file], risk: "change", undo: "none" }, (p) => verbs.current.openVerb(p.file as string)),
+      registerVerb({ id: "files.new_folder", label: "New folder", params: [name], risk: "change", undo: "files" }, (p) =>
+        verbs.current.newFolderVerb(p.name as string),
+      ),
+      registerVerb({ id: "files.move_to_bin", label: "Move to the Bin", params: [file], risk: "delete", undo: "files" }, (p) =>
+        verbs.current.binVerb(p.file as string),
+      ),
+      registerVerb({ id: "files.rename", label: "Rename", params: [file, name], risk: "change", undo: "files" }, (p) =>
+        verbs.current.renameVerb(p.file as string, p.name as string),
+      ),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
+
+  // Another folder shown: the host gets it with a fresh snapshot.
+  const shownFolder = view.kind === "folder" ? listToken || view.token : "";
+  useEffect(() => documentsChanged(), [shownFolder]);
+
   // ---- drawing -----------------------------------------------------------------------------------------
 
   const inBin = view.kind === "bin";
@@ -1250,6 +1380,7 @@ function Files({ app }: { app: AppApi }) {
       <div
         key={r.token}
         id={`row-${r.token}`}
+        data-pap-key={inBin ? `files.bin_item.${r.token}` : `files.item.${r.token}`}
         role="option"
         aria-selected={isSel ? "true" : "false"}
         aria-label={editing ? undefined : label}
@@ -1344,6 +1475,7 @@ function Files({ app }: { app: AppApi }) {
                 <button
                   type="button"
                   class={`place${dropOn === p.token ? " drop" : ""}`}
+                  data-pap-key={`files.place.${p.id}`}
                   aria-current={current === p.id && !inBin ? "true" : undefined}
                   onClick={() => void nav(p.token, { placeId: p.id })}
                   {...(dropPlaces.includes(p) ? target(p.token) : {})}
@@ -1360,6 +1492,7 @@ function Files({ app }: { app: AppApi }) {
               <button
                 type="button"
                 class={`place${dropOn === d.token ? " drop" : ""}`}
+                data-pap-key={`files.drive.${d.token}`}
                 title={d.label}
                 onClick={() => void openDrive(d)}
                 {...(d.mounted ? target(d.token) : {})}
@@ -1367,7 +1500,12 @@ function Files({ app }: { app: AppApi }) {
                 <span class="place-name">{d.label}</span>
               </button>
               {(d.removable || d.network) && d.mounted && (
-                <button type="button" class="eject" aria-label={d.network ? `Disconnect ${d.label}` : `Eject ${d.label}`} onClick={() => void eject(d)}>
+                <button
+                  type="button"
+                  class="eject"
+                  data-pap-key={`files.eject.${d.token}`}
+                  data-pap-see-only=""
+                  aria-label={d.network ? `Disconnect ${d.label}` : `Eject ${d.label}`} onClick={() => void eject(d)}>
                   ⏏
                 </button>
               )}
@@ -1376,12 +1514,14 @@ function Files({ app }: { app: AppApi }) {
           {drives.length === 0 && <li class="none">No drives</li>}
         </ul>
         {connecting === null ? (
-          <button type="button" class="place quiet-place" onClick={() => setConnecting("")}>
+          <button type="button" class="place quiet-place" data-pap-key="files.connect" data-pap-see-only="" onClick={() => setConnecting("")}>
             Connect to a server…
           </button>
         ) : (
           <form
             class="connect"
+            data-pap-key="files.connect_form"
+            data-pap-see-only=""
             onSubmit={(e) => {
               e.preventDefault();
               void connect();
@@ -1411,6 +1551,7 @@ function Files({ app }: { app: AppApi }) {
             class="place"
             aria-current={inBin ? "true" : undefined}
             aria-label={`Bin, ${binCount === 1 ? "1 item" : `${binCount} items`}`}
+            data-pap-key="files.bin"
             onClick={() => void loadBin(true)}
           >
             <span class="place-name">Bin</span>
@@ -1431,6 +1572,7 @@ function Files({ app }: { app: AppApi }) {
                   <button
                     type="button"
                     class={`crumb${dropOn === c.token ? " drop" : ""}`}
+                    data-pap-key={`files.crumb.${i}`}
                     aria-current={last ? "page" : undefined}
                     title={c.label}
                     onClick={() => !last && view.kind === "folder" && void nav(c.token)}
@@ -1447,6 +1589,7 @@ function Files({ app }: { app: AppApi }) {
             class="filter"
             type="search"
             aria-label="Filter this folder"
+            data-pap-key="files.filter"
             placeholder="Filter"
             value={filter}
             onInput={(e) => setFilter((e.target as HTMLInputElement).value)}
@@ -1462,6 +1605,7 @@ function Files({ app }: { app: AppApi }) {
               type="button"
               class="tool"
               ref={sortBtn}
+              data-pap-key="files.sort"
               aria-haspopup="menu"
               aria-expanded={sortOpen ? "true" : "false"}
               aria-controls={sortOpen ? "sort-menu" : undefined}
@@ -1483,24 +1627,24 @@ function Files({ app }: { app: AppApi }) {
             )}
           </div>
           <div class="toggle" role="group" aria-label="Layout">
-            <button type="button" class="tool" aria-pressed={layout === "grid" ? "true" : "false"} onClick={() => setLayout("grid")}>
+            <button type="button" class="tool" data-pap-key="files.layout.grid" aria-pressed={layout === "grid" ? "true" : "false"} onClick={() => setLayout("grid")}>
               Grid
             </button>
-            <button type="button" class="tool" aria-pressed={layout === "list" ? "true" : "false"} onClick={() => setLayout("list")}>
+            <button type="button" class="tool" data-pap-key="files.layout.list" aria-pressed={layout === "list" ? "true" : "false"} onClick={() => setLayout("list")}>
               List
             </button>
           </div>
           {inBin ? (
             <>
-              <button type="button" class="tool" disabled={selected.length === 0} onClick={() => void restore()}>
+              <button type="button" class="tool" data-pap-key="files.restore" disabled={selected.length === 0} onClick={() => void restore()}>
                 Put back
               </button>
-              <button type="button" class="tool" onClick={() => void emptyBin()}>
+              <button type="button" class="tool" data-pap-key="files.empty_bin" onClick={() => void emptyBin()}>
                 Empty Bin
               </button>
             </>
           ) : (
-            <button type="button" class="tool" disabled={!canPaste} onClick={() => void newFolder()}>
+            <button type="button" class="tool" data-pap-key="files.new_folder" disabled={!canPaste} onClick={() => void newFolder()}>
               New folder
             </button>
           )}
@@ -1513,6 +1657,7 @@ function Files({ app }: { app: AppApi }) {
                 key={s.which}
                 type="button"
                 class="chip"
+                data-pap-key={`files.smart.${s.which}`}
                 aria-pressed={view.kind === "smart" && view.which === s.which ? "true" : "false"}
                 onClick={() => void showSmart(s.which)}
               >
@@ -1527,6 +1672,7 @@ function Files({ app }: { app: AppApi }) {
             <div
               ref={listRef}
               class={`list ${layout}`}
+              data-pap-key="files.list"
               role="listbox"
               aria-label={inBin ? "Bin" : "Files"}
               aria-multiselectable="true"
@@ -1543,7 +1689,7 @@ function Files({ app }: { app: AppApi }) {
                 </p>
               )}
               {next !== null && (
-                <button type="button" class="tool more" onClick={() => void more()}>
+                <button type="button" class="tool more" data-pap-key="files.more" onClick={() => void more()}>
                   Show more
                 </button>
               )}
@@ -1590,20 +1736,26 @@ function Files({ app }: { app: AppApi }) {
           <div class="toast" role="status" aria-label="Files">
             <span>{status.text}</span>
             {status.undo && (
-              <button type="button" class="tool" onClick={() => void undo()}>
+              <button type="button" class="tool" data-pap-key="files.undo" onClick={() => void undo()}>
                 Undo
               </button>
             )}
           </div>
         )}
 
-        {card !== null && <div class="cardwrap">{renderCard()}</div>}
+        {/* The assistant's cards ask the student: the agent may read them, never answer. */}
+        {card !== null && (
+          <div class="cardwrap" data-pap-key="files.card" data-pap-see-only="">
+            {renderCard()}
+          </div>
+        )}
 
         <form class="askbar" onSubmit={submitAsk}>
           <input
             ref={askRef}
             class="ask"
             aria-label="Ask Files"
+            data-pap-key="files.ask"
             placeholder="Ask Files, like “find my tax papers”"
             maxLength={500}
             value={ask}

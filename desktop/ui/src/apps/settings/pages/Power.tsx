@@ -175,6 +175,7 @@ export function Power() {
               id="power-saver-auto"
               type="checkbox"
               role="switch"
+              data-pap-key="settings.power.saver_auto"
               disabled={saver.value === undefined}
               checked={saver.value === true}
               onChange={(e) => void saver.set((e.target as HTMLInputElement).checked)}

@@ -15,8 +15,10 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
-use pikko_app_bridge::{AppCall, AppEnvelope, AppId, AppNs, Reply, decode};
+use pikko_app_bridge::{AppCall, AppEnvelope, AppId, AppNs, MAX_OFFICE_TABS, Reply, decode};
 use pikko_shell_core::agent::AgentClient;
+use pikko_web_host::pap::PapSurface;
+use pikko_web_host::pap_interim;
 use pikko_web_host::scheme;
 use pikko_web_host::view::{self, ShellViews, bridge_attach_raw, refused_with};
 use serde_json::{Value, json};
@@ -221,6 +223,7 @@ impl AppEnv {
             page_ready: Cell::new(false),
             pending_open: RefCell::new(Vec::new()),
             tab_ns: RefCell::new(std::collections::HashMap::new()),
+            pap: RefCell::new(None),
             dirty: Cell::new(0),
             close_asked: Cell::new(None),
             force_close: Cell::new(false),
@@ -378,6 +381,9 @@ pub struct AppWindow {
     /// Office: the editor each tab is bound to (the namespace of the first
     /// editor call it made).
     tab_ns: RefCell<std::collections::HashMap<u8, AppNs>>,
+    /// The window's PAP tree (F14), made on the page's first PAP call. Office's
+    /// holds its own page's tree and each tab editor's, each in its own part.
+    pap: RefCell<Option<PapSurface>>,
     /// Office: how many tabs have unsaved changes (what the page last said).
     dirty: Cell<u8>,
     /// Office: when the window was last asked to close with unsaved changes
@@ -562,8 +568,28 @@ impl AppWindow {
     /// Destroys the view; the window stays. `terminate`: every view of the
     /// app is going (the app is hidden), so the shared web process is ended
     /// now instead of when the last view's last reference is dropped.
-    fn release_view(&self, terminate: bool) {
+    fn release_view(self: &Rc<Self>, terminate: bool) {
         self.page_ready.set(false);
+        // The page's tree goes with its view (closed, crashed, or the app
+        // hidden): the carrier's connection closes, and the helper drops the
+        // window's tree and reads the window through AT-SPI again. A new
+        // view's page opens a new surface and sends a fresh snapshot.
+        // In use right now (a page message being handled): taken as soon
+        // as it is free, unless a new view has come by then (its page uses
+        // the surface and snapshots afresh).
+        if let Ok(mut pap) = self.pap.try_borrow_mut() {
+            pap.take();
+        } else {
+            let weak = Rc::downgrade(self);
+            glib::idle_add_local_once(move || {
+                if let Some(win) = weak.upgrade()
+                    && win.view.borrow().is_none()
+                    && let Ok(mut pap) = win.pap.try_borrow_mut()
+                {
+                    pap.take();
+                }
+            });
+        }
         self.window.set_child(None::<&gtk4::Widget>);
         if let Some(v) = self.view.borrow_mut().take()
             && terminate
@@ -571,6 +597,65 @@ impl AppWindow {
             v.terminate_web_process();
         }
     }
+}
+
+/// How often a window's PAP surface ends what has run out of time (invokes
+/// never answered, results waiting for a change that never came, a change
+/// never finished), while it has any.
+const PAP_TICK: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Runs `f` on the window's PAP surface, made on first use. Its frames go
+/// to the helper on stage 2's interim socket (`pap_interim`; while there is
+/// no helper they are dropped and the page is not observed); events for a
+/// page (invokes, observed) go to that page (an Office tab's to its editor).
+/// A document a page names is a token this window issued for a file.
+fn with_pap<R>(env: &AppEnv, win: &Rc<AppWindow>, f: impl FnOnce(&mut PapSurface) -> R) -> R {
+    let mut slot = win.pap.borrow_mut();
+    let surface = slot.get_or_insert_with(|| {
+        let name = format!("{:?}", env.app);
+        // The compositor knows the window by the app's id.
+        let carrier = pap_interim::app_carrier(env.app.app_id());
+        let surface = if env.app == AppId::Office {
+            PapSurface::with_tabs(&name, carrier, MAX_OFFICE_TABS)
+        } else {
+            PapSurface::new(&name, carrier)
+        };
+        let handle = win.handle();
+        surface.set_page_sink(move |source, json| {
+            handle
+                .for_tab(office::tab_of_pap_source(source))
+                .emit_tagged("pap", json);
+        });
+        let tokens = win.tokens.clone();
+        surface.set_documents(move |token| match tokens.borrow().get(token) {
+            Some(TokenTarget::Path(p)) => Some(p.to_string_lossy().into_owned()),
+            _ => None,
+        });
+        // A timer only while something waits on time (an invoke, a result, a
+        // split change): the surface asks for it, and its tick says when to
+        // stop. An idle window never wakes.
+        let weak = Rc::downgrade(win);
+        surface.set_wake(move || {
+            let weak = weak.clone();
+            glib::timeout_add_local(PAP_TICK, move || {
+                let Some(win) = weak.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                let more = match win.pap.try_borrow() {
+                    Ok(slot) => slot.as_ref().is_some_and(PapSurface::tick),
+                    // In use right now: try again on the next tick.
+                    Err(_) => true,
+                };
+                if more {
+                    glib::ControlFlow::Continue
+                } else {
+                    glib::ControlFlow::Break
+                }
+            });
+        });
+        surface
+    });
+    f(surface)
 }
 
 /// One message from a page of `win` through decode, app `as_app`'s
@@ -668,6 +753,36 @@ pub async fn handle_message(
             // The page has decided (or the count changed): a close asked
             // about before is asked about afresh.
             win.close_asked.set(None);
+            Reply::ok(id, Value::Null)
+        }
+        // PAP (F14): a page's tree, checked and encoded by its surface. An
+        // Office tab's calls go to its own part of the window's tree, whatever
+        // editor it is bound to.
+        AppCall::PapOpen => {
+            let source = office::pap_source(tab);
+            match with_pap(env, win, |s| s.source_open(source)) {
+                Ok(on) => Reply::ok(id, json!({ "on": on })),
+                Err(e) => Reply::err(id, e.words()),
+            }
+        }
+        AppCall::PapClose => {
+            let source = office::pap_source(tab);
+            with_pap(env, win, |s| s.source_close(source));
+            Reply::ok(id, Value::Null)
+        }
+        AppCall::PapFrame { frame } => {
+            let source = office::pap_source(tab);
+            match with_pap(env, win, |s| s.source_frame(source, frame)) {
+                Ok(()) => Reply::ok(id, Value::Null),
+                Err(e) => {
+                    glib::g_debug!("pikko-app", "pap frame refused: {e}");
+                    Reply::err(id, e.words())
+                }
+            }
+        }
+        AppCall::PapResult { result } => {
+            let source = office::pap_source(tab);
+            with_pap(env, win, |s| s.source_result(source, result));
             Reply::ok(id, Value::Null)
         }
         other => {

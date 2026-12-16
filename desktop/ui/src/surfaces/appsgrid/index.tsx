@@ -19,7 +19,7 @@ import "../../lib/base.css";
 import { startMotion } from "../../lib/motion";
 import { usePresence } from "../../lib/presence";
 import "./appsgrid.css";
-import { call, on } from "../../lib/bridge";
+import { call, on, startShellProvider } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
 import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 import { Button } from "../../lib/components/Button";
@@ -301,3 +301,5 @@ function AppsGrid() {
 startMotion();
 const root = document.getElementById("root");
 if (root) render(<AppsGrid />, root);
+// What the app grid shows, for the assistant to read (see-only).
+startShellProvider("appgrid");

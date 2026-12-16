@@ -140,6 +140,16 @@ pub fn ask_placeholder(front_app: Option<&str>) -> String {
     }
 }
 
+/// The ask bar's placeholder after "Ask to change" when the app in front
+/// may be on the never-show list: such an app is never named, not even on
+/// screen in the ask bar (which the assistant's tree reads).
+pub fn ask_placeholder_for(front_app: Option<&str>, never_show: bool) -> String {
+    if never_show && front_app.is_some() {
+        return "Ask to change this app".to_owned();
+    }
+    ask_placeholder(front_app)
+}
+
 /// GNOME's `org.gnome.desktop.interface clock-format`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClockFormat {

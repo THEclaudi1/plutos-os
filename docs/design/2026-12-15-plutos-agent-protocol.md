@@ -188,7 +188,7 @@ sleeping and looking again.
 | role | enum | Button, text field, list item, canvas and so on, with a raw string for unknown roles. |
 | name, description | string | The visible label, in the student's language. |
 | value | string or number | Text field contents, slider value. Never sent when secure is set. |
-| states | bit set | Enabled, focused, selected, checked, expanded, busy, offscreen, secure, required, invalid. |
+| states | bit set | Enabled, focused, selected, checked, expanded, busy, offscreen, secure, required, invalid, see only. See only is set by the app on a part the agent may read but never act on (Settings' pages, the assistant's own approvals); it covers everything under that node. |
 | bounds | i32 rectangle | Relative to the surface, as in the GNOME proposal. The helper adds window position. |
 | children | list of ids | In reading order. |
 | actions | list of action ids | What can be done to this node (Named actions). |
@@ -199,7 +199,15 @@ sleeping and looking again.
 
 - **Snapshot:** the full tree of a surface. Sent first and after any resync.
 - **Diff:** upserted nodes, removed ids, new focus. Unlike AccessKit, an
-  upsert carries only the fields that changed, plus the node id.
+  upsert carries only the fields that changed, plus the node id. A change
+  too big for one frame (scrolling a long page moves every node) is sent as
+  consecutive diff frames marked `more` until the last. The reader:
+  1. holds the frames marked `more` and applies them, with the next frame
+     not marked `more`, as one change, checking the tree only then;
+  2. drops the held frames and asks for a snapshot on a base sequence gap
+     among them, as for any gap;
+  3. drops the held frames when a snapshot, or any frame that is not a
+     diff, arrives for that surface while it holds them.
 - **Text delta:** an insert or delete range inside one node's value, so
   typing in a long essay doesn't resend the essay.
 - **Settle:** the app reports busy or idle for the surface. A page load, a
@@ -261,8 +269,23 @@ actions by id; a click at a point is only the last resort.
 5. The app replies with done, refused or failed, the sequence number of the
    frame that shows the result, and an undo token if it has one.
 6. If the app doesn't answer within 2 seconds (estimate), or the node has no
-   matching action, the helper falls back to virtual input at the node's
-   bounds or its shortcut, as today.
+   matching action, the helper may fall back to virtual input at the node's
+   bounds or its shortcut, as today, within these limits:
+   - A node read through the AT-SPI bridge has no invoke. It goes straight
+     to the fallback, with no wait.
+   - An invoke that timed out may still have happened, so after a timeout
+     only a read action falls back. A change action answers failed: "It
+     didn't answer in time; it may or may not have happened."
+   - Send, delete and spend actions never fall back to input, after a
+     timeout or otherwise. The session hands over to the student instead.
+   - In text mode, no fallback, click or typing ever lands in a see-only
+     node or anywhere in a Settings window. The helper refuses it in plain
+     words, and a click on a point inside a see-only node is refused rather
+     than turned into a named action. The screenshot loop is not covered:
+     its clicks and typing in Settings work as they did before PAP.
+   - Before any fallback the helper checks for the student's own mouse or
+     keyboard input since the step began. If there was any, the session
+     pauses and nothing is clicked.
 
 A named action never moves the student's pointer or steals focus, so the
 student can keep typing in another window while the agent works. Using the

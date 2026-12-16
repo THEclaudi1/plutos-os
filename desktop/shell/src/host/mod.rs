@@ -30,7 +30,7 @@ use pikko_shell_core::dock::{
     DOCK_HEIGHT, DockAgent, page_query, reserved_height, resting_input_height,
 };
 use pikko_shell_core::launcher::{self, Act, Candidate, Command, ResultTokens, Sources, Target};
-use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, plain_text};
+use pikko_shell_core::menubar::{ABOUT_NAME, ask_placeholder, ask_placeholder_for, plain_text};
 use pikko_shell_core::notify::HoldReason;
 use pikko_shell_core::osd::{OSD_SHOWN, osd_event, stepped, volume_kind};
 use pikko_shell_core::outputs::{
@@ -554,6 +554,9 @@ impl Host {
         view.connect_web_process_terminated(move |v, reason| {
             if let Some(w) = w.upgrade() {
                 release_keyboard(&w);
+                // Its page's PAP tree goes with it, before the view is made
+                // again (the new page opens a fresh one).
+                crate::pap::release(&w);
                 if let Some(host) = host.upgrade() {
                     let page = page.borrow().clone();
                     host.web_died(surface, v, &w, &loaded, page, reason);
@@ -947,7 +950,7 @@ impl Host {
 
     /// Drops the hidden panel's web view (the window stays, empty).
     fn free_panel_view(&self, surface: Surface) {
-        let freed: Vec<WebView> = self
+        let freed: Vec<(gtk4::Window, WebView)> = self
             .open
             .borrow_mut()
             .iter_mut()
@@ -955,10 +958,14 @@ impl Host {
             .filter_map(|o| {
                 let v = o.view.take()?;
                 o.window.set_child(None::<&gtk4::Widget>);
-                Some(v)
+                Some((o.window.clone(), v))
             })
             .collect();
-        // The last references: the views (and their pages) go here.
+        // The last references: the views (and their pages) go here, and
+        // with them their PAP trees.
+        for (w, _) in &freed {
+            crate::pap::release(w);
+        }
         drop(freed);
         // Its results go with it.
         self.results.borrow_mut().clear(surface);
@@ -1551,6 +1558,8 @@ impl Host {
         self.wallpaper_changed();
         // A restart toast waiting for a screen shows now.
         self.restart_toast_sync();
+        // Only the main screen's menu bar publishes a PAP tree.
+        crate::pap::follow_main_menubar(self);
     }
 
     /// Lays the surfaces out again on the screens there are now (the main
@@ -3024,9 +3033,15 @@ impl Host {
 
     fn privacy_event(&self) -> Event {
         let p = self.privacy.borrow();
+        let hidden = self
+            .menubar
+            .borrow()
+            .never_show_names(p.camera.iter().chain(&p.microphone));
         Event::Privacy {
             camera: p.camera.clone(),
             microphone: p.microphone.clone(),
+            // Never named to the assistant (the page calls each "an app").
+            never_show: (!hidden.is_empty()).then_some(hidden),
         }
     }
 
@@ -4436,6 +4451,47 @@ impl Host {
             .and_then(|o| o.native.clone())
     }
 
+    /// The web view in `window` now (a page made again after a web process
+    /// death is a new view in the same window).
+    pub(crate) fn view_in(&self, window: &gtk4::Window) -> Option<WebView> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| &o.window == window)
+            .and_then(|o| o.view.clone())
+    }
+
+    /// The main screen's menu bar window (the one whose PAP tree is
+    /// published).
+    pub(crate) fn main_menubar_window(&self) -> Option<gtk4::Window> {
+        self.main_menubar().map(|(w, _)| w)
+    }
+
+    /// The window of the open surface `surface`, for the test hooks.
+    #[cfg(feature = "test-hooks")]
+    pub fn window_of(&self, surface: Surface) -> Option<gtk4::Window> {
+        self.open
+            .borrow()
+            .iter()
+            .find(|o| o.surface == surface)
+            .map(|o| o.window.clone())
+    }
+
+    /// Whether `window` is the one of `surface` whose PAP tree is published:
+    /// a menu bar is on every screen, and only the main screen's publishes
+    /// (one `shell.menubar`). The dock, the home and the app grid have one
+    /// window each.
+    pub(crate) fn publishes_tree(&self, surface: Surface, window: &gtk4::Window) -> bool {
+        match surface {
+            Surface::MenuBar => self.main_menubar().is_some_and(|(main, _)| &main == window),
+            _ => self
+                .open
+                .borrow()
+                .iter()
+                .any(|o| o.surface == surface && &o.window == window),
+        }
+    }
+
     /// The web view of the open surface `surface`, for the test hooks.
     #[cfg(feature = "test-hooks")]
     #[allow(dead_code)]
@@ -4814,6 +4870,17 @@ async fn handle(
                 host.set_cmdbar_menu(open);
             }
             Ok(json!(true))
+        }
+        // PAP, see-only (Task 15): the dock's, the menu bar's, the app
+        // grid's and the home's trees for the agent to read. Every other
+        // surface is refused (the bridge refuses them first).
+        Call::PapOpen => {
+            let (host, w) = (host.ok_or(NOT_OPEN)?, window.ok_or(NOT_OPEN)?);
+            crate::pap::open(&host, surface, &w).map(|on| json!({ "on": on }))
+        }
+        Call::PapFrame { frame } => {
+            let (host, w) = (host.ok_or(NOT_OPEN)?, window.ok_or(NOT_OPEN)?);
+            crate::pap::frame(&host, surface, &w, &frame).map(|()| Value::Null)
         }
         Call::SurfaceSetNativeSlot { slot, rect } => {
             let w = window.ok_or(NOT_OPEN)?;
@@ -5470,7 +5537,11 @@ fn shell_open(
         // placeholder. The name stays in the shell; nothing goes to agentd.
         ShellTarget::AskBar => {
             let host = host.ok_or(NOT_OPEN)?;
-            let placeholder = ask_placeholder(host.menubar.borrow().front_name());
+            // A never-show app in front is not named.
+            let placeholder = {
+                let bar = host.menubar.borrow();
+                ask_placeholder_for(bar.front_name(), bar.front_never_show())
+            };
             host.focus_ask_bar(Some(placeholder));
             Ok(json!(true))
         }

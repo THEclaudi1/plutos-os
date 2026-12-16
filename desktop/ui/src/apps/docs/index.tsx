@@ -22,12 +22,16 @@ import "prosemirror-view/style/prosemirror.css";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Where } from "../../gen/Where";
 import { appCall, onHostEvent } from "../../lib/appbridge";
+import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
+import { documentsChanged, done, failed, refused, startPap } from "../_shell/pap";
+import { word } from "../office/words";
 import { AskPanel, type AskResult, type MakeState, type Range, type Source } from "./AskPanel";
 import { plugins } from "./commands";
 import "./docs.css";
+import { DocVerbs, STYLES, type Style } from "./pap";
 import { type Document, fromInternal, knownAssets, schema, toInternal } from "./schema";
 import { Toolbar } from "./Toolbar";
 import { byteLength, MAX_DRAFT_BYTES, uploadText } from "./upload";
@@ -119,6 +123,15 @@ function Docs({ app }: { app: AppApi }) {
 
   // What handlers must see now, not as of the render that made them.
   const cur = useRef({ dirty: false, changed: false, hasFile: false, saving: false, drafting: false, name: "Untitled", goneSaid: false });
+  /** The token of the file shown, when it was opened by one (the agent's
+   * snapshot names it); a new or saved-as document has none. */
+  const fileToken = useRef<string | null>(null);
+  const setFileToken = (t: string | null) => {
+    if (fileToken.current === t) return;
+    fileToken.current = t;
+    documentsChanged();
+  };
+  const verbs = useRef(new DocVerbs(() => viewRef.current)).current;
 
   // ---- the editor -------------------------------------------------------------
 
@@ -150,6 +163,7 @@ function Docs({ app }: { app: AppApi }) {
       dispatchTransaction(tr) {
         const next = view.state.apply(tr);
         view.updateState(next);
+        verbs.mapped(tr);
         if (tr.docChanged) markChanged();
         setRev((r) => r + 1);
       },
@@ -174,6 +188,7 @@ function Docs({ app }: { app: AppApi }) {
       const body = await loadBody(r.body_url);
       for (const b of body.blocks) if (b.type === "image") knownAssets.add(b.asset);
       showEditorState(freshState(fromInternal(body)));
+      verbs.reset();
       cur.current.dirty = false;
       cur.current.changed = false;
       cur.current.hasFile = r.saved === true;
@@ -225,6 +240,8 @@ function Docs({ app }: { app: AppApi }) {
       if (asNew || !cur.current.hasFile) {
         const r = (await appCall({ call: "docs_save_as" })) as { cancelled?: boolean };
         if (r.cancelled) return false;
+        // Another file now, whose token this page was never given.
+        setFileToken(null);
       }
       const sent = view.state.doc;
       const text = JSON.stringify(toInternal(sent));
@@ -254,7 +271,7 @@ function Docs({ app }: { app: AppApi }) {
 
   const openToken = async (token: string) => {
     try {
-      await show((await appCall({ call: "docs_open", args: { token } })) as OpenReply);
+      if (await show((await appCall({ call: "docs_open", args: { token } })) as OpenReply)) setFileToken(token);
     } catch (e) {
       report("docs_open", e);
       setNotice({ text: words(e), bad: true });
@@ -274,7 +291,7 @@ function Docs({ app }: { app: AppApi }) {
   const newDoc = async () => {
     if (!(await guard())) return;
     try {
-      await show((await appCall({ call: "docs_new" })) as OpenReply);
+      if (await show((await appCall({ call: "docs_new" })) as OpenReply)) setFileToken(null);
     } catch (e) {
       report("docs_new", e);
       setNotice({ text: words(e), bad: true });
@@ -301,6 +318,58 @@ function Docs({ app }: { app: AppApi }) {
       setBusy(false);
     }
   };
+
+  /** `doc.export_pdf`: as Export PDF, but never asks where to save (an
+   * unsaved new document is refused) and says how it went. */
+  const exportPdf = async (): Promise<VerbResult> => {
+    // Without its token Plutos can't keep a copy of the file to undo with.
+    if (!cur.current.hasFile || fileToken.current === null) {
+      return refused("I can only export a document that was opened from a file, so it can be undone. Export it with the Export PDF button.");
+    }
+    if (cur.current.dirty && !(await save(false))) return failed("The document couldn't be saved, so it wasn't exported.");
+    setBusy(true);
+    try {
+      const r = (await appCall({ call: "docs_export", args: { format: "pdf" } })) as { name: string };
+      setNotice({ text: `Made ${r.name} next to your document.`, bad: false });
+      return done();
+    } catch (e) {
+      report("docs_export", e);
+      setNotice({ text: words(e), bad: true });
+      return failed(words(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const latest = useRef({ exportPdf });
+  latest.current = { exportPdf };
+
+  // ---- the agent's verbs (PAP) ------------------------------------------------------
+  useEffect(() => {
+    startPap(() => (fileToken.current ? [fileToken.current] : []));
+    const off = [
+      registerVerb(
+        { id: "doc.export_pdf", label: word("verbDocExportPdf"), params: [], risk: "change", undo: "files" },
+        () => latest.current.exportPdf(),
+      ),
+      registerVerb(
+        { id: "doc.insert_text", label: word("verbDocInsertText"), params: [{ name: "text", kind: "string" }], risk: "change", undo: "app" },
+        async (p) => verbs.insertText(p.text as string),
+      ),
+      registerVerb(
+        {
+          id: "doc.set_style",
+          label: word("verbDocSetStyle"),
+          params: [{ name: "style", kind: "one_of", choices: [...STYLES] }],
+          risk: "change",
+          undo: "app",
+        },
+        async (p) => verbs.setStyle(p.style as Style),
+      ),
+      registerUndoVerb("doc", word("verbUndo"), async (token) => verbs.undo(token)),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
 
   const addImage = async () => {
     const view = viewRef.current;
@@ -539,6 +608,9 @@ function Docs({ app }: { app: AppApi }) {
             if (await show(r)) {
               markChanged();
               resumed = true;
+              // This window's own text, of the file it was started for.
+              const launch = app.launch as { open?: string[] } | null;
+              setFileToken(launch?.open?.[0] ?? null);
             }
           }
         } catch (e) {
@@ -571,6 +643,7 @@ function Docs({ app }: { app: AppApi }) {
       const r = (await appCall({ call: "docs_recover_take" })) as OpenReply & { pictures_lost?: number };
       if (await show(r)) {
         // Opened as a new, unsaved document.
+        setFileToken(null);
         markChanged();
         if (r.pictures_lost) setNotice({ text: "Some pictures couldn't be kept; a line of text stands in for each.", bad: false });
       }
@@ -640,17 +713,17 @@ function Docs({ app }: { app: AppApi }) {
         <button type="button" class="quiet" onClick={() => void openDialog()}>
           Open
         </button>
-        <button type="button" class="primary" aria-disabled={busy ? "true" : undefined} onClick={() => void save(false)}>
-          Save
+        <button type="button" class="primary" data-pap-key="save" aria-disabled={busy ? "true" : undefined} onClick={() => void save(false)}>
+          {word("save")}
         </button>
         <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void save(true)}>
           Save as
         </button>
-        <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("docx")}>
-          Export Word
+        <button type="button" class="quiet" data-pap-key="export" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("docx")}>
+          {word("exportWord")}
         </button>
-        <button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
-          Export PDF
+        <button type="button" class="quiet" data-pap-key="export.pdf" aria-disabled={busy ? "true" : undefined} onClick={() => void exportAs("pdf")}>
+          {word("exportPdf")}
         </button>
         <OnlyOfficeButton
           run={(step) => appCall({ call: "docs_edit_in_only_office", args: { step } })}

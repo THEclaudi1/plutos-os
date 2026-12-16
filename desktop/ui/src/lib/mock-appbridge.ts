@@ -13,6 +13,7 @@ import type { HistoryRow } from "../gen/apps/HistoryRow";
 import type { NotesSummary } from "../gen/apps/NotesSummary";
 import type { Recovered } from "../gen/apps/Recovered";
 import type { UnitGroup } from "../gen/apps/UnitGroup";
+import { cellRef } from "../apps/sheets/types";
 
 export interface MockNote {
   id: string;
@@ -22,6 +23,48 @@ export interface MockNote {
   updated: number;
   /** What a start-up recovery replaced. */
   backup?: string;
+}
+
+/** Sheets: one workbook the host holds, for the PAP tests. */
+export interface MockBook {
+  /** The file's name, e.g. "Marks.pikkosheet". */
+  name: string;
+  /** What was typed in each cell of sheet 0 ("Sheet1"), by A1 name; an empty cell has none. */
+  cells: Record<string, string>;
+  /** Sheet 0's number formats by A1 name (a cell without one is "general";
+   * a formatted cell is sent even when empty). */
+  formats?: Record<string, string>;
+  /** The sheets after sheet 0. */
+  others?: { name: string; cells: Record<string, string>; charts?: number }[];
+  /** How many charts sheet 0 has. */
+  charts?: number;
+  /** What `sheets_look` says (default "off"). */
+  look?: "off" | "same" | "ask";
+  /** How long each `sheets_window` takes to answer, in ms. */
+  windowDelayMs?: number;
+}
+
+/** Files: one item the host has. Tokens are 32 hex characters, as the
+ * host's are; a renamed item gets a new token (the host forgets the old). */
+export interface MockItem {
+  token: string;
+  name: string;
+  /** The folder it is in; null for a place (Home). */
+  parent: string | null;
+  is_dir: boolean;
+}
+
+/** Files: what the host has. Every `files_*` call works on it, when set. */
+export interface MockFs {
+  /** Sidebar places, each a folder among `items` (Home first). */
+  places: { id: string; label: string; token: string }[];
+  items: MockItem[];
+  /** What was moved to the Bin, newest last. */
+  bin: MockItem[];
+  /** The tokens `files_open` opened in another program. */
+  opened: string[];
+  /** What `files_drives` lists (none when unset). */
+  drives?: { label: string; token: string; mounted: boolean; removable: boolean; network: boolean }[];
 }
 
 export interface MockApp {
@@ -45,6 +88,12 @@ export interface MockApp {
    * refusal as `{ err: "words" }`. A call with none falls through to the
    * Calculator and Notes answers, else null. */
   replies: Record<string, unknown>;
+  /** Sheets: the workbook every `sheets_*` call works on, when set. */
+  book: MockBook | null;
+  /** The files exports made beside their document, by name. */
+  made: string[];
+  /** Files: the folders and files the host has, when set. */
+  fs: MockFs | null;
   clear(): void;
 }
 
@@ -190,6 +239,9 @@ const mock: MockApp = {
   grouping: "indian",
   history: [],
   replies: {},
+  book: null,
+  made: [],
+  fs: null,
   clear() {
     mock.calls.length = 0;
     mock.tabs.length = 0;
@@ -215,6 +267,173 @@ function noteOf(id: string): MockNote {
   return n;
 }
 
+const A1 = /^([A-Z]+)(\d+)$/;
+
+/** A cell of the mock workbook as the module sends it (shown as typed). */
+function cellData(sheet: number, row: number, col: number, input: string, fmt = "general") {
+  const kind = input === "" ? "empty" : /^-?\d+(\.\d+)?$/.test(input) ? "num" : "text";
+  return { sheet, row, col, shown: input, input, fmt, bold: false, kind };
+}
+
+function sheetCells(book: MockBook, sheet: number): Record<string, string> {
+  return sheet === 0 ? book.cells : (book.others?.[sheet - 1]?.cells ?? {});
+}
+
+/** The cells of a sheet the module has: typed in, or (sheet 0) formatted. */
+function bookCells(book: MockBook, sheet: number): { row: number; col: number; input: string; fmt: string }[] {
+  const cells = sheetCells(book, sheet);
+  const formats = sheet === 0 ? (book.formats ?? {}) : {};
+  const names = new Set([...Object.keys(cells), ...Object.keys(formats)]);
+  return [...names].map((name) => {
+    const m = A1.exec(name)!;
+    let col = 0;
+    for (const ch of m[1]!) col = col * 26 + (ch.charCodeAt(0) - 64);
+    return { row: Number(m[2]) - 1, col: col - 1, input: cells[name] ?? "", fmt: formats[name] ?? "general" };
+  });
+}
+
+function setCell(book: MockBook, sheet: number, row: number, col: number, input: string) {
+  const name = cellRef(row, col);
+  const cells = sheetCells(book, sheet);
+  if (input === "") delete cells[name];
+  else cells[name] = input;
+  return cellData(sheet, row, col, input, sheet === 0 ? (book.formats?.[name] ?? "general") : "general");
+}
+
+/** The Sheets calls, answered from `mock.book` (null: not a Sheets call). */
+function answerBook(book: MockBook, body: AppCall): { ok: unknown } | null {
+  const base = book.name.replace(/\.[^.]*$/, "");
+  switch (body.call) {
+    case "sheets_current":
+    case "sheets_open": {
+      const names = ["Sheet1", ...(book.others ?? []).map((o) => o.name)];
+      const sheets = names.map((name, i) => {
+        const cells = bookCells(book, i);
+        return { name, rows: Math.max(0, ...cells.map((c) => c.row + 1)), cols: Math.max(0, ...cells.map((c) => c.col + 1)) };
+      });
+      return { ok: { open: true, name: book.name, saved: true, dirty: false, sheets } };
+    }
+    case "sheets_window": {
+      const a = body.args;
+      const cells = bookCells(book, a.sheet)
+        .filter((c) => c.row >= a.row0 && c.row < a.row0 + Math.min(a.rows, 60) && c.col >= a.col0 && c.col < a.col0 + Math.min(a.cols, 30))
+        .map((c) => cellData(a.sheet, c.row, c.col, c.input, c.fmt));
+      return { ok: { sheet: a.sheet, row0: a.row0, col0: a.col0, cells } };
+    }
+    case "sheets_set_cell":
+      return { ok: { cells: [setCell(book, body.args.sheet, body.args.row, body.args.col, body.args.input)] } };
+    case "sheets_apply":
+      if (body.args.edits.length > 500) throw new HostErr("That is too many changes at once.");
+      return { ok: { cells: body.args.edits.map((e) => setCell(book, body.args.sheet, e.row, e.col, e.input)) } };
+    case "sheets_save":
+      return { ok: { name: book.name } };
+    case "sheets_export":
+      mock.made.push(`${base}.${body.args.format}`);
+      return { ok: { name: `${base}.${body.args.format}` } };
+    case "sheets_look":
+      return { ok: { state: book.look ?? "off" } };
+    case "sheets_recover_find":
+      return { ok: { found: false } };
+    case "sheets_charts":
+    {
+      const n = body.args.sheet === 0 ? (book.charts ?? 0) : (book.others?.[body.args.sheet - 1]?.charts ?? 0);
+      return { ok: { charts: Array.from({ length: n }, () => ({ kind: "bar", title: "Marks", anchor: [0, 3], series: [] })) } };
+    }
+    case "sheets_autosave":
+      return { ok: null };
+  }
+  return null;
+}
+
+/** A fresh token: 32 hex characters, as the host mints them. */
+function newToken(): string {
+  return crypto.randomUUID().replace(/-/g, "");
+}
+
+function itemOf(fs: MockFs, token: string): MockItem {
+  const it = fs.items.find((x) => x.token === token);
+  if (!it) throw new HostErr("That isn't there any more.");
+  return it;
+}
+
+function entryOf(it: MockItem) {
+  const ext = /\.([a-z0-9]+)$/i.exec(it.name)?.[1]?.toLowerCase();
+  const kind = it.is_dir ? "folder" : ext === "pdf" ? "pdf" : ext === "txt" ? "text" : ext === "docx" ? "document" : "other";
+  return { token: it.token, name: it.name, kind, size: it.is_dir ? 0 : 1200, modified: 1_700_000_000, is_dir: it.is_dir, hidden: it.name.startsWith("."), link_outside: false };
+}
+
+/** The Files calls, answered from `mock.fs` (null: not a Files call). */
+function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
+  const crumbs = (token: string) => {
+    const out: { label: string; token: string }[] = [];
+    for (let it: MockItem | undefined = itemOf(fs, token); it; it = it.parent === null ? undefined : itemOf(fs, it.parent)) {
+      out.unshift({ label: it.name, token: it.token });
+    }
+    return out;
+  };
+  const unique = (parent: string, name: string) => {
+    const taken = (n: string) => fs.items.some((x) => x.parent === parent && x.name === n);
+    if (!taken(name)) return name;
+    for (let i = 2; ; i++) if (!taken(`${name} (${i})`)) return `${name} (${i})`;
+  };
+  const named = (name: string) => {
+    if (name.trim() === "" || name.includes("/") || name === "." || name === "..") throw new HostErr("That name can't be used.");
+  };
+  switch (body.call) {
+    case "files_places":
+      return { ok: fs.places.map((p) => ({ ...p, kind: p.id === "home" ? "home" : "documents" })) };
+    case "files_drives":
+      return { ok: fs.drives ?? [] };
+    case "files_bin_list":
+      return { ok: { items: fs.bin.map((b) => ({ token: b.token, name: b.name, original_dir: "~", deleted_at: null, goes_in_days: 30 })), moved: [] } };
+    case "files_list": {
+      const dir = itemOf(fs, body.args.token);
+      if (!dir.is_dir) throw new HostErr("That isn't a folder.");
+      return { ok: { crumbs: crumbs(dir.token), entries: fs.items.filter((x) => x.parent === dir.token).map(entryOf), next_offset: null } };
+    }
+    case "files_preview":
+      itemOf(fs, body.args.token);
+      return { ok: { kind: "none", reason: "No preview." } };
+    case "files_open": {
+      const it = itemOf(fs, body.args.token);
+      if (it.is_dir) return { ok: { kind: "folder" } };
+      fs.opened.push(it.token);
+      return { ok: { kind: "opened" } };
+    }
+    case "files_new_folder": {
+      const dir = itemOf(fs, body.args.parent);
+      if (!dir.is_dir) throw new HostErr("That isn't a folder.");
+      named(body.args.name);
+      const it: MockItem = { token: newToken(), name: unique(dir.token, body.args.name), parent: dir.token, is_dir: true };
+      fs.items.push(it);
+      return { ok: entryOf(it) };
+    }
+    case "files_rename": {
+      const it = itemOf(fs, body.args.token);
+      named(body.args.name);
+      if (it.parent === null) throw new HostErr("That can't be renamed.");
+      if (fs.items.some((x) => x !== it && x.parent === it.parent && x.name === body.args.name)) {
+        throw new HostErr("Something with that name is already there.");
+      }
+      const now: MockItem = { ...it, token: newToken(), name: body.args.name };
+      fs.items = fs.items.map((x) => (x === it ? now : x.parent === it.token ? { ...x, parent: now.token } : x));
+      return { ok: entryOf(now) };
+    }
+    case "files_trash": {
+      let count = 0;
+      for (const t of body.args.tokens) {
+        const it = fs.items.find((x) => x.token === t);
+        if (!it || it.parent === null) continue;
+        fs.items = fs.items.filter((x) => x !== it);
+        fs.bin.push(it);
+        count++;
+      }
+      return { ok: { message: count === 1 ? "Moved 1 item to the Bin." : `Moved ${count} items to the Bin.`, count, failed: body.args.tokens.length - count, undoable: count > 0 } };
+    }
+  }
+  return null;
+}
+
 function answer(body: AppCall): unknown {
   if (Object.prototype.hasOwnProperty.call(mock.replies, body.call)) {
     const r = mock.replies[body.call] as { err?: unknown } | null;
@@ -223,7 +442,21 @@ function answer(body: AppCall): unknown {
     }
     return r;
   }
+  if (mock.book) {
+    const r = answerBook(mock.book, body);
+    if (r) return r.ok;
+  }
+  if (mock.fs) {
+    const r = answerFs(mock.fs, body);
+    if (r) return r.ok;
+  }
   switch (body.call) {
+    case "docs_export":
+    case "slides_export": {
+      const name = `Untitled.${body.args.format}`;
+      mock.made.push(name);
+      return { name };
+    }
     case "app_ready":
       return { state: null };
     case "calc_grouping":
@@ -320,7 +553,10 @@ window.webkit = {
         mock.calls.push(env.body);
         mock.tabs.push(env.tab);
         try {
-          return Promise.resolve({ id: env.id, ok: answer(env.body), err: null });
+          const ok = answer(env.body);
+          const delay = env.body.call === "sheets_window" ? (mock.book?.windowDelayMs ?? 0) : 0;
+          if (delay > 0) return new Promise((resolve) => setTimeout(() => resolve({ id: env.id, ok, err: null }), delay));
+          return Promise.resolve({ id: env.id, ok, err: null });
         } catch (e) {
           if (e instanceof HostErr) return Promise.resolve({ id: env.id, ok: null, err: e.message });
           throw e;

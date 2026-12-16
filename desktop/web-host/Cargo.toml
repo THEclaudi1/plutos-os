@@ -14,6 +14,14 @@ test-hooks = []
 
 [dependencies]
 pikko-bridge = { path = "../bridge" }
+# PAP (src/pap/): the page frames' types, the wire format, and the helper's
+# own mirror, which checks every frame before it is sent.
+pikko-app-bridge = { path = "../app-bridge" }
+pap-schema = { path = "../../core/pap-schema" }
+pap-tree = { path = "../../core/pap-tree" }
+prost = "~0.14"
+# The interim carrier's check of who serves its socket.
+libc = "0.2"
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gtk4.workspace = true
 gtk4-layer-shell.workspace = true

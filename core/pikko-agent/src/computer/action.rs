@@ -110,6 +110,27 @@ pub enum ComputerAction {
     AskUser {
         question: String,
     },
+    /// A named action on a node of the PAP tree (Task 17): a standard verb
+    /// (`press`, `set_value`, …) or an app verb the node offers.
+    Act {
+        node: String,
+        action: String,
+        params: Value,
+    },
+    /// An app verb, on its window or (with none named) the one window that
+    /// has it.
+    Verb {
+        window: Option<String>,
+        verb: String,
+        params: Value,
+    },
+    /// Up to `len` characters of a node's value from character `from`,
+    /// read from agentd's own copy of the tree.
+    ReadText {
+        node: String,
+        from: u32,
+        len: u32,
+    },
 }
 
 fn str_arg(args: &Value, key: &str) -> Result<String, String> {
@@ -215,6 +236,48 @@ pub fn parse_action(tool_name: &str, args: &Value) -> Result<ComputerAction, Str
         "computer__session__ask_user" => Ok(ComputerAction::AskUser {
             question: str_arg(args, "question")?,
         }),
+        "computer__node__act" => Ok(ComputerAction::Act {
+            node: ref_arg(args, "node")?,
+            action: str_arg(args, "action")?,
+            params: params_arg(args)?,
+        }),
+        "computer__app__verb" => Ok(ComputerAction::Verb {
+            window: match args.get("window") {
+                None | Some(Value::Null) => None,
+                Some(_) => Some(ref_arg(args, "window")?),
+            },
+            verb: str_arg(args, "verb")?,
+            params: params_arg(args)?,
+        }),
+        "computer__node__read_text" => Ok(ComputerAction::ReadText {
+            node: ref_arg(args, "node")?,
+            from: count_arg(args, "from")?,
+            len: count_arg(args, "len")?,
+        }),
         _ => Err(CANT.into()),
     }
+}
+
+/// A node ref (`[save]`, `#45`, or a bare id number).
+fn ref_arg(args: &Value, key: &str) -> Result<String, String> {
+    element_arg(args, key)
+        .map(|e| e.0)
+        .ok_or_else(|| format!("Missing \"{key}\"."))
+}
+
+/// An action's params: an object, or nothing (none).
+fn params_arg(args: &Value) -> Result<Value, String> {
+    match args.get("params") {
+        None | Some(Value::Null) => Ok(Value::Object(Default::default())),
+        Some(v @ Value::Object(_)) => Ok(v.clone()),
+        Some(_) => Err("\"params\" must be an object.".into()),
+    }
+}
+
+/// A whole number of characters, 0 or more.
+fn count_arg(args: &Value, key: &str) -> Result<u32, String> {
+    args.get(key)
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .ok_or_else(|| format!("\"{key}\" must be a whole number, 0 or more."))
 }

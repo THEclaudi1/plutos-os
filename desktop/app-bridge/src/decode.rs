@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::call::{AppCall, AppEnvelope, AppId, AppNs, allowed};
+use crate::pap::MAX_PAP_MESSAGE_BYTES;
 use pikko_bridge::MAX_MESSAGE_BYTES;
 
 /// What a made app's `made_data_set` message may take: a 256 KB value (as
@@ -65,18 +66,24 @@ impl std::error::Error for AppError {}
 /// key whose value is `null` may be left out (JSON.stringify drops
 /// `undefined`).
 pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
-    // A made app may send one value of up to 256 KB (`made_data_set`); that is
-    // the only message anyone may send over the usual cap, and only a made app.
+    // Two messages may go over the usual cap: a made app's one value of up to
+    // 256 KB (`made_data_set`, a made app only), and a PAP frame, a full
+    // 64 KiB part with room for its envelope (`pap_frame`).
     let cap = if a == AppId::MadeApp {
         MAX_MADE_MESSAGE_BYTES
     } else {
-        MAX_MESSAGE_BYTES
+        MAX_PAP_MESSAGE_BYTES
     };
     if raw.len() > cap {
         return Err(AppError::TooLarge);
     }
     let env: AppEnvelope = parse_exact(raw)?;
-    if raw.len() > MAX_MESSAGE_BYTES && !matches!(env.body, AppCall::MadeDataSet { .. }) {
+    let over = match env.body {
+        AppCall::MadeDataSet { .. } => false,
+        AppCall::PapFrame { .. } => raw.len() > MAX_PAP_MESSAGE_BYTES,
+        _ => raw.len() > MAX_MESSAGE_BYTES,
+    };
+    if over {
         return Err(AppError::TooLarge);
     }
     if let Some(t) = env.tab
@@ -102,6 +109,11 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
         && state.len() > MAX_STATE_BYTES
     {
         return Err(AppError::Malformed("state too large".into()));
+    }
+    match &env.body {
+        AppCall::PapFrame { frame } => crate::pap::check_frame(frame)?,
+        AppCall::PapResult { result } => crate::pap::check_result(result)?,
+        _ => {}
     }
     check_calc(&env.body)?;
     check_files(&env.body)?;
@@ -547,6 +559,22 @@ fn parse_exact<T: DeserializeOwned + Serialize>(raw: &str) -> Result<T, AppError
     Ok(value)
 }
 
+/// A PAP frame a shell surface sent (`pikko_bridge::Call::PapFrame` carries
+/// it as JSON), held to exactly the rules an app's `pap_frame` is: its
+/// canonical shape (unknown fields refused, a whole number allowed in a
+/// float field) and PAP's limits. The shell's bridge capped the message's
+/// size before parsing.
+pub fn decode_pap_frame(sent: &Value) -> Result<crate::pap::PapPageFrame, AppError> {
+    let bad = |e: serde_json::Error| AppError::Malformed(e.to_string());
+    let frame: crate::pap::PapPageFrame = serde_json::from_value(sent.clone()).map_err(bad)?;
+    let canonical = serde_json::to_value(&frame).map_err(bad)?;
+    if !same_shape(&canonical, sent) {
+        return Err(AppError::Malformed("not the canonical form".into()));
+    }
+    crate::pap::check_frame(&frame)?;
+    Ok(frame)
+}
+
 fn same_shape(canonical: &Value, sent: &Value) -> bool {
     match (canonical, sent) {
         (Value::Object(c), Value::Object(s)) => {
@@ -558,6 +586,12 @@ fn same_shape(canonical: &Value, sent: &Value) -> bool {
         }
         (Value::Array(c), Value::Array(s)) => {
             c.len() == s.len() && c.iter().zip(s).all(|(cv, sv)| same_shape(cv, sv))
+        }
+        // A float field (PAP's values) written back is `2.0` where the page
+        // sent `2`: the same number. An integer field never reads a float, so
+        // this lets nothing else through.
+        (Value::Number(c), Value::Number(s)) if c.is_f64() || s.is_f64() => {
+            c.as_f64() == s.as_f64()
         }
         _ => canonical == sent,
     }

@@ -192,9 +192,10 @@ test("no ask box and no currency tab", async ({ page }) => {
   }
   await expect(page.getByRole("radio")).toHaveCount(3);
   await expect(page.getByRole("textbox", { name: /ask/i })).toHaveCount(0);
-  // The page only ever says calc_* and app_* things.
+  // The page only ever says calc_* and app_* things (and pap_* ones: its
+  // tree for the agent, whose one verb, calc.evaluate, is a calc_eval).
   const names = new Set((await appCalls(page)).map((c) => c.call));
-  for (const n of names) expect(n).toMatch(/^(calc|app)_/);
+  for (const n of names) expect(n).toMatch(/^(calc|app|pap)_/);
 });
 
 test("Ctrl+C copies the result", async ({ page }) => {

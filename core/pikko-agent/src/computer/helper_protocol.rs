@@ -9,6 +9,9 @@ use tokio::net::UnixStream;
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
+use super::pap::{
+    PapConfig, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
+};
 
 /// The largest request line the helper reads (typed text is the big one).
 pub const MAX_REQUEST_BYTES: u64 = 1024 * 1024;
@@ -22,7 +25,10 @@ pub const MAX_TYPED_CHARS: usize = 2000;
 pub const TOO_MUCH_TO_TYPE: &str = "That's too much to type at once.";
 
 pub(crate) const GARBLED: &str = "The screen helper sent something I didn't understand.";
-const BAD_REQUEST: &str = "The screen helper didn't understand that request.";
+/// What a helper answers a line it can't read as a request, such as a
+/// request newer than the helper (`RemoteHelper` turns it into "This helper
+/// can't read app trees." for the PAP requests).
+pub(crate) const BAD_REQUEST: &str = "The screen helper didn't understand that request.";
 const TOO_BIG: &str = "That request was too big.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +45,11 @@ pub enum Request {
     Focused,
     Perform {
         action: ComputerAction,
+        /// The seq of the PAP tree the model saw, for a key ref in
+        /// `action` (`InputHelper::perform_seen`). Left out when None, so
+        /// an older helper reads the request as before.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pap_seq: Option<u64>,
     },
     /// "Was there hardware input in the last `window_ms` milliseconds?"
     UserActiveSince {
@@ -59,6 +70,33 @@ pub enum Request {
     /// ends (`false`), a shared screen is not a reason to refuse.
     AllowShared {
         allow: bool,
+    },
+    /// One read of the merged desktop tree as PAP frames (Task 4): a diff
+    /// from `since` if the helper still keeps that tree, else a snapshot.
+    PapRead {
+        #[serde(default)]
+        since: Option<u64>,
+        scope: PapScope,
+        #[serde(default)]
+        shape: pap_tree::Shape,
+        /// False: a pure look, nothing kept (see `PapRead::keep`).
+        #[serde(
+            default = "super::pap::wire::keep_by_default",
+            skip_serializing_if = "super::pap::wire::is_true"
+        )]
+        keep: bool,
+    },
+    /// agentd's `[pap]` values, once at session start (F28).
+    PapConfig {
+        config: PapConfig,
+    },
+    /// One named action (Task 17).
+    PapInvoke {
+        invoke: PapInvoke,
+    },
+    /// The files a named action may change (Task 17a).
+    PapFiles {
+        query: PapFilesQuery,
     },
 }
 
@@ -209,6 +247,14 @@ pub enum Response {
     Active(bool),
     Events(Vec<HelperEvent>),
     Shared(bool),
+    /// The answer to `PapRead`: whole frames, each as base64 text.
+    PapFrames {
+        frames: Vec<String>,
+    },
+    /// The answer to `PapInvoke`.
+    PapInvoked(PapInvokeOutcome),
+    /// The answer to `PapFiles`.
+    PapFiles(PapFiles),
     Done,
     Error(HelperError),
 }
@@ -224,12 +270,15 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         Request::Elements => helper.elements().await.map(Response::Elements),
         Request::ElementAt { at } => helper.element_at(at).await.map(Response::Element),
         Request::Focused => helper.focused().await.map(Response::Element),
-        Request::Perform { action } => match &action {
+        Request::Perform { action, pap_seq } => match &action {
             // The helper's own limit: it never types more, whoever asks.
             ComputerAction::Type { text } if text.chars().nth(MAX_TYPED_CHARS).is_some() => {
                 Err(HelperError::Failed(TOO_MUCH_TO_TYPE.into()))
             }
-            _ => helper.perform(&action).await.map(|()| Response::Done),
+            _ => helper
+                .perform_seen(&action, pap_seq)
+                .await
+                .map(|()| Response::Done),
         },
         Request::UserActiveSince { window_ms } => {
             match Instant::now().checked_sub(Duration::from_millis(window_ms)) {
@@ -246,6 +295,25 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
         }
         Request::Shared => helper.shared().await.map(Response::Shared),
         Request::AllowShared { allow } => helper.allow_shared(allow).await.map(|()| Response::Done),
+        Request::PapRead {
+            since,
+            scope,
+            shape,
+            keep,
+        } => helper
+            .pap_read(PapRead {
+                since,
+                scope,
+                shape,
+                keep,
+            })
+            .await
+            .map(|u| Response::PapFrames {
+                frames: u.to_base64(),
+            }),
+        Request::PapConfig { config } => helper.pap_config(config).await.map(|()| Response::Done),
+        Request::PapInvoke { invoke } => helper.pap_invoke(invoke).await.map(Response::PapInvoked),
+        Request::PapFiles { query } => helper.pap_files(query).await.map(Response::PapFiles),
     };
     answer.unwrap_or_else(Response::Error)
 }
@@ -256,6 +324,9 @@ pub fn write_envelope(out: &mut Vec<u8>, response: &Envelope<Response>) -> serde
     let framing = 256;
     out.reserve(match &response.body {
         Response::Capture(c) => c.png.len().div_ceil(3) * 4 + framing,
+        Response::PapFrames { frames } => {
+            frames.iter().map(|f| f.len() + 3).sum::<usize>() + framing
+        }
         _ => framing,
     });
     serde_json::to_writer(&mut *out, response)?;
