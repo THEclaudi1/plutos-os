@@ -67,6 +67,15 @@ pub struct StepTiming {
     pub act_ms: f64,
     /// Waiting for the screen to settle after it (the PAP loop's settle).
     pub settle_ms: f64,
+    /// The settle's reads of the screen (part of `settle_ms`): how many,
+    /// and their time. Counts only.
+    #[serde(default)]
+    pub settle_reads: u32,
+    #[serde(default)]
+    pub settle_read_ms: f64,
+    /// How many times a settle read found the screen changed.
+    #[serde(default)]
+    pub settle_changes: u32,
     /// The model's input tokens, when it said.
     pub prompt_tokens: Option<u64>,
     /// What the step sent the model about the screen: the picture and the

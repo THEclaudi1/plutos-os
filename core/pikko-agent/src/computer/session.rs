@@ -277,6 +277,10 @@ struct Lap {
     model: Duration,
     act: Duration,
     settle: Duration,
+    /// The settle's reads: how many, their time, and how many changes they saw.
+    settle_reads: u32,
+    settle_read: Duration,
+    settle_changes: u32,
     tokens: Option<u64>,
     screen_bytes: usize,
     picture: bool,
@@ -291,6 +295,9 @@ impl Lap {
             model: Duration::ZERO,
             act: Duration::ZERO,
             settle: Duration::ZERO,
+            settle_reads: 0,
+            settle_read: Duration::ZERO,
+            settle_changes: 0,
             tokens: None,
             screen_bytes: 0,
             picture: false,
@@ -311,6 +318,9 @@ struct TextLoop {
     have_tree: bool,
     /// The mirror was read by a settle just now: the next step uses it.
     settled: bool,
+    /// The helper can't answer a settle's look (an older one): settles
+    /// read the whole desktop, as before.
+    no_settle_look: bool,
     ctx: Option<TextContext>,
     /// The step log's length at the last model call: what came after is
     /// what the next turn says was done.
@@ -849,20 +859,21 @@ impl Session {
         Err(HelperError::Failed(CANT_READ_SCREEN.into()))
     }
 
-    /// After an action: re-reads every 50 ms until two reads `settle_ms`
-    /// apart show the same (`SettleView`: the windows, the focus and the
-    /// focused window), for at most `settle_max_ms` (F28). The last read is
-    /// the next step's. Stop and Pause are read before every poll: either
-    /// ends the settle (and the step) at once.
+    /// After an action: looks every 50 ms until two looks `settle_ms` apart
+    /// show the same (`SettleView`: the windows, the focus and the focused
+    /// window), for at most `settle_max_ms` (F28). A look (`PapScope::Settle`,
+    /// nothing kept) reads the focused window only and lists the others, so
+    /// it costs a fraction of a whole read and ages no id; the next step
+    /// then reads the whole desktop. An older helper that can't look gets
+    /// whole reads, the last of them the next step's. Stop and Pause are
+    /// read before every poll: either ends the settle (and the step) at once.
     async fn settle(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
         let quiet = Duration::from_millis(u64::from(deps.pap.settle_ms));
         let most = Duration::from_millis(u64::from(deps.pap.settle_max_ms));
         let start = tokio::time::Instant::now();
-        if !self.read_tree(deps).await? {
-            self.text.off = true;
+        let Some(mut last) = self.settle_read(deps).await? else {
             return Ok(());
-        }
-        let mut last = SettleView::of(&self.text.mirror);
+        };
         let mut quiet_from = tokio::time::Instant::now();
         loop {
             let t = tokio::time::Instant::now();
@@ -874,18 +885,61 @@ impl Session {
             if self.state != SessionState::Running {
                 return Ok(());
             }
-            if !self.read_tree(deps).await? {
-                self.text.off = true;
+            let Some(now) = self.settle_read(deps).await? else {
                 return Ok(());
-            }
-            let now = SettleView::of(&self.text.mirror);
+            };
             if now.differs(&last) {
                 last = now;
                 quiet_from = tokio::time::Instant::now();
+                self.lap.settle_changes += 1;
             }
         }
-        self.text.settled = true;
+        // Only a whole read can be the next step's.
+        self.text.settled = self.text.no_settle_look;
         Ok(())
+    }
+
+    /// One read of a settle, timed: a look, or (from an older helper) a
+    /// whole read. None when the helper can't read app trees at all: the
+    /// text loop is off from here.
+    async fn settle_read(&mut self, deps: &SessionDeps) -> Result<Option<SettleView>, HelperError> {
+        let t = Instant::now();
+        let got = self.settle_view(deps).await;
+        self.lap.settle_reads += 1;
+        self.lap.settle_read += t.elapsed();
+        let got = got?;
+        if got.is_none() {
+            self.text.off = true;
+        }
+        Ok(got)
+    }
+
+    async fn settle_view(&mut self, deps: &SessionDeps) -> Result<Option<SettleView>, HelperError> {
+        if !self.text.no_settle_look {
+            let look = PapRead {
+                keep: false,
+                since: None,
+                scope: PapScope::Settle,
+                shape: deps.pap.shape(),
+            };
+            match deps.helper.pap_read(look).await {
+                Ok(u) => {
+                    if let Some(m) = look_mirror(&u) {
+                        return Ok(Some(SettleView::of(&m)));
+                    }
+                    return Err(HelperError::Failed(CANT_READ_SCREEN.into()));
+                }
+                // An older helper can't read this scope: whole reads.
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => {
+                    self.text.no_settle_look = true;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !self.read_tree(deps).await? {
+            return Ok(None);
+        }
+        Ok(Some(SettleView::of(&self.text.mirror)))
     }
 
     /// What follows the model's answer, on either loop: notes, the person's
@@ -1532,6 +1586,17 @@ fn click_fallback(v: &PapView, action: &ComputerAction) -> Option<Fallback> {
 }
 
 /// One line for the bench log. Nothing in it is screen text.
+/// A look's answer (one snapshot, kept nowhere) as a tree of its own.
+fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
+    let mut m = Mirror::new();
+    let mut complete = false;
+    for f in &u.frames {
+        let frame = pap_schema::decode_frame(f, pap_schema::MAX_PART_BYTES).ok()?;
+        complete = m.apply(&frame).ok()?.complete;
+    }
+    complete.then_some(m)
+}
+
 fn timing(deps: &SessionDeps, step: u32, lap: &Lap, fallback: Option<Fallback>) -> StepTiming {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     StepTiming {
@@ -1544,6 +1609,9 @@ fn timing(deps: &SessionDeps, step: u32, lap: &Lap, fallback: Option<Fallback>) 
         model_ms: ms(lap.model),
         act_ms: ms(lap.act),
         settle_ms: ms(lap.settle),
+        settle_reads: lap.settle_reads,
+        settle_read_ms: ms(lap.settle_read),
+        settle_changes: lap.settle_changes,
         prompt_tokens: lap.tokens,
         screen_bytes: lap.screen_bytes as u64,
         picture: lap.picture,

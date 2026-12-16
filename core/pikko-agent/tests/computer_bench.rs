@@ -334,6 +334,9 @@ async fn bench_log_holds_no_screen_text() {
                         "model_ms",
                         "act_ms",
                         "settle_ms",
+                        "settle_reads",
+                        "settle_read_ms",
+                        "settle_changes",
                         "prompt_tokens",
                         "screen_bytes",
                         "picture",
@@ -534,6 +537,9 @@ fn jsonl_sink_appends_one_line_per_step_and_is_private() {
         model_ms: 640.0,
         act_ms: 4.0,
         settle_ms: 180.0,
+        settle_reads: 4,
+        settle_read_ms: 120.5,
+        settle_changes: 1,
         prompt_tokens: Some(321),
         screen_bytes: 77,
         picture: false,
@@ -546,7 +552,8 @@ fn jsonl_sink_appends_one_line_per_step_and_is_private() {
     assert_eq!(
         got[0],
         json!({"path":"pap","task":"list-150","run":1,"step":3,"read_ms":1.5,"redact_ms":0.25,
-               "model_ms":640.0,"act_ms":4.0,"settle_ms":180.0,"prompt_tokens":321,
+               "model_ms":640.0,"act_ms":4.0,"settle_ms":180.0,"settle_reads":4,"settle_read_ms":120.5,
+               "settle_changes":1,"prompt_tokens":321,
                "screen_bytes":77,"picture":false,"fallback":"guessed_point"})
     );
     let back: StepTiming = serde_json::from_value(got[1].clone()).unwrap();
@@ -559,6 +566,36 @@ fn jsonl_sink_appends_one_line_per_step_and_is_private() {
     }
     // A sink that can't write never fails the session.
     JsonlSink(dir.path().join("no/such/dir/b.jsonl")).step(&t);
+}
+
+/// The settle's reads are timed on their own (they were the next step's
+/// read before): how many, how long, and how often the screen changed.
+#[tokio::test(start_paused = true)]
+async fn the_settles_reads_and_changes_are_logged() {
+    let mut r = rig(true);
+    r.deps.pap = PapSettings {
+        settle_ms: 300,
+        ..r.deps.pap.clone()
+    };
+    let (a, b) = (desk(), desk_with(|n| n[1].name = "Changed".into()));
+    r.helper.push_pap(snap(&a, 10));
+    for m in [&a, &a, &b] {
+        r.helper.push_pap_look(snap(m, 1));
+    }
+    let mut s = session();
+    step(&r, &mut s, SCROLL, scroll()).await;
+    step(&r, &mut s, DONE, json!({ "summary": "ok" })).await;
+    let got = steps(&r.log);
+    // 0 to 400 ms, every 50 ms; the change at 100 ms starts the wait again.
+    assert_eq!(got[0]["settle_reads"], 9, "{:?}", got[0]);
+    assert_eq!(got[0]["settle_changes"], 1, "{:?}", got[0]);
+    assert!(got[0]["settle_read_ms"].as_f64().unwrap() >= 0.0);
+    // The next step reads the whole desktop again: its own read.
+    let reads = r.helper.pap_reads();
+    assert!(reads[10].keep, "{reads:?}");
+    // A step that did nothing on screen has no settle.
+    assert_eq!(got[1]["settle_reads"], 0, "{:?}", got[1]);
+    assert_eq!(got[1]["settle_changes"], 0);
 }
 
 #[tokio::test]

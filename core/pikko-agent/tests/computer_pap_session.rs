@@ -11,7 +11,8 @@ use image::{ImageFormat, Rgba, RgbaImage};
 use pap_schema::{Body, StringTable, encode_frame, encode_parts};
 use pap_tree::{Mirror, Node, NodeValue, RectI, Role, States};
 use pikko_agent::computer::pap::{
-    PapConfig, PapSettings, TextContext, Turn, is_thin, load_pap_settings, node_to_element,
+    PapConfig, PapScope, PapSettings, TextContext, Turn, is_thin, load_pap_settings,
+    node_to_element,
 };
 use pikko_agent::computer::*;
 use serde_json::{Value, json};
@@ -277,7 +278,7 @@ async fn second_step_sends_only_the_diff() {
     let r = rig(text_on());
     let (a, b) = (desk(), subject_filled());
     r.helper.push_pap(snap(&a, 10));
-    // What the step's settle reads: the helper's diff, then the same tree.
+    // What the next step reads: the helper's diff, then the same tree.
     r.helper.push_pap(diff_frame(&a, &b, 10, 11));
     r.helper.push_pap(snap(&b, 12));
     let mut s = session();
@@ -297,8 +298,14 @@ async fn second_step_sends_only_the_diff() {
     assert_eq!(diff, r#"~ [#7] text field "Subject" = "Practice note""#);
     assert!(did.contains("Subject"), "{did}");
     assert!(calls[1].picture.is_none());
-    // The diff read asked from where agentd's copy was.
-    let reads = r.helper.pap_reads();
+    // The diff read asked from where agentd's copy was (the settle's
+    // looks between keep nothing).
+    let reads: Vec<_> = r
+        .helper
+        .pap_reads()
+        .into_iter()
+        .filter(|r| r.keep)
+        .collect();
     assert_eq!(reads[0].since, None);
     assert_eq!(reads[1].since, Some(10));
 }
@@ -487,8 +494,9 @@ async fn settle_uses_settle_ms() {
     assert_eq!(r.helper.pap_reads().len(), 1 + 7);
     // A change 100 ms in starts the wait again.
     let r = rig(pap);
-    for (m, seq) in [(&a, 10), (&a, 11), (&a, 12), (&b, 13)] {
-        r.helper.push_pap(snap(m, seq));
+    r.helper.push_pap(snap(&a, 10));
+    for m in [&a, &a, &b] {
+        r.helper.push_pap_look(snap(m, 1));
     }
     let mut s = session();
     r.model.push(SCROLL, scroll());
@@ -508,7 +516,7 @@ async fn settle_stops_at_settle_max_ms() {
     r.helper.push_pap(snap(&a, 10));
     for i in 0..20u64 {
         let m = if i % 2 == 0 { &b } else { &a };
-        r.helper.push_pap(snap(m, 11 + i));
+        r.helper.push_pap_look(snap(m, 1));
     }
     let mut s = session();
     r.model.push(SCROLL, scroll());
@@ -871,9 +879,10 @@ async fn a_background_tick_doesnt_hold_a_settle_but_a_new_window_does() {
     };
     // A clock in the Notes window ticks on every read.
     let r = rig(pap.clone());
+    r.helper.push_pap(snap(&desk(), 10));
     for i in 0..30u64 {
         r.helper
-            .push_pap(snap(&ticked(&format!("10:{i:02}")), 10 + i));
+            .push_pap_look(snap(&ticked(&format!("10:{i:02}")), 1));
     }
     let mut s = session();
     r.model.push(SCROLL, scroll());
@@ -892,8 +901,9 @@ async fn a_background_tick_doesnt_hold_a_settle_but_a_new_window_does() {
     });
     let r = rig(pap);
     let a = desk();
-    for (m, seq) in [(&a, 10), (&a, 11), (&a, 12), (&opened, 13)] {
-        r.helper.push_pap(snap(m, seq));
+    r.helper.push_pap(snap(&a, 10));
+    for m in [&a, &a, &opened] {
+        r.helper.push_pap_look(snap(m, 1));
     }
     let mut s = session();
     r.model.push(SCROLL, scroll());
@@ -924,4 +934,101 @@ async fn a_saved_just_does_it_for_sending_still_asks() {
         assert!(r.helper.invokes().is_empty(), "{args}");
         assert!(r.helper.performed().is_empty(), "{args}");
     }
+}
+
+// ---- Task 7 fix round 1: the settle reads -----------------------------------
+
+/// `desk()` with the shell's own surfaces under the root, as an `All` read
+/// has them: a protected pane and the session-status surface showing
+/// `status`.
+fn with_shell(status: &str, protected: bool) -> Mirror {
+    desk_with(5, |n| {
+        if protected {
+            n[0].children.insert(0, 60);
+            n.push(Node {
+                bounds: rect(1200, 0, 240, 40),
+                ..node(60, Role::Pane, "Plutos")
+            });
+        }
+        n[0].children.push(61);
+        n.push(Node {
+            key: Some("shell.session-status".into()),
+            children: vec![62],
+            bounds: rect(0, 860, 1440, 40),
+            ..node(61, Role::Pane, status)
+        });
+        n.push(node(62, Role::Label, status));
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn settle_reads_are_looks_and_the_next_step_reads_the_desktop() {
+    let r = rig(PapSettings {
+        settle_ms: 300,
+        ..text_on()
+    });
+    r.helper.push_pap(snap(&desk(), 10));
+    let mut s = session();
+    step(&r, &mut s, SCROLL, scroll()).await;
+    r.model.push(SCROLL, scroll());
+    s.step(&r.deps).await;
+    let reads = r.helper.pap_reads();
+    // Step 1: its read, then 7 looks (0 to 300 ms); step 2: its read, then 7.
+    assert_eq!(reads.len(), 16, "{reads:?}");
+    for (i, rd) in reads.iter().enumerate() {
+        if i == 0 || i == 8 {
+            assert!(rd.keep, "{i}: {rd:?}");
+            assert_eq!(rd.scope, PapScope::All, "{i}");
+        } else {
+            assert!(!rd.keep, "{i}: {rd:?}");
+            assert_eq!(rd.scope, PapScope::Settle, "{i}");
+            assert_eq!(rd.since, None, "{i}");
+        }
+    }
+    // The second step's read asks from where agentd's copy is.
+    assert_eq!(reads[8].since, Some(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_in_the_shells_own_surfaces_doesnt_hold_a_settle() {
+    let r = rig(PapSettings {
+        settle_ms: 300,
+        ..text_on()
+    });
+    r.helper.push_pap(snap(&with_shell("Step 1", true), 10));
+    for i in 0..30u64 {
+        let m = with_shell(&format!("Step 1 · {i} s"), i % 2 == 0);
+        r.helper.push_pap_look(snap(&m, 1));
+    }
+    let mut s = session();
+    r.model.push(SCROLL, scroll());
+    let t = tokio::time::Instant::now();
+    s.step(&r.deps).await;
+    assert_eq!(t.elapsed(), Duration::from_millis(300));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_helper_settles_on_whole_reads() {
+    let (a, b) = (desk(), subject_filled());
+    let r = rig(PapSettings {
+        settle_ms: 300,
+        ..text_on()
+    });
+    r.helper.refuse_looks();
+    for (m, seq) in [(&a, 10), (&a, 11), (&a, 12), (&b, 13)] {
+        r.helper.push_pap(snap(m, seq));
+    }
+    let mut s = session();
+    r.model.push(SCROLL, scroll());
+    let t = tokio::time::Instant::now();
+    let st = s.step(&r.deps).await;
+    assert_eq!(st, SessionState::Running);
+    assert_eq!(t.elapsed(), Duration::from_millis(400));
+    let reads = r.helper.pap_reads();
+    // One look is tried once; every read after it is a whole one.
+    assert_eq!(reads.iter().filter(|r| !r.keep).count(), 1, "{reads:?}");
+    // The last whole read is the next step's: it reads nothing more.
+    let n = reads.len();
+    step(&r, &mut s, DONE, json!({ "summary": "ok" })).await;
+    assert_eq!(r.helper.pap_reads().len(), n);
 }

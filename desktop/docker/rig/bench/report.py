@@ -17,16 +17,24 @@ How each row is worked out (see README.md):
   one step (a yes's action finishes its step on a second line); step 0 is
   the run's calibration call, whose tokens are the fixed part.
 - Tokens: billed is the model's prompt tokens; screen is billed minus the
-  run's fixed part (never below 0). Per finished task is the sum over a
-  successful run's steps.
+  run's fixed part (never below 0), averaged over the steps that said their
+  tokens (the cell says how many did when not all). Per finished task is the
+  sum over a successful run's steps, averaged per task, then over the tasks
+  finished on both paths only (the cell says how many).
 - Steps per minute: 60,000 over the mean step time, the sum of read, build
-  (redact, outline or diff), model, action and settle.
+  (redact, outline or diff), model, action and settle. The settle's own
+  reads of the screen (how many, how long) are shown inside it.
+- A scripted run (model script) measures no model: its speed, success and
+  token rows say "scripted: not a measurement" in place of pass or miss.
 - Success: the runs whose practice-app log and end phase met tasks.json.
 - Fallback rate (PAP): steps that sent a picture or were not done by name
   (a point click, a shortcut, a click on the picture or a guessed point).
 - Bytes: what a step sent about the screen.
-- Laptop cost: CPU is ticks over time, wakeups are context switches a
-  second, memory is VmRSS; working is while a session runs, idle with none.
+- Laptop cost: CPU is ticks over time (% of one core), wakeups are context
+  switches a second (per thread, so an ended thread loses nothing counted),
+  memory is VmRSS; working is while a session runs, idle with none. A
+  helper the sampler never found is no data; one it saw and then lost
+  ("gone") was not running.
 
 Rows a stage needs that this harness doesn't measure yet say so.
 """
@@ -40,6 +48,9 @@ import tempfile
 
 PATHS = ("screenshot", "pap")
 PARTS = ("read_ms", "redact_ms", "model_ms", "act_ms", "settle_ms")
+# Inside settle_ms: the settle's reads and the changes they saw (counts only).
+SETTLE = ("settle_reads", "settle_read_ms", "settle_changes")
+SCRIPTED = "scripted: not a measurement"
 IDLE_CPU_PCT_MAX = 1.0
 IDLE_WAKEUPS_MAX = 1.0
 TOKEN_GAIN = 10.0
@@ -127,9 +138,9 @@ def merge_steps(lines):
                 fixed[(path, task, run)] = l["prompt_tokens"]
             continue
         key = (path, task, run, n)
-        s = steps.setdefault(key, {p: 0.0 for p in PARTS} | {
+        s = steps.setdefault(key, {p: 0.0 for p in PARTS + SETTLE} | {
             "prompt_tokens": None, "screen_bytes": 0, "picture": False, "fallback": None})
-        for p in PARTS:
+        for p in PARTS + SETTLE:
             s[p] += float(l.get(p) or 0.0)
         if s["prompt_tokens"] is None:
             s["prompt_tokens"] = l.get("prompt_tokens")
@@ -140,10 +151,27 @@ def merge_steps(lines):
     return steps, fixed
 
 
+def switches(a, b):
+    """Context switches between two samples. Per thread when the samples
+    have them: a thread new in `b` counts all of its own, one that ended
+    takes nothing away. Else the totals, never below 0.
+
+    >>> switches({"ctxsw": 10, "tids": {"1": 6, "2": 4}},
+    ...          {"ctxsw": 9, "tids": {"1": 7, "3": 2}})
+    3
+    >>> switches({"ctxsw": 10}, {"ctxsw": 8})
+    0
+    """
+    ta, tb = a.get("tids"), b.get("tids")
+    if isinstance(ta, dict) and isinstance(tb, dict):
+        return sum(max(0, n - ta.get(tid, 0)) for tid, n in tb.items())
+    return max(0, b["ctxsw"] - a["ctxsw"])
+
+
 def helper_cost(samples):
-    """CPU %, wakeups a second, mean and peak RSS (MB) and seconds covered,
-    from one sample file's lines, or None with fewer than two samples.
-    A total that goes down (a thread ended) counts as no change.
+    """CPU % (of one core), wakeups a second, mean and peak RSS (MB) and
+    seconds covered, from one sample file's lines, or None with fewer than
+    two samples.
 
     >>> helper_cost([{"kind": "header", "clk_tck": 100},
     ...   {"t": 0, "ticks": 0, "ctxsw": 0, "rss_kb": 1024},
@@ -163,7 +191,7 @@ def helper_cost(samples):
     ticks = ctx = 0
     for a, b in zip(rows, rows[1:]):
         ticks += max(0, b["ticks"] - a["ticks"])
-        ctx += max(0, b["ctxsw"] - a["ctxsw"])
+        ctx += switches(a, b)
     secs = rows[-1]["t"] - rows[0]["t"]
     if secs <= 0:
         return None
@@ -207,9 +235,13 @@ def load(out):
         if name.startswith("idle-"):
             path = name[len("idle-"):]
             if path in idle:
-                idle[path].append(helper_cost(samples))
+                cost = helper_cost(samples)
+                idle[path].append(cost)
+                # Not running only if it was seen (a header) and then went;
+                # never found ("not found", no header) is no data.
+                seen = any(s.get("kind") == "header" for s in samples)
                 ends = [s for s in samples if s.get("kind") == "end"]
-                if ends and ends[-1].get("reason") == "gone":
+                if cost is None and seen and ends and ends[-1].get("reason") == "gone":
                     idle_gone[path] = True
         else:
             path = name.split("-", 1)[0]
@@ -223,8 +255,7 @@ def load(out):
     return {"steps": steps, "fixed": fixed, "runs": runs, "meta": meta,
             "working": {p: pool_cost(v) for p, v in working.items()},
             "idle": {p: pool_cost(v) for p, v in idle.items()},
-            "idle_gone": idle_gone,
-            "idle_files": {p: len(v) for p, v in idle.items()}}
+            "idle_gone": idle_gone}
 
 
 # ---------------------------------------------------------------- numbers
@@ -241,29 +272,30 @@ def path_numbers(d, path):
     n = {"steps": len(steps), "runs": len(runs),
          "ok": sum(1 for r in runs if r.get("success"))}
     billed = [s["prompt_tokens"] for s in steps.values() if s["prompt_tokens"] is not None]
-    n["billed"] = mean(billed) if billed and len(billed) == len(steps) else None
+    n["billed"], n["billed_n"] = mean(billed), len(billed)
     screen = []
     for (p, task, run, _), s in steps.items():
         f = d["fixed"].get((p, task, run))
         if s["prompt_tokens"] is not None and f is not None:
             screen.append(max(0, s["prompt_tokens"] - f))
-    n["screen"] = mean(screen) if screen and len(screen) == len(steps) else None
-    # Per finished task: the successful runs whose every step said its tokens.
-    per_billed, per_screen = [], []
+    n["screen"], n["screen_n"] = mean(screen), len(screen)
+    # Per finished task, by task: the mean over its successful runs whose
+    # every step said its tokens. stage1_rows pairs the tasks.
+    per_billed, per_screen = {}, {}
     for r in runs:
         if not r.get("success"):
             continue
-        mine = [s for (p, task, run, _), s in steps.items()
-                if task == r.get("task") and run == r.get("run")]
+        task = r.get("task")
+        mine = [s for (p, t, run, _), s in steps.items() if t == task and run == r.get("run")]
         if not mine or any(s["prompt_tokens"] is None for s in mine):
             continue
-        per_billed.append(sum(s["prompt_tokens"] for s in mine))
-        f = d["fixed"].get((path, r.get("task"), r.get("run")))
+        per_billed.setdefault(task, []).append(sum(s["prompt_tokens"] for s in mine))
+        f = d["fixed"].get((path, task, r.get("run")))
         if f is not None:
-            per_screen.append(sum(max(0, s["prompt_tokens"] - f) for s in mine))
-    n["task_billed"] = mean(per_billed)
-    n["task_screen"] = mean(per_screen)
-    for p in PARTS:
+            per_screen.setdefault(task, []).append(sum(max(0, s["prompt_tokens"] - f) for s in mine))
+    n["task_billed"] = {t: mean(v) for t, v in per_billed.items()}
+    n["task_screen"] = {t: mean(v) for t, v in per_screen.items()}
+    for p in PARTS + SETTLE:
         n[p] = mean(s[p] for s in steps.values())
     n["step_ms"] = mean(sum(s[p] for p in PARTS) for s in steps.values())
     n["per_min"] = 60000.0 / n["step_ms"] if n["step_ms"] else None
@@ -281,8 +313,22 @@ def path_numbers(d, path):
     n["working"] = d["working"].get(path)
     n["idle"] = d["idle"].get(path)
     n["idle_gone"] = d["idle_gone"].get(path, False)
-    n["idle_files"] = d["idle_files"].get(path, 0)
     return n
+
+
+def paired(a, b):
+    """The per-task means of the tasks both dicts have, averaged on each
+    side, and how many tasks that is.
+
+    >>> paired({"x": 10, "y": 100}, {"x": 2, "z": 1})
+    (10.0, 2.0, 1)
+    >>> paired({"x": 10}, {})
+    (None, None, 0)
+    """
+    both = sorted(set(a) & set(b))
+    if not both:
+        return None, None, 0
+    return (sum(a[t] for t in both) / len(both), sum(b[t] for t in both) / len(both), len(both))
 
 
 def fmt_int(x):
@@ -311,34 +357,58 @@ def fewer(shot, pap, want):
 def cost_cell(c, gone=False):
     if not c:
         return "not running" if gone else "—"
-    return (f"CPU {c['cpu_pct']:.2f}%, {c['rss_mb']:.1f} MB (peak {c['rss_max_mb']:.1f}), "
+    return (f"CPU {c['cpu_pct']:.2f}% of one core, {c['rss_mb']:.1f} MB (peak {c['rss_max_mb']:.1f}), "
             f"{c['wakeups']:.2f} wakeups/s over {c['secs']:.0f} s")
 
 
 def stage1_rows(d):
     s, p = path_numbers(d, "screenshot"), path_numbers(d, "pap")
+    scripted = d["meta"].get("model") == "script"
     rows = []
+
+    def measured(res):
+        """A scripted run's pass or miss measures nothing."""
+        return SCRIPTED if scripted and res in ("pass", "miss") else res
+
+    def per_step(n, key):
+        """The mean, and how many steps said their tokens when not all did."""
+        have, of = n[key + "_n"], n["steps"]
+        if not of:
+            return "—"
+        cell = fmt_int(n[key])
+        return cell if have == of else f"{cell} ({have} of {of} steps had tokens)"
 
     def tokens(label, key):
         gain, res = fewer(s[key], p[key], TOKEN_GAIN)
-        rows.append((label, fmt_int(s[key]), fmt_int(p[key]), gain,
-                     f"At least {TOKEN_GAIN:g} times fewer", res))
+        rows.append((label, per_step(s, key), per_step(p, key), gain,
+                     f"At least {TOKEN_GAIN:g} times fewer", measured(res)))
+
+    def per_task(label, key):
+        a, b, both = paired(s[key], p[key])
+        gain, res = fewer(a, b, TOKEN_GAIN)
+        of = f" ({both} task{'s' if both != 1 else ''} finished on both paths)" if both else ""
+        rows.append((label, fmt_int(a) + of, fmt_int(b) + of, gain,
+                     f"At least {TOKEN_GAIN:g} times fewer", measured(res)))
 
     tokens("Tokens per step (billed)", "billed")
     tokens("Tokens per step (screen)", "screen")
-    tokens("Tokens per finished task (billed)", "task_billed")
-    tokens("Tokens per finished task (screen)", "task_screen")
+    per_task("Tokens per finished task (billed)", "task_billed")
+    per_task("Tokens per finished task (screen)", "task_screen")
 
     def speed(n):
         if n["per_min"] is None:
             return "—"
+        settle = f"settle {n['settle_ms']:.0f}"
+        if n["settle_reads"]:
+            settle += (f" (of it {n['settle_reads']:.1f} reads taking {n['settle_read_ms']:.0f} ms,"
+                       f" {n['settle_changes']:.1f} changes)")
         return (f"{n['per_min']:.1f} (read {n['read_ms']:.0f} + build {n['redact_ms']:.0f} + "
-                f"model {n['model_ms']:.0f} + action {n['act_ms']:.0f} + settle {n['settle_ms']:.0f} ms)")
+                f"model {n['model_ms']:.0f} + action {n['act_ms']:.0f} + {settle} ms)")
 
     g = ratio(p["per_min"], s["per_min"])
     rows.append(("Steps per minute", speed(s), speed(p), "—" if g is None else f"{g:.1f} times",
                  f"At least {SPEED_GAIN:g} times the screenshot loop",
-                 "no data" if g is None else ("pass" if g >= SPEED_GAIN else "miss")))
+                 "no data" if g is None else measured("pass" if g >= SPEED_GAIN else "miss")))
 
     def rate(n):
         if not n["runs"]:
@@ -347,7 +417,7 @@ def stage1_rows(d):
 
     if s["runs"] and p["runs"]:
         rs, rp = s["ok"] / s["runs"], p["ok"] / p["runs"]
-        res = "pass" if rp >= rs else "miss"
+        res = measured("pass" if rp >= rs else "miss")
         gain = f"{100.0 * (rp - rs):+.0f} points"
     else:
         res, gain = "no data", "—"
@@ -376,18 +446,18 @@ def stage1_rows(d):
     rows.append(("Laptop cost (working)", cost_cell(s["working"]), cost_cell(p["working"]), "—",
                  "Report only", "report only" if s["working"] or p["working"] else "no data"))
 
-    idle = [(n["idle"], n["idle_gone"], n["idle_files"]) for n in (s, p)]
-    sampled = [c for c, _, files in idle if files]
-    if not sampled:
+    # Per path: a cost, not running (seen, then gone), or no data.
+    known = [n for n in (s, p) if n["idle"] or n["idle_gone"]]
+    if not known:
         res = "no data"
     else:
-        # A helper that closed before two samples cost nothing.
-        quiet = all(c is None or (c["cpu_pct"] <= IDLE_CPU_PCT_MAX and c["wakeups"] <= IDLE_WAKEUPS_MAX)
-                    for c in sampled)
+        quiet = all(n["idle"] is None or (n["idle"]["cpu_pct"] <= IDLE_CPU_PCT_MAX
+                                          and n["idle"]["wakeups"] <= IDLE_WAKEUPS_MAX)
+                    for n in known)
         res = "pass" if quiet else "miss"
-    rows.append(("Laptop cost (idle)", cost_cell(s["idle"], s["idle_gone"] or s["idle_files"] > 0),
-                 cost_cell(p["idle"], p["idle_gone"] or p["idle_files"] > 0), "—",
-                 f"Idle unless something changes (CPU at most {IDLE_CPU_PCT_MAX:g}%, "
+    rows.append(("Laptop cost (idle)", cost_cell(s["idle"], s["idle_gone"]),
+                 cost_cell(p["idle"], p["idle_gone"]), "—",
+                 f"Idle unless something changes (CPU at most {IDLE_CPU_PCT_MAX:g}% of one core, "
                  f"at most {IDLE_WAKEUPS_MAX:g} wakeup/s)", res))
     return rows
 
@@ -487,15 +557,13 @@ def self_test():
         {"kind": "end", "reason": "time"},
     ])
     with open(os.path.join(d, "meta.json"), "w") as f:
-        json.dump({"model": "script", "runs": 2, "date": "2026-12-16"}, f)
+        json.dump({"model": "cloud", "runs": 2, "date": "2026-12-16"}, f)
 
     data = load(d)
     s, p = path_numbers(data, "screenshot"), path_numbers(data, "pap")
     want = {
         ("screenshot", "billed"): 2500, ("screenshot", "screen"): 1500,
-        ("screenshot", "task_billed"): 5000, ("screenshot", "task_screen"): 3000,
         ("pap", "billed"): 1000, ("pap", "screen"): 100,
-        ("pap", "task_billed"): 2000, ("pap", "task_screen"): 200,
         ("screenshot", "step_ms"): 5000, ("pap", "step_ms"): 900,
         ("screenshot", "bytes"): 1_000_000, ("pap", "bytes"): 75_500,
         ("pap", "act_ms"): 17.5, ("pap", "settle_ms"): 228.5,
@@ -503,6 +571,8 @@ def self_test():
     for (path, key), v in want.items():
         got = (s if path == "screenshot" else p)[key]
         assert got is not None and abs(got - v) < 1e-6, f"{path} {key}: {got}, want {v}"
+    assert (s["task_billed"], s["task_screen"]) == ({"t": 5000}, {"t": 3000}), s
+    assert (p["task_billed"], p["task_screen"]) == ({"t": 2000}, {"t": 200}), p
     assert abs(s["per_min"] - 12.0) < 1e-9 and abs(p["per_min"] - 60000 / 900) < 1e-9
     assert (p["steps"], p["fallbacks"]["guessed_point"], p["pictures"]) == (4, 1, 1), p
     assert abs(p["fallback_rate"] - 0.5) < 1e-9, p["fallback_rate"]
@@ -530,6 +600,56 @@ def self_test():
     assert rows["Steps per minute"][3] == "5.6 times"
     assert rows["Task success rate"][1:4] == ("2/2 (100%)", "1/2 (50%)", "-50 points")
     assert "guessed 1" in rows["Fallback rate"][2]
+    assert rows["Tokens per finished task (billed)"][1] == "5,000 (1 task finished on both paths)"
+    assert "% of one core" in rows["Laptop cost (working)"][1]
+    assert "of it" not in rows["Steps per minute"][1]
+
+    # The settle's own reads show inside its time.
+    data_s = load(d)
+    for (path, _, _, _), st in data_s["steps"].items():
+        if path == "pap":
+            st.update(settle_reads=4.0, settle_read_ms=120.0, settle_changes=1.0)
+    speed = {r[0]: r for r in stage1_rows(data_s)}["Steps per minute"][2]
+    assert "settle 228 (of it 4.0 reads taking 120 ms, 1.0 changes) ms" in speed, speed
+
+    # Paths that finished different tasks: only the tasks both finished
+    # count, so a long task one path failed doesn't flatter the other.
+    data2 = load(d)
+    for n in (1, 2, 3):
+        data2["steps"][("screenshot", "long", 1, n)] = data2["steps"][("screenshot", "t", 1, 1)] | {
+            "prompt_tokens": 9000}
+        data2["steps"][("pap", "long", 1, n)] = data2["steps"][("pap", "t", 1, 1)] | {
+            "prompt_tokens": 100}
+    data2["runs"] += [{"task": "long", "path": "screenshot", "run": 1, "success": True},
+                      {"task": "long", "path": "pap", "run": 1, "success": False}]
+    row = {r[0]: r for r in stage1_rows(data2)}["Tokens per finished task (billed)"]
+    assert row[1:4] == ("5,000 (1 task finished on both paths)",
+                        "2,000 (1 task finished on both paths)", "2.5 times fewer"), row
+    data2["runs"][-1]["success"] = True
+    row = {r[0]: r for r in stage1_rows(data2)}["Tokens per finished task (billed)"]
+    # t: 5,000 and 2,000; long: 27,000 and 300.
+    assert row[1:3] == ("16,000 (2 tasks finished on both paths)",
+                        "1,150 (2 tasks finished on both paths)"), row
+    for r in data2["runs"]:
+        if r["task"] == "t":
+            r["success"] = r["path"] == "screenshot"
+    data2["runs"][-1]["success"] = False
+    row = {r[0]: r for r in stage1_rows(data2)}["Tokens per finished task (billed)"]
+    assert row[1:4] == ("—", "—", "—") and row[5] == "no data", row
+
+    # A step that didn't say its tokens: the mean of those that did, and how many.
+    data3 = load(d)
+    data3["steps"][("pap", "t", 1, 1)]["prompt_tokens"] = None
+    row = {r[0]: r for r in stage1_rows(data3)}["Tokens per step (billed)"]
+    assert row[2] == "1,000 (3 of 4 steps had tokens)", row
+
+    # A scripted run measures no model: no pass or miss on speed, success or tokens.
+    data4 = load(d)
+    data4["meta"]["model"] = "script"
+    res = {r[0]: r[5] for r in stage1_rows(data4)}
+    for k in STAGE1_ROWS[:6]:
+        assert res[k] == SCRIPTED, (k, res[k])
+    assert res["Fallback rate"] == "miss" and res["Laptop cost (idle)"] == "pass", res
 
     # A busy idle helper misses; a scripted run (no tokens) has no token data.
     data["idle"]["pap"] = {"cpu_pct": 0.2, "wakeups": 10.0, "rss_mb": 4, "rss_max_mb": 4, "secs": 60}
@@ -550,11 +670,26 @@ def self_test():
     for label in STAGE1_ROWS:
         assert f"| {label} |" in text, label
     assert text.count("\n| ") == len(STAGE1_ROWS) + 1  # the header and one line a row
-    # An empty folder still prints every row, with no data.
+    # An empty folder still prints every row, each with no data.
     empty = tempfile.mkdtemp(prefix="pap-report-empty-")
     text = render(load(empty), {1})
     for label in STAGE1_ROWS:
         assert f"| {label} |" in text, label
+    res = {r[0]: r[5] for r in stage1_rows(load(empty))}
+    assert set(res.values()) == {"no data"}, res
+
+    # A helper the sampler never found is no data, never "not running".
+    lost = tempfile.mkdtemp(prefix="pap-report-lost-")
+    write_jsonl(os.path.join(lost, "helper", "idle-pap.jsonl"), [
+        {"kind": "end", "t": 15, "reason": "not found"}])
+    row = {r[0]: r for r in stage1_rows(load(lost))}["Laptop cost (idle)"]
+    assert row[2] == "—" and row[5] == "no data", row
+    # Seen, then gone before two samples: not running, which is idle.
+    write_jsonl(os.path.join(lost, "helper", "idle-screenshot.jsonl"), [
+        {"kind": "header", "clk_tck": 100}, {"t": 0, "ticks": 0, "rss_kb": 1, "ctxsw": 0},
+        {"kind": "end", "reason": "gone"}])
+    row = {r[0]: r for r in stage1_rows(load(lost))}["Laptop cost (idle)"]
+    assert row[1:3] == ("not running", "—") and row[5] == "pass", row
     print("report.py self-test OK")
 
 

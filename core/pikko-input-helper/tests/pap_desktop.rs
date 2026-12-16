@@ -522,6 +522,60 @@ fn focused_scope_reads_only_the_focused_window() {
     assert_eq!(names, ["Practice Mail", "Practice Sign in"]);
 }
 
+/// What a settle compares (F28): the focused window read whole, every other
+/// window as its bare node (the same id an All read gives it, nothing else),
+/// and nothing asked of another app. A look: no ids aged, nothing kept.
+#[test]
+fn settle_scope_reads_the_focused_window_and_lists_the_others_bare() {
+    let mut d = Desktop::new();
+    let other = win(2, 76, "org.example.Other", "Practice Sign in", 1);
+    let windows = [other, mail_window()];
+    let look = PapRead {
+        keep: false,
+        ..req(None, PapScope::Settle)
+    };
+    let (u, reader) = read_with(
+        &mut d,
+        &mail_and_login(),
+        &windows,
+        &Guard::default(),
+        &look,
+    );
+    let m = mirror_of(&u);
+    let kids = root_children(&m);
+    assert_eq!(kids.len(), 2);
+    assert_eq!(kids[0].name, "Practice Mail");
+    assert!(!kids[0].children.is_empty());
+    assert_eq!(kids[1].role, Role::Window);
+    assert_eq!(kids[1].name, "", "an unread window's title never leaves");
+    assert_eq!(kids[1].key, None);
+    assert!(kids[1].children.is_empty());
+    let other_bus = |b: &str| b == ":fixture.1";
+    assert!(
+        reader.raw_calls.iter().all(|n| !other_bus(&n.bus)),
+        "the other window was read: {:?}",
+        reader.raw_calls
+    );
+    assert!(reader.detail_calls.iter().all(|(_, n)| !other_bus(&n.bus)));
+    assert!(d.kept_seqs().is_empty(), "a look keeps nothing");
+
+    // The ids are the ones a real read of every window gives.
+    let (all, _) = read_with(
+        &mut d,
+        &mail_and_login(),
+        &windows,
+        &Guard::default(),
+        &req(None, PapScope::All),
+    );
+    let all = mirror_of(&all);
+    let ids = |m: &Mirror| root_children(m).iter().map(|n| n.id).collect::<Vec<_>>();
+    assert_eq!(ids(&m), ids(&all));
+    assert_eq!(
+        serde_json::to_string(&PapScope::Settle).unwrap(),
+        r#""settle""#
+    );
+}
+
 #[test]
 fn app_scope_reads_that_apps_windows() {
     let mut d = Desktop::new();

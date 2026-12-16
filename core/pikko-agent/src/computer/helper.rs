@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::pap::{
-    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate,
+    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
+    PapUpdate,
 };
 
 /// A screen image. `scale` is pixels per point; a point `p` lands on pixel
@@ -210,6 +211,13 @@ struct State {
     allow_shared: Vec<bool>,
     pap: VecDeque<Vec<Vec<u8>>>,
     pap_last: Option<Vec<Vec<u8>>>,
+    /// The tree the last kept read's answer left agentd's copy at.
+    pap_tree: Option<pap_tree::Mirror>,
+    pap_looks: VecDeque<Vec<Vec<u8>>>,
+    pap_look_last: Option<Vec<Vec<u8>>>,
+    /// Settle looks are refused as an older helper refuses a scope it
+    /// can't read.
+    no_looks: bool,
     pap_reads: Vec<PapRead>,
     pap_configs: Vec<PapConfig>,
     /// "config" and "read", in the order they came.
@@ -302,6 +310,18 @@ impl FakeHelper {
     /// the helper can't read app trees, as an old helper does.
     pub fn push_pap(&self, frames: Vec<Vec<u8>>) {
         self.st().pap.push_back(frames);
+    }
+    /// Queues the frames one settle look (`PapScope::Settle`) answers, in
+    /// order; past the last, the last repeats. With none pushed, a settle
+    /// look answers a snapshot of the tree the last other read left.
+    /// Other reads, looks or not, take `push_pap`'s queue.
+    pub fn push_pap_look(&self, frames: Vec<Vec<u8>>) {
+        self.st().pap_looks.push_back(frames);
+    }
+    /// Makes every settle look fail as an older helper's does (it can't
+    /// read the `settle` scope); other reads still answer.
+    pub fn refuse_looks(&self) {
+        self.st().no_looks = true;
     }
     /// What `pap_read` was asked, in order.
     pub fn pap_reads(&self) -> Vec<PapRead> {
@@ -434,17 +454,50 @@ impl InputHelper for FakeHelper {
     async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
         self.check()?;
         let mut s = self.st();
+        let settle = req.scope == PapScope::Settle;
         s.pap_reads.push(req);
         s.pap_calls.push("read");
+        if settle {
+            if s.no_looks {
+                return Err(HelperError::Failed(CANT_READ_TREES.into()));
+            }
+            if let Some(next) = s.pap_looks.pop_front() {
+                s.pap_look_last = Some(next);
+            }
+            if let Some(frames) = &s.pap_look_last {
+                return Ok(PapUpdate {
+                    frames: frames.clone(),
+                });
+            }
+            return match &s.pap_tree {
+                Some(m) => {
+                    let mut strings = pap_schema::StringTable::default();
+                    let parts = m.to_snapshot(&mut strings);
+                    Ok(PapUpdate {
+                        frames: pap_schema::encode_parts(1, &parts),
+                    })
+                }
+                None => Err(HelperError::Failed(CANT_READ_TREES.into())),
+            };
+        }
         if let Some(next) = s.pap.pop_front() {
             s.pap_last = Some(next);
         }
-        match &s.pap_last {
-            Some(frames) => Ok(PapUpdate {
-                frames: frames.clone(),
-            }),
-            None => Err(HelperError::Failed(CANT_READ_TREES.into())),
+        let Some(frames) = s.pap_last.clone() else {
+            return Err(HelperError::Failed(CANT_READ_TREES.into()));
+        };
+        // Follow the tree the answer leaves agentd's copy at.
+        let mut m = s.pap_tree.clone().unwrap_or_default();
+        m.clear_strings();
+        let applied = frames.iter().all(|f| {
+            pap_schema::decode_frame(f, pap_schema::MAX_PART_BYTES)
+                .ok()
+                .is_some_and(|frame| m.apply(&frame).is_ok())
+        });
+        if applied {
+            s.pap_tree = Some(m);
         }
+        Ok(PapUpdate { frames })
     }
     async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
         self.check()?;

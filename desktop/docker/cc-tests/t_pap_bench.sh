@@ -56,13 +56,20 @@ done
 # Every row says what came of its target.
 rows="$(grep -c '^| [A-Z]' "$TMP/report.md")"
 rig_assert_eq "$rows" 11 "a header and the ten stage 1 rows"
-bad="$(grep '^| [A-Z]' "$TMP/report.md" | grep -v '^| Benchmark' | grep -cvE '\| (pass|miss|report only|no data) \|$' || true)"
-rig_assert_eq "$bad" 0 "each row ends in pass, miss, report only or no data"
-# A scripted model says no tokens; the rest are measured.
-for row in "Steps per minute" "Task success rate" "Bytes per step"; do
-  grep -F "| $row |" "$TMP/report.md" | grep -qE '\| (pass|miss|report only) \|$' \
-    || { echo "'$row' has no numbers" >&2; exit 1; }
+bad="$(grep '^| [A-Z]' "$TMP/report.md" | grep -v '^| Benchmark' \
+  | grep -cvE '\| (pass|miss|report only|no data|scripted: not a measurement) \|$' || true)"
+rig_assert_eq "$bad" 0 "each row ends in pass, miss, report only, no data or scripted"
+# A scripted model measures no model: its speed and success rows have
+# numbers but no verdict, and it says no tokens.
+for row in "Steps per minute" "Task success rate"; do
+  grep -F "| $row |" "$TMP/report.md" | grep -qE '[0-9].*\| scripted: not a measurement \|$' \
+    || { echo "'$row' has no numbers, or a verdict" >&2; exit 1; }
 done
+grep -F "| Bytes per step |" "$TMP/report.md" | grep -qE '\| report only \|$' \
+  || { echo "'Bytes per step' has no numbers" >&2; exit 1; }
+# The PAP settle's own reads are counted and shown.
+grep -F "| Steps per minute |" "$TMP/report.md" | grep -q "reads taking" \
+  || { echo "the settle's reads are not shown" >&2; exit 1; }
 echo "ok: scripted_bench_prints_every_stage1_row"
 
 # ---- both_paths_logged_every_task
@@ -95,7 +102,7 @@ for word in Bluetooth Apply "friend@example.org" "Practice note" Subject Send "I
   fi
 done
 rig_assert_eq "$(jq -r 'keys | join(",")' "$OUT/steps.jsonl" | sort -u)" \
-  "act_ms,fallback,model_ms,path,picture,prompt_tokens,read_ms,redact_ms,run,screen_bytes,settle_ms,step,task" \
+  "act_ms,fallback,model_ms,path,picture,prompt_tokens,read_ms,redact_ms,run,screen_bytes,settle_changes,settle_ms,settle_read_ms,settle_reads,step,task" \
   "every line has the timing fields and nothing else"
 echo "ok: bench_log_holds_no_screen_text"
 
@@ -109,6 +116,8 @@ for path in screenshot pap; do
   # 5 s at 10 Hz.
   [ "$n" -ge 30 ] || { echo "$f has $n samples" >&2; cat "$f" >&2; exit 1; }
   rig_assert_eq "$(jq -r 'select(.kind == "end") | .reason' "$f")" time "the idle sample ran its time"
+  rig_assert_eq "$(jq -r 'select(.ticks != null) | (.tids | type)' "$f" | sort -u)" object \
+    "each sample counts switches per thread"
 done
 grep -F "| Laptop cost (idle) |" "$TMP/report.md" | grep -q "wakeups/s" || { echo "no idle numbers" >&2; exit 1; }
 echo "ok: helper_sampled_working_and_idle"

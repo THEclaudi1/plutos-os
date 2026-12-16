@@ -51,7 +51,16 @@ runs in CI or in a container; the script refuses there.
 The harness uses the running agentd and whatever cloud vision model it already
 uses. It never reads, prints or logs a key. It opens the practice pages on
 your desktop, so leave the mouse and keyboard alone while it runs: any input
-pauses the session. When it ends it puts your `config.toml` back as it was.
+pauses the session. When it ends, or on Ctrl-C or `kill`, it puts your
+`config.toml` back as it was.
+
+**If it is killed with SIGKILL** (`kill -9`, or the machine stops), it can't
+clean up: `config.toml` keeps the `[pap]` keys it set (`bench_log`,
+`bench_task`, `bench_run`, `text_loop` and `interim`), and every session goes
+on writing its timings to `bench_log`. To undo it, copy back the saved file
+the script named when it started
+(`$TMPDIR/pap-bench.XXXXXX/config.toml.orig`), or delete those lines from
+the `[pap]` table yourself, then restart agentd.
 The practice app needs Python's GTK 4 and WebKitGTK 6 bindings
 (`python3-gi`, `gir1.2-gtk-4.0`, `gir1.2-webkit-6.0`).
 
@@ -109,7 +118,8 @@ The bench log has one line per step (`computer::bench::StepTiming`):
 
 ```json
 {"path":"pap","task":"list-150","run":1,"step":3,"read_ms":1.5,"redact_ms":0.3,
- "model_ms":640.0,"act_ms":4.0,"settle_ms":180.0,"prompt_tokens":321,
+ "model_ms":640.0,"act_ms":4.0,"settle_ms":180.0,"settle_reads":4,
+ "settle_read_ms":120.5,"settle_changes":1,"prompt_tokens":321,
  "screen_bytes":77,"picture":false,"fallback":null}
 ```
 
@@ -131,6 +141,11 @@ The bench log has one line per step (`computer::bench::StepTiming`):
 - **act_ms:** checking and doing the action.
 - **settle_ms:** the PAP loop's wait for the screen to settle. The screenshot
   loop has none.
+- **settle_reads, settle_read_ms, settle_changes:** inside `settle_ms`, the
+  settle's reads of the screen: how many, how long they took, and how many
+  found the screen changed. A settle reads with a look (`PapScope::Settle`:
+  the focused window, and the other windows by id only), so the next step's
+  `read_ms` is a real read of the whole desktop.
 - **screen_bytes:** what the step sent about the screen. On the screenshot
   path, that is the PNG and the element list. On the PAP path, it is the
   outline or diff text, plus any picture.
@@ -159,9 +174,12 @@ These hold the samples from `sample_helper.py`.
 
 - **CPU:** `utime + stime` from `/proc/<pid>/stat`.
 - **Memory:** `VmRSS` from `/proc/<pid>/status`.
-- **Wakeups:** voluntary plus nonvoluntary context switches, summed over
-  `/proc/<pid>/task/*/status`. `/proc/<pid>/status` alone counts only the main
-  thread, which misses the tokio workers.
+- **Wakeups:** voluntary plus nonvoluntary context switches, read per thread
+  from `/proc/<pid>/task/*/status` (`tids`). `/proc/<pid>/status` alone counts
+  only the main thread, which misses the tokio workers. report.py takes each
+  thread's own change, so threads that start or end don't skew it.
+- **The end line** says why sampling stopped: `stopped`, `time`, `gone` (the
+  helper was seen, then went) or `not found` (it never showed; no header).
 
 ### `meta.json`
 
@@ -183,15 +201,15 @@ the last picture it was shown: practice-app text only, for debugging a script.
 
 | Row | How |
 |---|---|
-| Tokens per step (billed) | Mean prompt tokens per step |
+| Tokens per step (billed) | Mean prompt tokens over the steps that said them; when not all did, the cell says how many |
 | Tokens per step (screen) | Billed minus the run's fixed part (never below 0) |
-| Tokens per finished task | Sum over a successful run's steps, mean over those runs. Billed and screen, as above |
-| Steps per minute | 60,000 over the mean step time. A step's time is read + build + model + action + settle. The time waiting for the person is not counted |
+| Tokens per finished task | Sum over a successful run's steps, mean per task over its successful runs, then mean over the tasks finished on both paths only (the cell says how many). Billed and screen, as above |
+| Steps per minute | 60,000 over the mean step time. A step's time is read + build + model + action + settle. The settle's own reads (how many, how long, how many changes) show inside it. The time waiting for the person is not counted |
 | Task success rate | Successful runs out of runs |
 | Fallback rate | PAP steps that sent a picture or had a `fallback`, out of PAP steps |
 | Bytes per step | Mean `screen_bytes` |
-| Laptop cost (working) | CPU % (ticks over time), mean and peak RSS, and wakeups per second, while sessions ran |
-| Laptop cost (idle) | The same, with no session |
+| Laptop cost (working) | CPU as % of one core (ticks over time), mean and peak RSS, and wakeups per second, while sessions ran |
+| Laptop cost (idle) | The same, with no session. A helper seen and then gone is "not running"; one never found is no data |
 
 **Targets**
 
@@ -201,10 +219,12 @@ the last picture it was shown: practice-app text only, for debugging a script.
 | Steps per minute | At least 5 times | PAP ÷ screenshot ≥ 5 |
 | Success | Not below the baseline | PAP rate ≥ screenshot rate |
 | Fallback | Zero guessed points when the target has a node | No `guessed_point` |
-| Idle | Idle unless something changes | Every idle sample is at most 1% CPU and at most 1 wakeup a second |
+| Idle | Idle unless something changes | Each path's idle helper is at most 1% of one core and at most 1 wakeup a second, or not running |
 
 Bytes and working cost are report only. A row with nothing to go on says
-"no data"; the scripted model, for example, reports no tokens.
+"no data"; the scripted model, for example, reports no tokens. A scripted
+run (`--model script`) measures no model, so its speed, success and token
+rows say "scripted: not a measurement" in place of pass or miss.
 
 `--stage 2` prints the fallback row. `--stage 3` prints the laptop cost rows,
 plus the stage 3 rows that this harness doesn't measure yet, which say so.

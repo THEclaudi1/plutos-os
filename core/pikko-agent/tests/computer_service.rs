@@ -1943,8 +1943,15 @@ async fn pap_dump_during_a_session_is_a_pure_look_beside_it() {
     let look = reads.last().unwrap();
     assert!(!look.keep, "a pure look");
     assert_eq!(look.since, None);
+    // The session's own reads keep, but for its settles' looks.
+    let settle = |q: &&pikko_agent::computer::pap::PapRead| {
+        q.scope == pikko_agent::computer::pap::PapScope::Settle
+    };
     assert!(
-        reads[..before].iter().all(|q| q.keep),
+        reads[..before]
+            .iter()
+            .filter(|q| !settle(q))
+            .all(|q| q.keep),
         "the session's own reads keep"
     );
     assert_eq!(
@@ -1963,6 +1970,7 @@ async fn pap_dump_during_a_session_is_a_pure_look_beside_it() {
     assert!(
         after[before + 1..]
             .iter()
+            .filter(|q| !settle(q))
             .all(|q| q.keep && q.since == Some(10)),
         "{after:?}"
     );

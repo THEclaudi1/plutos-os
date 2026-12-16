@@ -185,10 +185,12 @@ pub fn focused_window(m: &Mirror) -> Option<u64> {
 }
 
 /// What a settle compares between two reads (F28): the top-level windows
-/// (ids, titles, whether hidden), where the focus is, and the focused
-/// window's own part of the tree. A window opening, closing or retitled,
-/// and the focus moving, are changes; a clock ticking in a window behind
-/// is not.
+/// (ids, titles, whether hidden; a settle's look sends a window behind as
+/// its id alone), where the focus is, and the focused window's own part of
+/// the tree. A window opening, closing or retitled, and the focus moving,
+/// are changes; a clock ticking in a window behind is not, and nor is
+/// anything on the shell's own surfaces (the session-status bar, the
+/// privacy indicator), which change because the session runs.
 #[derive(Debug, Clone)]
 pub struct SettleView {
     windows: Vec<(u64, String, bool)>,
@@ -202,9 +204,12 @@ impl SettleView {
         let windows = m
             .root()
             .map(|r| {
+                // Windows only: the shell's own surfaces and the protected
+                // panes (role Pane) change because a session runs.
                 r.children
                     .iter()
                     .filter_map(|c| m.node(*c))
+                    .filter(|w| w.role == Role::Window)
                     .map(|w| (w.id, w.name.clone(), w.states.contains(States::HIDDEN)))
                     .collect()
             })

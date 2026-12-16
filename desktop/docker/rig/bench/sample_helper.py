@@ -7,13 +7,14 @@
 Linux only: it reads /proc. Every 1/hz seconds it appends one JSON line:
 
   {"t": <monotonic s>, "ticks": <utime + stime>, "rss_kb": <VmRSS>,
-   "ctxsw": <voluntary + nonvoluntary context switches>, "threads": <n>}
+   "ctxsw": <voluntary + nonvoluntary context switches>, "threads": <n>,
+   "tids": {"<tid>": <that thread's switches>, ...}}
 
 utime and stime come from /proc/<pid>/stat (the whole process). The context
-switches (the wakeups) are summed over /proc/<pid>/task/<tid>/status, since
-/proc/<pid>/status counts the main thread only; a thread that ends takes its
-count with it, so report.py never lets a total go down. VmRSS comes from
-/proc/<pid>/status.
+switches (the wakeups) are read per thread from /proc/<pid>/task/<tid>/status,
+since /proc/<pid>/status counts the main thread only. report.py takes each
+thread's own change between samples, so a thread that ends or starts never
+skews the count; "ctxsw" is their total. VmRSS comes from /proc/<pid>/status.
 
 The first line is a header ({"kind": "header", "clk_tck", "hz", "pid"}), the
 last an end line ({"kind": "end", "reason": "stopped" | "gone" | "time" |
@@ -86,16 +87,16 @@ def sample(pid):
     f = stat_fields(pid)
     ticks = int(f[11]) + int(f[12])  # utime, stime (fields 14 and 15)
     rss = status_value(f"/proc/{pid}/status", "VmRSS")
-    ctxsw = threads = 0
+    tids = {}
     for tid in os.listdir(f"/proc/{pid}/task"):
         p = f"/proc/{pid}/task/{tid}/status"
         try:
-            ctxsw += status_value(p, "voluntary_ctxt_switches")
-            ctxsw += status_value(p, "nonvoluntary_ctxt_switches")
-            threads += 1
+            tids[tid] = (status_value(p, "voluntary_ctxt_switches")
+                         + status_value(p, "nonvoluntary_ctxt_switches"))
         except OSError:
             pass  # the thread ended meanwhile
-    return {"t": time.monotonic(), "ticks": ticks, "rss_kb": rss, "ctxsw": ctxsw, "threads": threads}
+    return {"t": time.monotonic(), "ticks": ticks, "rss_kb": rss, "ctxsw": sum(tids.values()),
+            "threads": len(tids), "tids": tids}
 
 
 def main():

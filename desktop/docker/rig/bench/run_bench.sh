@@ -141,6 +141,9 @@ cleanup() {
   rm -rf "$TMP"
 }
 trap cleanup EXIT
+# Ctrl-C or a kill still puts the person's config back (EXIT runs cleanup).
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # ---------------------------------------------------------------- setup
 
@@ -188,6 +191,7 @@ else
   else
     : >"$CONFIG_BACKUP"
   fi
+  echo "run_bench: your config.toml is saved at $CONFIG_BACKUP until the bench ends" >&2
 fi
 export PIKKO
 
@@ -380,7 +384,7 @@ run_one() { # TASK PAGE GOAL PATH RUN
           "$PIKKO" decline "$id" >/dev/null 2>&1 || true
         fi
       fi
-      sleep 0.2
+      sleep 1 # 1 Hz: the bench's own polling stays out of the numbers
     done
     stop_pid "$SAMPLER_PID"
     SAMPLER_PID=""

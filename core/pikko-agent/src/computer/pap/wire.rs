@@ -50,6 +50,11 @@ pub enum PapScope {
     App(String),
     /// Every on-screen window.
     All,
+    /// What a settle compares (F28): the focused window read as in
+    /// `Focused`, and every other on-screen window as its bare window node
+    /// (its id, nothing else; nothing is asked of its app). The shell's
+    /// surfaces are left out. Sent as a look (`keep` false), so no id ages.
+    Settle,
 }
 
 /// The helper's answer: frames of the merged desktop tree.
