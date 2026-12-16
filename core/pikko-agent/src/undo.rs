@@ -1779,8 +1779,9 @@ pub fn note_task_step(snap: &mut Snapshot, files: &[String]) {
 }
 
 /// How many of the files a task copy would put back were changed after the
-/// agent's last step touched them (by the person or another app). A file
-/// that is only new since is not counted: undo leaves it alone.
+/// agent's last step that touched them (by the person, another app, or a
+/// step with no copy): files, not items, so a folder counts each file in
+/// it. A file that is only new since is not counted: undo leaves it alone.
 /// Blocking: run it off the async threads.
 pub fn task_changed_since(snap: &Snapshot) -> usize {
     let SnapshotKind::TaskFiles { items, .. } = &snap.kind else {
@@ -1789,32 +1790,40 @@ pub fn task_changed_since(snap: &Snapshot) -> usize {
     items
         .iter()
         .filter(|i| i.touched)
-        .filter(|i| {
+        .map(|i| {
             let Some(after) = &i.after else {
-                return false;
+                return 0;
             };
             let now = state_of(&i.path, false);
             if after.is_empty() {
                 // Nothing was there after the step; something is now.
-                return !now.is_empty();
+                return now
+                    .iter()
+                    .filter(|n| !n.dir)
+                    .count()
+                    .max(usize::from(!now.is_empty()));
             }
-            after.iter().any(|was| {
-                let Some(is) = now.iter().find(|n| n.rel == was.rel) else {
-                    return true;
-                };
-                if is.dir != was.dir {
-                    return true;
-                }
-                if is.dir {
-                    return false;
-                }
-                if is.size != was.size {
-                    return true;
-                }
-                is.modified != was.modified && file_hash(&joined(&i.path, &is.rel)) != was.hash
-            })
+            after
+                .iter()
+                .filter(|was| {
+                    let Some(is) = now.iter().find(|n| n.rel == was.rel) else {
+                        // A file that went (a folder's files count each).
+                        return !was.dir;
+                    };
+                    if is.dir != was.dir {
+                        return true;
+                    }
+                    if is.dir {
+                        return false;
+                    }
+                    if is.size != was.size {
+                        return true;
+                    }
+                    is.modified != was.modified && file_hash(&joined(&i.path, &is.rel)) != was.hash
+                })
+                .count()
         })
-        .count()
+        .sum()
 }
 
 /// Puts the files a task's steps touched back as they were copied, newest

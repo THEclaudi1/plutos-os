@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use async_trait::async_trait;
 
-use crate::computer::pap::undo::{Cover, ScreenChanges, ScreenStep};
+use crate::computer::pap::undo::{CANT_UNDO_THIS, Cover, ScreenChanges, ScreenStep};
 use crate::events::EventHub;
 use crate::ipc::{ChangeKind, ChangeWhat, Response, Settled};
 use crate::journal::{RUN, RunCtx, current_run};
@@ -378,6 +378,11 @@ impl Executor {
 
     fn purge_expired(&self) {
         let (ttl, now) = (self.ttl, self.now());
+        // Undo questions nobody answered in time are dropped too.
+        self.undo_questions
+            .lock()
+            .unwrap()
+            .retain(|_, (_, asked)| now.saturating_duration_since(*asked) <= ttl);
         let gone: Vec<Uuid> = {
             let mut pending = self.pending.lock().unwrap();
             let ids: Vec<Uuid> = pending
@@ -894,15 +899,18 @@ impl Executor {
     /// The question an undo asks before putting a task's files back over
     /// `n` that changed after the task.
     fn ask_undo(&self, change_id: Uuid, summary: &str, n: usize, first: Option<&str>) -> ExecError {
+        self.purge_expired();
         let id = Uuid::new_v4();
         self.undo_questions
             .lock()
             .unwrap()
             .insert(id, (change_id, self.now()));
+        // Who changed them isn't known (the person, another app, or an
+        // agent step with no copy): only that they changed after it.
         let files = if n == 1 {
-            "1 file it changed was".to_string()
+            "1 of those files".to_string()
         } else {
-            format!("{n} files it changed were")
+            format!("{n} of those files")
         };
         let app = first.map_or(String::new(), |why| {
             format!("The app couldn't take it back itself ({why}). ")
@@ -910,7 +918,7 @@ impl Executor {
         ExecError::UndoNeedsYes {
             id,
             question: format!(
-                "{app}To put back \"{summary}\" I'd put every file the task changed back as it was before the task began, but {files} changed again since. Those later changes would go to the safe folder, kept for {STAGING_KEEP_DAYS} days. Put it back anyway?"
+                "{app}To put back \"{summary}\" I'd put every file the task changed back as it was before the task began, but {files} changed since the agent's step. Those later changes would go to the safe folder, kept for {STAGING_KEEP_DAYS} days. Put it back anyway?"
             ),
         }
     }
@@ -1287,9 +1295,14 @@ impl ScreenChanges for ExecutorScreen {
             ),
             None => (copy, None),
         };
+        // One that can't be put back says so where the person looks.
+        let summary = match &snapshot {
+            Some(_) => step.label,
+            None => format!("{}. {CANT_UNDO_THIS}", step.label),
+        };
         let entry = HistoryEntry {
             at: SystemTime::now(),
-            summary: step.label,
+            summary,
             kind: ChangeKind::Files,
             snapshot,
             change_id: step.change_id,

@@ -15,7 +15,7 @@ use super::helper::{
     BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
 };
 use super::pap::read::{fence, read_window};
-use super::pap::undo::{NoChanges, ScreenChanges, ScreenStep, ScreenToken};
+use super::pap::undo::{CANT_UNDO_THIS, NoChanges, ScreenChanges, ScreenStep, ScreenToken};
 use super::pap::{
     CANT_INVOKE, CANT_READ_TREES, PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
     PapSettings, PapUpdate, SettleView, TextContext, Turn, focused_window, hidden_elements,
@@ -1275,9 +1275,43 @@ impl Session {
             &deps.never_show,
             &deps.policy,
         );
+        // The tree judged: the helper acts only while the node is as it was.
+        let pap_seq = view.mirror.seq();
+        // Undo (Task 17a): the files a change may touch go into the task's
+        // copy before any question, so one question says all of it.
+        let plan = match &verdict {
+            Verdict::Allow | Verdict::AskFirst { .. }
+                if !matches!(action, ComputerAction::ReadText { .. }) =>
+            {
+                plan_pap(&action, &view.mirror, &view.refs, &deps.never_show).ok()
+            }
+            _ => None,
+        };
+        let mut undo = StepUndo::default();
+        if let Some(p) = &plan
+            && p.risk >= Risk::Change
+            && !p.cant_undo
+        {
+            undo = self.step_undo(deps, p, pap_seq).await?;
+        }
+        // Its undo would be neither its app's token nor the copy: a yes
+        // first, saying so, whatever its descriptor says.
+        let verdict = match (verdict, &undo.limited, &plan) {
+            (Verdict::Allow, Some(why), Some(p)) => Verdict::AskFirst {
+                preview: format!("{}. {LIMITED_UNDO} {why}", p.preview),
+            },
+            (Verdict::AskFirst { preview }, Some(why), _) => Verdict::AskFirst {
+                preview: format!("{preview}. {LIMITED_UNDO} {why}"),
+            },
+            (v, _, _) => v,
+        };
         let verdict = match verdict {
             Verdict::AskFirst { preview } if approved.contains(&preview) => Verdict::Allow,
             v => v,
+        };
+        let Some(view) = &self.pap else {
+            self.log(format!("Skipped: {NO_TREE}"));
+            return Ok(());
         };
         match verdict {
             Verdict::Allow => {}
@@ -1327,58 +1361,13 @@ impl Session {
             self.log(text);
             return Ok(());
         }
-        let plan = match plan_pap(&action, &view.mirror, &view.refs, &deps.never_show) {
-            Ok(p) => p,
+        let Some(plan) = plan else {
             // judge_pap_in allowed it, so this can't happen; skip it all the same.
-            Err(_) => {
-                self.log(format!("Skipped: {}", super::rules::CANT_DO_THAT));
-                return Ok(());
-            }
+            self.log(format!("Skipped: {}", super::rules::CANT_DO_THAT));
+            return Ok(());
         };
-        // The tree judged: the helper acts only while the node is as it was.
-        let pap_seq = view.mirror.seq();
-        // Undo (Task 17a): a change or more has a change id, and the files
-        // it may change are in the task's copy before it runs.
+        // A change or more has a change id, the one its invoke carries.
         let change_id = uuid::Uuid::new_v4();
-        let mut document: Option<String> = None;
-        let mut covered = false;
-        let mut files: Vec<String> = Vec::new();
-        // A step whose question said it can't be undone is never put back.
-        if plan.risk >= Risk::Change && !plan.cant_undo {
-            let (documents, targets, unknown) = step_files(deps, &plan, pap_seq).await?;
-            document = documents.first().cloned();
-            let cover = deps
-                .changes
-                .cover(self.task.as_deref(), &documents, &targets, &self.goal)
-                .await;
-            // A new copy after the last one was put back: later steps use it.
-            if cover.task.is_some() {
-                self.task = cover.task.clone();
-            }
-            let named = !documents.is_empty() || !targets.is_empty();
-            covered = named && unknown.is_none() && cover.limited.is_none() && cover.task.is_some();
-            files = documents.into_iter().chain(targets).collect();
-            // Its undo would be neither its app's token nor the copy: a yes
-            // first, saying so, whatever its descriptor says.
-            if !covered && plan.undo != Some(UndoKind::App) {
-                let why = unknown
-                    .or(cover.limited)
-                    .unwrap_or_else(|| UNKNOWN_FILES.to_string());
-                let preview = format!("{}. {LIMITED_UNDO} {why}", plan.preview);
-                if !approved.contains(&preview) {
-                    let id = self.next_id;
-                    self.next_id += 1;
-                    self.log(format!("Asked you first: {preview}"));
-                    self.pending = Some(Pending {
-                        action,
-                        preview: preview.clone(),
-                        agreed: approved.to_vec(),
-                    });
-                    self.state = SessionState::WaitingApproval { id, preview };
-                    return Ok(());
-                }
-            }
-        }
         let h = &deps.helper;
         // Last checks, as for any action: the person's own input, Stop, Pause.
         if h.user_active_since(step_start).await? {
@@ -1416,19 +1405,21 @@ impl Session {
             Ok(PapInvokeOutcome::FellBack(_) | PapInvokeOutcome::Failed(_)) => Some(None),
             _ => None,
         };
+        // A change with no way back says so, in the log and the history.
+        let mut no_undo = false;
         if let Some(token) = did
             && plan.risk >= Risk::Change
         {
             let mut step = screen_step(
                 &plan,
                 change_id,
-                document.as_deref(),
+                undo.document.as_deref(),
                 token,
                 self.task.clone(),
             );
-            step.covered = covered;
-            step.files = files;
-            deps.changes.record(step).await;
+            step.covered = undo.covered;
+            step.files = std::mem::take(&mut undo.files);
+            no_undo = deps.changes.record(step).await.is_none();
         }
         let mut text = match answer {
             Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
@@ -1457,11 +1448,47 @@ impl Session {
         if converted {
             text = format!("{text} (a click turned into a press)");
         }
+        if no_undo {
+            text = format!("{text}. {CANT_UNDO_THIS}");
+        }
         if !approved.is_empty() {
             text = format!("You said yes, so: {text}");
         }
         self.log(text);
         Ok(())
+    }
+
+    /// What a change's undo will be (Task 17a): the files it may touch,
+    /// put in the task's copy now, and whether that copy covers it. A
+    /// new copy started after the last one was put back is used from now.
+    async fn step_undo(
+        &mut self,
+        deps: &SessionDeps,
+        plan: &PapPlan,
+        pap_seq: u64,
+    ) -> Result<StepUndo, HelperError> {
+        let (documents, targets, unknown) = step_files(deps, plan, pap_seq).await?;
+        let cover = deps
+            .changes
+            .cover(self.task.as_deref(), &documents, &targets, &self.goal)
+            .await;
+        if cover.task.is_some() {
+            self.task = cover.task.clone();
+        }
+        let named = !documents.is_empty() || !targets.is_empty();
+        let covered = named && unknown.is_none() && cover.limited.is_none() && cover.task.is_some();
+        // An app's token is its undo: no question for that.
+        let limited = (!covered && plan.undo != Some(UndoKind::App)).then(|| {
+            unknown
+                .or(cover.limited)
+                .unwrap_or_else(|| UNKNOWN_FILES.to_string())
+        });
+        Ok(StepUndo {
+            document: documents.first().cloned(),
+            covered,
+            files: documents.into_iter().chain(targets).collect(),
+            limited,
+        })
     }
 
     /// Handles Stop, Pause and Resume from the bar or keyboard, in the order
@@ -1618,6 +1645,8 @@ fn screen_step(
         None => plan.label.clone(),
     };
     let window_key = plan.window.as_ref().and_then(|(_, k)| k.clone());
+    // A step its question said can't be undone never offers its token.
+    let token = token.filter(|_| !plan.cant_undo);
     let token = match (plan.undo, plan.app(), window_key, token) {
         (Some(UndoKind::App), Some(app), Some(window_key), Some(token)) if !token.is_empty() => {
             Some(ScreenToken {
@@ -1638,6 +1667,20 @@ fn screen_step(
         covered: false,
         files: Vec::new(),
     }
+}
+
+/// What a change's undo will be, worked out before it runs.
+#[derive(Default)]
+struct StepUndo {
+    /// The first document open in its window, for the history's label.
+    document: Option<String>,
+    /// Every file it may change is in the task's copy.
+    covered: bool,
+    /// The files it may change (paths).
+    files: Vec<String>,
+    /// Why its undo is limited, when it would be neither a token nor the
+    /// copy: the question says so.
+    limited: Option<String>,
 }
 
 /// Why a change's undo is limited when its files can't be told.

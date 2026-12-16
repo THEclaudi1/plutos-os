@@ -110,6 +110,9 @@ pub trait ScreenChanges: Send + Sync {
 /// and nothing can be put back.
 pub struct NoChanges;
 
+/// What the log and the history say for a change that has no undo.
+pub const CANT_UNDO_THIS: &str = "I can't undo this one.";
+
 /// What [`NoChanges`] says it couldn't do.
 pub const NO_UNDO_HERE: &str = "I can't keep a copy of the files to undo with here.";
 

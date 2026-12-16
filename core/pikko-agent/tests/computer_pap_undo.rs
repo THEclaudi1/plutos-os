@@ -88,7 +88,8 @@ fn verb(
 ///   `sheet.export_pdf` (change, files undo), and 7 "Apply", a plain button;
 /// - 3, Files: `files.rename` (change, files), `files.open` (change, no
 ///   undo), `files.move_to_bin` (delete, files), all taking a file token;
-/// - 4, Notes: `notes.new` (change, app) and `notes.undo`.
+/// - 4, Notes: `notes.new` (change, app), `notes.undo`, and `notes.share`
+///   ("Send to class": change and app undo by the app, send by Plutos).
 fn tree() -> Mirror {
     let window = |id, app: &str, name: &str, x, actions: Vec<u32>, children: Vec<u64>| Node {
         key: Some(format!("window.{app}")),
@@ -108,7 +109,7 @@ fn tree() -> Mirror {
         },
         window(2, SHEETS, "Marks.xlsx", 0, vec![100, 101, 102], vec![7, 8]),
         window(3, FILES, "Search", 400, vec![110, 111, 112], vec![]),
-        window(4, NOTES, "Notes", 800, vec![120, 121], vec![]),
+        window(4, NOTES, "Notes", 800, vec![120, 121, 122], vec![]),
         Node {
             key: Some("apply".into()),
             name: "Apply".into(),
@@ -191,6 +192,15 @@ fn tree() -> Mirror {
             UndoKind::None,
             vec![text_param("token")],
         ),
+        // The app calls it a change it can undo; its words say send.
+        verb(
+            122,
+            "notes.share",
+            "Send to class",
+            Risk::Change,
+            UndoKind::App,
+            vec![],
+        ),
     ]);
     m
 }
@@ -264,6 +274,13 @@ impl Rig {
 }
 
 fn rig_with(caps: Option<(u64, usize)>) -> Rig {
+    rig_full(caps, None)
+}
+
+/// The executor's clock, for a test that moves time on.
+type Clock = Arc<dyn Fn() -> std::time::Instant + Send + Sync>;
+
+fn rig_full(caps: Option<(u64, usize)>, clock: Option<Clock>) -> Rig {
     let dir = TempDir::new().unwrap();
     let home = dir.path().join("home");
     let staging = dir.path().join("staging");
@@ -276,7 +293,10 @@ fn rig_with(caps: Option<(u64, usize)>) -> Rig {
     }
     let slot = Arc::new(AppUndoSlot::default());
     let undo = RoutedUndo::staging(Box::new(store)).with_app_undo(slot.clone());
-    let exec = Executor::new(Policy::defaults(), Registry::new(), Box::new(undo));
+    let mut exec = Executor::new(Policy::defaults(), Registry::new(), Box::new(undo));
+    if let Some(c) = clock {
+        exec = exec.with_clock(c);
+    }
     let app = Arc::new(FakeAppUndo::default());
     let as_dyn: Arc<dyn AppUndo> = app.clone();
     slot.set(&as_dyn);
@@ -1062,32 +1082,6 @@ async fn app_undo_over_the_cap_whose_token_fails_says_so() {
 }
 
 #[tokio::test]
-async fn a_change_with_neither_token_nor_copy_asks_first() {
-    // Moving to the bin asks (delete); a file nobody can name asks again,
-    // saying undo is limited, before anything is done.
-    let r = rig();
-    let mut s = session();
-    let st = step(
-        &r,
-        &mut s,
-        VERB,
-        app_verb("#3", "files.move_to_bin", json!({"file": "tokX"})),
-    )
-    .await;
-    assert!(matches!(st, SessionState::WaitingApproval { .. }), "{st:?}");
-    let st = say_yes(&r, &mut s).await;
-    let SessionState::WaitingApproval { preview, .. } = st else {
-        panic!("its undo would be nothing: asks: {st:?}");
-    };
-    assert!(preview.contains(LIMITED_UNDO), "{preview}");
-    assert!(r.helper.invokes().is_empty(), "nothing before that yes");
-    say_yes(&r, &mut s).await;
-    assert_eq!(r.helper.invokes().len(), 1);
-    let last = r.screen_history().last().unwrap().clone();
-    assert!(!undoable(&r, last.change_id), "nothing to put it back with");
-}
-
-#[tokio::test]
 async fn a_step_said_to_be_final_is_never_listed_as_undoable() {
     let r = rig();
     let f = r.file("Essay.odt", "text");
@@ -1178,9 +1172,10 @@ async fn a_file_edited_after_the_task_asks_before_undo() {
         panic!("a later edit: a question first");
     };
     assert!(
-        question.contains("1 file it changed was changed again"),
+        question.contains("1 of those files changed since the agent's step"),
         "{question}"
     );
+    assert!(!question.contains("you changed"), "{question}");
     assert!(question.contains("7 days"), "{question}");
     assert!(question.ends_with('?'), "{question}");
     // Nothing was touched yet, and it is still undoable.
@@ -1335,4 +1330,147 @@ async fn undo_never_writes_through_a_folder_that_became_a_link() {
         fs::symlink_metadata(elsewhere.join("Marks.xlsx")).is_err(),
         "nothing was written through the link"
     );
+}
+
+// ---- fix round 2: steps Plutos can't undo say so -----------------------------------------------
+
+/// The session's log lines.
+fn log_of(s: &Session) -> Vec<String> {
+    s.steps().iter().map(|l| l.text.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_token_from_a_step_plutos_calls_final_is_never_offered() {
+    let r = rig();
+    let mut s = session();
+    // The app says change with its own undo; Plutos reads "send".
+    let st = step(&r, &mut s, VERB, app_verb("#4", "notes.share", json!({}))).await;
+    let SessionState::WaitingApproval { preview, .. } = st else {
+        panic!("send asks first: {st:?}");
+    };
+    assert!(preview.ends_with(CANT_UNDO), "{preview}");
+    r.helper.push_invoke(done(Some(b"notes-share-1")));
+    say_yes(&r, &mut s).await;
+    let hist = r.screen_history();
+    assert_eq!(hist.len(), 1);
+    assert!(hist[0].snapshot.is_none(), "its token is not an undo");
+    assert!(!undoable(&r, hist[0].change_id));
+    assert_eq!(hist[0].summary, "Send to class. I can't undo this one.");
+    let last = log_of(&s).last().cloned().unwrap();
+    assert!(last.ends_with("I can't undo this one."), "{last}");
+    assert!(r.exec.undo_change(hist[0].change_id).await.is_err());
+    assert!(r.app.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_step_with_no_undo_says_so_in_the_log_and_history() {
+    let r = rig();
+    let mut s = session();
+    // An app-undo step that came back without a token, with no files known.
+    r.helper.push_invoke(done(None));
+    step(&r, &mut s, VERB, app_verb("#4", "notes.new", json!({}))).await;
+    let hist = r.screen_history();
+    assert!(!undoable(&r, hist[0].change_id));
+    assert_eq!(hist[0].summary, "New note. I can't undo this one.");
+    let last = log_of(&s).last().cloned().unwrap();
+    assert!(last.ends_with(". I can't undo this one."), "{last}");
+    // One that can be put back says nothing of the kind.
+    r.helper.push_invoke(done(Some(b"notes-2")));
+    step(&r, &mut s, VERB, app_verb("#4", "notes.new", json!({}))).await;
+    let hist = r.screen_history();
+    assert_eq!(hist[1].summary, "New note");
+    let last = log_of(&s).last().cloned().unwrap();
+    assert!(!last.contains("can't undo"), "{last}");
+}
+
+#[tokio::test]
+async fn a_change_with_neither_token_nor_copy_asks_once() {
+    // Moving to the bin asks (delete); a file nobody can name makes its
+    // undo limited, and the same one question says so.
+    let r = rig();
+    let mut s = session();
+    let st = step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#3", "files.move_to_bin", json!({"file": "tokX"})),
+    )
+    .await;
+    let SessionState::WaitingApproval { preview, .. } = st else {
+        panic!("delete asks: {st:?}");
+    };
+    assert!(
+        preview.contains(LIMITED_UNDO),
+        "one question says both: {preview}"
+    );
+    assert!(r.helper.invokes().is_empty(), "nothing before the yes");
+    say_yes(&r, &mut s).await;
+    assert_eq!(r.helper.invokes().len(), 1, "one yes was enough");
+    let last = r.screen_history().last().unwrap().clone();
+    assert!(!undoable(&r, last.change_id), "nothing to put it back with");
+}
+
+#[tokio::test]
+async fn the_question_counts_files_not_folders() {
+    let r = rig();
+    r.file("Physics/a.txt", "a");
+    r.file("Physics/b.txt", "b");
+    r.file("Physics/c.txt", "c");
+    let folder = r.home.join("Physics").to_string_lossy().into_owned();
+    r.helper.set_documents(3, vec![folder]);
+    let a = r.home.join("Physics/a.txt").to_string_lossy().into_owned();
+    r.helper.set_file_token("tokA", &a);
+    let mut s = session();
+    let (from, to) = (a.clone(), r.home.join("Physics/a2.txt"));
+    r.helper
+        .push_invoke_doing(done(None), move || fs::rename(from, to).unwrap());
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb(
+            "#3",
+            "files.rename",
+            json!({"file": "tokA", "name": "a2.txt"}),
+        ),
+    )
+    .await;
+    // Two files in the folder are edited by hand afterwards.
+    r.file("Physics/b.txt", "b, edited");
+    r.file("Physics/c.txt", "c, edited");
+    let id = r.screen_history()[0].change_id;
+    let Err(ExecError::UndoNeedsYes { question, .. }) = r.exec.undo_change(id).await else {
+        panic!("a question");
+    };
+    assert!(question.contains("2 of those files changed"), "{question}");
+}
+
+#[tokio::test]
+async fn an_undo_question_nobody_answers_expires() {
+    let clock = Arc::new(Mutex::new(std::time::Instant::now()));
+    let c = clock.clone();
+    let r = rig_full(None, Some(Arc::new(move || *c.lock().unwrap())));
+    let marks = r.file("Marks.xlsx", "sheet");
+    r.helper.set_documents(2, vec![marks]);
+    let mut s = session();
+    r.helper.push_invoke(done(None));
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    r.file("Marks.xlsx", "edited");
+    let id = r.screen_history()[0].change_id;
+    let Err(ExecError::UndoNeedsYes { id: ask, .. }) = r.exec.undo_change(id).await else {
+        panic!("a question");
+    };
+    *clock.lock().unwrap() += Duration::from_secs(11 * 60);
+    r.exec.sweep_expired();
+    assert!(
+        r.exec.approve_undo(ask).await.is_none(),
+        "dropped once it expired"
+    );
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("edited"));
 }
