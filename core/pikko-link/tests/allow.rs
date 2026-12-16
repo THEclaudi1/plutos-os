@@ -244,3 +244,19 @@ proptest! {
         prop_assert!(vet(Level::ViewAndApprove, &v).is_err());
     }
 }
+
+#[test]
+fn an_answer_without_a_signature_is_refused() {
+    let l = Level::ViewAndApprove;
+    let id = Uuid::new_v4().to_string();
+    for kind in ["approve", "decline"] {
+        let no_sig = vet(l, &json!({"type": kind, "id": id})).unwrap_err();
+        assert_eq!(no_sig.0, "That answer couldn't be checked. Try again.");
+        assert!(vet(l, &json!({"type": kind, "id": id, "sig": 5})).is_err());
+        assert!(vet(l, &json!({"type": kind, "id": id, "sig": "x".repeat(201)})).is_err());
+        assert!(matches!(
+            vet(l, &json!({"type": kind, "id": id, "sig": "x".repeat(200)})),
+            Ok(Vetted::Answer { .. })
+        ));
+    }
+}
