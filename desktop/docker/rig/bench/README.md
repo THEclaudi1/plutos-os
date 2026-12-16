@@ -220,5 +220,11 @@ These were seen on the first scripted runs (CI, 2026-12-16):
 - **list-150 depends on the 40-children cap.** The outline shows a list's
   first 40 rows (`max_children`), not the rows in view. Item 150 never shows
   on the PAP path unless `max_children` is raised.
+- **The screenshot loop lists rows the list clips.** The helper's element
+  list holds every row on the screen, even the rows below the list's
+  viewport, so a row is "shown" before it can be clicked. The scripted
+  list-150 run on the screenshot path scrolls twice more once Item 150 is
+  listed (3 notches are about 150 px in the rig's 1440x900 screen and 480x360
+  window). A real model sees the picture.
 - **The scripted model has no token counts.** Only `--model cloud` fills the
   token rows.
