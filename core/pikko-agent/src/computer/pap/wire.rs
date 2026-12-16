@@ -182,3 +182,34 @@ pub enum PapInvokeOutcome {
     /// The node isn't there any more (MOVED: look again).
     Gone,
 }
+
+/// What a helper that can't say which files a window has open answers
+/// `pap_files` with (an old helper, the Mac helper).
+pub const CANT_NAME_FILES: &str = "This helper can't say which files an app has open.";
+
+/// Which files a named action may change (Task 17a), asked before it runs
+/// so agentd can keep a copy to undo with.
+///
+/// - `node` is a desktop node id in the tree `pap_seq` names (the node the
+///   action is on, or the window holding an app verb).
+/// - `tokens` are the file-token params the action carries, as the model
+///   gave them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PapFilesQuery {
+    pub node: u64,
+    pub pap_seq: u64,
+    #[serde(default)]
+    pub tokens: Vec<String>,
+}
+
+/// The answer to a [`PapFilesQuery`]: the paths of the documents open in
+/// the node's window (its app's `Snapshot.documents`), and each token's
+/// path, in order, or `None` where it can't be told. Paths go to agentd
+/// only, never to a model.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PapFiles {
+    #[serde(default)]
+    pub documents: Vec<String>,
+    #[serde(default)]
+    pub tokens: Vec<Option<String>>,
+}

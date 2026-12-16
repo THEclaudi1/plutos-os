@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::action::{ComputerAction, Element, Point, Rect};
 use super::pap::{
-    CANT_INVOKE, CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
-    PapUpdate,
+    CANT_INVOKE, CANT_NAME_FILES, CANT_READ_TREES, PapConfig, PapFiles, PapFilesQuery, PapInvoke,
+    PapInvokeOutcome, PapRead, PapScope, PapUpdate,
 };
 
 /// A screen image. `scale` is pixels per point; a point `p` lands on pixel
@@ -186,6 +186,13 @@ pub trait InputHelper: Send + Sync {
         let _ = inv;
         Err(HelperError::Failed(CANT_INVOKE.into()))
     }
+    /// The files a named action may change (Task 17a): the documents open
+    /// in the node's window and the paths behind its file tokens. A helper
+    /// that can't tell says so, and agentd treats the files as unknown.
+    async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        let _ = q;
+        Err(HelperError::Failed(CANT_NAME_FILES.into()))
+    }
 }
 
 const CANT_OPEN_SETTINGS: &str = "I can't open System Settings from here.";
@@ -224,6 +231,10 @@ struct State {
     pap_calls: Vec<&'static str>,
     invokes: Vec<PapInvoke>,
     invoke_answers: VecDeque<Result<PapInvokeOutcome, HelperError>>,
+    /// `pap_files`: each node's window documents, and each token's path.
+    documents: std::collections::HashMap<u64, Vec<String>>,
+    file_tokens: std::collections::HashMap<String, String>,
+    files_asked: Vec<PapFilesQuery>,
 }
 
 /// Scripted helper: nothing real is touched.
@@ -343,6 +354,18 @@ impl FakeHelper {
     /// What `pap_invoke` was asked, in order.
     pub fn invokes(&self) -> Vec<PapInvoke> {
         self.st().invokes.clone()
+    }
+    /// Makes `pap_files` name these documents for an action on `node`.
+    pub fn set_documents(&self, node: u64, documents: Vec<String>) {
+        self.st().documents.insert(node, documents);
+    }
+    /// Makes `pap_files` say file token `token` is the file at `path`.
+    pub fn set_file_token(&self, token: &str, path: &str) {
+        self.st().file_tokens.insert(token.into(), path.into());
+    }
+    /// What `pap_files` was asked, in order.
+    pub fn files_asked(&self) -> Vec<PapFilesQuery> {
+        self.st().files_asked.clone()
     }
     /// What `allow_shared` was told, in order.
     pub fn allow_shared_calls(&self) -> Vec<bool> {
@@ -516,5 +539,19 @@ impl InputHelper for FakeHelper {
                 result_seq: 0,
                 undo_token: None,
             }))
+    }
+    async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        self.check()?;
+        let mut s = self.st();
+        let answer = PapFiles {
+            documents: s.documents.get(&q.node).cloned().unwrap_or_default(),
+            tokens: q
+                .tokens
+                .iter()
+                .map(|t| s.file_tokens.get(t).cloned())
+                .collect(),
+        };
+        s.files_asked.push(q);
+        Ok(answer)
     }
 }

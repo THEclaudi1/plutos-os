@@ -16,23 +16,25 @@ use uuid::Uuid;
 use super::consent::{PendingStore, QUESTION_TTL, ScreenAccess};
 pub use super::helper::HELPER_STOPPED;
 use super::helper::{BarState, Capture, HelperError, HelperEvent, InputHelper, Permission};
+use super::pap::undo::{AppUndo, ScreenChanges};
 use super::pap::{
-    CANT_READ_TREES, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapSettings,
-    PapUpdate,
+    CANT_READ_TREES, PapConfig, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead,
+    PapScope, PapSettings, PapUpdate,
 };
 use super::redact::{redact, redact_image, to_snapshot_jpeg};
 use super::remote::{ChildLauncher, RemoteHelper, trusted_launcher};
 use super::rules::NeverShow;
-use super::session::CANT_READ_SCREEN;
 use super::session::{
     CANT_HIDE, Clock, Session, SessionDeps, SessionState, StepLog, outline, start_preview,
 };
+use super::session::{CANT_READ_SCREEN, look_mirror};
 use super::{ComputerAction, Element, Point, Rect};
 use crate::events::EventHub;
 use crate::ipc::{PendingQuestion, Response, SessionPhase, SessionView, Settled, Where};
 use crate::lock::{LOCKED_REFUSAL, LockWatch};
 use crate::model::{Used, VisionHandle, VisionRoute, VisionSetupError};
 use crate::tier::Policy;
+use crate::undo::UndoError;
 
 /// The sentence every look asks with (R11).
 pub const CLOUD_LOOK_SENTENCE: &str =
@@ -188,6 +190,9 @@ pub struct ComputerService {
     /// The student's saved tiers (the executor's own), read at each
     /// session's start; none: the defaults.
     policy: Mutex<Option<Arc<Mutex<Policy>>>>,
+    /// Where sessions keep their changes (the executor's, Task 17a);
+    /// none: nowhere, so nothing a session does can be put back.
+    changes: Mutex<Option<Arc<dyn ScreenChanges>>>,
 }
 
 impl ComputerService {
@@ -219,7 +224,14 @@ impl ComputerService {
             log: Mutex::new(None),
             pap_config: Mutex::new(None),
             policy: Mutex::new(None),
+            changes: Mutex::new(None),
         })
+    }
+
+    /// Sessions keep the task's file copy and their changes here (Task
+    /// 17a), so the student can put them back.
+    pub fn use_changes(&self, changes: Arc<dyn ScreenChanges>) {
+        *self.changes.lock().unwrap_or_else(|e| e.into_inner()) = Some(changes);
     }
 
     /// Sessions read their `[pap]` values from this config file (the one
@@ -502,6 +514,14 @@ impl ComputerService {
         // `[pap] bench_log`: each step's timings go there (Task 7).
         deps.bench = super::bench::sink_for(&deps.pap);
         deps.policy = self.session_policy();
+        if let Some(c) = self
+            .changes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            deps.changes = c;
+        }
         // The cloud indicator is on for as long as the session can send a picture.
         let _cloud = self.events.cloud_use();
         let mut session = Session::new(&goal);
@@ -943,6 +963,122 @@ pub enum DumpError {
 ///
 /// then written as the debug JSON of `pap_schema::frame_to_json`, a list of
 /// snapshot frames, at most `cap` bytes.
+/// The app's own undo through the helper (Task 17a): `<namespace>.undo`
+/// with the token, in a window of the app keyed `window_key`. The helper
+/// is started if it is closed. Each such window is asked in turn (a token
+/// names one page, so any other refuses it) until one says it is done.
+#[async_trait]
+impl AppUndo for ComputerService {
+    async fn undo(
+        &self,
+        app: &str,
+        namespace: &str,
+        window_key: &str,
+        token: &[u8],
+    ) -> Result<(), UndoError> {
+        if let Some(refusal) = self.gate() {
+            let words = match refusal {
+                Response::Refused { message, .. } => message,
+                _ => APP_UNDO_UNREACHABLE.into(),
+            };
+            return Err(UndoError::Unavailable(words));
+        }
+        let token = std::str::from_utf8(token)
+            .map_err(|_| UndoError::Unrecoverable(APP_UNDO_DAMAGED.into()))?
+            .to_string();
+        let helper = self.helper().map_err(UndoError::Unavailable)?;
+        let answer = app_undo(
+            &*helper,
+            app,
+            namespace,
+            window_key,
+            &token,
+            &self.session_pap(),
+        )
+        .await;
+        drop(helper);
+        self.slot.lock().unwrap_or_else(|e| e.into_inner()).uses += 1;
+        self.schedule_idle_close();
+        answer
+    }
+}
+
+const APP_UNDO_UNREACHABLE: &str = "I can't reach the screen to ask the app.";
+const APP_UNDO_DAMAGED: &str = "The app's undo note is damaged.";
+const APP_UNDO_CLOSED: &str = "That app's window isn't open any more";
+
+/// Asks each window of `app` keyed `window_key` that offers
+/// `<namespace>.undo` to take back `token`'s change, until one does.
+async fn app_undo(
+    helper: &dyn InputHelper,
+    app: &str,
+    namespace: &str,
+    window_key: &str,
+    token: &str,
+    pap: &PapSettings,
+) -> Result<(), UndoError> {
+    let read = PapRead {
+        since: None,
+        scope: PapScope::App(app.to_string()),
+        keep: true,
+        shape: pap.shape(),
+    };
+    let update = helper
+        .pap_read(read)
+        .await
+        .map_err(|e| UndoError::Unavailable(format!("{APP_UNDO_CLOSED} ({e}).")))?;
+    let Some(m) = look_mirror(&update) else {
+        return Err(UndoError::Unavailable(format!("{APP_UNDO_CLOSED}.")));
+    };
+    let verb = format!("{namespace}.undo");
+    let Some(desc) = m.actions().iter().find(|a| a.id == verb).cloned() else {
+        return Err(UndoError::Unavailable(format!("{APP_UNDO_CLOSED}.")));
+    };
+    let risk = desc
+        .risk
+        .max(pap_tree::plutos_risk(&desc.id, &desc.label, ""));
+    let windows: Vec<u64> = m
+        .iter()
+        .filter(|n| n.role == pap_tree::Role::Window && n.key.as_deref() == Some(window_key))
+        .filter(|n| n.actions.contains(&desc.index))
+        .map(|n| n.id)
+        .collect();
+    if windows.is_empty() {
+        return Err(UndoError::Unavailable(format!("{APP_UNDO_CLOSED}.")));
+    }
+    let mut said = Vec::new();
+    for node in windows {
+        let inv = PapInvoke {
+            node: Some(node),
+            action: verb.clone(),
+            params: serde_json::json!({ "token": token }),
+            change_id: Uuid::new_v4(),
+            pap_seq: m.seq(),
+            risk,
+            wait_for: None,
+            timeout_ms: pap.invoke_timeout_ms,
+        };
+        match helper.pap_invoke(inv).await {
+            Ok(PapInvokeOutcome::Done { .. }) => return Ok(()),
+            Ok(PapInvokeOutcome::Refused(w) | PapInvokeOutcome::Failed(w)) => said.push(w),
+            // Input can't carry a token: it wasn't taken back.
+            Ok(PapInvokeOutcome::FellBack(_)) => said.push(APP_UNDO_NO_ANSWER.into()),
+            Ok(PapInvokeOutcome::HandOver(w)) => said.push(w),
+            Ok(PapInvokeOutcome::Paused) => said.push(APP_UNDO_PAUSED.into()),
+            Ok(PapInvokeOutcome::Gone) => said.push(format!("{APP_UNDO_CLOSED}.")),
+            Err(e) => said.push(e.to_string()),
+        }
+    }
+    said.dedup();
+    Err(UndoError::Failed(format!(
+        "The app couldn't take it back: {}",
+        said.join(" ")
+    )))
+}
+
+const APP_UNDO_NO_ANSWER: &str = "The app didn't answer.";
+const APP_UNDO_PAUSED: &str = "You were using the mouse or keyboard, so I didn't ask the app.";
+
 pub fn dump_tree(
     update: &PapUpdate,
     window: Option<&str>,
@@ -1192,5 +1328,9 @@ impl InputHelper for Tee {
     async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
         let _call = self.call();
         self.note(self.inner.pap_invoke(inv).await)
+    }
+    async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        let _call = self.call();
+        self.note(self.inner.pap_files(q).await)
     }
 }

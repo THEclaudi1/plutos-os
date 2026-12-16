@@ -3,7 +3,8 @@ use std::time::Instant;
 
 use async_trait::async_trait;
 use pikko_agent::computer::pap::{
-    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapUpdate,
+    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome,
+    PapRead, PapUpdate,
 };
 use pikko_agent::computer::{
     BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
@@ -425,6 +426,17 @@ impl InputHelper for PikkoHelper {
             inv,
         )
         .await
+    }
+    async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // A locked or shared screen is refused, as for any read.
+        elements::check(&*self.guard).await?;
+        // The desktop first, then the sources (the order every reader takes).
+        let d = self.desktop.lock().unwrap_or_else(|e| e.into_inner());
+        let s = self.native.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(invoke::files(&d, &s, &q))
     }
     async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
         // The shell's own events (its buttons) and the latch's Pause, in order.

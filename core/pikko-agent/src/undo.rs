@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::appsrc_runner::AppSourceRunner;
+use crate::computer::pap::undo::AppUndo;
 use crate::platform::Platform;
 use crate::tool::{ActionPlan, Outcome};
 
@@ -81,7 +82,58 @@ pub enum SnapshotKind {
         run: Uuid,
         entries: Vec<Uuid>,
     },
+    /// A change an app made for the agent (Task 17a), taken back by the
+    /// app itself: undo sends `token` back as `<namespace>.undo` in a
+    /// window of `app` keyed `window_key` (see `AppUndo`). `namespace` is
+    /// the verb's (`doc`, `sheet`, `slides`, `notes`), `app` the app id
+    /// (F23). `label` is the app's own words for the change.
+    AppToken {
+        app: String,
+        namespace: String,
+        window_key: String,
+        token: Vec<u8>,
+        label: String,
+    },
+    /// One task's copy of the files its steps touch (Task 17a): taken
+    /// before its first change, added to by later steps, never moved.
+    /// Undo puts each file back as it was when it was copied; whatever it
+    /// replaces goes to the safe folder.
+    TaskFiles {
+        items: Vec<TaskItem>,
+        /// What the copies hold, against [`TASK_SNAPSHOT_MAX_BYTES`] and
+        /// [`TASK_SNAPSHOT_MAX_ENTRIES`].
+        bytes: u64,
+        entries: usize,
+    },
 }
+
+/// One path in a task's file copy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TaskItem {
+    pub path: PathBuf,
+    /// The copy in the safe folder; `None` when nothing was at `path`.
+    pub copy: Option<PathBuf>,
+    /// For a file: the files beside it named after it when it was copied
+    /// (`Marks.pdf`, `Marks (2).pdf` beside `Marks.xlsx`). One made since
+    /// (an export) is moved to the safe folder on undo. With
+    /// `watch_folder`, everything that was in its folder.
+    #[serde(default)]
+    pub siblings: Option<Vec<PathBuf>>,
+    /// A file an action names (a file token), not a document: anything new
+    /// in its folder (the name it was renamed to) is moved to the safe
+    /// folder on undo.
+    #[serde(default)]
+    pub watch_folder: bool,
+}
+
+/// The most a task's file copy may hold. A folder over it (a whole home
+/// folder) is not copied: the step asks first and says undo is limited.
+pub const TASK_SNAPSHOT_MAX_BYTES: u64 = 256 * 1024 * 1024;
+/// The most files and folders a task's copy may hold.
+pub const TASK_SNAPSHOT_MAX_ENTRIES: usize = 20_000;
+
+/// The action of a task's file copy (Task 17a).
+pub const TASK_ACTION: &str = "screen.task";
 
 /// The actions whose changes the journal keeps (agent mode).
 pub fn is_journal_action(action: &str) -> bool {
@@ -281,6 +333,28 @@ pub trait UndoStore: Send + Sync {
     async fn after(&self, _plan: &ActionPlan, _outcome: &Outcome) -> Option<Snapshot> {
         None
     }
+    /// Adds files to a task's file copy (`TaskFiles`), skipping those it
+    /// already holds; its id stays the same. `documents` are the files a
+    /// window has open; `targets` the files an action names (a file
+    /// token), whose folders are watched for new names too. Returns the
+    /// copy as it is now and, when some file could not be added, why.
+    async fn extend(
+        &self,
+        snap: &Snapshot,
+        documents: &[String],
+        targets: &[String],
+    ) -> (Snapshot, Option<UndoError>) {
+        if (documents.is_empty() && targets.is_empty()) || matches!(snap.kind, SnapshotKind::System)
+        {
+            return (snap.clone(), None);
+        }
+        (
+            snap.clone(),
+            Some(UndoError::Unavailable(
+                "I can't keep a copy of those files on this computer".into(),
+            )),
+        )
+    }
 }
 
 // ---------------------------------------------------------------- btrfs
@@ -348,6 +422,8 @@ pub struct FallbackUndo {
     made: Option<pikko_genapp::Store>,
     sources: Option<Arc<dyn AppSourceRunner>>,
     journal: Option<Arc<crate::journal::Journal>>,
+    /// The most a task's file copy may hold: bytes, files and folders.
+    task_caps: (u64, usize),
 }
 
 impl FallbackUndo {
@@ -360,7 +436,16 @@ impl FallbackUndo {
             made: None,
             sources: None,
             journal: None,
+            task_caps: (TASK_SNAPSHOT_MAX_BYTES, TASK_SNAPSHOT_MAX_ENTRIES),
         }
+    }
+
+    /// Sets the most a task's file copy may hold (bytes, entries). The
+    /// defaults are [`TASK_SNAPSHOT_MAX_BYTES`] and
+    /// [`TASK_SNAPSHOT_MAX_ENTRIES`].
+    pub fn with_task_caps(mut self, bytes: u64, entries: usize) -> Self {
+        self.task_caps = (bytes, entries);
+        self
     }
 
     /// Lets the store put back the changes the journal wrote down.
@@ -428,6 +513,7 @@ impl FallbackUndo {
 impl UndoStore for FallbackUndo {
     fn can_undo(&self, action: &str) -> bool {
         action == "storage.delete"
+            || action == TASK_ACTION
             || (self.journal.is_some() && is_journal_action(action))
             || action.starts_with("docs.")
             || (self.made.is_some() && is_made_app_action(action))
@@ -497,6 +583,12 @@ impl UndoStore for FallbackUndo {
                     previous,
                 }
             }
+            // A task's file copy starts empty; each step adds its files (`extend`).
+            TASK_ACTION => SnapshotKind::TaskFiles {
+                items: Vec::new(),
+                bytes: 0,
+                entries: 0,
+            },
             // The journal wrote the changes down itself; `after` names them.
             a if is_journal_action(a) && self.journal.is_some() => SnapshotKind::Journal {
                 run: Uuid::nil(),
@@ -564,8 +656,46 @@ impl UndoStore for FallbackUndo {
         })
     }
 
+    async fn extend(
+        &self,
+        snap: &Snapshot,
+        documents: &[String],
+        targets: &[String],
+    ) -> (Snapshot, Option<UndoError>) {
+        if !matches!(snap.kind, SnapshotKind::TaskFiles { .. })
+            || (documents.is_empty() && targets.is_empty())
+        {
+            return (snap.clone(), None);
+        }
+        let dir = self.staging_dir.join(&snap.id);
+        let (mut snap_now, documents, targets) =
+            (snap.clone(), documents.to_vec(), targets.to_vec());
+        let caps = self.task_caps;
+        let job = tokio::task::spawn_blocking(move || {
+            let why = add_task_files(&dir, &mut snap_now, &documents, &targets, caps);
+            (snap_now, why)
+        });
+        match job.await {
+            Ok((now, why)) => (now, why.map(UndoError::Unavailable)),
+            Err(_) => (
+                snap.clone(),
+                Some(UndoError::Failed("The file work was interrupted".into())),
+            ),
+        }
+    }
+
     async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError> {
         match &snap.kind {
+            SnapshotKind::TaskFiles { items, .. } => {
+                let items = items.clone();
+                let dir = self.staging_dir.join(&snap.id);
+                tokio::task::spawn_blocking(move || restore_task_files(&dir, &items))
+                    .await
+                    .map_err(|_| UndoError::Failed("The file work was interrupted".into()))?
+            }
+            SnapshotKind::AppToken { label, .. } => Err(UndoError::Unavailable(format!(
+                "I can't reach the app to take back \"{label}\""
+            ))),
             SnapshotKind::Files { staged } => {
                 let staged = staged.clone();
                 let dir = self.staging_dir.join(&snap.id);
@@ -1254,6 +1384,371 @@ pub fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------ task copy
+
+/// How a path joins a task copy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Join {
+    /// A document a window has open: files named after it are watched.
+    Document,
+    /// A file an action names: its whole folder is watched for new names.
+    Target,
+    /// A file named after a document, copied in case it is written over.
+    Sibling,
+}
+
+/// Adds `documents` and `targets` to the task copy `snap`, whose copies
+/// live in `dir`, within `caps` (bytes, entries). Returns why any couldn't
+/// be added, in plain words.
+fn add_task_files(
+    dir: &Path,
+    snap: &mut Snapshot,
+    documents: &[String],
+    targets: &[String],
+    caps: (u64, usize),
+) -> Option<String> {
+    let SnapshotKind::TaskFiles {
+        items,
+        bytes,
+        entries,
+    } = &mut snap.kind
+    else {
+        return None;
+    };
+    let mut why: Vec<String> = Vec::new();
+    let before = items.len();
+    let mut room = Room {
+        bytes,
+        entries,
+        caps,
+    };
+    let all = documents
+        .iter()
+        .map(|d| (d, Join::Document))
+        .chain(targets.iter().map(|t| (t, Join::Target)));
+    for (raw, join) in all {
+        why.extend(add_task_path(dir, items, &mut room, Path::new(raw), join));
+    }
+    if items.len() > before {
+        // The screen history isn't kept over a restart, so the list is
+        // written as already used: a restart never offers it on its own.
+        let staged: Vec<(PathBuf, PathBuf)> = items
+            .iter()
+            .filter_map(|i| i.copy.clone().map(|c| (i.path.clone(), c)))
+            .collect();
+        let mut m = Manifest::new("Files before a task on screen", &staged);
+        m.restored = true;
+        if fs::create_dir_all(dir).is_ok() {
+            let _ = write_manifest(dir, &m);
+        }
+    }
+    (!why.is_empty()).then(|| why.join(" "))
+}
+
+fn shown(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| p.display().to_string())
+}
+
+/// True when `items` already hold `p` (itself, or a folder around it).
+fn task_covers(items: &[TaskItem], p: &Path) -> bool {
+    items.iter().any(|i| {
+        i.path == p
+            || (p.starts_with(&i.path)
+                && i.copy
+                    .as_ref()
+                    .is_some_and(|c| fs::symlink_metadata(c).is_ok_and(|m| m.is_dir())))
+    })
+}
+
+/// The files beside `p` named after it (`Marks.pdf`, `Marks (2).pdf`
+/// beside `Marks.xlsx`), as they are now.
+fn named_after(p: &Path) -> Vec<PathBuf> {
+    let (Some(parent), Some(own), Some(stem)) = (p.parent(), p.file_name(), p.file_stem()) else {
+        return Vec::new();
+    };
+    let stem = stem.to_string_lossy();
+    let (dot, paren) = (format!("{stem}."), format!("{stem} ("));
+    let Ok(rd) = fs::read_dir(parent) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = rd
+        .flatten()
+        .filter(|e| e.file_name() != own)
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with(&dot) || n.starts_with(&paren)
+        })
+        .map(|e| e.path())
+        .collect();
+    out.sort();
+    out
+}
+
+/// What a task copy holds, against its caps.
+struct Room<'a> {
+    bytes: &'a mut u64,
+    entries: &'a mut usize,
+    caps: (u64, usize),
+}
+
+/// The entries of `folder` now, if there are no more than `max`.
+fn listing(folder: &Path, max: usize) -> Option<Vec<PathBuf>> {
+    let mut out = Vec::new();
+    for e in fs::read_dir(folder).ok()? {
+        out.push(e.ok()?.path());
+        if out.len() > max {
+            return None;
+        }
+    }
+    out.sort();
+    Some(out)
+}
+
+/// Copies `p` into the task copy. Returns what went wrong, in plain words.
+fn add_task_path(
+    dir: &Path,
+    items: &mut Vec<TaskItem>,
+    room: &mut Room<'_>,
+    p: &Path,
+    join: Join,
+) -> Vec<String> {
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir)) {
+        return vec![format!(
+            "I won't copy {} because its path looks unsafe.",
+            shown(p)
+        )];
+    }
+    if task_covers(items, p) {
+        return Vec::new();
+    }
+    let meta = match fs::symlink_metadata(p) {
+        Ok(m) => m,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // Nothing there yet: whatever appears there is moved aside on undo.
+            items.push(TaskItem {
+                path: p.to_path_buf(),
+                copy: None,
+                siblings: None,
+                watch_folder: false,
+            });
+            return Vec::new();
+        }
+        Err(_) => return vec![format!("I couldn't read {}.", shown(p))],
+    };
+    if meta.file_type().is_symlink() {
+        return vec![format!("{} is a link, so I didn't copy it.", shown(p))];
+    }
+    if !meta.is_file() && !meta.is_dir() {
+        return vec![format!("{} isn't a plain file or folder.", shown(p))];
+    }
+    if p.canonicalize().ok().as_deref() != Some(p) {
+        return vec![format!(
+            "A folder on the way to {} is a link, so I didn't copy it.",
+            shown(p)
+        )];
+    }
+    let left = (
+        room.caps.0.saturating_sub(*room.bytes),
+        room.caps.1.saturating_sub(*room.entries),
+    );
+    let Some((size, count)) = measure(p, left.0, left.1) else {
+        return vec![format!("{} is too big for me to keep a copy of.", shown(p))];
+    };
+    // A file an action names may be renamed: its folder's names now.
+    let watched = match (join, p.parent()) {
+        (Join::Target, Some(folder)) => match listing(folder, left.1.saturating_sub(count)) {
+            Some(l) => Some(l),
+            None => {
+                return vec![format!(
+                    "The folder {} is in holds too much for me to watch.",
+                    shown(p)
+                )];
+            }
+        },
+        _ => None,
+    };
+    let n = items.len();
+    let to = dir
+        .join(n.to_string())
+        .join(p.file_name().unwrap_or_default());
+    let copied = to
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| copy_tree(p, &to));
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(dir.join(n.to_string()));
+        return vec![format!("I couldn't copy {} ({e}).", shown(p))];
+    }
+    *room.bytes += size;
+    *room.entries += count + watched.as_ref().map_or(0, Vec::len);
+    let named = (join == Join::Document && meta.is_file()).then(|| named_after(p));
+    let watch_folder = watched.is_some();
+    items.push(TaskItem {
+        path: p.to_path_buf(),
+        copy: Some(to),
+        siblings: watched.or_else(|| named.clone()),
+        watch_folder,
+    });
+    // A file named after a document may be written over (an export): it is
+    // copied too.
+    let mut why = Vec::new();
+    for sib in named.unwrap_or_default() {
+        if fs::symlink_metadata(&sib).is_ok_and(|m| m.is_file()) {
+            why.extend(add_task_path(dir, items, room, &sib, Join::Sibling));
+        }
+    }
+    why
+}
+
+/// The bytes and entries under `p`, if they fit in `max_bytes` and
+/// `max_entries`. Stops as soon as they don't. Links count as entries.
+fn measure(p: &Path, max_bytes: u64, max_entries: usize) -> Option<(u64, usize)> {
+    let (mut size, mut count) = (0u64, 0usize);
+    let mut todo = vec![p.to_path_buf()];
+    while let Some(q) = todo.pop() {
+        let m = fs::symlink_metadata(&q).ok()?;
+        count += 1;
+        if m.is_file() {
+            size += m.len();
+        } else if m.is_dir() {
+            for e in fs::read_dir(&q).ok()? {
+                todo.push(e.ok()?.path());
+            }
+        } else if !m.file_type().is_symlink() {
+            return None;
+        }
+        if size > max_bytes || count > max_entries {
+            return None;
+        }
+    }
+    Some((size, count))
+}
+
+/// Puts a task's files back as they were copied, newest copy first so the
+/// oldest wins. What it replaces is moved to the safe folder, never deleted.
+fn restore_task_files(dir: &Path, items: &[TaskItem]) -> Result<(), UndoError> {
+    let mut aside = Aside {
+        dir: dir.join(format!("replaced-{}", Uuid::new_v4().simple())),
+        n: 0,
+        failed: Vec::new(),
+    };
+    for item in items.iter().rev() {
+        match &item.copy {
+            None => {
+                if fs::symlink_metadata(&item.path).is_ok() {
+                    aside.put(&item.path);
+                }
+            }
+            Some(c) => restore_entry(&item.path, c, &mut aside),
+        }
+        if let Some(was) = &item.siblings {
+            let now_there = if item.watch_folder {
+                item.path
+                    .parent()
+                    .and_then(|f| listing(f, usize::MAX))
+                    .unwrap_or_default()
+            } else {
+                named_after(&item.path)
+            };
+            for now in now_there {
+                let held = was.contains(&now) || items.iter().any(|i| i.path == now);
+                if !held {
+                    aside.put(&now);
+                }
+            }
+        }
+    }
+    if aside.failed.is_empty() {
+        return Ok(());
+    }
+    Err(UndoError::PartiallyChanged(format!(
+        "I couldn't put back {}: {}. Anything I replaced is in the safe folder.",
+        if aside.failed.len() == 1 {
+            "one thing".to_string()
+        } else {
+            format!("{} things", aside.failed.len())
+        },
+        aside.failed.join("; ")
+    )))
+}
+
+/// Where a restore moves what it replaces, and what it couldn't do.
+struct Aside {
+    dir: PathBuf,
+    n: usize,
+    failed: Vec<String>,
+}
+
+impl Aside {
+    /// Moves `p` to the safe folder. False (and noted) if it couldn't.
+    fn put(&mut self, p: &Path) -> bool {
+        let to = self
+            .dir
+            .join(self.n.to_string())
+            .join(p.file_name().unwrap_or_default());
+        self.n += 1;
+        match move_path(p, &to) {
+            Ok(()) => true,
+            Err(e) => {
+                self.failed
+                    .push(format!("{} (I couldn't move it aside: {e})", p.display()));
+                false
+            }
+        }
+    }
+}
+
+/// Makes `path` what `copy` is. Within a folder, only what differs changes.
+fn restore_entry(path: &Path, copy: &Path, aside: &mut Aside) {
+    let Ok(cm) = fs::symlink_metadata(copy) else {
+        aside.failed.push(format!(
+            "{} (its copy is no longer in the safe folder)",
+            path.display()
+        ));
+        return;
+    };
+    let now = fs::symlink_metadata(path).ok();
+    if cm.is_dir() {
+        if now.as_ref().is_some_and(|m| m.is_dir()) {
+            if let Ok(rd) = fs::read_dir(path) {
+                for e in rd.flatten() {
+                    if fs::symlink_metadata(copy.join(e.file_name())).is_err() {
+                        aside.put(&e.path());
+                    }
+                }
+            }
+            match fs::read_dir(copy) {
+                Ok(rd) => {
+                    for e in rd.flatten() {
+                        restore_entry(&path.join(e.file_name()), &e.path(), aside);
+                    }
+                }
+                Err(e) => aside.failed.push(format!("{} ({e})", path.display())),
+            }
+            return;
+        }
+        if now.is_some() && !aside.put(path) {
+            return;
+        }
+    } else if now.is_some() {
+        if same_tree(path, copy) {
+            return;
+        }
+        if !aside.put(path) {
+            return;
+        }
+    }
+    if let Err(e) = path
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| copy_tree(copy, path))
+    {
+        aside.failed.push(format!("{} ({e})", path.display()));
+    }
+}
+
 // --------------------------------------------------------------- router
 
 fn is_system_action(action: &str) -> bool {
@@ -1265,50 +1760,112 @@ fn is_system_action(action: &str) -> bool {
             .any(|p| action.starts_with(p))
 }
 
+/// Where an app's own undo is reached (`AppUndo`, the computer service).
+/// Set once the service exists; it is held weakly, so it never keeps the
+/// service alive.
+#[derive(Default)]
+pub struct AppUndoSlot(Mutex<Option<std::sync::Weak<dyn AppUndo>>>);
+
+impl AppUndoSlot {
+    pub fn set(&self, app: &Arc<dyn AppUndo>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(app));
+    }
+    fn get(&self) -> Option<Arc<dyn AppUndo>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+    }
+}
+
 /// Picks the undo method per action: system snapshots only for system-level
-/// changes, and file staging or remembered settings for everything else.
+/// changes, file staging or remembered settings for everything else, and
+/// an app's own undo for the changes it took a token for (Task 17a).
 pub struct RoutedUndo {
-    system: Box<dyn UndoStore>,
+    system: Option<Box<dyn UndoStore>>,
     fallback: Box<dyn UndoStore>,
+    app: Arc<AppUndoSlot>,
 }
 
 impl RoutedUndo {
     pub fn new(system: Box<dyn UndoStore>, fallback: Box<dyn UndoStore>) -> Self {
-        RoutedUndo { system, fallback }
+        RoutedUndo {
+            system: Some(system),
+            fallback,
+            app: Arc::default(),
+        }
+    }
+
+    /// No system snapshots on this computer: only `fallback` (and apps).
+    pub fn staging(fallback: Box<dyn UndoStore>) -> Self {
+        RoutedUndo {
+            system: None,
+            fallback,
+            app: Arc::default(),
+        }
+    }
+
+    /// App tokens are sent back through whatever `slot` holds.
+    pub fn with_app_undo(mut self, slot: Arc<AppUndoSlot>) -> Self {
+        self.app = slot;
+        self
+    }
+
+    fn store_for(&self, action: &str) -> &dyn UndoStore {
+        match &self.system {
+            Some(s) if is_system_action(action) => s.as_ref(),
+            _ => self.fallback.as_ref(),
+        }
     }
 }
 
 #[async_trait]
 impl UndoStore for RoutedUndo {
     fn can_undo(&self, action: &str) -> bool {
-        if is_system_action(action) {
-            self.system.can_undo(action)
-        } else {
-            self.fallback.can_undo(action)
-        }
+        self.store_for(action).can_undo(action)
     }
 
     async fn before(&self, plan: &ActionPlan) -> Result<Snapshot, UndoError> {
-        if is_system_action(&plan.action) {
-            self.system.before(plan).await
-        } else {
-            self.fallback.before(plan).await
+        self.store_for(&plan.action).before(plan).await
+    }
+
+    async fn extend(
+        &self,
+        snap: &Snapshot,
+        documents: &[String],
+        targets: &[String],
+    ) -> (Snapshot, Option<UndoError>) {
+        match (&snap.kind, &self.system) {
+            (SnapshotKind::System, Some(s)) => s.extend(snap, documents, targets).await,
+            _ => self.fallback.extend(snap, documents, targets).await,
         }
     }
 
     async fn restore(&self, snap: &Snapshot) -> Result<(), UndoError> {
-        match snap.kind {
-            SnapshotKind::System => self.system.restore(snap).await,
+        match (&snap.kind, &self.system) {
+            (SnapshotKind::System, Some(s)) => s.restore(snap).await,
+            (
+                SnapshotKind::AppToken {
+                    app,
+                    namespace,
+                    window_key,
+                    token,
+                    label,
+                },
+                _,
+            ) => match self.app.get() {
+                Some(a) => a.undo(app, namespace, window_key, token).await,
+                None => Err(UndoError::Unavailable(format!(
+                    "I can't reach the app to take back \"{label}\""
+                ))),
+            },
             _ => self.fallback.restore(snap).await,
         }
     }
 
     async fn after(&self, plan: &ActionPlan, outcome: &Outcome) -> Option<Snapshot> {
-        if is_system_action(&plan.action) {
-            self.system.after(plan, outcome).await
-        } else {
-            self.fallback.after(plan, outcome).await
-        }
+        self.store_for(&plan.action).after(plan, outcome).await
     }
 }
 
@@ -1327,6 +1884,7 @@ pub fn detect_undo_store(
     made_apps: Option<Arc<pikko_genapp::Store>>,
     app_sources: Option<Arc<dyn AppSourceRunner>>,
     journal: Option<Arc<crate::journal::Journal>>,
+    app_undo: Arc<AppUndoSlot>,
 ) -> Box<dyn UndoStore> {
     let is_btrfs = SystemRunner
         .run(&["findmnt", "-no", "FSTYPE", "/"])
@@ -1344,14 +1902,15 @@ pub fn detect_undo_store(
     if let Some(journal) = journal {
         fallback = fallback.with_journal(journal);
     }
-    if is_btrfs && on_path("snapper") {
-        Box::new(RoutedUndo::new(
+    let routed = if is_btrfs && on_path("snapper") {
+        RoutedUndo::new(
             Box::new(BtrfsSnapper {
                 runner: Arc::new(SystemRunner),
             }),
             Box::new(fallback),
-        ))
+        )
     } else {
-        Box::new(fallback)
-    }
+        RoutedUndo::staging(Box::new(fallback))
+    };
+    Box::new(routed.with_app_undo(app_undo))
 }

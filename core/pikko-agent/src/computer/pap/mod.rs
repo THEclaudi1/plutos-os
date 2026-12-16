@@ -11,10 +11,13 @@
 //!   them, and when a picture goes too (Task 5).
 //! - [`read`]: `computer.node.read_text`, answered from agentd's own copy
 //!   of the tree.
+//! - [`undo`]: undo for named actions (Task 17a): the app's own undo
+//!   (`AppUndo`) and the session's record of its changes (`ScreenChanges`).
 
 pub mod config;
 pub mod context;
 pub mod read;
+pub mod undo;
 pub mod wire;
 
 pub use config::{PapSettings, load_pap_settings};
@@ -24,6 +27,7 @@ pub use context::{
 };
 pub use read::{CANT_READ_FIELD, MAX_READ_CHARS, read_text};
 pub use wire::{
-    CANT_INVOKE, CANT_READ_TREES, CHANGED, INVOKE_ANSWER_WITHIN, INVOKE_INPUT_BY,
-    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate,
+    CANT_INVOKE, CANT_NAME_FILES, CANT_READ_TREES, CHANGED, INVOKE_ANSWER_WITHIN, INVOKE_INPUT_BY,
+    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome,
+    PapRead, PapScope, PapUpdate,
 };

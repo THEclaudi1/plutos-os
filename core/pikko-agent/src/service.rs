@@ -392,6 +392,13 @@ impl Service {
     pub fn with_computer(mut self, computer: Arc<ComputerService>) -> Service {
         // Its sessions judge by the tiers the student saved.
         computer.use_policy(self.executor.policy_handle());
+        // Its sessions' changes go in the history, and apps' undo tokens
+        // go back through it (Task 17a).
+        computer.use_changes(self.executor.screen_changes());
+        if let Some(slot) = self.executor.app_undo_slot() {
+            let app: Arc<dyn crate::computer::pap::undo::AppUndo> = computer.clone();
+            slot.set(&app);
+        }
         self.computer = Some(computer);
         self
     }

@@ -617,7 +617,39 @@ pub struct PapPlan {
     pub preview: String,
     /// What the log says once it is done.
     pub done: String,
+    /// How the app's descriptor says it is undone; `None` for a standard
+    /// verb, which has no descriptor (F3).
+    pub undo: Option<UndoKind>,
+    /// The app's own words for it, for the history: the descriptor's
+    /// label, or what the log says for a standard verb.
+    pub label: String,
+    /// The window it is in (its node id), and that window's key
+    /// (`window.<app id>`) when it has one.
+    pub window: Option<(u64, Option<String>)>,
+    /// The file tokens among its params, in order.
+    pub file_tokens: Vec<String>,
 }
+
+impl PapPlan {
+    /// The app id from the window's key (`window.<app id>`).
+    pub fn app(&self) -> Option<&str> {
+        self.window
+            .as_ref()
+            .and_then(|(_, k)| k.as_deref())
+            .and_then(|k| k.strip_prefix("window."))
+            .filter(|a| !a.is_empty())
+    }
+
+    /// True when a descriptor says it has no undo at change or higher: the
+    /// tier then rises to asks first (Task 17a). A standard verb has no
+    /// descriptor and is never raised (F3).
+    pub fn raises_for_no_undo(&self) -> bool {
+        self.risk >= Risk::Change && self.undo == Some(UndoKind::None)
+    }
+}
+
+/// What a question adds when a change keeps only part of its undo.
+pub const LIMITED_UNDO: &str = "I can only partly undo this:";
 
 /// What `verb` on a node named `what` says in a question.
 fn standard_preview(verb: &str, what: &str, params: &serde_json::Value) -> String {
@@ -825,11 +857,29 @@ pub fn plan_pap(
     let final_ = match risk {
         Risk::Send | Risk::Spend => true,
         Risk::Delete => !undoable,
-        _ => false,
+        // A change its app says has no undo (a standard verb has no say).
+        Risk::Change => desc.is_some_and(|d| d.undo == UndoKind::None),
+        Risk::Read => false,
     };
     if final_ {
         preview = format!("{preview}. {CANT_UNDO}");
     }
+    let label = match desc {
+        Some(d) if !d.label.trim().is_empty() => cap_words(&d.label, 60),
+        Some(d) => d.id.clone(),
+        None => done.clone(),
+    };
+    let file_tokens = desc
+        .map(|d| {
+            d.params
+                .iter()
+                .filter(|p| p.kind == pap_schema::pb::ParamKind::FileToken as i32)
+                .filter_map(|p| params.get(&p.name).and_then(|v| v.as_str()))
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let window = path.get(1).map(|w| (w.id, w.key.clone()));
     Ok(PapPlan {
         node: Some(node),
         verb: verb.to_string(),
@@ -837,6 +887,10 @@ pub fn plan_pap(
         risk,
         preview,
         done,
+        undo: desc.map(|d| d.undo),
+        label,
+        window,
+        file_tokens,
     })
 }
 
@@ -879,6 +933,10 @@ pub fn judge_pap_in(
                 Err(v) => return v,
             };
             match policy.tier_for(screen_tier(plan.risk)) {
+                // No undo at change or higher: never without a yes.
+                Tier::JustDoesIt if plan.raises_for_no_undo() => Verdict::AskFirst {
+                    preview: plan.preview,
+                },
                 Tier::JustDoesIt => Verdict::Allow,
                 Tier::AsksFirst => Verdict::AskFirst {
                     preview: plan.preview,

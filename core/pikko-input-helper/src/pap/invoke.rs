@@ -45,7 +45,9 @@ use pap_tree::{Action, Mirror, Node, ParamSpec, Risk, States};
 use pikko_agent::computer::bench::Fallback;
 use pikko_agent::computer::helper::INPUT_CUT_SHORT;
 pub use pikko_agent::computer::pap::CHANGED;
-use pikko_agent::computer::pap::{INVOKE_INPUT_BY, PapInvoke, PapInvokeOutcome};
+use pikko_agent::computer::pap::{
+    INVOKE_INPUT_BY, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome,
+};
 use pikko_agent::computer::rules::{
     CANT_DO_THAT, SETTINGS_APP, only_scrolls, path_to, plutos_risk, risk_name, standard_verb,
     window_app,
@@ -460,6 +462,30 @@ fn native(
             .max(plutos_risk(&desc.id, &label(&desc.label), name)),
         shortcut: desc.shortcut.clone().filter(|s| !s.trim().is_empty()),
         press: None,
+    }
+}
+
+/// The files a named action may change (Task 17a), for agentd to copy
+/// before it runs: the documents open in the node's window, as its own
+/// tree names them (`Snapshot.documents`, paths the app host made from the
+/// tokens it issued). A node the bridge read has none.
+///
+/// A file token is the app host's to resolve, and the interim carrier
+/// has no way to ask it, so every token is unknown here: agentd then asks
+/// first and says undo is limited.
+pub fn files(desktop: &Desktop, sources: &Sources, q: &PapFilesQuery) -> PapFiles {
+    let documents = desktop
+        .node_source(q.node)
+        .and_then(|(src, _)| {
+            sources
+                .get(src.pid, src.tag)
+                .filter(|s| s.serial == src.serial)
+        })
+        .map(|s| s.mirror.documents().to_vec())
+        .unwrap_or_default();
+    PapFiles {
+        documents,
+        tokens: vec![None; q.tokens.len()],
     }
 }
 

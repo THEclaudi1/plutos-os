@@ -15,19 +15,20 @@ use super::helper::{
     BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
 };
 use super::pap::read::{fence, read_window};
+use super::pap::undo::{NoChanges, ScreenChanges, ScreenStep, ScreenToken};
 use super::pap::{
-    CANT_INVOKE, CANT_READ_TREES, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapSettings,
-    PapUpdate, SettleView, TextContext, Turn, focused_window, hidden_elements, is_thin,
-    node_to_element, tree_elements,
+    CANT_INVOKE, CANT_READ_TREES, PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
+    PapSettings, PapUpdate, SettleView, TextContext, Turn, focused_window, hidden_elements,
+    is_thin, node_to_element, tree_elements,
 };
 use super::redact::{is_notification_owner, redact};
 use super::rules::{
-    NeverShow, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused, judge, judge_pap_in,
-    path_at, path_to, plan_pap,
+    LIMITED_UNDO, NeverShow, PapPlan, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused,
+    judge, judge_pap_in, path_at, path_to, plan_pap,
 };
 use crate::model::{ModelError, Usage};
 use crate::tier::Policy;
-use pap_tree::{Mirror, Refs, Role, compact_outline, is_element_id, outline_diff};
+use pap_tree::{Mirror, Refs, Risk, Role, UndoKind, compact_outline, is_element_id, outline_diff};
 
 /// Picks the next on-screen action. Returns the wire tool name and its arguments.
 #[async_trait]
@@ -173,6 +174,9 @@ pub struct SessionDeps {
     /// Where each step's timings go (`[pap] bench_log`, Task 7); by
     /// default nowhere.
     pub bench: Arc<dyn BenchSink>,
+    /// Where the task's file copy and its changes are kept (Task 17a);
+    /// by default nowhere, so nothing can be put back.
+    pub changes: Arc<dyn ScreenChanges>,
 }
 
 impl SessionDeps {
@@ -195,6 +199,7 @@ impl SessionDeps {
             pap: PapSettings::default(),
             policy: Policy::defaults(),
             bench: Arc::new(NoBench),
+            changes: Arc::new(NoChanges),
         }
     }
 }
@@ -267,6 +272,8 @@ pub struct Session {
     lap: Lap,
     /// How the last action was done when not by name (the PAP path).
     fallback: Option<Fallback>,
+    /// The task's file copy (Task 17a), once its first change took it.
+    task: Option<String>,
 }
 
 /// One step's timings and what it sent (Task 7).
@@ -386,6 +393,7 @@ impl Session {
             calibrated: false,
             lap: Lap::new(BenchPath::Screenshot),
             fallback: None,
+            task: None,
         }
     }
 
@@ -1329,6 +1337,39 @@ impl Session {
         };
         // The tree judged: the helper acts only while the node is as it was.
         let pap_seq = view.mirror.seq();
+        // Undo (Task 17a): a change or more has a change id, and the files
+        // it may change are in the task's copy before it runs.
+        let change_id = uuid::Uuid::new_v4();
+        let mut document: Option<String> = None;
+        if plan.risk >= Risk::Change {
+            let (documents, targets, unknown) = step_files(deps, &plan, pap_seq).await?;
+            document = documents.first().cloned();
+            let cover = deps
+                .changes
+                .cover(self.task.as_deref(), &documents, &targets, &self.goal)
+                .await;
+            if self.task.is_none() {
+                self.task = cover.task;
+            }
+            // Its app says the files are its undo: without all of them, a yes.
+            if plan.undo == Some(UndoKind::Files)
+                && let Some(why) = unknown.or(cover.limited)
+            {
+                let preview = format!("{}. {LIMITED_UNDO} {why}", plan.preview);
+                if !approved.contains(&preview) {
+                    let id = self.next_id;
+                    self.next_id += 1;
+                    self.log(format!("Asked you first: {preview}"));
+                    self.pending = Some(Pending {
+                        action,
+                        preview: preview.clone(),
+                        agreed: approved.to_vec(),
+                    });
+                    self.state = SessionState::WaitingApproval { id, preview };
+                    return Ok(());
+                }
+            }
+        }
         let h = &deps.helper;
         // Last checks, as for any action: the person's own input, Stop, Pause.
         if h.user_active_since(step_start).await? {
@@ -1342,7 +1383,7 @@ impl Session {
             node: plan.node,
             action: plan.verb.clone(),
             params: plan.params.clone(),
-            change_id: uuid::Uuid::new_v4(),
+            change_id,
             pap_seq,
             risk: plan.risk,
             wait_for: None,
@@ -1358,6 +1399,24 @@ impl Session {
         );
         if let Ok(PapInvokeOutcome::FellBack(f)) = &answer {
             self.fallback = Some(*f);
+        }
+        // What it did goes in the history, under the app's own words.
+        let did = match &answer {
+            Ok(PapInvokeOutcome::Done { undo_token, .. }) => Some(undo_token.clone()),
+            // Done by input, or it may have happened: no token, the copy.
+            Ok(PapInvokeOutcome::FellBack(_) | PapInvokeOutcome::Failed(_)) => Some(None),
+            _ => None,
+        };
+        if let Some(token) = did
+            && plan.risk >= Risk::Change
+        {
+            deps.changes.record(screen_step(
+                &plan,
+                change_id,
+                document.as_deref(),
+                token,
+                self.task.clone(),
+            ));
         }
         let mut text = match answer {
             Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
@@ -1494,6 +1553,83 @@ impl Session {
     }
 }
 
+/// The files a change may touch (Task 17a): the documents open in its
+/// window, and the files behind its file tokens. The third value says why
+/// some can't be told, in plain words.
+async fn step_files(
+    deps: &SessionDeps,
+    plan: &PapPlan,
+    pap_seq: u64,
+) -> Result<(Vec<String>, Vec<String>, Option<String>), HelperError> {
+    let Some(node) = plan.node else {
+        return Ok((Vec::new(), Vec::new(), Some(UNKNOWN_FILES.into())));
+    };
+    let q = PapFilesQuery {
+        node,
+        pap_seq,
+        tokens: plan.file_tokens.clone(),
+    };
+    let got = match deps.helper.pap_files(q).await {
+        Ok(f) => f,
+        // A helper that can't tell (an older one, the Mac's).
+        Err(HelperError::Failed(_)) => {
+            return Ok((Vec::new(), Vec::new(), Some(UNKNOWN_FILES.into())));
+        }
+        Err(e) => return Err(e),
+    };
+    let targets: Vec<String> = got.tokens.iter().flatten().cloned().collect();
+    let mut unknown = None;
+    if targets.len() < plan.file_tokens.len() {
+        unknown = Some(UNKNOWN_FILE.to_string());
+    }
+    if got.documents.is_empty() && targets.is_empty() && plan.undo == Some(UndoKind::Files) {
+        unknown = Some(UNKNOWN_FILES.into());
+    }
+    Ok((got.documents, targets, unknown))
+}
+
+/// A done change, for the history: the app's own label, with the name of
+/// the document it was in, and its token when the app said its undo is
+/// its own.
+fn screen_step(
+    plan: &PapPlan,
+    change_id: uuid::Uuid,
+    document: Option<&str>,
+    token: Option<Vec<u8>>,
+    task: Option<String>,
+) -> ScreenStep {
+    let label = match document
+        .and_then(|d| std::path::Path::new(d).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+    {
+        Some(name) => format!("{} in {}", plan.label, capped(&name)),
+        None => plan.label.clone(),
+    };
+    let window_key = plan.window.as_ref().and_then(|(_, k)| k.clone());
+    let token = match (plan.undo, plan.app(), window_key, token) {
+        (Some(UndoKind::App), Some(app), Some(window_key), Some(token)) if !token.is_empty() => {
+            Some(ScreenToken {
+                app: app.to_string(),
+                namespace: plan.verb.split('.').next().unwrap_or_default().to_string(),
+                window_key,
+                token,
+            })
+        }
+        _ => None,
+    };
+    ScreenStep {
+        change_id,
+        label,
+        app_label: plan.label.clone(),
+        token,
+        task,
+    }
+}
+
+/// Why a change's undo is limited when its files can't be told.
+const UNKNOWN_FILES: &str = "I can't tell which files this changes.";
+const UNKNOWN_FILE: &str = "I can't tell which file that is.";
+
 const OUTLINE_CAP: usize = 400;
 const LOG_TEXT_CAP: usize = 200;
 const MOUSE_MOVED: &str = "You moved the mouse, so I paused.";
@@ -1587,7 +1723,7 @@ fn click_fallback(v: &PapView, action: &ComputerAction) -> Option<Fallback> {
 
 /// One line for the bench log. Nothing in it is screen text.
 /// A look's answer (one snapshot, kept nowhere) as a tree of its own.
-fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
+pub(crate) fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
     let mut m = Mirror::new();
     let mut complete = false;
     for f in &u.frames {

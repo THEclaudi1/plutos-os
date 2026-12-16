@@ -22,7 +22,8 @@ use async_trait::async_trait;
 use pap::desktop::{Desktop, SourceRef, View};
 use pap::interim::{NativeSource, SharedSources, SurfaceName, Taken};
 use pap::invoke::{
-    InvokeEnv, RequestIds, SETTINGS_WORDS, TIMED_OUT, input_refusal, invoke, source_window_focused,
+    InvokeEnv, RequestIds, SETTINGS_WORDS, TIMED_OUT, files, input_refusal, invoke,
+    source_window_focused,
 };
 use pap::serve::serve;
 use pap_schema::{Body, Frame, StringTable, decode_frame, encode_frame, encode_parts, pb};
@@ -31,7 +32,9 @@ use pikko::atspi::{AtspiTree, FixtureAtspi};
 use pikko::windows::CompWindow;
 use pikko_agent::computer::bench::Fallback;
 use pikko_agent::computer::pap::CHANGED;
-use pikko_agent::computer::pap::{PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate};
+use pikko_agent::computer::pap::{
+    PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapUpdate,
+};
 use pikko_agent::computer::rules::SEE_ONLY_WORDS;
 use pikko_agent::computer::{HelperError, NeverShow, Point, Rect};
 use serde_json::json;
@@ -180,9 +183,19 @@ impl Provider {
     }
 
     fn snapshot(&mut self, nodes: Vec<Node>, actions: Vec<Action>) -> Vec<Frame> {
+        self.snapshot_with(nodes, actions, vec![])
+    }
+
+    fn snapshot_with(
+        &mut self,
+        nodes: Vec<Node>,
+        actions: Vec<Action>,
+        documents: Vec<String>,
+    ) -> Vec<Frame> {
         let root = nodes[0].id;
         self.tree = Mirror::from_tree(0, root, nodes, None);
         self.tree.set_actions(actions);
+        self.tree.set_documents(documents);
         let parts = self.tree.to_snapshot(&mut self.strings);
         let first = self.seq + 1;
         self.seq += parts.len() as u64;
@@ -1292,4 +1305,59 @@ async fn done_waits_until_the_apps_tree_shows_it() {
         }
     );
     env.no_input();
+}
+
+// ---- the files an action may change (Task 17a) ------------------------------
+
+#[test]
+fn files_are_the_windows_own_documents_and_tokens_stay_unknown() {
+    let mut w = world();
+    let (nodes, actions) = mail_nodes();
+    let frames = w
+        .provider
+        .snapshot_with(nodes, actions, vec!["/home/s/Marks.xlsx".into()]);
+    {
+        let mut n = w.native.lock().unwrap();
+        let s = n.get_mut(46, 1).unwrap();
+        for f in &frames {
+            assert!(matches!(s.take(f), Taken::Applied(_)));
+        }
+    }
+    let window = w
+        .seen
+        .iter()
+        .find(|n| n.role == Role::Window)
+        .expect("the mail window")
+        .id;
+    let q = PapFilesQuery {
+        node: window,
+        pap_seq: w.seen.seq(),
+        tokens: vec!["tok1".into()],
+    };
+    let d = w.desktop.lock().unwrap();
+    let got = files(&d, &w.native.lock().unwrap(), &q);
+    assert_eq!(got.documents, vec!["/home/s/Marks.xlsx".to_string()]);
+    // Only the app host can say which file a token is.
+    assert_eq!(got.tokens, vec![None]);
+    // A node the helper doesn't know: nothing, never another window's files.
+    let got = files(
+        &d,
+        &w.native.lock().unwrap(),
+        &PapFilesQuery { node: 999_999, ..q },
+    );
+    assert!(got.documents.is_empty());
+    assert_eq!(got.tokens, vec![None]);
+}
+
+#[test]
+fn a_bridge_window_names_no_files() {
+    let (d, native, seen) = bridge_world();
+    let window = seen.iter().find(|n| n.role == Role::Window).unwrap().id;
+    let q = PapFilesQuery {
+        node: window,
+        pap_seq: seen.seq(),
+        tokens: vec![],
+    };
+    let got = files(&d.lock().unwrap(), &native.lock().unwrap(), &q);
+    assert!(got.documents.is_empty());
 }
