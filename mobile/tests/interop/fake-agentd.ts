@@ -7,6 +7,8 @@ import { rmSync } from "node:fs";
 
 type Json = Record<string, any>;
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export class FakeAgentd {
   readonly seen: Json[] = [];
   readonly questions: Json[] = [];
@@ -33,7 +35,20 @@ export class FakeAgentd {
   }
 
   emit(ev: Json) {
+    // agentd's question ids are UUIDs, and the link silently skips an event
+    // it can't read, so a made-up id would never reach the phone.
+    if ((ev.type === "question" || ev.type === "question_closed") && !UUID.test(String(ev.data?.id))) {
+      throw new Error(`agentd question ids are UUIDs, not ${JSON.stringify(ev.data?.id)}: the link would drop this event`);
+    }
     for (const s of this.subscribers) s.write(JSON.stringify(ev) + "\n");
+  }
+
+  /** A question raised on the computer, as agentd raises one: kept as pending and announced. */
+  raise(q: { summary: string; details: string[]; approve_label: string; where: "device" | "cloud" }): Json {
+    const pending = { id: randomUUID(), ...q };
+    this.questions.push(pending);
+    this.emit({ type: "question", data: { id: pending.id, summary: q.summary, approve_label: q.approve_label, where: q.where, expires_in_secs: 600 } });
+    return pending;
   }
 
   private status(): Json {
@@ -77,9 +92,7 @@ export class FakeAgentd {
       case "history":
         return this.reply(s, { type: "history", data: [] });
       case "ask": {
-        const q = { id: randomUUID(), summary: "Delete 5 files?", details: ["old.iso"], approve_label: "Delete", where: "device" };
-        this.questions.push(q);
-        this.emit({ type: "question", data: { id: q.id, summary: q.summary, approve_label: q.approve_label, where: q.where, expires_in_secs: 600 } });
+        const q = this.raise({ summary: "Delete 5 files?", details: ["old.iso"], approve_label: "Delete", where: "device" });
         return this.reply(s, { type: "needs_approval", data: { ...q, not_run: [] } });
       }
       case "approve":

@@ -60,7 +60,11 @@ if maestro test -e "LINK=$link" "$here/paired.yaml"; then
   status=0
 else
   status=$?
-  echo "--- rig log ---" >&2
+  # rig-steps.log is written as things happen; rig.log is jest's own output,
+  # which jest holds back until the rig stops, so it may end at the build.
+  echo "--- rig steps and link log ---" >&2
+  cat "$dir/rig-steps.log" >&2 2>/dev/null || echo "(none)" >&2
+  echo "--- rig output ---" >&2
   cat "$dir/rig.log" >&2
 fi
 [ -e "$dir/paired" ] || { echo "the pairing was never allowed" >&2; status=1; }

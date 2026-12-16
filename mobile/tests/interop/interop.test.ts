@@ -141,6 +141,29 @@ describe("the phone app against the real link and relay", () => {
     again.client.stop();
   });
 
+  it("shows a connected phone a question raised on the computer by itself", async () => {
+    // agentd's question ids are UUIDs; the link skips an event it can't read,
+    // so the pretend agentd refuses to send any other id (the e2e rig once did).
+    expect(() => rig.agentd.emit({ type: "question", data: { id: "e2e-question", summary: "x", expires_in_secs: 600 } })).toThrow(/UUIDs/);
+
+    const phone = await pairPhone("Pixel 9");
+    const c = connect(phone);
+    await waitFor("the connection to go live", () => c.client.state === "live");
+    // A round trip after the subscribe the client sends on connect: the link now forwards events.
+    expect((await c.client.request({ type: "status" })).ok).toBe(true);
+
+    const q = rig.agentd.raise({ summary: "Empty the bin?", details: ["12 files"], approve_label: "Empty", where: "device" });
+    await waitFor("the raised question", () => c.events.some((e) => e.type === "question" && e.data.id === q.id));
+    const ev = c.events.find((e) => e.type === "question" && e.data.id === q.id);
+    if (ev?.type !== "question") throw new Error("no question");
+    expect(ev.data.summary).toBe("Empty the bin?");
+    expect(ev.data.details).toEqual(["12 files"]);
+    expect(ev.data.where).toBe("device");
+    c.client.stop();
+    const id = (await rig.control({ cmd: "phones" })).phones.find((p: { name: string }) => p.name === "Pixel 9").id as string;
+    expect(await rig.remove(id)).toBe(true);
+  });
+
   it("refuses a pairing with the wrong secret and never stores the phone", async () => {
     const qr = parseQr(`https://phone.invalid/#${await rig.qrFragment()}`, { allowLocalWs: true });
     if (!qr.ok) throw new Error("bad qr");

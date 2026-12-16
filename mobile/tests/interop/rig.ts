@@ -2,7 +2,7 @@
 // this checkout's core/) and a pretend agentd, and talks to the link's local
 // control socket the way Settings does.
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -71,7 +71,8 @@ export class Rig {
   private controlPath = "";
   log = "";
 
-  static async start(): Promise<Rig> {
+  /** logFile, if given, gets the link's own log as it is written (not buffered by jest). */
+  static async start(opts: { logFile?: string } = {}): Promise<Rig> {
     const rig = new Rig();
     const relayBin = relayBinary();
     const linkBin = linkBinary();
@@ -92,7 +93,10 @@ export class Rig {
       env: { ...process.env, XDG_CONFIG_HOME: cfg, PIKKO_LINK_SECRET_FILE: join(rig.dir, "secrets.json") },
       stdio: ["ignore", "pipe", "pipe"],
     });
-    linkd.stderr?.on("data", (d) => (rig.log += d));
+    linkd.stderr?.on("data", (d) => {
+      rig.log += d;
+      if (opts.logFile) appendFileSync(opts.logFile, d);
+    });
     rig.track(linkd);
     await waitFor("the link's control socket", async () => (await rig.control({ cmd: "phones" })).ok === true);
     // Let the link subscribe to agentd.
