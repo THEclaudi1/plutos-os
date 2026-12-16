@@ -19,8 +19,8 @@ pub mod wire;
 
 pub use config::{PapSettings, load_pap_settings};
 pub use context::{
-    TextContext, Turn, focused_window, hidden_elements, is_thin, node_to_element, tree_elements,
-    turns_text,
+    SettleView, TextContext, Turn, focused_window, hidden_elements, is_thin, node_to_element,
+    tree_elements, turns_text,
 };
 pub use read::{CANT_READ_FIELD, MAX_READ_CHARS, read_text};
 pub use wire::{

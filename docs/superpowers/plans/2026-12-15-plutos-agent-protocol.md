@@ -475,7 +475,7 @@ Runs first and alone (see Order of work). Every field Tasks 2-17 need is frozen 
   5. Parse, then run `check_and_act` with the elements from `node_to_element`.
   6. Settle: re-read every 50 ms until two reads `settle_ms` apart are equal, for at most `settle_max_ms` (F28).
 
-  The model text for the first turn is `Goal: …`, then the step history (wrapped with `wrap_untrusted`), then `Screen (outline):` with the wrapped outline. Each later turn is `After "<did>":` with the wrapped diff, or `Nothing changed.`
+  The model text for the first turn is `Goal: …`, then the step history (wrapped with `wrap_untrusted`), then `Screen (outline):` with the wrapped outline. Each later turn is `After step <n>:` followed by one `wrap_untrusted("step result", …)` fence holding what the step did and the lines that changed; when nothing changed, the fence holds only what the step did and `Nothing changed.` follows it. Only Plutos's own words (headings, the step number, `Nothing changed.`) stand outside a fence; anything that came from an app (node names, an app's answers) goes inside.
 - [ ] **Step 4: Run:** `MAC pikko-agent`. Expected: PASS (every existing computer test too).
 - [ ] **Step 5: Commit:** "agentd: text-first computer loop on PAP diffs".
 

@@ -13,7 +13,7 @@
 
 use std::collections::HashSet;
 
-use pap_tree::{Mirror, Node, Role, States, role_name};
+use pap_tree::{Mirror, Node, Refs, Role, Shape, States, outline_diff, role_name};
 
 use crate::computer::action::{Element, ElementId, Rect};
 use crate::guard::wrap_untrusted;
@@ -85,11 +85,17 @@ impl TextContext {
 /// Screen (outline):
 /// <the last outline, fenced>
 ///
-/// After "<what a step did>":
-/// <the lines that changed, fenced> | Nothing changed.
+/// After step <n>:
+/// <what the step did, and the lines that changed, fenced>
+/// [Nothing changed.]
 ///
 /// Choose the next action.
 /// ```
+///
+/// Only Plutos's own words stand outside a fence (the headings, the step
+/// number, "Nothing changed."). What a step did is the step log's text,
+/// which holds node names and apps' own answers, so it is fenced with the
+/// lines that changed.
 pub fn turns_text(goal: &str, turns: &[Turn]) -> String {
     let last = turns
         .iter()
@@ -111,6 +117,7 @@ pub fn turns_text(goal: &str, turns: &[Turn]) -> String {
         wrap_untrusted("step history", &history.join("\n"))
     };
     let mut out = format!("Goal: {goal}\n\nSteps so far:\n{steps}");
+    let mut n = history.len();
     for t in &turns[last..] {
         match t {
             Turn::Outline(o) => {
@@ -118,11 +125,15 @@ pub fn turns_text(goal: &str, turns: &[Turn]) -> String {
                 out.push_str(&wrap_untrusted("screen outline", o));
             }
             Turn::Step { did, diff } => {
-                out.push_str(&format!("\n\nAfter \"{}\":\n", one_line(did)));
+                n += 1;
+                out.push_str(&format!("\n\nAfter step {n}:\n"));
+                let did = format!("Did: {}", one_line(did));
                 if diff.trim().is_empty() {
-                    out.push_str("Nothing changed.");
+                    out.push_str(&wrap_untrusted("step result", &did));
+                    out.push_str("\nNothing changed.");
                 } else {
-                    out.push_str(&wrap_untrusted("screen changes", diff));
+                    let result = format!("{did}\nChanged:\n{diff}");
+                    out.push_str(&wrap_untrusted("step result", &result));
                 }
             }
         }
@@ -171,6 +182,68 @@ pub fn focused_window(m: &Mirror) -> Option<u64> {
         .iter()
         .copied()
         .find(|c| m.node(*c).is_some_and(|n| n.role == Role::Window))
+}
+
+/// What a settle compares between two reads (F28): the top-level windows
+/// (ids, titles, whether hidden), where the focus is, and the focused
+/// window's own part of the tree. A window opening, closing or retitled,
+/// and the focus moving, are changes; a clock ticking in a window behind
+/// is not.
+#[derive(Debug, Clone)]
+pub struct SettleView {
+    windows: Vec<(u64, String, bool)>,
+    focus: Option<u64>,
+    window: Option<u64>,
+    part: Option<Mirror>,
+}
+
+impl SettleView {
+    pub fn of(m: &Mirror) -> SettleView {
+        let windows = m
+            .root()
+            .map(|r| {
+                r.children
+                    .iter()
+                    .filter_map(|c| m.node(*c))
+                    .map(|w| (w.id, w.name.clone(), w.states.contains(States::HIDDEN)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let window = focused_window(m);
+        let part = window.map(|w| {
+            let nodes: Vec<Node> = subtree(m, w).into_iter().cloned().collect();
+            let focus = m.focus().filter(|f| nodes.iter().any(|n| n.id == *f));
+            let mut part = Mirror::from_tree(0, w, nodes, focus);
+            part.set_actions(m.actions().to_vec());
+            part
+        });
+        SettleView {
+            windows,
+            focus: m.focus(),
+            window,
+            part,
+        }
+    }
+
+    /// True when the model would read `self` and `then` differently in
+    /// the parts a settle watches.
+    pub fn differs(&self, then: &SettleView) -> bool {
+        if self.windows != then.windows || self.focus != then.focus || self.window != then.window {
+            return true;
+        }
+        match (&self.part, &then.part) {
+            (Some(a), Some(b)) => {
+                let shape = Shape {
+                    max_lines: Some(1),
+                    max_children: None,
+                    ..Shape::default()
+                };
+                !outline_diff(a, b, &Refs::new(b), &shape).is_empty()
+            }
+            (None, None) => false,
+            _ => true,
+        }
+    }
 }
 
 /// The nodes under `top`, `top` first (each once, even in a bad tree).

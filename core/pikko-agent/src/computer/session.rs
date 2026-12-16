@@ -17,8 +17,8 @@ use super::helper::{
 use super::pap::read::{fence, read_window};
 use super::pap::{
     CANT_INVOKE, CANT_READ_TREES, PapInvoke, PapInvokeOutcome, PapRead, PapScope, PapSettings,
-    PapUpdate, TextContext, Turn, focused_window, hidden_elements, is_thin, node_to_element,
-    tree_elements,
+    PapUpdate, SettleView, TextContext, Turn, focused_window, hidden_elements, is_thin,
+    node_to_element, tree_elements,
 };
 use super::redact::{is_notification_owner, redact};
 use super::rules::{
@@ -27,7 +27,7 @@ use super::rules::{
 };
 use crate::model::{ModelError, Usage};
 use crate::tier::Policy;
-use pap_tree::{Mirror, Refs, Role, Shape, compact_outline, is_element_id, outline_diff};
+use pap_tree::{Mirror, Refs, Role, compact_outline, is_element_id, outline_diff};
 
 /// Picks the next on-screen action. Returns the wire tool name and its arguments.
 #[async_trait]
@@ -706,8 +706,10 @@ impl Session {
     }
 
     /// After an action: re-reads every 50 ms until two reads `settle_ms`
-    /// apart show the model the same, for at most `settle_max_ms` (F28).
-    /// The last read is the next step's.
+    /// apart show the same (`SettleView`: the windows, the focus and the
+    /// focused window), for at most `settle_max_ms` (F28). The last read is
+    /// the next step's. Stop and Pause are read before every poll: either
+    /// ends the settle (and the step) at once.
     async fn settle(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
         let quiet = Duration::from_millis(u64::from(deps.pap.settle_ms));
         let most = Duration::from_millis(u64::from(deps.pap.settle_max_ms));
@@ -716,7 +718,7 @@ impl Session {
             self.text.off = true;
             return Ok(());
         }
-        let mut last = self.text.mirror.clone();
+        let mut last = SettleView::of(&self.text.mirror);
         let mut quiet_from = tokio::time::Instant::now();
         loop {
             let t = tokio::time::Instant::now();
@@ -724,12 +726,17 @@ impl Session {
                 break;
             }
             tokio::time::sleep(SETTLE_POLL).await;
+            self.drain_events(deps, false).await?;
+            if self.state != SessionState::Running {
+                return Ok(());
+            }
             if !self.read_tree(deps).await? {
                 self.text.off = true;
                 return Ok(());
             }
-            if differs(&last, &self.text.mirror) {
-                last = self.text.mirror.clone();
+            let now = SettleView::of(&self.text.mirror);
+            if now.differs(&last) {
+                last = now;
                 quiet_from = tokio::time::Instant::now();
             }
         }
@@ -1301,16 +1308,6 @@ const SETTLE_POLL: Duration = Duration::from_millis(50);
 static DROP_DELETES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin)\b").expect("fixed pattern"));
 const SPENT: &str = "I stopped because you've reached your spending limit for cloud AI.";
-
-/// True when the model would read `b` differently from `a`.
-fn differs(a: &Mirror, b: &Mirror) -> bool {
-    let shape = Shape {
-        max_lines: Some(1),
-        max_children: None,
-        ..Shape::default()
-    };
-    !outline_diff(a, b, &Refs::new(b), &shape).is_empty()
-}
 
 /// How strict a verdict is. A hand-over beats a skip: stopping for the person
 /// is the safer answer.
