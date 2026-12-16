@@ -33,6 +33,11 @@ pub enum UndoError {
     /// Something was changed and could not be fully put back.
     #[error("{0}")]
     PartiallyChanged(String),
+    /// Not now: what this undo needs is busy (an app's undo while a screen
+    /// session runs). Nothing was tried and nothing stands in for it; it
+    /// can be undone later.
+    #[error("{0}")]
+    NotNow(String),
 }
 
 impl From<io::Error> for UndoError {

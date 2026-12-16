@@ -31,17 +31,34 @@ use crate::pap::invoke::{self, InvokeEnv, RequestIds};
 use crate::pap::serve::serve;
 
 /// Says how many windows and shell surfaces have their app's own tree
-/// (counts only); `Desktop::build` reads those from it (Task 16).
+/// (counts only); `Desktop::build` reads those from it (Task 16). Only
+/// when the counts change, so a session's reads don't fill the journal.
 fn log_native(native: &SharedSources, view: &View) {
-    let sources = native.lock().unwrap_or_else(|e| e.into_inner());
-    if sources.is_empty() {
-        return;
+    static LAST: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+    let counts = {
+        let sources = native.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            interim::window_sources(&sources, view.windows).len(),
+            interim::shell_sources(&sources).len(),
+        )
+    };
+    if let Some((windows, shell)) = native_line_due(&LAST, counts) {
+        eprintln!(
+            "pap read: {windows} window(s) and {shell} shell surface(s) have their app's own tree"
+        );
     }
-    let windows = interim::window_sources(&sources, view.windows).len();
-    let shell = interim::shell_sources(&sources).len();
-    eprintln!(
-        "pap read: {windows} window(s) and {shell} shell surface(s) have their app's own tree"
-    );
+}
+
+/// `now` when it differs from the counts last logged (none at first: the
+/// first nonzero counts are logged), recording it.
+fn native_line_due(
+    last: &std::sync::Mutex<Option<(usize, usize)>>,
+    now: (usize, usize),
+) -> Option<(usize, usize)> {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    let was = last.unwrap_or((0, 0));
+    *last = Some(now);
+    (was != now).then_some(now)
 }
 
 /// The virtual devices and the layout they type with, made on first use.
@@ -71,7 +88,7 @@ pub struct PikkoHelper {
     /// The PAP desktop tree's ids and the trees sent lately (Task 4).
     desktop: Arc<std::sync::Mutex<Desktop>>,
     /// agentd's `[pap]` values, from its last `PapConfig`.
-    #[allow(dead_code)] // read by the settle stage (Task 29)
+    // Kept now, read from Task 29 (the settle stage).
     pap_config: std::sync::Mutex<PapConfig>,
     /// Invoke request ids (Task 17): each sent once, never again.
     request_ids: RequestIds,
@@ -674,4 +691,21 @@ fn insert_into_focused(
         .as_mut()
         .ok_or("the accessibility bus is not reachable")?;
     tree.reader_mut().insert_text(&node, text)
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::native_line_due;
+
+    #[test]
+    fn native_counts_are_logged_only_when_they_change() {
+        let last = std::sync::Mutex::new(None);
+        assert_eq!(native_line_due(&last, (0, 0)), None, "nothing to say");
+        assert_eq!(native_line_due(&last, (2, 1)), Some((2, 1)));
+        for _ in 0..5 {
+            assert_eq!(native_line_due(&last, (2, 1)), None, "the same reads");
+        }
+        assert_eq!(native_line_due(&last, (3, 1)), Some((3, 1)));
+        assert_eq!(native_line_due(&last, (0, 0)), Some((0, 0)), "all gone");
+    }
 }

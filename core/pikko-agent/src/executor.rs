@@ -982,10 +982,12 @@ impl Executor {
         let mut result = self.undo.restore(&snapshot).await;
         let mut message = format!("Put back: {summary}");
         // An app that can't take its change back (closed, restarted, or it
-        // said no): the task's file copy instead (Task 17a).
+        // said no): the task's file copy instead (Task 17a). Not when it
+        // wasn't asked yet ("not now": a screen session is running).
         let mut task_copy: Option<String> = None;
         if let (Err(first), Some(fb), SnapshotKind::AppToken { .. }) =
             (&result, &fallback, &snapshot.kind)
+            && !matches!(first, UndoError::NotNow(_))
         {
             let why = first.to_string();
             let why = why.trim_end_matches('.');

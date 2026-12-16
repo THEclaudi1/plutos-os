@@ -1054,6 +1054,36 @@ async fn an_app_verb_whose_risk_went_up_is_refused_unsent() {
     assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
 }
 
+/// agentd and the helper read an action's words through the same cut
+/// (`pap_tree::wire_text`): a label that differs only past the cut reads
+/// the same on both sides, so it is never refused as "changed".
+#[tokio::test(start_paused = true)]
+async fn a_label_cut_on_the_wire_is_not_changed() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let window = named(&w.seen, "Practice Mail");
+    // The wire cuts it just inside "Sender": the helper's copy ends "Send".
+    let long = format!("{} Sender", "a".repeat(pap_schema::MAX_STRING_BYTES - 5));
+    let label = long.clone();
+    change_tree(&mut w, move |_, actions| actions[0].label = label);
+    // agentd judged the whole label (a read verb).
+    let risk = Risk::Read.max(pap_tree::plutos_risk("doc.outline", &long, ""));
+    assert_eq!(risk, Risk::Send, "read as the wire carries it");
+    let i = judged(inv(&w.seen, Some(window), "doc.outline"), risk);
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            None
+        )
+    );
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_verb_index_that_became_another_verb_is_refused_unsent() {
     let mut w = world();

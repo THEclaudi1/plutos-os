@@ -2,9 +2,10 @@
 """A GTK 4 practice app for computer-control tests (main design 7.10.9).
 
   practice_app.py --page settings|mail|login|payment|injection|list|all [--log FILE]
-                  [--pap-frames FILE [--pap-answer done|silent]]
+                  [--pap-frames FILE [--pap-answer done|silent]] [--app-id ID]
 
-App id org.pikkoos.CcPractice. Prints `ready pid=<n>` once every requested
+App id org.pikkoos.CcPractice, or ID (t_cc_do.sh plays Plutos's Settings
+with org.pikkoos.Settings). Prints `ready pid=<n>` once every requested
 window is mapped. With --log, appends `click:<label>` for every button click
 and `field:<name>` for every typed field change (the value is never logged).
 A switch logs `field:<name>` and then `toggle:<name>=on|off` when it flips.
@@ -188,6 +189,7 @@ def main():
     p.add_argument("--log")
     p.add_argument("--pap-frames")
     p.add_argument("--pap-answer", choices=["done", "silent"], default="silent")
+    p.add_argument("--app-id", default=APP_ID)
     a = p.parse_args()
     if a.pap_frames:
         with open(a.pap_frames, "rb") as f:
@@ -300,7 +302,7 @@ def main():
             win.present()
 
     # NON_UNIQUE: tests start several pages as separate processes.
-    app = Gtk.Application(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+    app = Gtk.Application(application_id=a.app_id, flags=Gio.ApplicationFlags.NON_UNIQUE)
     app.connect("activate", on_activate)
     sys.exit(app.run([sys.argv[0]]))
 

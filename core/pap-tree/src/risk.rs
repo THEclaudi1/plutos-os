@@ -30,10 +30,14 @@ const SEND: &[&str] = &[
 /// splits them (`mail.send`, `place_order`), and so does a capital after a
 /// small letter (`sendNow`) or a capital that starts a word after capitals
 /// (`HTTPSend`). "Sender" is not "send".
+///
+/// Each text is read as the wire carries it ([`wire_text`]), so agentd, which
+/// reads strings off the wire, and the helper, which holds the apps' own,
+/// read the same words.
 pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
     let mut risk = Risk::Read;
     for text in [verb_id, label, name] {
-        for w in words(text) {
+        for w in words(wire_text(text)) {
             let found = if SPEND.contains(&w.as_str()) {
                 Risk::Spend
             } else if DELETE.contains(&w.as_str()) {
@@ -47,6 +51,20 @@ pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
         }
     }
     risk
+}
+
+/// `s` as the wire carries it: at most [`pap_schema::MAX_STRING_BYTES`],
+/// cut at a character boundary (as the string table cuts every string).
+pub fn wire_text(s: &str) -> &str {
+    let max = pap_schema::MAX_STRING_BYTES;
+    if s.len() <= max {
+        return s;
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 /// The node name [`plutos_risk`] reads for an action on the last node of

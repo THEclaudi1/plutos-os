@@ -953,20 +953,15 @@ pub enum DumpError {
     TooBig,
 }
 
-/// The dump's text: the helper's tree, applied to a mirror of its own (so a
-/// secure node has no value, as for the model), then
-/// - nothing under a node the helper hid (`HIDDEN`: a never-show window, a
-///   window it couldn't read, a system prompt), which keeps the helper's
-///   name for it (empty for never-show);
-/// - with `window`, only windows named so (other children of the desktop,
-///   such as Plutos's own panes, stay);
-///
-/// then written as the debug JSON of `pap_schema::frame_to_json`, a list of
-/// snapshot frames, at most `cap` bytes.
 /// The app's own undo through the helper (Task 17a): `<namespace>.undo`
 /// with the token, in a window of the app keyed `window_key`. The helper
 /// is started if it is closed. Each such window is asked in turn (a token
 /// names one page, so any other refuses it) until one says it is done.
+///
+/// Not while a screen session runs ([`UndoError::NotNow`]): the invoke
+/// names its window in a tree the helper keeps (the helper finds the node
+/// only in a kept tree), so the undo's read is a keeping read, and a
+/// keeping read can push out the tree a session's step was judged in.
 #[async_trait]
 impl AppUndo for ComputerService {
     async fn undo(
@@ -976,6 +971,9 @@ impl AppUndo for ComputerService {
         window_key: &str,
         token: &[u8],
     ) -> Result<(), UndoError> {
+        if self.session_active() {
+            return Err(UndoError::NotNow(APP_UNDO_BUSY.into()));
+        }
         if let Some(refusal) = self.gate() {
             let words = match refusal {
                 Response::Refused { message, .. } => message,
@@ -1004,6 +1002,9 @@ impl AppUndo for ComputerService {
 }
 
 const APP_UNDO_UNREACHABLE: &str = "I can't reach the screen to ask the app.";
+/// What an app undo says while a screen session runs.
+pub const APP_UNDO_BUSY: &str =
+    "I'm using the screen for a task right now. Undo this once the task is over.";
 const APP_UNDO_DAMAGED: &str = "The app's undo note is damaged.";
 const APP_UNDO_CLOSED: &str = "That app's window isn't open any more";
 
@@ -1079,6 +1080,16 @@ async fn app_undo(
 const APP_UNDO_NO_ANSWER: &str = "The app didn't answer.";
 const APP_UNDO_PAUSED: &str = "You were using the mouse or keyboard, so I didn't ask the app.";
 
+/// The dump's text: the helper's tree, applied to a mirror of its own (so a
+/// secure node has no value, as for the model), then
+/// - nothing under a node the helper hid (`HIDDEN`: a never-show window, a
+///   window it couldn't read, a system prompt), which keeps the helper's
+///   name for it (empty for never-show);
+/// - with `window`, only windows named so (other children of the desktop,
+///   such as Plutos's own panes, stay);
+///
+/// then written as the debug JSON of `pap_schema::frame_to_json`, a list of
+/// snapshot frames, at most `cap` bytes.
 pub fn dump_tree(
     update: &PapUpdate,
     window: Option<&str>,

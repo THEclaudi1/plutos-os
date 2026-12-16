@@ -17,8 +17,10 @@
 //!     unless the student has used the mouse or keyboard since the action
 //!     began (then it pauses).
 //! - Nothing is ever done in a see-only part or a Settings window but
-//!   scrolling, and no input lands in either ([`input_refusal`], which
-//!   `perform` asks for every click and keystroke).
+//!   scrolling, and no input of the text loop lands in either
+//!   ([`input_refusal`], which `perform` asks for every click and keystroke
+//!   that carries a tree seq). Today's screenshot loop sends no seq and
+//!   uses Settings as it always has.
 //! - What was judged is what is done. `pap_seq` names the tree agentd
 //!   judged (and the student said yes to): the node must be in it, its name
 //!   must be the same now (a window's title aside), the verb must be on it
@@ -457,9 +459,7 @@ fn native(
         node: None,
         action: desc.index,
         params,
-        risk: desc
-            .risk
-            .max(plutos_risk(&desc.id, &label(&desc.label), name)),
+        risk: desc.risk.max(plutos_risk(&desc.id, &desc.label, name)),
         shortcut: desc.shortcut.clone().filter(|s| !s.trim().is_empty()),
         press: None,
     }

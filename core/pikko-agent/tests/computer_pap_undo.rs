@@ -232,6 +232,7 @@ impl AppUndo for FakeAppUndo {
         ));
         match &*self.fail.lock().unwrap() {
             Some(UndoError::Failed(w)) => Err(UndoError::Failed(w.clone())),
+            Some(UndoError::NotNow(w)) => Err(UndoError::NotNow(w.clone())),
             Some(e) => Err(UndoError::Unavailable(e.to_string())),
             None => Ok(()),
         }
@@ -665,6 +666,43 @@ async fn notes_undo_invokes_notes_undo() {
     assert_eq!(undo.params, json!({"token": "notes-k3x-1"}));
     assert_eq!(undo.pap_seq, SEQ);
     assert_eq!(undo.risk, Risk::Change);
+}
+
+/// An app undo refused "not now" (a screen session is running) puts back
+/// nothing else: the task's file copy is never used in its place, and the
+/// change can be undone later.
+#[tokio::test]
+async fn app_undo_not_now_never_falls_back_to_the_task_copy() {
+    let r = rig();
+    let marks = r.file("Marks.xlsx", "v1");
+    r.helper.set_documents(2, vec![marks]);
+    let mut s = session();
+    r.helper.push_invoke(done(Some(b"sheet-1")));
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.insert_row", json!({"above": 3})),
+    )
+    .await;
+    fs::write(r.home.join("Marks.xlsx"), "v2").unwrap();
+    *r.app.fail.lock().unwrap() = Some(UndoError::NotNow("busy".into()));
+    let hist = r.screen_history();
+    let err = r.exec.undo_change(hist[0].change_id).await.unwrap_err();
+    assert!(
+        matches!(&err, ExecError::UndoFailed(w) if w == "busy"),
+        "{err:?}"
+    );
+    assert_eq!(
+        r.read("Marks.xlsx").as_deref(),
+        Some("v2"),
+        "nothing put back"
+    );
+    // Later, with the session over, it goes.
+    *r.app.fail.lock().unwrap() = None;
+    let said = r.exec.undo_change(hist[0].change_id).await.unwrap();
+    assert!(said.starts_with("Put back:"), "{said}");
+    assert_eq!(r.app.calls.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]

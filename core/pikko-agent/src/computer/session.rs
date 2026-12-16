@@ -24,7 +24,7 @@ use super::pap::{
 use super::redact::{is_notification_owner, redact};
 use super::rules::{
     LIMITED_UNDO, NeverShow, PapPlan, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused,
-    judge, judge_pap_in, path_at, path_to, plan_pap,
+    judge, judge_pap_in, judge_text, path_at, path_to, plan_pap,
 };
 use crate::model::{ModelError, Usage};
 use crate::tier::Policy;
@@ -406,12 +406,6 @@ impl Session {
         self.pap = Some(PapView { mirror, refs });
     }
 
-    /// What `computer.node.read_text` read last, fenced as screen text, for
-    /// the model's next turn; once. The step log never holds it.
-    pub fn take_read_text(&mut self) -> Option<String> {
-        self.read_out.take()
-    }
-
     pub fn goal(&self) -> &str {
         &self.goal
     }
@@ -609,6 +603,11 @@ impl Session {
             // The helper can't read app trees (an old helper, the Mac's):
             // today's loop, from this step on (F25).
             self.text.off = true;
+        }
+        if self.text.off {
+            // Today's loop judges and acts without a tree, and its performs
+            // carry no seq (the helper reads a seq as the text loop's).
+            self.pap = None;
         }
         // Look. The picture stays in memory and is dropped at the end of the step.
         // A window the model asked for applies to this one look only.
@@ -1052,6 +1051,9 @@ impl Session {
         }
 
         let h = &deps.helper;
+        // The text loop (a tree was shown): Settings is look-only. Today's
+        // screenshot loop uses Settings as any other window.
+        let text_loop = self.pap.is_some();
         let mut target: Option<Element> = None;
         // Each of these is judged as the focused element; the strictest answer wins.
         let mut focused: Vec<Option<Element>> = vec![None];
@@ -1102,6 +1104,7 @@ impl Session {
                     &screens,
                     &deps.never_show,
                     false,
+                    text_loop,
                 ));
                 let drop = h.element_at(*to).await?;
                 extra.push(judge_spot(
@@ -1110,6 +1113,7 @@ impl Session {
                     &screens,
                     &deps.never_show,
                     true,
+                    text_loop,
                 ));
             }
             ComputerAction::Type { .. } => {
@@ -1153,7 +1157,8 @@ impl Session {
             }
             _ => {}
         }
-        // No click or typing lands in a see-only part or a Settings window.
+        // No click or typing lands in a see-only part or a Settings window
+        // (the text loop only).
         if let Some(v) = &self.pap {
             extra.push(judge_pap_in(
                 &action,
@@ -1172,6 +1177,7 @@ impl Session {
         let verdict = extra
             .into_iter()
             .chain(focused.iter().map(|f| {
+                let judge = if text_loop { judge_text } else { judge };
                 judge(
                     &action,
                     target.as_ref(),
@@ -1778,7 +1784,6 @@ fn click_fallback(v: &PapView, action: &ComputerAction) -> Option<Fallback> {
     })
 }
 
-/// One line for the bench log. Nothing in it is screen text.
 /// A look's answer (one snapshot, kept nowhere) as a tree of its own.
 pub(crate) fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
     let mut m = Mirror::new();
@@ -1790,6 +1795,7 @@ pub(crate) fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
     complete.then_some(m)
 }
 
+/// One line for the bench log. Nothing in it is screen text.
 fn timing(deps: &SessionDeps, step: u32, lap: &Lap, fallback: Option<Fallback>) -> StepTiming {
     let ms = |d: Duration| d.as_secs_f64() * 1000.0;
     StepTiming {
@@ -1820,7 +1826,9 @@ fn judge_spot(
     screens: &[Rect],
     never_show: &NeverShow,
     drop: bool,
+    text_loop: bool,
 ) -> Verdict {
+    let judge = if text_loop { judge_text } else { judge };
     let as_click = ComputerAction::Click {
         target: Target::Point(at),
         button: Button::Left,

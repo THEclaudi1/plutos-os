@@ -271,12 +271,37 @@ fn reject(reason: &str) -> Verdict {
     }
 }
 
+/// Judges one action of today's screenshot loop: clicks and typing in a
+/// Settings window are judged as anywhere else, as before PAP.
 pub fn judge(
     action: &ComputerAction,
     target: Option<&Element>,
     focused: Option<&Element>,
     screens: &[Rect],
     never_show: &NeverShow,
+) -> Verdict {
+    judge_in(action, target, focused, screens, never_show, false)
+}
+
+/// [`judge`] for the text loop, where Settings is look-only: no click, drag
+/// or typing lands in a Settings window.
+pub fn judge_text(
+    action: &ComputerAction,
+    target: Option<&Element>,
+    focused: Option<&Element>,
+    screens: &[Rect],
+    never_show: &NeverShow,
+) -> Verdict {
+    judge_in(action, target, focused, screens, never_show, true)
+}
+
+fn judge_in(
+    action: &ComputerAction,
+    target: Option<&Element>,
+    focused: Option<&Element>,
+    screens: &[Rect],
+    never_show: &NeverShow,
+    text_loop: bool,
 ) -> Verdict {
     // Points off every screen are refused, never moved onto one.
     let points: Vec<Point> = match action {
@@ -345,8 +370,10 @@ pub fn judge(
     if involved.iter().any(|e| never_show.hides(e)) {
         return reject("I'm not allowed to use that app or window.");
     }
-    // No click, drag or typing ever lands in Plutos's Settings window.
-    if !matches!(action, ComputerAction::Scroll { .. })
+    // In the text loop no click, drag or typing lands in Plutos's Settings
+    // window.
+    if text_loop
+        && !matches!(action, ComputerAction::Scroll { .. })
         && involved.iter().any(|e| e.app_bundle == SETTINGS_APP)
     {
         return reject(SETTINGS_WORDS);
@@ -413,8 +440,9 @@ pub fn judge(
 
 // ---- named actions (Task 17) -------------------------------------------------
 
-/// Plutos's own Settings app: no click or typing ever lands in its window
-/// (a hard rule by app id); its named actions are the app's to allow.
+/// Plutos's own Settings app: in the text loop no click or typing lands in
+/// its window (a hard rule by app id); its named actions are the app's to
+/// allow. Today's screenshot loop uses it as any other window.
 pub const SETTINGS_APP: &str = "org.pikkoos.Settings";
 /// What a refusal says for a click or typing in a Settings window.
 pub const SETTINGS_WORDS: &str = "Settings is yours to change, so I didn't touch it.";
@@ -908,8 +936,8 @@ pub fn judge_pap(
     judge_pap_in(action, mirror, refs, never_show, &Policy::defaults())
 }
 
-/// Judges an action against the PAP tree the model saw, before `judge`
-/// (which keeps its signature, F18); the stricter answer wins.
+/// Judges an action against the PAP tree the model saw (the text loop
+/// only), before `judge_text`; the stricter answer wins.
 ///
 /// - A named action (`Act`, `Verb`) goes by its risk, the higher of the
 ///   app's and [`plutos_risk`], and the tier `screen.<risk>`: read and
