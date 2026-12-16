@@ -113,11 +113,11 @@ rig_wait 'out="$(pap org.pikkoos.Office sheet.insert_row "{\"above\": 3}")"; ech
   echo "$out" >&2
   "$DRIVE" --fake-guard "$RIG_RUNTIME/guard.json" "$(pap_request org.pikkoos.Office sheet.insert_row '{"above": 3}')" 2>&1 | tail -n 20 >&2 || true
   tail -n 20 "$RIG_OUT/app-office.log" >&2 || true
-  echo "--- Office's tree: keyed nodes, nodes with actions, the action table" >&2
-  "$DRIVE" --fake-guard "$RIG_RUNTIME/guard.json" pap-dump app:org.pikkoos.Office 3000 >"$RIG_OUT/office-dump.jsonl" 2>&1 || true
-  jq -c '.nodes[]? | select(.key != null or ((.actions // []) | length) > 0) | {id, role, key, name, actions}' "$RIG_OUT/office-dump.jsonl" 2>/dev/null | head -n 40 >&2 || true
-  jq -c 'del(.nodes) | select(length > 0)' "$RIG_OUT/office-dump.jsonl" 2>/dev/null | cut -c1-600 | head -n 10 >&2 || true
-  grep -v '^{' "$RIG_OUT/office-dump.jsonl" | head -n 10 >&2 || true
+  echo "--- what the helper sees: keyed nodes, nodes with actions, then the action table" >&2
+  "$DRIVE" --fake-guard "$RIG_RUNTIME/guard.json" pap-dump all 3000 >"$RIG_OUT/office-dump.jsonl" 2>"$RIG_OUT/office-dump.err" || true
+  echo "($(wc -l <"$RIG_OUT/office-dump.jsonl") frame(s); stderr: $(tr '\n' ' ' <"$RIG_OUT/office-dump.err" | cut -c1-300))" >&2
+  jq -c '(.nodes // .upserts // [])[] | select(.key != null or ((.actions // []) | length) > 0) | {id, role, key, name, actions}' "$RIG_OUT/office-dump.jsonl" 2>&1 | head -n 40 >&2 || true
+  jq -c '.actions // [] | .[]' "$RIG_OUT/office-dump.jsonl" 2>&1 | head -n 20 >&2 || true
   rig_assert_eq "no answer" "done" "sheet.insert_row runs by name"
 }
 rig_assert_eq "$(echo "$out" | python3 -I -c 'import json, sys; r = json.load(sys.stdin); print(bool(json.dumps(r).count("undo")))')" True "it gives an undo token"
