@@ -44,7 +44,7 @@ echo "--- list-150: the practice log and what the model saw last"
 for path in screenshot pap; do
   echo "-- $path"
   tail -n 5 "$OUT/practice/$path-list-150-1.log" || true
-  grep -E 'Item (1[3-6][0-9])' "$OUT/dump/$path-list-150-1/outline.txt" | head -n 12 || true
+  grep -E '"Items"|Item 1[45][0-9]"' "$OUT/dump/$path-list-150-1/outline.txt" | head -n 12 || true
 done
 echo "--- report"
 cat "$TMP/report.md"

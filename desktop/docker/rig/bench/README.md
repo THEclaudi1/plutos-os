@@ -168,9 +168,16 @@ These hold the samples from `sample_helper.py`.
 `meta.json` records the model mode, the run count, the tasks, the date, the
 machine (CPU and RAM), and any kept `[pap]` tuning keys.
 
-### `agentd.log`
+### `practice/<path>-<task>-<run>.log`
 
-`agentd.log` is written in script mode only.
+The practice app's lines for each run: `click:`, `field:`, `toggle:`, `row:`
+and `scroll:` lines with labels only, never what was typed.
+
+### `agentd.log` and `dump/<path>-<task>-<run>/`
+
+These are written in script mode only. `dump/…/outline.txt` is what the
+pretend model read last (the element list or the turns), and `last.png` is
+the last picture it was shown: practice-app text only, for debugging a script.
 
 ## How report.py works out each row
 
@@ -204,6 +211,8 @@ plus the stage 3 rows that this harness doesn't measure yet, which say so.
 The same goes for stages 4, 6 and 7.
 
 ## Known limits (stage 1)
+
+These were seen on the first scripted runs (CI, 2026-12-16):
 
 - **mail-send can't finish on the PAP path with AT-SPI apps.** Send, delete
   and spend never fall back to input on a bridge node (Task 17), so the

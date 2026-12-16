@@ -214,7 +214,10 @@ impl pikko_agent::computer::VisionModel for FakeVision {
 /// same-named things) is turned into `"element": <id>` from the outline the
 /// session showed the model. `repeat` plays a step N times; with
 /// `"until": "Item 150"` it stops early, once something by that name is in
-/// what the model was shown (a scroll until a row shows). Looks are answered
+/// what the model was shown (a scroll until a row shows); with `"within":
+/// "Items"` too, in the screenshot loop, once its centre is inside that
+/// element's frame (a row the helper lists while the list clips it is not
+/// there yet). Looks are answered
 /// by the plain pretend model; the picture each step was shown is dumped like
 /// a look's (`--fake-vision-dump`).
 ///
@@ -238,6 +241,7 @@ struct ScriptStep {
     tool: String,
     args: Value,
     until: Option<String>,
+    within: Option<String>,
     left: u64,
 }
 
@@ -264,11 +268,16 @@ impl ScriptedVision {
                 .get("until")
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let within = step
+                .get("within")
+                .and_then(Value::as_str)
+                .map(str::to_string);
             if repeat > 0 {
                 queue.push_back(ScriptStep {
                     tool: tool.to_string(),
                     args,
                     until,
+                    within,
                     left: repeat,
                 });
             }
@@ -287,16 +296,24 @@ impl ScriptedVision {
     }
 
     /// The script's next step, after the step delay; the end of the
-    /// script is a model that can't answer. `shows(name)` says whether the
-    /// model was shown something by that name (for `until`).
-    async fn next_step(&self, shows: impl Fn(&str) -> bool) -> Result<(String, Value), ModelError> {
+    /// script is a model that can't answer. `shows(name, within)` says
+    /// whether the model was shown something by that name (inside `within`,
+    /// where it can tell), for `until`.
+    async fn next_step(
+        &self,
+        shows: impl Fn(&str, Option<&str>) -> bool,
+    ) -> Result<(String, Value), ModelError> {
         if !self.step_delay.is_zero() {
             tokio::time::sleep(self.step_delay).await;
         }
         let mut steps = self.steps.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             let front = steps.front_mut().ok_or(ModelError::BadReply)?;
-            if front.until.as_deref().is_some_and(&shows) {
+            if front
+                .until
+                .as_deref()
+                .is_some_and(|u| shows(u, front.within.as_deref()))
+            {
                 steps.pop_front();
                 continue;
             }
@@ -307,6 +324,44 @@ impl ScriptedVision {
             }
             return Ok(out);
         }
+    }
+}
+
+/// The frame (x, y, w, h) of the first outline entry called `name`.
+#[cfg(feature = "test-hooks")]
+fn outline_frame(outline: &str, name: &str) -> Option<(f64, f64, f64, f64)> {
+    outline.lines().find_map(|line| {
+        let (_, rest) = line.split_once(" \"")?;
+        let (entry_name, rest) = rest.split_once("\" at ")?;
+        if entry_name != name {
+            return None;
+        }
+        let (at, rest) = rest.split_once(" size ")?;
+        let (size, _) = rest.split_once(' ')?;
+        let (x, y) = at.split_once(',')?;
+        let (w, h) = size.split_once('x')?;
+        Some((
+            x.parse().ok()?,
+            y.parse().ok()?,
+            w.parse().ok()?,
+            h.parse().ok()?,
+        ))
+    })
+}
+
+/// True when the outline lists `name`, and, when `within` is listed too,
+/// `name`'s centre is inside `within`'s frame.
+#[cfg(feature = "test-hooks")]
+fn outline_shows(outline: &str, name: &str, within: Option<&str>) -> bool {
+    let Some((x, y, w, h)) = outline_frame(outline, name) else {
+        return false;
+    };
+    match within.and_then(|n| outline_frame(outline, n)) {
+        Some((ax, ay, aw, ah)) => {
+            let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+            cx >= ax && cx < ax + aw && cy >= ay && cy < ay + ah
+        }
+        None => true,
     }
 }
 
@@ -483,7 +538,7 @@ impl pikko_agent::computer::VisionModel for ScriptedVision {
         self.looks.dump_picture(screenshot_png);
         self.looks.dump_outline(outline);
         let (tool, mut args) = self
-            .next_step(|name| outline_id(outline, name, None).is_some())
+            .next_step(|name, within| outline_shows(outline, name, within))
             .await?;
         match resolve_names(&mut args, outline) {
             Ok(()) => Ok((tool, args)),
@@ -505,7 +560,7 @@ impl pikko_agent::computer::VisionModel for ScriptedVision {
         }
         self.looks.dump_outline(&turns_text(goal, turns));
         let (tool, mut args) = self
-            .next_step(|name| turns_ref(turns, name, None).is_some())
+            .next_step(|name, _| turns_ref(turns, name, None).is_some())
             .await?;
         match resolve_turn_names(&mut args, turns) {
             Ok(()) => Ok((tool, args)),
@@ -640,6 +695,33 @@ mod scripted_tests {
         let v = vision(script);
         assert_eq!(
             next_turns(&v, &outline_turn()).await.0,
+            "computer__session__done"
+        );
+    }
+
+    #[tokio::test]
+    async fn until_within_waits_for_the_row_inside_its_list() {
+        let script = r#"[{"tool":"computer__pointer__scroll","args":{"direction":"down","amount":3},"repeat":5,
+                          "until":"Item 150","within":"Items"},
+                         {"tool":"computer__session__done","args":{"summary":"ok"}}]"#;
+        let list = "e1 AXScrollArea \"Items\" at 100,100 size 400x300 in \"Practice List\"\n";
+        // Listed, but below the list's frame (on screen, clipped): go on scrolling.
+        let below = format!(
+            "{list}e9 AXStaticText \"Item 150\" at 110,600 size 300x16 in \"Practice List\""
+        );
+        let inside = format!(
+            "{list}e9 AXStaticText \"Item 150\" at 110,300 size 300x16 in \"Practice List\""
+        );
+        let v = vision(script);
+        let (tool, _) = v.next_action("g", b"", &below, &[]).await.unwrap();
+        assert_eq!(tool, "computer__pointer__scroll");
+        let (tool, _) = v.next_action("g", b"", &inside, &[]).await.unwrap();
+        assert_eq!(tool, "computer__session__done");
+        // With no list by that name on screen, being listed is enough.
+        let v = vision(script);
+        let alone = "e9 AXStaticText \"Item 150\" at 110,600 size 300x16 in \"Practice List\"";
+        assert_eq!(
+            v.next_action("g", b"", alone, &[]).await.unwrap().0,
             "computer__session__done"
         );
     }
