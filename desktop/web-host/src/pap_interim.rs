@@ -42,6 +42,8 @@ thread_local! {
     static WATCHES: RefCell<Vec<Watch>> = const { RefCell::new(Vec::new()) };
     /// Timeout sources armed and not yet run (tests read it).
     static TIMERS: Cell<usize> = const { Cell::new(0) };
+    /// How many times `wake` ran (tests read it).
+    static WAKES: Cell<usize> = const { Cell::new(0) };
 }
 
 /// The carrier of one app window's surface (`app_id` as the compositor
@@ -113,6 +115,7 @@ fn waiting(socket: &Path) -> Vec<Rc<InterimCarrier>> {
 /// helper that keeps dropping us is never asked in a tight loop). A stale
 /// socket that refuses then waits for its folder to change.
 fn wake(socket: &Path, why: Why) {
+    WAKES.with(|w| w.set(w.get() + 1));
     if waiting(socket).is_empty() {
         unwatch(socket);
         return;
@@ -341,19 +344,18 @@ mod tests {
         }
     }
 
-    /// Runs the default main context for `d`; how many sources it ran.
+    /// Runs the default main context for `d`; how many times the carriers
+    /// were woken meanwhile (by a timer or the folder watch).
     fn idle_for(d: Duration) -> usize {
         let ctx = glib::MainContext::default();
+        let before = WAKES.with(Cell::get);
         let end = Instant::now() + d;
-        let mut ran = 0;
         while Instant::now() < end {
-            if ctx.iteration(false) {
-                ran += 1;
-            } else {
+            if !ctx.iteration(false) {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        ran
+        WAKES.with(Cell::get) - before
     }
 
     fn watched(socket: &Path) -> Option<PathBuf> {
