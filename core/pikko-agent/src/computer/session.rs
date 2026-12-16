@@ -1341,20 +1341,29 @@ impl Session {
         // it may change are in the task's copy before it runs.
         let change_id = uuid::Uuid::new_v4();
         let mut document: Option<String> = None;
-        if plan.risk >= Risk::Change {
+        let mut covered = false;
+        let mut files: Vec<String> = Vec::new();
+        // A step whose question said it can't be undone is never put back.
+        if plan.risk >= Risk::Change && !plan.cant_undo {
             let (documents, targets, unknown) = step_files(deps, &plan, pap_seq).await?;
             document = documents.first().cloned();
             let cover = deps
                 .changes
                 .cover(self.task.as_deref(), &documents, &targets, &self.goal)
                 .await;
-            if self.task.is_none() {
-                self.task = cover.task;
+            // A new copy after the last one was put back: later steps use it.
+            if cover.task.is_some() {
+                self.task = cover.task.clone();
             }
-            // Its app says the files are its undo: without all of them, a yes.
-            if plan.undo == Some(UndoKind::Files)
-                && let Some(why) = unknown.or(cover.limited)
-            {
+            let named = !documents.is_empty() || !targets.is_empty();
+            covered = named && unknown.is_none() && cover.limited.is_none() && cover.task.is_some();
+            files = documents.into_iter().chain(targets).collect();
+            // Its undo would be neither its app's token nor the copy: a yes
+            // first, saying so, whatever its descriptor says.
+            if !covered && plan.undo != Some(UndoKind::App) {
+                let why = unknown
+                    .or(cover.limited)
+                    .unwrap_or_else(|| UNKNOWN_FILES.to_string());
                 let preview = format!("{}. {LIMITED_UNDO} {why}", plan.preview);
                 if !approved.contains(&preview) {
                     let id = self.next_id;
@@ -1410,13 +1419,16 @@ impl Session {
         if let Some(token) = did
             && plan.risk >= Risk::Change
         {
-            deps.changes.record(screen_step(
+            let mut step = screen_step(
                 &plan,
                 change_id,
                 document.as_deref(),
                 token,
                 self.task.clone(),
-            ));
+            );
+            step.covered = covered;
+            step.files = files;
+            deps.changes.record(step).await;
         }
         let mut text = match answer {
             Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
@@ -1623,6 +1635,8 @@ fn screen_step(
         app_label: plan.label.clone(),
         token,
         task,
+        covered: false,
+        files: Vec::new(),
     }
 }
 

@@ -1,6 +1,7 @@
 //! Making risky changes undoable: btrfs snapshots where available, otherwise
 //! smaller-scope undo (staged files, remembered settings).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -124,6 +125,32 @@ pub struct TaskItem {
     /// folder on undo.
     #[serde(default)]
     pub watch_folder: bool,
+    /// A step the agent did touched it. Only these are put back: a file
+    /// copied for a step that never ran is left as it is.
+    #[serde(default)]
+    pub touched: bool,
+    /// How it was right after the agent's last step that touched it
+    /// (empty: nothing was there). Undo asks first when it is different
+    /// now, and only moves aside what is in here: a file that appeared
+    /// since (a download) is never touched.
+    #[serde(default)]
+    pub after: Option<Vec<Seen>>,
+    /// The names beside it ([`Self::siblings`]' kind) right after that
+    /// step. Only those not there before are moved aside on undo.
+    #[serde(default)]
+    pub after_beside: Option<Vec<PathBuf>>,
+}
+
+/// One file or folder at or under a task copy's path, as it was seen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Seen {
+    /// Its path under the item's (empty for the item itself).
+    pub rel: PathBuf,
+    pub dir: bool,
+    pub size: u64,
+    pub modified: Option<SystemTime>,
+    /// Its content's SHA-256, for a file.
+    pub hash: Option<String>,
 }
 
 /// The most a task's file copy may hold. A folder over it (a whole home
@@ -133,6 +160,14 @@ pub const TASK_SNAPSHOT_MAX_BYTES: u64 = 256 * 1024 * 1024;
 pub const TASK_SNAPSHOT_MAX_ENTRIES: usize = 20_000;
 
 /// The action of a task's file copy (Task 17a).
+///
+/// It is always a copy in the staging folder, also on btrfs: it is not a
+/// system action, so [`RoutedUndo`] never sends it to snapper. The
+/// installer puts /home on its own subvolume (`@home`) and configures
+/// snapper for root only (os/install/src/plan.rs,
+/// os/install/src/system/configure.rs),
+/// so a snapper rollback would not bring a student's files back while
+/// saying it had.
 pub const TASK_ACTION: &str = "screen.task";
 
 /// The actions whose changes the journal keeps (agent mode).
@@ -1532,6 +1567,9 @@ fn add_task_path(
                 copy: None,
                 siblings: None,
                 watch_folder: false,
+                touched: false,
+                after: None,
+                after_beside: None,
             });
             return Vec::new();
         }
@@ -1590,6 +1628,9 @@ fn add_task_path(
         copy: Some(to),
         siblings: watched.or_else(|| named.clone()),
         watch_folder,
+        touched: false,
+        after: None,
+        after_beside: None,
     });
     // A file named after a document may be written over (an export): it is
     // copied too.
@@ -1626,35 +1667,193 @@ fn measure(p: &Path, max_bytes: u64, max_entries: usize) -> Option<(u64, usize)>
     Some((size, count))
 }
 
-/// Puts a task's files back as they were copied, newest copy first so the
-/// oldest wins. What it replaces is moved to the safe folder, never deleted.
+/// How `p` and everything under it is now (empty when nothing is there).
+/// Links are seen, never followed. With `hashes`, each file's content is
+/// hashed too.
+fn state_of(p: &Path, hashes: bool) -> Vec<Seen> {
+    let mut out = Vec::new();
+    let mut todo = vec![PathBuf::new()];
+    while let Some(rel) = todo.pop() {
+        let at = joined(p, &rel);
+        let Ok(m) = fs::symlink_metadata(&at) else {
+            continue;
+        };
+        if m.is_dir()
+            && let Ok(rd) = fs::read_dir(&at)
+        {
+            todo.extend(rd.flatten().map(|e| rel.join(e.file_name())));
+        }
+        out.push(Seen {
+            rel,
+            dir: m.is_dir(),
+            size: if m.is_file() { m.len() } else { 0 },
+            modified: m.modified().ok(),
+            hash: (hashes && m.is_file()).then(|| file_hash(&at)).flatten(),
+        });
+    }
+    out.sort_by(|a, b| a.rel.cmp(&b.rel));
+    out
+}
+
+/// `base` with `rel` under it; `base` itself for an empty `rel`.
+fn joined(base: &Path, rel: &Path) -> PathBuf {
+    if rel.as_os_str().is_empty() {
+        base.to_path_buf()
+    } else {
+        base.join(rel)
+    }
+}
+
+/// The SHA-256 of a file's content, in hex.
+fn file_hash(p: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f = fs::File::open(p).ok()?;
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = f.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Some(
+        h.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>(),
+    )
+}
+
+/// The names beside `item` that its undo watches, as they are now.
+fn beside_now(item: &TaskItem) -> Option<Vec<PathBuf>> {
+    item.siblings.as_ref()?;
+    Some(if item.watch_folder {
+        item.path
+            .parent()
+            .and_then(|f| listing(f, usize::MAX))
+            .unwrap_or_default()
+    } else {
+        named_after(&item.path)
+    })
+}
+
+/// Notes that a step the agent did touched `files` (paths) of the task
+/// copy `snap`: those items, the files named after a document among them,
+/// and a copied folder around any of them are marked touched, with how
+/// they are right now. Blocking: run it off the async threads.
+pub fn note_task_step(snap: &mut Snapshot, files: &[String]) {
+    let SnapshotKind::TaskFiles { items, .. } = &mut snap.kind else {
+        return;
+    };
+    let files: Vec<&Path> = files.iter().map(Path::new).collect();
+    let mut hit: Vec<usize> = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let around = item.copy.as_ref().is_some_and(|c| c.is_dir());
+        if files
+            .iter()
+            .any(|f| *f == item.path || (around && f.starts_with(&item.path)))
+        {
+            hit.push(i);
+        }
+    }
+    // A document's named files (an export may write over one).
+    let named: Vec<PathBuf> = hit
+        .iter()
+        .filter(|&&i| !items[i].watch_folder)
+        .filter_map(|&i| items[i].siblings.clone())
+        .flatten()
+        .collect();
+    for (i, item) in items.iter().enumerate() {
+        if named.contains(&item.path) && !hit.contains(&i) {
+            hit.push(i);
+        }
+    }
+    for i in hit {
+        let item = &mut items[i];
+        item.touched = true;
+        item.after = Some(state_of(&item.path, true));
+        item.after_beside = beside_now(item);
+    }
+}
+
+/// How many of the files a task copy would put back were changed after the
+/// agent's last step touched them (by the person or another app). A file
+/// that is only new since is not counted: undo leaves it alone.
+/// Blocking: run it off the async threads.
+pub fn task_changed_since(snap: &Snapshot) -> usize {
+    let SnapshotKind::TaskFiles { items, .. } = &snap.kind else {
+        return 0;
+    };
+    items
+        .iter()
+        .filter(|i| i.touched)
+        .filter(|i| {
+            let Some(after) = &i.after else {
+                return false;
+            };
+            let now = state_of(&i.path, false);
+            if after.is_empty() {
+                // Nothing was there after the step; something is now.
+                return !now.is_empty();
+            }
+            after.iter().any(|was| {
+                let Some(is) = now.iter().find(|n| n.rel == was.rel) else {
+                    return true;
+                };
+                if is.dir != was.dir {
+                    return true;
+                }
+                if is.dir {
+                    return false;
+                }
+                if is.size != was.size {
+                    return true;
+                }
+                is.modified != was.modified && file_hash(&joined(&i.path, &is.rel)) != was.hash
+            })
+        })
+        .count()
+}
+
+/// Puts the files a task's steps touched back as they were copied, newest
+/// copy first so the oldest wins. What it replaces is moved to the safe
+/// folder, never deleted; what appeared after the agent's steps (a
+/// download) is left where it is.
 fn restore_task_files(dir: &Path, items: &[TaskItem]) -> Result<(), UndoError> {
     let mut aside = Aside {
         dir: dir.join(format!("replaced-{}", Uuid::new_v4().simple())),
         n: 0,
         failed: Vec::new(),
     };
-    for item in items.iter().rev() {
+    for item in items.iter().rev().filter(|i| i.touched) {
+        if !parent_is_real(&item.path) {
+            aside.failed.push(format!(
+                "{} (a folder on the way to it is a link now)",
+                item.path.display()
+            ));
+            continue;
+        }
+        // What the agent's steps left there: only that may be moved aside.
+        let left: HashSet<PathBuf> = item
+            .after
+            .iter()
+            .flatten()
+            .map(|s| joined(&item.path, &s.rel))
+            .collect();
         match &item.copy {
             None => {
-                if fs::symlink_metadata(&item.path).is_ok() {
+                if left.contains(&item.path) && fs::symlink_metadata(&item.path).is_ok() {
                     aside.put(&item.path);
                 }
             }
-            Some(c) => restore_entry(&item.path, c, &mut aside),
+            Some(c) => restore_entry(&item.path, c, &left, &mut aside),
         }
-        if let Some(was) = &item.siblings {
-            let now_there = if item.watch_folder {
-                item.path
-                    .parent()
-                    .and_then(|f| listing(f, usize::MAX))
-                    .unwrap_or_default()
-            } else {
-                named_after(&item.path)
-            };
-            for now in now_there {
+        if let (Some(was), Some(made)) = (&item.siblings, &item.after_beside) {
+            for now in beside_now(item).unwrap_or_default() {
                 let held = was.contains(&now) || items.iter().any(|i| i.path == now);
-                if !held {
+                if !held && made.contains(&now) {
                     aside.put(&now);
                 }
             }
@@ -1672,6 +1871,25 @@ fn restore_task_files(dir: &Path, items: &[TaskItem]) -> Result<(), UndoError> {
         },
         aside.failed.join("; ")
     )))
+}
+
+/// True when no folder on the way to `p` is a link (checked again just
+/// before writing, as it may have become one since the copy).
+fn parent_is_real(p: &Path) -> bool {
+    let Some(parent) = p.parent() else {
+        return false;
+    };
+    // The nearest folder on the way that is there now.
+    let mut at = parent;
+    loop {
+        if fs::symlink_metadata(at).is_ok() {
+            return at.canonicalize().ok().as_deref() == Some(at);
+        }
+        match at.parent() {
+            Some(up) => at = up,
+            None => return false,
+        }
+    }
 }
 
 /// Where a restore moves what it replaces, and what it couldn't do.
@@ -1700,8 +1918,10 @@ impl Aside {
     }
 }
 
-/// Makes `path` what `copy` is. Within a folder, only what differs changes.
-fn restore_entry(path: &Path, copy: &Path, aside: &mut Aside) {
+/// Makes `path` what `copy` is. Within a folder, only what differs
+/// changes, and something there that is neither in the copy nor in `left`
+/// (what the agent's steps left) is not the task's and stays.
+fn restore_entry(path: &Path, copy: &Path, left: &HashSet<PathBuf>, aside: &mut Aside) {
     let Ok(cm) = fs::symlink_metadata(copy) else {
         aside.failed.push(format!(
             "{} (its copy is no longer in the safe folder)",
@@ -1714,7 +1934,8 @@ fn restore_entry(path: &Path, copy: &Path, aside: &mut Aside) {
         if now.as_ref().is_some_and(|m| m.is_dir()) {
             if let Ok(rd) = fs::read_dir(path) {
                 for e in rd.flatten() {
-                    if fs::symlink_metadata(copy.join(e.file_name())).is_err() {
+                    let theirs = !left.contains(&e.path());
+                    if !theirs && fs::symlink_metadata(copy.join(e.file_name())).is_err() {
                         aside.put(&e.path());
                     }
                 }
@@ -1722,7 +1943,7 @@ fn restore_entry(path: &Path, copy: &Path, aside: &mut Aside) {
             match fs::read_dir(copy) {
                 Ok(rd) => {
                     for e in rd.flatten() {
-                        restore_entry(&path.join(e.file_name()), &e.path(), aside);
+                        restore_entry(&path.join(e.file_name()), &e.path(), left, aside);
                     }
                 }
                 Err(e) => aside.failed.push(format!("{} ({e})", path.display())),
@@ -1739,6 +1960,14 @@ fn restore_entry(path: &Path, copy: &Path, aside: &mut Aside) {
         if !aside.put(path) {
             return;
         }
+    }
+    // The folders on the way are checked again: never write through a link.
+    if !parent_is_real(path) {
+        aside.failed.push(format!(
+            "{} (a folder on the way to it is a link now)",
+            path.display()
+        ));
+        return;
     }
     if let Err(e) = path
         .parent()
@@ -1813,6 +2042,9 @@ impl RoutedUndo {
     }
 
     fn store_for(&self, action: &str) -> &dyn UndoStore {
+        // A task's file copy ([`TASK_ACTION`]) is never a system action, so
+        // it always goes to the staging copy: snapper covers root, not
+        // the `@home` subvolume a student's files are on.
         match &self.system {
             Some(s) if is_system_action(action) => s.as_ref(),
             _ => self.fallback.as_ref(),

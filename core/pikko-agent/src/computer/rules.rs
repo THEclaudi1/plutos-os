@@ -628,6 +628,8 @@ pub struct PapPlan {
     pub window: Option<(u64, Option<String>)>,
     /// The file tokens among its params, in order.
     pub file_tokens: Vec<String>,
+    /// Its question says "This can't be undone.": it is never put back.
+    pub cant_undo: bool,
 }
 
 impl PapPlan {
@@ -891,6 +893,7 @@ pub fn plan_pap(
         label,
         window,
         file_tokens,
+        cant_undo: final_,
     })
 }
 

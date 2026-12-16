@@ -195,6 +195,9 @@ pub trait InputHelper: Send + Sync {
     }
 }
 
+/// What a test's app does when it is invoked, before it answers.
+type InvokeEffect = Box<dyn FnOnce() + Send>;
+
 const CANT_OPEN_SETTINGS: &str = "I can't open System Settings from here.";
 #[derive(Default)]
 struct State {
@@ -230,7 +233,7 @@ struct State {
     /// "config" and "read", in the order they came.
     pap_calls: Vec<&'static str>,
     invokes: Vec<PapInvoke>,
-    invoke_answers: VecDeque<Result<PapInvokeOutcome, HelperError>>,
+    invoke_answers: VecDeque<(Result<PapInvokeOutcome, HelperError>, Option<InvokeEffect>)>,
     /// `pap_files`: each node's window documents, and each token's path.
     documents: std::collections::HashMap<u64, Vec<String>>,
     file_tokens: std::collections::HashMap<String, String>,
@@ -349,7 +352,18 @@ impl FakeHelper {
     /// Queues what one `pap_invoke` answers. With none queued it answers
     /// done.
     pub fn push_invoke(&self, answer: Result<PapInvokeOutcome, HelperError>) {
-        self.st().invoke_answers.push_back(answer);
+        self.st().invoke_answers.push_back((answer, None));
+    }
+    /// Like [`Self::push_invoke`], and `effect` runs before it answers: what
+    /// the app did (it saved, renamed, exported) before it said so.
+    pub fn push_invoke_doing(
+        &self,
+        answer: Result<PapInvokeOutcome, HelperError>,
+        effect: impl FnOnce() + Send + 'static,
+    ) {
+        self.st()
+            .invoke_answers
+            .push_back((answer, Some(Box::new(effect))));
     }
     /// What `pap_invoke` was asked, in order.
     pub fn invokes(&self) -> Vec<PapInvoke> {
@@ -531,14 +545,21 @@ impl InputHelper for FakeHelper {
     }
     async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
         self.check()?;
-        let mut s = self.st();
-        s.invokes.push(inv);
-        s.invoke_answers
-            .pop_front()
-            .unwrap_or(Ok(PapInvokeOutcome::Done {
+        let next = {
+            let mut s = self.st();
+            s.invokes.push(inv);
+            s.invoke_answers.pop_front()
+        };
+        let Some((answer, effect)) = next else {
+            return Ok(PapInvokeOutcome::Done {
                 result_seq: 0,
                 undo_token: None,
-            }))
+            });
+        };
+        if let Some(effect) = effect {
+            effect();
+        }
+        answer
     }
     async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
         self.check()?;

@@ -9,7 +9,7 @@ use tokio::sync::broadcast;
 
 use crate::computer::service::ComputerService;
 use crate::events::{CloudUse, EventHub};
-use crate::executor::{Executor, Submit};
+use crate::executor::{ExecError, Executor, Submit};
 use crate::guard::{Turn, has_untrusted_content, mask_secrets, wrap_untrusted};
 use crate::ipc::{
     AiPref, CloudLogItem, FileHit, HistoryItem, Job, NOTES_CLOUD_CONSENT_NEEDED, NotesCloud,
@@ -196,6 +196,30 @@ fn outcome_response(o: Outcome, change_id: Option<uuid::Uuid>) -> Response {
         Outcome::Refused { message } => Response::Refused {
             message,
             place: None,
+        },
+    }
+}
+
+/// What an undo answers: done, a question (files changed after the task),
+/// or why it couldn't, in plain words.
+fn undo_response(r: Result<String, ExecError>) -> Response {
+    match r {
+        Ok(message) => Response::Done {
+            message,
+            place: None,
+            change_id: None,
+            result: None,
+        },
+        Err(ExecError::UndoNeedsYes { id, question }) => Response::NeedsApproval {
+            id,
+            summary: question,
+            details: vec![],
+            not_run: vec![],
+            approve_label: Some("Put it back anyway".into()),
+            place: None,
+        },
+        Err(e) => Response::Error {
+            message: e.to_string(),
         },
     }
 }
@@ -571,6 +595,10 @@ impl Service {
                 {
                     return answer;
                 }
+                // A yes to an undo's question (files changed after the task).
+                if let Some(r) = self.executor.approve_undo(id).await {
+                    return undo_response(r);
+                }
                 match self.executor.approve(id).await {
                     Ok((o, change_id)) => with_how(outcome_response(o, change_id), how),
                     Err(e) => Response::Error {
@@ -584,6 +612,14 @@ impl Service {
                 {
                     return answer;
                 }
+                if self.executor.decline_undo(id) {
+                    return Response::Done {
+                        message: "Okay, I left the files as they are.".into(),
+                        place: None,
+                        change_id: None,
+                        result: None,
+                    };
+                }
                 self.executor.decline(id).await;
                 Response::Done {
                     message: "Okay, I won't do that.".into(),
@@ -594,28 +630,8 @@ impl Service {
             }
             Request::Undo {
                 change_id: Some(change_id),
-            } => match self.executor.undo_change(change_id).await {
-                Ok(message) => Response::Done {
-                    message,
-                    place: None,
-                    change_id: None,
-                    result: None,
-                },
-                Err(e) => Response::Error {
-                    message: e.to_string(),
-                },
-            },
-            Request::Undo { change_id: None } => match self.executor.undo_last().await {
-                Ok(message) => Response::Done {
-                    message,
-                    place: None,
-                    change_id: None,
-                    result: None,
-                },
-                Err(e) => Response::Error {
-                    message: e.to_string(),
-                },
-            },
+            } => undo_response(self.executor.undo_change(change_id).await),
+            Request::Undo { change_id: None } => undo_response(self.executor.undo_last().await),
             Request::History => Response::History(
                 self.executor
                     .history_with_state()

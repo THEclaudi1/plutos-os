@@ -8,7 +8,15 @@
 //! - Each task (one session) keeps one copy of the files its steps touch,
 //!   taken before the first such step and added to by later ones
 //!   ([`ScreenChanges::cover`]). A step whose token can't be used, or that
-//!   has none, is put back from that copy.
+//!   has none, is put back from that copy, but only when every file it
+//!   may change is in it ([`ScreenStep::covered`]). Otherwise it has no
+//!   undo but its token, and none at all without one: undo never says it
+//!   put back what it didn't.
+//!
+//! Trust: an app's `Done` answer to `<namespace>.undo` is taken as the
+//! change being taken back. Plutos can't check what an app did inside its
+//! own document; the app is trusted here as it is for the change itself.
+//! The file copy is only used when the app says it couldn't.
 
 use async_trait::async_trait;
 use uuid::Uuid;
@@ -16,6 +24,9 @@ use uuid::Uuid;
 use crate::undo::UndoError;
 
 /// Takes back one change an app made, with the undo token it returned.
+///
+/// The app is trusted: its `Done` to `<namespace>.undo` is taken as the
+/// change taken back, and nothing on disk is checked.
 #[async_trait]
 pub trait AppUndo: Send + Sync {
     /// Invokes `<namespace>.undo` with `token` in a window of `app` keyed
@@ -55,6 +66,13 @@ pub struct ScreenStep {
     pub token: Option<ScreenToken>,
     /// The task's file copy, if one was kept.
     pub task: Option<String>,
+    /// Every file the step may change is in the task copy: it named some,
+    /// each of them was found, and all were copied. Without this the copy
+    /// is never its undo.
+    pub covered: bool,
+    /// The files it may change (paths): the window's documents, then the
+    /// files behind its file tokens.
+    pub files: Vec<String>,
 }
 
 /// What [`ScreenChanges::cover`] managed.
@@ -83,9 +101,9 @@ pub trait ScreenChanges: Send + Sync {
         targets: &[String],
         goal: &str,
     ) -> Cover;
-    /// Adds a done step to the history. Returns its change id when it can
-    /// be put back.
-    fn record(&self, step: ScreenStep) -> Option<Uuid>;
+    /// Adds a done step to the history, and notes how the files it
+    /// touched are now. Returns its change id when it can be put back.
+    async fn record(&self, step: ScreenStep) -> Option<Uuid>;
 }
 
 /// What a session has when nothing keeps its changes: nothing is copied
@@ -110,7 +128,7 @@ impl ScreenChanges for NoChanges {
             limited: any.then(|| NO_UNDO_HERE.to_string()),
         }
     }
-    fn record(&self, _step: ScreenStep) -> Option<Uuid> {
+    async fn record(&self, _step: ScreenStep) -> Option<Uuid> {
         None
     }
 }

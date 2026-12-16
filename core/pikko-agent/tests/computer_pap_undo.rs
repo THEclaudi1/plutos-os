@@ -468,6 +468,9 @@ async fn later_step_files_join_the_task_snapshot() {
     r.helper.set_file_token("tokA", &a);
     r.helper.set_file_token("tokB", &b);
     let mut s = session();
+    let (from, to) = (a.clone(), r.home.join("Physics/A2.txt"));
+    r.helper
+        .push_invoke_doing(done(None), move || fs::rename(from, to).unwrap());
     let st = step(
         &r,
         &mut s,
@@ -480,7 +483,6 @@ async fn later_step_files_join_the_task_snapshot() {
     )
     .await;
     assert_eq!(st, SessionState::Running, "covered: no question");
-    fs::rename(&a, r.home.join("Physics/A2.txt")).unwrap();
     // Step 2 changes nothing.
     step(&r, &mut s, ACT, json!({"node": "#7", "action": "press"})).await;
     // Step 3: delete always asks first.
@@ -492,8 +494,10 @@ async fn later_step_files_join_the_task_snapshot() {
     )
     .await;
     assert!(matches!(st, SessionState::WaitingApproval { .. }), "{st:?}");
+    let gone = b.clone();
+    r.helper
+        .push_invoke_doing(done(None), move || fs::remove_file(gone).unwrap());
     say_yes(&r, &mut s).await;
-    fs::remove_file(&b).unwrap();
 
     let asked: Vec<Vec<String>> = r
         .helper
@@ -657,7 +661,11 @@ async fn failed_token_restores_task_snapshot() {
         app_verb("#2", "sheet.insert_row", json!({"above": 3})),
     )
     .await;
-    r.helper.push_invoke(done(Some(b"sheet-2")));
+    // The app saves as it does step 2.
+    let saved = r.home.join("Marks.xlsx");
+    r.helper.push_invoke_doing(done(Some(b"sheet-2")), move || {
+        fs::write(saved, "v3").unwrap()
+    });
     step(
         &r,
         &mut s,
@@ -665,7 +673,6 @@ async fn failed_token_restores_task_snapshot() {
         app_verb("#2", "sheet.insert_row", json!({"above": 4})),
     )
     .await;
-    r.file("Marks.xlsx", "v3");
     *r.app.fail.lock().unwrap() = Some(UndoError::Failed(
         "The app couldn't take it back: it was closed.".into(),
     ));
@@ -682,12 +689,14 @@ async fn failed_token_restores_task_snapshot() {
         .into_iter()
         .any(|p| fs::read_to_string(&p).ok().as_deref() == Some("v3"));
     assert!(kept, "the replaced version is in the safe folder");
-    // The first step can't use the copy again: its undo says so, plainly.
+    // The first step's files were put back with the task: it says so.
     let err = r.exec.undo_change(hist[0].change_id).await.unwrap_err();
-    let words = err.to_string();
-    assert!(words.starts_with("I couldn't put that back:"), "{words}");
-    assert!(words.contains("already put back"), "{words}");
-    assert!(!words.contains("Put back:"), "{words}");
+    assert!(matches!(err, ExecError::AlreadyUndone), "{err}");
+    assert_eq!(
+        r.app.calls.lock().unwrap().len(),
+        1,
+        "only step 2's token was tried"
+    );
 }
 
 #[tokio::test]
@@ -707,7 +716,6 @@ async fn undo_failure_never_claims_success() {
     // The app can't, and the copy is gone from the safe folder.
     *r.app.fail.lock().unwrap() = Some(UndoError::Failed("The app couldn't take it back.".into()));
     fs::remove_dir_all(&r.staging).unwrap();
-    r.file("Marks.xlsx", "v2");
     let id = r.screen_history()[0].change_id;
     let words = r.exec.undo_change(id).await.unwrap_err().to_string();
     assert!(words.contains("The app couldn't take it back"), "{words}");
@@ -715,7 +723,8 @@ async fn undo_failure_never_claims_success() {
         words.contains("I also couldn't put the files back"),
         "{words}"
     );
-    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v2"));
+    assert!(!words.contains("Put back"), "{words}");
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v1"));
     // Still listed as one that can be tried again.
     assert!(
         r.exec
@@ -827,7 +836,12 @@ async fn export_pdf_made_or_written_over_is_put_back() {
     r.file("Marksheet.txt", "not named after it");
     r.helper.set_documents(2, vec![marks]);
     let mut s = session();
-    r.helper.push_invoke(done(None));
+    // The export writes a new PDF beside it, and (another exporter) over the old one.
+    let home = r.home.clone();
+    r.helper.push_invoke_doing(done(None), move || {
+        fs::write(home.join("Marks (2).pdf"), "new pdf").unwrap();
+        fs::write(home.join("Marks.pdf"), "overwritten").unwrap();
+    });
     let st = step(
         &r,
         &mut s,
@@ -836,11 +850,11 @@ async fn export_pdf_made_or_written_over_is_put_back() {
     )
     .await;
     assert_eq!(st, SessionState::Running);
-    // The export writes a new PDF beside it, and (another exporter) over the old one.
-    r.file("Marks (2).pdf", "new pdf");
-    r.file("Marks.pdf", "overwritten");
     let id = r.screen_history()[0].change_id;
-    r.exec.undo_change(id).await.unwrap();
+    let said = r.exec.undo_change(id).await.unwrap();
+    // It says the whole task is put back, and for how long the safe folder keeps things.
+    assert!(said.contains("before the task began"), "{said}");
+    assert!(said.contains("safe folder for 7 days"), "{said}");
     assert_eq!(r.read("Marks.pdf").as_deref(), Some("old pdf"));
     assert!(
         r.read("Marks (2).pdf").is_none(),
@@ -894,6 +908,9 @@ async fn files_rename_in_a_folder_view_is_put_back() {
     r.helper.set_documents(3, vec![folder]);
     r.helper.set_file_token("tokA", &a);
     let mut s = session();
+    let (from, to) = (a.clone(), r.home.join("Physics/A2.txt"));
+    r.helper
+        .push_invoke_doing(done(None), move || fs::rename(from, to).unwrap());
     let st = step(
         &r,
         &mut s,
@@ -906,7 +923,6 @@ async fn files_rename_in_a_folder_view_is_put_back() {
     )
     .await;
     assert_eq!(st, SessionState::Running);
-    fs::rename(&a, r.home.join("Physics/A2.txt")).unwrap();
     let hist = r.screen_history();
     assert_eq!(hist[0].summary, "Rename in Physics");
     r.exec.undo_change(hist[0].change_id).await.unwrap();
@@ -946,4 +962,377 @@ fn walk(p: &Path) -> Vec<PathBuf> {
         }
     }
     out
+}
+
+// ---- fix round 1: never claims what it didn't restore -----------------------------------------
+
+/// What `history_with_state` says about the change `id`: listed, and undoable.
+fn undoable(r: &Rig, id: uuid::Uuid) -> bool {
+    r.exec
+        .history_with_state()
+        .iter()
+        .any(|(h, can)| h.change_id == id && *can)
+}
+
+#[tokio::test]
+async fn a_helper_naming_no_files_never_claims_put_back() {
+    // The Mac helper: it can't name a window's files (empty answers here).
+    let r = rig();
+    let marks = r.file("Marks.xlsx", "v1");
+    let mut s = session();
+    // The app's token is the only undo: no copy is its fallback.
+    let saved = marks.clone();
+    r.helper.push_invoke_doing(done(Some(b"sheet-1")), move || {
+        fs::write(saved, "v2").unwrap()
+    });
+    let st = step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.insert_row", json!({"above": 3})),
+    )
+    .await;
+    assert_eq!(
+        st,
+        SessionState::Running,
+        "the token is its undo: no question"
+    );
+    let hist = r.screen_history();
+    assert!(hist[0].fallback.is_none(), "no copy without its files");
+    assert!(undoable(&r, hist[0].change_id));
+    *r.app.fail.lock().unwrap() = Some(UndoError::Failed("The app couldn't take it back.".into()));
+    let words = r
+        .exec
+        .undo_change(hist[0].change_id)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(words.contains("The app couldn't take it back"), "{words}");
+    assert!(!words.contains("Put back"), "{words}");
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v2"));
+    // Done with no token and no files: listed, but never offered as undoable.
+    r.helper.push_invoke(done(None));
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.insert_row", json!({"above": 4})),
+    )
+    .await;
+    let last = r.screen_history().last().unwrap().clone();
+    assert!(last.snapshot.is_none() && last.fallback.is_none());
+    assert!(!undoable(&r, last.change_id));
+    assert!(r.exec.undo_change(last.change_id).await.is_err());
+    // A files-undo step without its files: a yes first, saying undo is limited.
+    let st = step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    let SessionState::WaitingApproval { preview, .. } = st else {
+        panic!("no files, no copy: asks first: {st:?}");
+    };
+    assert!(preview.contains(LIMITED_UNDO), "{preview}");
+}
+
+#[tokio::test]
+async fn app_undo_over_the_cap_whose_token_fails_says_so() {
+    let r = rig_with(Some((1024, 1000)));
+    let marks = r.file("Marks.xlsx", &"x".repeat(4096));
+    r.helper.set_documents(2, vec![marks.clone()]);
+    let mut s = session();
+    r.helper.push_invoke_doing(done(Some(b"sheet-1")), move || {
+        fs::write(marks, "changed").unwrap()
+    });
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.insert_row", json!({"above": 3})),
+    )
+    .await;
+    let id = r.screen_history()[0].change_id;
+    *r.app.fail.lock().unwrap() = Some(UndoError::Failed("The app couldn't take it back.".into()));
+    let words = r.exec.undo_change(id).await.unwrap_err().to_string();
+    assert!(words.contains("The app couldn't take it back"), "{words}");
+    assert!(!words.contains("Put back"), "{words}");
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("changed"));
+}
+
+#[tokio::test]
+async fn a_change_with_neither_token_nor_copy_asks_first() {
+    // Moving to the bin asks (delete); a file nobody can name asks again,
+    // saying undo is limited, before anything is done.
+    let r = rig();
+    let mut s = session();
+    let st = step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#3", "files.move_to_bin", json!({"file": "tokX"})),
+    )
+    .await;
+    assert!(matches!(st, SessionState::WaitingApproval { .. }), "{st:?}");
+    let st = say_yes(&r, &mut s).await;
+    let SessionState::WaitingApproval { preview, .. } = st else {
+        panic!("its undo would be nothing: asks: {st:?}");
+    };
+    assert!(preview.contains(LIMITED_UNDO), "{preview}");
+    assert!(r.helper.invokes().is_empty(), "nothing before that yes");
+    say_yes(&r, &mut s).await;
+    assert_eq!(r.helper.invokes().len(), 1);
+    let last = r.screen_history().last().unwrap().clone();
+    assert!(!undoable(&r, last.change_id), "nothing to put it back with");
+}
+
+#[tokio::test]
+async fn a_step_said_to_be_final_is_never_listed_as_undoable() {
+    let r = rig();
+    let f = r.file("Essay.odt", "text");
+    r.helper.set_file_token("tokE", &f);
+    let mut s = session();
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#3", "files.open", json!({"file": "tokE"})),
+    )
+    .await;
+    say_yes(&r, &mut s).await;
+    let hist = r.screen_history();
+    assert_eq!(hist.len(), 1);
+    assert!(
+        !undoable(&r, hist[0].change_id),
+        "it said: This can't be undone."
+    );
+}
+
+#[tokio::test]
+async fn a_download_in_a_watched_folder_survives_undo() {
+    for view in ["folder", "search"] {
+        let r = rig();
+        let a = r.file("Downloads/A.txt", "alpha");
+        if view == "folder" {
+            let folder = r.home.join("Downloads").to_string_lossy().into_owned();
+            r.helper.set_documents(3, vec![folder]);
+        }
+        r.helper.set_file_token("tokA", &a);
+        let mut s = session();
+        let (from, to) = (a.clone(), r.home.join("Downloads/A2.txt"));
+        r.helper
+            .push_invoke_doing(done(None), move || fs::rename(from, to).unwrap());
+        let st = step(
+            &r,
+            &mut s,
+            VERB,
+            app_verb(
+                "#3",
+                "files.rename",
+                json!({"file": "tokA", "name": "A2.txt"}),
+            ),
+        )
+        .await;
+        assert_eq!(st, SessionState::Running, "{view}");
+        // Later, a download lands in the same folder.
+        r.file("Downloads/lecture.pdf", "slides");
+        let id = r.screen_history()[0].change_id;
+        let said = r.exec.undo_change(id).await.unwrap();
+        assert!(said.starts_with("Put back: Rename"), "{view}: {said}");
+        assert_eq!(
+            r.read("Downloads/A.txt").as_deref(),
+            Some("alpha"),
+            "{view}"
+        );
+        assert!(r.read("Downloads/A2.txt").is_none(), "{view}");
+        assert_eq!(
+            r.read("Downloads/lecture.pdf").as_deref(),
+            Some("slides"),
+            "{view}: the download is not the task's"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_file_edited_after_the_task_asks_before_undo() {
+    let r = rig();
+    let marks = r.file("Marks.xlsx", "sheet");
+    r.helper.set_documents(2, vec![marks]);
+    let mut s = session();
+    let home = r.home.clone();
+    r.helper.push_invoke_doing(done(None), move || {
+        fs::write(home.join("Marks (2).pdf"), "pdf").unwrap()
+    });
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    // The student edits the sheet by hand afterwards.
+    r.file("Marks.xlsx", "sheet, edited by hand");
+    let id = r.screen_history()[0].change_id;
+    let Err(ExecError::UndoNeedsYes { id: ask, question }) = r.exec.undo_change(id).await else {
+        panic!("a later edit: a question first");
+    };
+    assert!(
+        question.contains("1 file it changed was changed again"),
+        "{question}"
+    );
+    assert!(question.contains("7 days"), "{question}");
+    assert!(question.ends_with('?'), "{question}");
+    // Nothing was touched yet, and it is still undoable.
+    assert_eq!(
+        r.read("Marks.xlsx").as_deref(),
+        Some("sheet, edited by hand")
+    );
+    assert_eq!(r.read("Marks (2).pdf").as_deref(), Some("pdf"));
+    assert!(undoable(&r, id));
+    // No: nothing changes.
+    assert!(r.exec.decline_undo(ask));
+    assert!(
+        r.exec.approve_undo(ask).await.is_none(),
+        "a question answers once"
+    );
+    assert_eq!(
+        r.read("Marks.xlsx").as_deref(),
+        Some("sheet, edited by hand")
+    );
+    // Asked again, and yes: put back, and the edit is kept in the safe folder.
+    let Err(ExecError::UndoNeedsYes { id: ask, .. }) = r.exec.undo_change(id).await else {
+        panic!("asks again");
+    };
+    let said = r.exec.approve_undo(ask).await.unwrap().unwrap();
+    assert!(
+        said.starts_with("Put back: Export PDF in Marks.xlsx"),
+        "{said}"
+    );
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("sheet"));
+    assert!(r.read("Marks (2).pdf").is_none());
+    let kept = walk(&r.staging)
+        .into_iter()
+        .any(|p| fs::read_to_string(&p).ok().as_deref() == Some("sheet, edited by hand"));
+    assert!(kept, "the hand edit is in the safe folder");
+}
+
+#[tokio::test]
+async fn token_steps_are_put_back_with_the_task_copy() {
+    let r = rig();
+    let marks = r.file("Marks.xlsx", "v1");
+    r.helper.set_documents(2, vec![marks.clone()]);
+    let mut s = session();
+    let saved = marks.clone();
+    r.helper.push_invoke_doing(done(Some(b"sheet-1")), move || {
+        fs::write(saved, "v2").unwrap()
+    });
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.insert_row", json!({"above": 3})),
+    )
+    .await;
+    r.helper.push_invoke(done(None));
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    let hist = r.screen_history();
+    let mut events = r.exec.events().subscribe();
+    r.exec.undo_change(hist[1].change_id).await.unwrap();
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v1"));
+    // The token step's change is gone from disk too: it is put back, not offered.
+    assert!(!undoable(&r, hist[0].change_id));
+    assert!(matches!(
+        r.exec.undo_change(hist[0].change_id).await,
+        Err(ExecError::AlreadyUndone)
+    ));
+    assert!(
+        r.app.calls.lock().unwrap().is_empty(),
+        "its token was never sent"
+    );
+    let mut put_back = Vec::new();
+    while let Ok(e) = events.try_recv() {
+        if let Response::Changed { change_id, .. } = e {
+            put_back.extend(change_id);
+        }
+    }
+    assert!(put_back.contains(&hist[0].change_id), "{put_back:?}");
+}
+
+#[tokio::test]
+async fn a_step_after_a_restore_starts_a_new_copy() {
+    let r = rig();
+    let marks = r.file("Marks.xlsx", "v1");
+    r.helper.set_documents(2, vec![marks.clone()]);
+    let mut s = session();
+    let saved = marks.clone();
+    r.helper
+        .push_invoke_doing(done(None), move || fs::write(saved, "v2").unwrap());
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    let first = r.screen_history()[0].clone();
+    r.exec.undo_change(first.change_id).await.unwrap();
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v1"));
+    // The task goes on.
+    let saved = marks.clone();
+    r.helper
+        .push_invoke_doing(done(None), move || fs::write(saved, "v3").unwrap());
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    let second = r.screen_history()[1].clone();
+    let (c1, c2) = (
+        first.snapshot.unwrap().id,
+        second.snapshot.clone().unwrap().id,
+    );
+    assert_ne!(c1, c2, "a new copy, from after the first was put back");
+    assert!(undoable(&r, second.change_id));
+    r.exec.undo_change(second.change_id).await.unwrap();
+    assert_eq!(r.read("Marks.xlsx").as_deref(), Some("v1"));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn undo_never_writes_through_a_folder_that_became_a_link() {
+    let r = rig();
+    let marks = r.file("Physics/Marks.xlsx", "v1");
+    r.helper.set_documents(2, vec![marks.clone()]);
+    let mut s = session();
+    let gone = marks.clone();
+    r.helper
+        .push_invoke_doing(done(None), move || fs::remove_file(gone).unwrap());
+    step(
+        &r,
+        &mut s,
+        VERB,
+        app_verb("#2", "sheet.export_pdf", json!({})),
+    )
+    .await;
+    // Physics is swapped for a link to somewhere else.
+    let elsewhere = r.home.join("Elsewhere");
+    fs::rename(r.home.join("Physics"), &elsewhere).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, r.home.join("Physics")).unwrap();
+    let id = r.screen_history()[0].change_id;
+    let words = r.exec.undo_change(id).await.unwrap_err().to_string();
+    assert!(words.contains("is a link now"), "{words}");
+    assert!(!words.starts_with("Put back"), "{words}");
+    assert!(
+        fs::symlink_metadata(elsewhere.join("Marks.xlsx")).is_err(),
+        "nothing was written through the link"
+    );
 }
