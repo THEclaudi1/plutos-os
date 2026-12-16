@@ -34,6 +34,10 @@ export interface ProviderOptions {
   maxPartNodes?: number;
   /** Lists, grids and tables with more rows send only the visible ones. */
   viewportRows?: number;
+  /** File tokens of the documents open in the page, sent with every
+   * snapshot (the host turns them into paths). Call `snapshot()` when they
+   * change. */
+  documents?: () => string[];
 }
 
 export interface Provider {
@@ -239,6 +243,17 @@ class WebProvider implements Provider {
     for (const [id, el] of this.last.els) if (!next.byId.has(id)) this.builder.retire(el);
   }
 
+  /** The page's open documents; a bug in the app's list costs only the list. */
+  private documents(): string[] {
+    try {
+      const d = this.opts.documents?.() ?? [];
+      return Array.isArray(d) ? d.filter((t) => typeof t === "string" && t !== "") : [];
+    } catch (e) {
+      console.error("pap: could not list the open documents", e);
+      return [];
+    }
+  }
+
   /** A frame the host's send refused keeps no seq. */
   private emit(f: OutFrame) {
     const seq = this.seq + 1;
@@ -248,7 +263,8 @@ class WebProvider implements Provider {
 
   private sendSnapshot(t: Tree) {
     const actions = verbDescriptors();
-    const frames = splitSnapshot({ root: t.root, nodes: t.order.map(wire), focus: t.focus, actions }, this.maxBytes, this.maxNodes);
+    const documents = this.documents();
+    const frames = splitSnapshot({ root: t.root, nodes: t.order.map(wire), focus: t.focus, actions, documents }, this.maxBytes, this.maxNodes);
     this.newVerbs = [];
     for (const f of frames) this.emit(f);
   }

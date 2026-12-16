@@ -228,7 +228,7 @@ function nextFrame(): Promise<void> {
 
 /** The params each standard verb takes. set_value's `value` may also be a
  * number (a range or number field); it is set as text. scroll_by's dx and dy
- * are surface pixels, as node bounds are. */
+ * are layout points, as node bounds are. */
 export const STANDARD_PARAMS: Record<StandardVerb, ParamSpecJson[]> = {
   press: [],
   focus: [],
@@ -269,8 +269,8 @@ export function runStandard(verb: StandardVerb, el: Element, params: Record<stri
       el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
       return done;
     case "scroll_by": {
-      const dpr = window.devicePixelRatio || 1;
-      el.scrollBy({ left: (params.dx as number) / dpr, top: (params.dy as number) / dpr, behavior: "instant" });
+      // Points, like every rect the page sends.
+      el.scrollBy({ left: params.dx as number, top: params.dy as number, behavior: "instant" });
       return done;
     }
     case "context_menu": {

@@ -123,7 +123,8 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   const numbers = await appCallTabs(page);
   const tabOf = (call: string) => numbers[calls.findIndex((c) => c.call === call)];
   expect(new Set([tabOf("docs_new"), tabOf("sheets_new"), tabOf("slides_new")]).size).toBe(3);
-  expect(numbers.every((n, i) => n === undefined || calls[i]!.call.match(/^(docs|sheets|slides)_/))).toBe(true);
+  // A tab's calls are its editor's, and its tree for the agent (pap_*).
+  expect(numbers.every((n, i) => n === undefined || calls[i]!.call.match(/^(docs|sheets|slides|pap)_/))).toBe(true);
   // The colours: documents haze, sheets green, slides light rust.
   const colour = (kind: string) => page.locator(`.tab[data-kind="${kind}"] .mark`).evaluate((e) => getComputedStyle(e).backgroundColor);
   expect(await colour("doc")).toBe("rgb(140, 203, 234)");
@@ -174,7 +175,7 @@ test("From a template: each one opens a new untitled file in the right editor", 
   // None of them is the blank new file, and none was already saved: no token.
   const calls = await appCalls(page);
   expect(calls.filter((c) => c.call === "docs_new" || c.call === "sheets_new" || c.call === "slides_new")).toEqual([]);
-  expect(calls.filter((c) => /_open$/.test(c.call))).toEqual([]);
+  expect(calls.filter((c) => /^(docs|sheets|slides)_open$/.test(c.call))).toEqual([]);
   expect(await serious(page)).toEqual([]);
 });
 

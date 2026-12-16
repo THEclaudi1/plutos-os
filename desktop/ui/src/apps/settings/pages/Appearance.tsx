@@ -152,6 +152,7 @@ function Switch({ id, label, pref }: { id: string; label: string; pref: Pref<boo
         id={id}
         type="checkbox"
         role="switch"
+        data-pap-key={`settings.appearance.${id.slice("appearance-".length).replaceAll("-", "_")}`}
         disabled={pref.value === undefined}
         checked={pref.value === true}
         onChange={(e) => void pref.set((e.target as HTMLInputElement).checked)}

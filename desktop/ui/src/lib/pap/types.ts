@@ -56,6 +56,9 @@ export const STATE = {
   /** The helper's alone, on a window it hides whole: a page never sets it,
    * and the helper clears it in anything a provider sends. */
   HIDDEN: 1 << 10,
+  /** The agent may read this node but never act on it: set on every node
+   * inside an element marked data-pap-see-only, the element included. */
+  SEE_ONLY: 1 << 11,
 } as const;
 
 /** The standard verbs' fixed action indices. */
@@ -282,7 +285,7 @@ export type RelationKind = (typeof RELATION_KINDS)[number];
 /** A node's value: text or a number, at most one set. `{}` (in a diff) means
  * the node has no value now. Never sent on a node with STATE.SECURE. */
 export type { PapValueJson } from "../../gen/apps/PapValueJson";
-/** Surface pixels (CSS px x devicePixelRatio), relative to the surface's
+/** Layout points (CSS px, whatever the screen's scale), relative to the surface's
  * top-left corner; x and y may be negative, w and h never are. */
 export type { PapRect } from "../../gen/apps/PapRect";
 export type { PapRelationJson } from "../../gen/apps/PapRelationJson";

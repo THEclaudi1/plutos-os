@@ -9,6 +9,11 @@
 // to the host with the tab's number (the host holds a tab to the one editor it
 // first used), answers the editors' window calls itself (title, close, saved
 // state), and asks before anything unsaved is lost.
+//
+// For the agent (PAP), this page publishes the tab bar (each tab's close is
+// keyed `tab.close`); each editor publishes its own tree and verbs from its
+// frame, and the host hangs them under their tabs. A tab that closes tells
+// the host its tree is gone (`pap_close`).
 import { useEffect, useRef, useState } from "preact/hooks";
 import { hostCall, onHostEvent } from "../../lib/appbridge";
 import type { AppCall } from "../../gen/apps/AppCall";
@@ -16,6 +21,8 @@ import { type AppApi, startApp } from "../_shell";
 import { AppArt } from "../../lib/components/AppIcon";
 import { Home, type RecentFile } from "./Home";
 import * as M from "./model";
+import { startPap } from "../_shell/pap";
+import { word } from "./words";
 import "./office.css";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -83,6 +90,7 @@ function Office({ app }: { app: AppApi }) {
 
   // ---- start ------------------------------------------------------------------
   useEffect(() => {
+    startPap();
     const l = (app.launch ?? {}) as Launch;
     // Files asked for at start-up, unless the window is coming back and has them already.
     if (app.restored === null) openLaunch(l);
@@ -153,6 +161,8 @@ function Office({ app }: { app: AppApi }) {
   const closeNow = (id: number) => {
     frames.current.delete(id);
     change((s) => M.close(s, id));
+    // The tab's editor goes with its frame; its tree goes from the host's.
+    hostCall({ call: "pap_close" }, id).catch((e: unknown) => report("pap_close", e));
   };
 
   const requestClose = (id: number) => {
@@ -352,6 +362,7 @@ function Office({ app }: { app: AppApi }) {
               aria-selected={st.active === t.id}
               aria-controls={`office-panel-${t.id}`}
               aria-keyshortcuts="Delete Control+W"
+              aria-label={`${t.title}${t.dirty ? " (not saved)" : ""}`}
               tabIndex={st.active === t.id ? 0 : -1}
               title={`${M.KIND_NAME[t.kind]}: ${t.title}${t.dirty ? " (not saved)" : ""}`}
               onClick={() => change((s) => M.show(s, t.id))}
@@ -364,9 +375,13 @@ function Office({ app }: { app: AppApi }) {
               <span class="dirty" hidden={!t.dirty}>
                 <span class="sr-only"> (not saved)</span>
               </span>
+              {/* Named for the agent; a tab's own name is its aria-label, and the
+                  keyboard closes a tab with Delete or Ctrl+W, so this is no tab stop. */}
               <span
                 class="tab-close"
-                aria-hidden="true"
+                role="button"
+                aria-label={word("closeTab")}
+                data-pap-key="tab.close"
                 data-close={t.id}
                 onClick={(e) => {
                   e.stopPropagation();

@@ -1,7 +1,8 @@
 // A segmented choice (role "radiogroup"): one option checked, one tab stop
 // (the checked option), arrows move the choice. `disabled` keeps it
 // readable and focusable but inert (aria-disabled). `vertical` stacks the
-// options (long names, such as sound outputs).
+// options (long names, such as sound outputs). `papKey` keys the group for
+// the agent, and each option as `<papKey>.<value>`.
 import { useRef } from "preact/hooks";
 
 export interface Option<T> {
@@ -16,9 +17,10 @@ interface Props<T> {
   onChange(value: T): void;
   disabled?: boolean;
   vertical?: boolean;
+  papKey?: string;
 }
 
-export function Segmented<T extends string | number>({ label, options, value, onChange, disabled, vertical }: Props<T>) {
+export function Segmented<T extends string | number>({ label, options, value, onChange, disabled, vertical, papKey }: Props<T>) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const current = options.findIndex((o) => o.value === value);
 
@@ -43,7 +45,7 @@ export function Segmented<T extends string | number>({ label, options, value, on
   };
 
   return (
-    <div class={vertical ? "segmented vertical" : "segmented"} role="radiogroup" aria-label={label}>
+    <div class={vertical ? "segmented vertical" : "segmented"} role="radiogroup" aria-label={label} data-pap-key={papKey}>
       {options.map((o, i) => {
         const checked = o.value === value;
         return (
@@ -52,6 +54,7 @@ export function Segmented<T extends string | number>({ label, options, value, on
             type="button"
             role="radio"
             class="seg"
+            data-pap-key={papKey === undefined ? undefined : `${papKey}.${String(o.value)}`}
             ref={(el) => {
               refs.current[i] = el;
             }}

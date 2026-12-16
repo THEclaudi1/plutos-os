@@ -1,0 +1,594 @@
+// Office's PAP side (Task 13): stable keys on its controls, whatever the
+// language, the spreadsheet's cells keyed only where they show, and the app
+// verbs (doc.*, sheet.*, slides.*) run through the host's `pap_invoke` events
+// and answered with `pap_result` calls. Each editor runs in its own tab, so
+// its frames and results go to the host tagged with the tab's number; the
+// Office page's own (the tab bar) carry none. The host is
+// src/lib/mock-appbridge.ts, with a small workbook for the Sheets calls.
+import { expect, test, type Browser, type Page } from "@playwright/test";
+import { appCalls, emitApp, mountApp, type MockBook } from "./harness";
+import type { PapPageFrame, PapPageNode, PapPageResult } from "../src/lib/pap/types";
+import { hasRowRange, insertRowPlan, namesSheet, parseA1, sheetNamesIn, shiftRefs } from "../src/apps/sheets/pap";
+
+const DOC_KEYS = ["save", "undo", "redo", "bold", "italic", "export", "export.pdf"];
+const SHEET_KEYS = ["save", "export", "export.pdf"];
+const SLIDES_KEYS = ["save", "export", "export.pdf", "slide.1"];
+
+/** The deck a new presentation opens with, served as the host serves one. */
+const DECK_URL = "/__fixture/deck.js";
+const run = (text: string) => ({ text, bold: false, italic: false, underline: false, font: null, size_pt: null, color: null, link: null });
+const DECK = { format_version: 1, title: "", theme: "Pikko", slides: [{ layout: "Title", title: [run("Hello")], body: [], right: [], image: null, notes: "" }] };
+
+const replies = {
+  pap_open: { on: true },
+  office_recent: { files: [] },
+  docs_new: { name: "Untitled", saved: false },
+  slides_new: { name: "Untitled", saved: false, body_url: DECK_URL },
+};
+
+const marks = (): MockBook => ({
+  name: "Marks.pikkosheet",
+  cells: { A1: "Name", B1: "Mark", A2: "Asha", B2: "40", A3: "Ravi", B3: "35", B4: "=SUM(B2:B3)" },
+});
+
+/** Office's own page (its tab bar), as the host names its frames' source. */
+const OFFICE = -1;
+
+async function mount(page: Page, book: MockBook = marks()) {
+  await page.route(`**${DECK_URL}`, (r) =>
+    r.fulfill({ contentType: "text/javascript", body: `window.__pikkoSlidesBody = ${JSON.stringify(DECK)};` }),
+  );
+  await mountApp(page, "office", { replies, book });
+  await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "office_dirty")).toBe(true);
+}
+
+/** Opens the workbook by its token, as the host does when the student opens
+ * a file (so the page knows the file it shows); its tab is the next number. */
+async function openBook(page: Page, token = "tok-marks") {
+  await emitApp(page, { event: "office_open", data: { open: [{ kind: "sheet", token, name: "Marks.pikkosheet" }] } });
+  await expect(page.getByRole("tab", { name: /Marks/ })).toBeVisible();
+}
+
+/** Opens a new file of `kind` from Home; its tab is the next number. */
+async function newTab(page: Page, kind: "document" | "spreadsheet" | "presentation") {
+  await page.getByRole("tab", { name: "Home" }).click();
+  await page.getByRole("button", { name: `New ${kind}` }).click();
+}
+
+/** The frames sent for `tab` (OFFICE: the Office page's own), in order. */
+function framesOf(page: Page, tab: number): Promise<PapPageFrame[]> {
+  return page.evaluate((t) => {
+    const m = window.__mockApp!;
+    return structuredClone(
+      m.calls.flatMap((c, i) => (c.call === "pap_frame" && (m.tabs[i] ?? -1) === t ? [c.args.frame] : [])),
+    ) as PapPageFrame[];
+  }, tab);
+}
+
+/** The host's copy of a source's tree, from its frames: the nodes that hang
+ * from the root now. */
+function treeOf(frames: PapPageFrame[]): PapPageNode[] {
+  let nodes = new Map<number, PapPageNode>();
+  let staged: Map<number, PapPageNode> | null = null;
+  let root = 0;
+  for (const f of frames) {
+    if (f.kind === "snapshot") {
+      staged ??= new Map();
+      for (const n of f.nodes) staged.set(n.id, { ...n });
+      if (!f.more) {
+        nodes = staged;
+        staged = null;
+        root = f.root;
+      }
+    } else if (f.kind === "diff") {
+      for (const u of f.upserts) nodes.set(u.id, { ...nodes.get(u.id), ...u });
+      for (const id of f.removed) nodes.delete(id);
+    }
+  }
+  const out: PapPageNode[] = [];
+  const stack = [root];
+  while (stack.length) {
+    const n = nodes.get(stack.pop()!);
+    if (!n) continue;
+    out.push(n);
+    stack.push(...(n.children ?? []));
+  }
+  return out;
+}
+
+/** Key -> name of every keyed node a source shows now. */
+async function keyed(page: Page, tab: number): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const n of treeOf(await framesOf(page, tab))) if (n.key) out.set(n.key, n.name ?? "");
+  return out;
+}
+
+/** Waits until a source shows every key in `keys`; returns key -> name. */
+async function waitKeys(page: Page, tab: number, keys: string[]): Promise<Map<string, string>> {
+  await expect
+    .poll(async () => {
+      const have = await keyed(page, tab);
+      return keys.filter((k) => !have.has(k));
+    })
+    .toEqual([]);
+  return keyed(page, tab);
+}
+
+/** The index of verb `id` in the tab's page, once its descriptor was sent. */
+async function verb(page: Page, tab: number, id: string): Promise<number> {
+  let index = 0;
+  await expect
+    .poll(async () => {
+      for (const f of await framesOf(page, tab)) {
+        const acts = f.kind === "snapshot" || f.kind === "diff" ? (f.actions ?? []) : [];
+        for (const a of acts) if (a.id === id) index = a.index;
+      }
+      return index;
+    })
+    .toBeGreaterThanOrEqual(100);
+  return index;
+}
+
+let nextRequest = 1;
+
+/** Sends an invoke to the tab's editor, as the host does, and waits for its result. */
+async function invoke(page: Page, tab: number, action: number, params: Record<string, string | number | boolean>): Promise<PapPageResult> {
+  const requestId = nextRequest++;
+  await emitApp(page, { event: "pap_invoke", tab, data: { requestId, action, params, deadlineUnixMs: String(Date.now() + 20_000) } });
+  let result: PapPageResult | undefined;
+  await expect
+    .poll(async () => {
+      const calls = await appCalls(page);
+      const r = calls.find((c) => c.call === "pap_result" && c.args.result.requestId === requestId);
+      result = r?.call === "pap_result" ? r.args.result : undefined;
+      return result !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  return result!;
+}
+
+const book = (page: Page) => page.evaluate(() => ({ ...window.__mockApp!.book!.cells }));
+
+/** Every keyed node and its name in a document, a spreadsheet and a
+ * presentation, and the tab bar, with the UI in `locale`. */
+async function keysIn(browser: Browser, locale: string) {
+  const ctx = await browser.newContext({ locale, colorScheme: "dark", deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  try {
+    await mount(page);
+    await newTab(page, "document");
+    await newTab(page, "spreadsheet");
+    await newTab(page, "presentation");
+    const out = {
+      doc: await waitKeys(page, 0, DOC_KEYS),
+      sheet: await waitKeys(page, 1, [...SHEET_KEYS, "sheet.cell.A1"]),
+      slides: await waitKeys(page, 2, SLIDES_KEYS),
+      office: await waitKeys(page, OFFICE, ["tab.close"]),
+    };
+    return out;
+  } finally {
+    await ctx.close();
+  }
+}
+
+test("keys_are_the_same_in_tamil_and_english", async ({ browser }) => {
+  const en = await keysIn(browser, "en-IN");
+  const ta = await keysIn(browser, "ta-IN");
+  // The same keys, whatever the language. (Which cells show depends on how
+  // tall the bars above the grid are, so cells are compared where both show.)
+  const controls = (m: Map<string, string>) => [...m.keys()].filter((k) => !k.startsWith("sheet.cell.")).sort();
+  for (const part of ["doc", "sheet", "slides", "office"] as const) {
+    expect(controls(ta[part]), part).toEqual(controls(en[part]));
+  }
+  for (const cell of ["A1", "B1", "A4", "B4", "C2"]) {
+    expect(en.sheet.get(`sheet.cell.${cell}`), cell).toBe(ta.sheet.get(`sheet.cell.${cell}`));
+  }
+  // The keyed controls are named in the student's language.
+  const named: [keyof typeof en, string][] = [
+    ...DOC_KEYS.map((k) => ["doc", k] as [keyof typeof en, string]),
+    ...SHEET_KEYS.map((k) => ["sheet", k] as [keyof typeof en, string]),
+    ...SLIDES_KEYS.map((k) => ["slides", k] as [keyof typeof en, string]),
+    ["office", "tab.close"],
+  ];
+  for (const [part, key] of named) {
+    const a = en[part].get(key);
+    const b = ta[part].get(key);
+    expect(a, `${part} ${key} in English`).toBeTruthy();
+    expect(b, `${part} ${key} in Tamil`).toBeTruthy();
+    expect(b, `${part} ${key}`).not.toEqual(a);
+  }
+  expect(en.doc.get("save")).toBe("Save");
+  expect(ta.doc.get("save")).toBe("சேமி");
+  expect(en.office.get("tab.close")).toBe("Close tab");
+});
+
+test("insert_row_verb_inserts_and_returns_token", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const r = await invoke(page, 0, insertRow, { above: 3 });
+  expect(r.status).toBe("done");
+  expect(typeof r.undoToken).toBe("string");
+  expect(r.undoToken!.length).toBeGreaterThan(0);
+  // Row 3 is new and empty; what was there and below moved down one, and a
+  // formula's references below the new row moved with it.
+  expect(await book(page)).toEqual({ A1: "Name", B1: "Mark", A2: "Asha", B2: "40", A4: "Ravi", B4: "35", B5: "=SUM(B2:B4)" });
+  // The grid shows it.
+  const grid = page.frameLocator('iframe[title^="Spreadsheet"]').locator(".grid");
+  await expect(grid.locator('[data-cell="A4"]')).toHaveText("Ravi");
+  await expect(grid.locator('[data-cell="A3"]')).toHaveText("");
+});
+
+test("undo_token_reverts_insert_row", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  const before = await book(page);
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const undo = await verb(page, 0, "sheet.undo");
+  const r = await invoke(page, 0, insertRow, { above: 2 });
+  expect(r.status).toBe("done");
+  expect(await book(page)).not.toEqual(before);
+  const u = await invoke(page, 0, undo, { token: r.undoToken! });
+  expect(u).toMatchObject({ status: "done" });
+  expect(u.undoToken).toBeUndefined();
+  expect(await book(page)).toEqual(before);
+  // A token is used once.
+  expect((await invoke(page, 0, undo, { token: r.undoToken! })).status).toBe("refused");
+
+  // A row whose moved cells the student changed since is not taken back.
+  const again = await invoke(page, 0, insertRow, { above: 2 });
+  const setCell = await verb(page, 0, "sheet.set_cell");
+  expect((await invoke(page, 0, setCell, { cell: "A3", value: "Asha K" })).status).toBe("done");
+  const late = await invoke(page, 0, undo, { token: again.undoToken! });
+  expect(late.status).toBe("refused");
+  expect((await book(page)).A3).toBe("Asha K");
+});
+
+test("export_pdf_verb_returns_done_and_file_exists", async ({ page }) => {
+  await mount(page);
+  await openBook(page);
+  const exportPdf = await verb(page, 0, "sheet.export_pdf");
+  const r = await invoke(page, 0, exportPdf, {});
+  expect(r.status).toBe("done");
+  expect(r.undoToken).toBeUndefined();
+  // The host made the PDF beside the workbook.
+  expect(await page.evaluate(() => window.__mockApp!.made)).toEqual(["Marks.pdf"]);
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_export")).toEqual([{ call: "sheets_export", args: { format: "pdf" } }]);
+});
+
+test("cells_outside_viewport_are_not_sent", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  await waitKeys(page, 0, ["sheet.cell.A1", "sheet.cell.B4"]);
+  const cells = async () => [...(await keyed(page, 0)).keys()].filter((k) => k.startsWith("sheet.cell."));
+  const shown = await cells();
+  expect(shown).not.toContain("sheet.cell.A100");
+  expect(shown).not.toContain("sheet.cell.Z1");
+  expect(shown.length).toBeLessThanOrEqual(40 * 12);
+  // Every keyed cell is inside the grid's visible box.
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  const outside = await frame.locator(".grid").evaluate((g, keys) => {
+    const box = g.getBoundingClientRect();
+    return keys.filter((k) => {
+      const r = g.querySelector(`[data-pap-key="${k}"]`)!.getBoundingClientRect();
+      return r.right <= box.left + 52 || r.left >= box.left + g.clientWidth || r.bottom <= box.top + 28 || r.top >= box.top + g.clientHeight;
+    });
+  }, shown);
+  expect(outside).toEqual([]);
+
+  // Scrolled to the end of the sheet's 200 rows, the first rows go and the
+  // rows in view come.
+  await frame.locator(".grid").evaluate((g) => {
+    g.scrollTop = g.scrollHeight;
+  });
+  await expect.poll(cells).toContain("sheet.cell.A200");
+  const after = await cells();
+  expect(after).not.toContain("sheet.cell.A1");
+  expect(after.length).toBeLessThanOrEqual(40 * 12);
+});
+
+test("doc verbs insert text and set its style, and their tokens undo them", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "document");
+  const editor = page.frameLocator('iframe[title^="Document"]').locator(".ProseMirror");
+  const insert = await verb(page, 0, "doc.insert_text");
+  const style = await verb(page, 0, "doc.set_style");
+  const undo = await verb(page, 0, "doc.undo");
+  const a = await invoke(page, 0, insert, { text: "Water boils at 100 °C" });
+  expect(a.status).toBe("done");
+  await expect(editor).toHaveText("Water boils at 100 °C");
+  const b = await invoke(page, 0, style, { style: "heading1" });
+  expect(b.status).toBe("done");
+  await expect(editor.locator("h1")).toHaveText("Water boils at 100 °C");
+  expect((await invoke(page, 0, undo, { token: b.undoToken! })).status).toBe("done");
+  await expect(editor.locator("h1")).toHaveCount(0);
+  await expect(editor.locator("p")).toHaveText("Water boils at 100 °C");
+  expect((await invoke(page, 0, undo, { token: a.undoToken! })).status).toBe("done");
+  await expect(editor).toHaveText("");
+  // A style outside the list is refused before the verb runs.
+  expect((await invoke(page, 0, style, { style: "title" })).status).toBe("refused");
+});
+
+test("slides.add_slide adds one and its token takes it away; the tab's close is sent to the host", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "presentation");
+  const frame = page.frameLocator('iframe[title^="Presentation"]');
+  await expect(frame.locator(".sorter-item")).toHaveCount(1);
+  const add = await verb(page, 0, "slides.add_slide");
+  const undo = await verb(page, 0, "slides.undo");
+  const r = await invoke(page, 0, add, {});
+  expect(r.status).toBe("done");
+  await expect(frame.locator(".sorter-item")).toHaveCount(2);
+  await waitKeys(page, 0, ["slide.1", "slide.2"]);
+  expect((await invoke(page, 0, undo, { token: r.undoToken! })).status).toBe("done");
+  await expect(frame.locator(".sorter-item")).toHaveCount(1);
+
+  // Closing the tab tells the host its tree is gone.
+  await page.locator('[data-pap-key="tab.close"]').first().click();
+  await page.getByRole("button", { name: "Don't save" }).click();
+  await expect(page.getByRole("tab")).toHaveCount(1);
+  await expect
+    .poll(async () => page.evaluate(() => window.__mockApp!.calls.flatMap((c, i) => (c.call === "pap_close" ? [window.__mockApp!.tabs[i]] : []))))
+    .toEqual([0]);
+});
+
+test("an inserted row moves the references below it, and never a format", () => {
+  // Rows at or below the new row (3) move; text in quotes, functions with
+  // digits, other sheets and rows above stay.
+  expect(shiftRefs("=SUM(B2:B9)+$C$3*Marks!A5", 2, "Marks")).toBe("=SUM(B2:B10)+$C$4*Marks!A6");
+  expect(shiftRefs('=IF(A3>0,"A3",LOG10(A4))', 2, "Sheet1")).toBe('=IF(A4>0,"A3",LOG10(A5))');
+  expect(shiftRefs("=Other!A5+'My marks'!B7+b8", 2, "My marks")).toBe("=Other!A5+'My marks'!B8+b9");
+  expect(shiftRefs("A5 is text", 0, "Sheet1")).toBe("A5 is text");
+  expect(shiftRefs("=A1048576", 0, "Sheet1")).toBeNull();
+  expect(parseA1("$b$7")).toEqual({ row: 6, col: 1 });
+  expect(parseA1("B0")).toBeNull();
+  expect(parseA1("Hello")).toBeNull();
+
+  const plain = insertRowPlan(
+    [
+      { row: 0, col: 0, input: "Item" },
+      { row: 1, col: 0, input: "Rent" },
+      { row: 2, col: 1, input: "=SUM(A1:A2)" },
+    ],
+    1,
+    "Sheet1",
+  );
+  expect(plain).toEqual({
+    edits: [
+      { row: 2, col: 0, input: "Rent" },
+      { row: 3, col: 1, input: "=SUM(A1:A3)" },
+      { row: 1, col: 0, input: "" },
+      { row: 2, col: 1, input: "" },
+    ],
+    back: [
+      { row: 2, col: 0, input: "" },
+      { row: 3, col: 1, input: "" },
+      { row: 1, col: 0, input: "Rent" },
+      { row: 2, col: 1, input: "=SUM(A1:A2)" },
+    ],
+  });
+  // A bold total moving onto a plain row would leave its bold behind.
+  const bold = insertRowPlan(
+    [
+      { row: 1, col: 0, input: "Rent", style: "general" },
+      { row: 2, col: 0, input: "Total", style: "general+bold" },
+    ],
+    1,
+    "Sheet1",
+  );
+  expect(bold).toHaveProperty("error");
+});
+
+test("export_pdf_is_refused_for_a_file_without_its_token", async ({ page }) => {
+  // A new workbook or document (or one saved under a new name) has no token,
+  // so its PDF couldn't be undone: the verb says so and makes nothing.
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  await newTab(page, "document");
+  const sheetPdf = await verb(page, 0, "sheet.export_pdf");
+  const docPdf = await verb(page, 1, "doc.export_pdf");
+  const s = await invoke(page, 0, sheetPdf, {});
+  expect(s.status).toBe("refused");
+  expect(s.message).toContain("opened from a file");
+  expect((await invoke(page, 1, docPdf, {})).status).toBe("refused");
+  expect(await page.evaluate(() => window.__mockApp!.made)).toEqual([]);
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_export" || c.call === "docs_export")).toEqual([]);
+});
+
+test("a_sheet_token_is_refused_once_another_workbook_is_shown", async ({ page }) => {
+  await mount(page);
+  await openBook(page);
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const undo = await verb(page, 0, "sheet.undo");
+  const r = await invoke(page, 0, insertRow, { above: 2 });
+  expect(r.status).toBe("done");
+  // The student opens another workbook in the same window.
+  await page.evaluate(() => {
+    window.__mockApp!.replies.sheets_pick_open = { token: "tok-other" };
+  });
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await frame.getByRole("button", { name: "Open", exact: true }).click();
+  await frame.getByRole("button", { name: "Don't save" }).click();
+  await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "sheets_open" && c.args.token === "tok-other")).toBe(true);
+  const before = await book(page);
+  const u = await invoke(page, 0, undo, { token: r.undoToken! });
+  expect(u.status).toBe("refused");
+  expect(await book(page)).toEqual(before);
+});
+
+/** Marks, plus `more`. */
+const marksWith = (more: Partial<MockBook>): MockBook => ({ ...marks(), ...more });
+
+test("insert_row_refuses_what_it_cannot_move", async ({ page }) => {
+  // Each case: the book, and what the refusal tells the agent.
+  const cases: [string, MockBook, string][] = [
+    ["chart", marksWith({ charts: 1 }), "This sheet has a chart, so I can't insert rows safely yet."],
+    // The module sends a chart's numbers, not its ranges: one on another sheet may plot this one.
+    [
+      "chart on another sheet",
+      marksWith({ others: [{ name: "Graphs", cells: {}, charts: 1 }] }),
+      "Another sheet has a chart, which may use this sheet, so I can't insert rows safely yet.",
+    ],
+    ["3D reference", marksWith({ cells: { ...marks().cells, C1: "=SUM(Sheet1:Sheet2!B2)" } }), "names sheets in a way I can't read safely"],
+    [
+      "name past ASCII without quotes",
+      marksWith({ cells: { ...marks().cells, C1: "=Fées!A1*2" }, others: [{ name: "Fées", cells: { A1: "5" } }] }),
+      "names sheets in a way I can't read safely",
+    ],
+    [
+      "3D reference on another sheet",
+      marksWith({ others: [{ name: "Totals", cells: { A1: "=SUM(Sheet1:Sheet1!B2:B3)" } }] }),
+      "names sheets in a way I can't read safely",
+    ],
+    [
+      "other sheet",
+      marksWith({ others: [{ name: "Totals", cells: { A1: "=Sheet1!B2*2" } }] }),
+      "Another sheet's formulas use this sheet, so I can't insert rows safely yet.",
+    ],
+    [
+      "whole rows",
+      marksWith({ cells: { ...marks().cells, C1: "=SUM(2:3)" } }),
+      "A formula in this sheet uses whole rows (like 5:7), so I can't insert rows safely yet.",
+    ],
+    // B4's total would move onto B5, an empty cell formatted as a percent.
+    ["format of an empty cell", marksWith({ formats: { B5: "percent" } }), "format"],
+  ];
+  for (const [name, b, message] of cases) {
+    await mount(page, b);
+    await newTab(page, "spreadsheet");
+    const insertRow = await verb(page, 0, "sheet.insert_row");
+    const before = await book(page);
+    const r = await invoke(page, 0, insertRow, { above: 3 });
+    expect(r.status, name).toBe("refused");
+    expect(r.message, name).toContain(message);
+    expect(r.undoToken, name).toBeUndefined();
+    expect(await book(page), name).toEqual(before);
+    expect((await appCalls(page)).filter((c) => c.call === "sheets_apply"), name).toEqual([]);
+  }
+});
+
+test("insert_row_is_refused_when_the_sheet_changed_while_it_was_read", async ({ page }) => {
+  // Reading the sheet takes a while; the student commits a cell meanwhile,
+  // so the plan made from what was read is not written over it.
+  await mount(page, marksWith({ windowDelayMs: 1500 }));
+  await newTab(page, "spreadsheet");
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await expect(frame.locator('[data-cell="A3"]')).toHaveText("Ravi");
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const requestId = nextRequest++;
+  await emitApp(page, { event: "pap_invoke", tab: 0, data: { requestId, action: insertRow, params: { above: 3 }, deadlineUnixMs: String(Date.now() + 20_000) } });
+  await expect.poll(async () => (await appCalls(page)).filter((c) => c.call === "sheets_window").length).toBeGreaterThan(0);
+  await frame.locator('[data-cell="C3"]').click();
+  await page.keyboard.type("late");
+  await page.keyboard.press("Enter");
+  let result: PapPageResult | undefined;
+  await expect
+    .poll(async () => {
+      const r = (await appCalls(page)).find((c) => c.call === "pap_result" && c.args.result.requestId === requestId);
+      result = r?.call === "pap_result" ? r.args.result : undefined;
+      return result !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  expect(result!.status).toBe("refused");
+  expect(result!.message).toContain("changed while I was reading it");
+  expect(await book(page)).toEqual({ ...marks().cells, C3: "late" });
+});
+
+/** Starts insert_row above row 3 with every window read taking 1.5 s, runs
+ * `meanwhile` while it reads, and returns its result. */
+async function insertRowWhile(page: Page, meanwhile: () => Promise<void>): Promise<PapPageResult> {
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  const requestId = nextRequest++;
+  await emitApp(page, { event: "pap_invoke", tab: 0, data: { requestId, action: insertRow, params: { above: 3 }, deadlineUnixMs: String(Date.now() + 20_000) } });
+  await expect.poll(async () => (await appCalls(page)).filter((c) => c.call === "sheets_window").length).toBeGreaterThan(0);
+  await meanwhile();
+  let result: PapPageResult | undefined;
+  await expect
+    .poll(async () => {
+      const r = (await appCalls(page)).find((c) => c.call === "pap_result" && c.args.result.requestId === requestId);
+      result = r?.call === "pap_result" ? r.args.result : undefined;
+      return result !== undefined;
+    }, { timeout: 15_000 })
+    .toBe(true);
+  return result!;
+}
+
+test("insert_row_reads_again_before_writing", async ({ page }) => {
+  // The workbook changed under the page (not by its own edits): the cells
+  // the plan would write are read again and differ, so nothing is written.
+  await mount(page, marksWith({ windowDelayMs: 1500 }));
+  await newTab(page, "spreadsheet");
+  const changed = await insertRowWhile(page, () =>
+    page.evaluate(() => {
+      window.__mockApp!.book!.cells.B3 = "36";
+    }),
+  );
+  expect(changed.status).toBe("refused");
+  expect(changed.message).toContain("changed while I was reading it");
+  expect(await book(page)).toEqual({ ...marks().cells, B3: "36" });
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_apply")).toEqual([]);
+
+  // Another window saved the file meanwhile: the host's look says so.
+  const onDisk = await insertRowWhile(page, () =>
+    page.evaluate(() => {
+      window.__mockApp!.book!.look = "ask";
+    }),
+  );
+  expect(onDisk.status).toBe("refused");
+  expect(onDisk.message).toContain("changed on disk");
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_apply")).toEqual([]);
+});
+
+test("set_cell_refuses_a_value_longer_than_a_cell_holds", async ({ page }) => {
+  await mount(page);
+  await newTab(page, "spreadsheet");
+  const setCell = await verb(page, 0, "sheet.set_cell");
+  const r = await invoke(page, 0, setCell, { cell: "C1", value: "x".repeat(32_768) });
+  expect(r.status).toBe("refused");
+  expect(r.message).toContain("32,767");
+  expect((await book(page)).C1).toBeUndefined();
+  expect((await invoke(page, 0, setCell, { cell: "C1", value: "x".repeat(32_767) })).status).toBe("done");
+});
+
+test("names_past_the_last_column_and_other_refusal_checks", () => {
+  // XYZ is past XFD, the last column, so XYZ2023 is a name and stays; TAX
+  // is a real column, so TAX2023 is a cell and moves, as a spreadsheet reads it.
+  expect(shiftRefs("=XYZ2023+A5", 2, "Sheet1")).toBe("=XYZ2023+A6");
+  expect(shiftRefs("=TAX2023", 2, "Sheet1")).toBe("=TAX2024");
+  expect(shiftRefs("=A9999999", 0, "Sheet1")).toBe("=A9999999");
+
+  expect(namesSheet("=Sheet1!B2*2", "Sheet1")).toBe(true);
+  expect(namesSheet("='My marks'!B2", "My marks")).toBe(true);
+  expect(namesSheet("=sheet1!B2", "Sheet1")).toBe(true);
+  expect(namesSheet('="Sheet1!B2"', "Sheet1")).toBe(false);
+  expect(namesSheet("=Other!B2", "Sheet1")).toBe(false);
+  expect(namesSheet("Sheet1!B2", "Sheet1")).toBe(false);
+
+  // A 3D reference, or a name this reader can't read, is no name it can be sure of.
+  expect(sheetNamesIn("=Sheet1!A1+'It''s'!B2")).toEqual(["Sheet1", "It's"]);
+  expect(sheetNamesIn("=SUM(Sheet1:Sheet3!A1)")).toBeNull();
+  expect(sheetNamesIn("=SUM('Sheet1:Sheet3'!A1)")).toBeNull();
+  expect(sheetNamesIn("=Fées!A1")).toBeNull();
+  expect(sheetNamesIn("='Fées'!A1")).toEqual(["Fées"]);
+  expect(sheetNamesIn('="Fées!A1"')).toEqual([]);
+  expect(namesSheet("=SUM(Other:Last!A1)", "Sheet1")).toBe(true);
+  expect(insertRowPlan([{ row: 4, col: 0, input: "=SUM(Sheet1:Sheet2!A1)" }], 1, "Sheet1")).toHaveProperty("error");
+
+  expect(hasRowRange("=SUM(5:7)")).toBe(true);
+  expect(hasRowRange("=SUM($5:$7)")).toBe(true);
+  expect(hasRowRange("=SUM(Other!5:7)")).toBe(true);
+  expect(hasRowRange("=SUM(A5:B7)")).toBe(false);
+  expect(hasRowRange('=IF(A1="5:7",1,0)')).toBe(false);
+  expect(hasRowRange("5:7")).toBe(false);
+
+  // A formatted cell is sent even when empty; a moved cell may not land on it.
+  const onFormat = insertRowPlan(
+    [
+      { row: 1, col: 0, input: "Rent", style: "general" },
+      { row: 2, col: 0, input: "", style: "percent" },
+    ],
+    1,
+    "Sheet1",
+  );
+  expect(onFormat).toHaveProperty("error");
+});

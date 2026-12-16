@@ -68,6 +68,7 @@ export function Developers() {
             id="dev-show-how"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.developers.show_me_how"
             disabled={info === null}
             checked={info?.show_me_how === true}
             onChange={(e) => setShowHow((e.target as HTMLInputElement).checked)}
@@ -97,6 +98,7 @@ export function Developers() {
               id="dev-ssh"
               type="checkbox"
               role="switch"
+              data-pap-key="settings.developers.ssh"
               checked={ssh.enabled && ssh.active}
               onChange={(e) => {
                 const on = (e.target as HTMLInputElement).checked;

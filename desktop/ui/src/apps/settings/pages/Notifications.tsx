@@ -102,6 +102,7 @@ export function Notifications() {
             id="notify-quiet"
             type="checkbox"
             role="switch"
+            data-pap-key="settings.notifications.quiet"
             disabled={quiet.value === undefined}
             checked={quiet.value === true}
             onChange={(e) => void quiet.set((e.target as HTMLInputElement).checked)}
@@ -171,6 +172,7 @@ export function Notifications() {
                   type="checkbox"
                   role="switch"
                   aria-label={`Banners for ${app.name}`}
+                  data-pap-key={`settings.notifications.banners.${app.desktop_id}`}
                   checked={app.rule.banners}
                   onChange={(e) => setRule(app, { banners: (e.target as HTMLInputElement).checked })}
                 />
@@ -181,6 +183,7 @@ export function Notifications() {
                   type="checkbox"
                   role="switch"
                   aria-label={`Sound for ${app.name}`}
+                  data-pap-key={`settings.notifications.sound.${app.desktop_id}`}
                   checked={app.rule.sound}
                   onChange={(e) => setRule(app, { sound: (e.target as HTMLInputElement).checked })}
                 />

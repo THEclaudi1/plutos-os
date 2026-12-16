@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use pikko_app_bridge::{
     AppCall, AppError, AppId, AppNs, MAX_MESSAGE_BYTES, MAX_PAGE_ID, MAX_PAP_MESSAGE_BYTES,
     PapHostEvent, PapInvokeStatus, PapPageFrame, PapPageInvoke, PapPageNode, PapPageResult,
-    PapParam, PapRole, allowed, decode, pap_invoke_event, pap_observed_event, pap_resync_event,
+    PapParam, PapRole, allowed, decode, decode_pap_frame, pap_invoke_event, pap_observed_event,
+    pap_resync_event,
 };
 use serde_json::{Value, json};
 use ts_rs::{Config, TS};
@@ -394,5 +395,46 @@ fn ids_are_numbers_and_the_deadline_a_string_in_typescript() {
         PapPageResult::inline(&cfg),
     ] {
         assert!(!t.contains("bigint"), "{t}");
+    }
+}
+
+/// A shell surface's frame (`pikko_bridge::Call::PapFrame` carries it as
+/// JSON) is held to exactly the rules an app's is: its canonical shape with
+/// unknown fields refused, a whole number in a float field, and PAP's limits.
+#[test]
+fn shell_frames_are_held_to_the_apps_rules() {
+    let ok = json!({
+        "kind": "snapshot", "seq": 1, "root": 1, "more": false,
+        "nodes": [{"id": 1, "role": "Pane", "name": "Dock", "children": [2],
+                   "bounds": {"x": 0, "y": 804, "w": 1440, "h": 96}},
+                  {"id": 2, "role": "Slider", "value": {"number": 2}}],
+    });
+    let Ok(PapPageFrame::Snapshot(s)) = decode_pap_frame(&ok) else {
+        panic!("{ok}")
+    };
+    assert_eq!((s.seq, s.root, s.nodes.len()), (1, 1, 2));
+    assert_eq!(s.nodes[1].value.as_ref().and_then(|v| v.number), Some(2.0));
+    let nodes = |n: u64| -> Value { (1..=n).map(|id| json!({"id": id})).collect() };
+    assert!(decode_pap_frame(&snapshot(nodes(2_000))).is_ok());
+    for bad in [
+        snapshot(nodes(2_001)),
+        snapshot(json!([{"id": 0}])),
+        snapshot(json!([{"id": MAX_PAGE_ID + 1}])),
+        snapshot(json!([{"id": 1, "valueText": "x"}])),
+        snapshot(json!([{"id": 1, "role": "Desktop"}])),
+        snapshot(json!([{"id": 1, "name": "a".repeat(4_097)}])),
+        // Not the canonical form: an array for a node, a null where a key is
+        // left out, a string for a number.
+        snapshot(json!([[1, "Button"]])),
+        snapshot(json!([{"id": 1, "key": null}])),
+        json!({"kind": "settle", "seq": "1", "busy": false}),
+        json!({"kind": "settle", "seq": 0, "busy": false}),
+        json!({"kind": "invoke_result", "seq": 1, "requestId": 1}),
+        json!("snapshot"),
+    ] {
+        assert!(
+            matches!(decode_pap_frame(&bad), Err(AppError::Malformed(_))),
+            "{bad}"
+        );
     }
 }

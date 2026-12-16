@@ -453,6 +453,11 @@ pub struct DockApp {
     pub windows: Vec<u32>,
     /// The one of them that has the keyboard, if any (a click minimises it).
     pub active_window: Option<u32>,
+    /// The app is on the never-show list: the dock shows it, and leaves it
+    /// out of what the assistant reads (its PAP tree). Left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub never_show: Option<bool>,
 }
 
 /// One of a notification's buttons: `action` is the app's name for it (sent
@@ -693,6 +698,12 @@ pub enum Event {
     MenuBar {
         front_app: Option<String>,
         front_detail: Option<String>,
+        /// The app in front is on the never-show list: the bar shows its
+        /// name, and leaves it out of what the assistant reads (its PAP
+        /// tree). Left out otherwise.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        front_never_show: Option<bool>,
         clock: String,
         wifi: Option<WifiView>,
         network: NetworkKind,
@@ -794,6 +805,12 @@ pub enum Event {
     Privacy {
         camera: Vec<String>,
         microphone: Vec<String>,
+        /// The names above that are on the never-show list: the dots show
+        /// them, and the assistant's PAP tree calls each "an app". Left out
+        /// when there are none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        never_show: Option<Vec<String>>,
     },
     /// The phones connected now through the phone link, for the menu bar's
     /// phone dot: their names, plain text, at most six, and nothing else.
@@ -946,6 +963,15 @@ pub enum Event {
         recording: bool,
         window: bool,
     },
+    /// PAP: whether anyone observes the page's tree now (the same JSON an
+    /// app page gets). A page learns only this, never who observes or what
+    /// was read. Only the surfaces that publish a tree get it.
+    PapObserved {
+        on: bool,
+    },
+    /// PAP: the page opens again (`pap_open`) and sends a fresh snapshot
+    /// (the host dropped a change it never finished, or the surface moved).
+    PapResync,
 }
 
 /// What an app in the Apps grid is.

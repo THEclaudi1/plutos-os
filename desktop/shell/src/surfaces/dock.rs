@@ -19,6 +19,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer};
 use pikko_bridge::Event;
 use pikko_shell_core::appmatch::AppEntry;
 use pikko_shell_core::dock::{DEFAULT_PINNED, canonical_pin, dock_apps, reserved_height};
+use pikko_shell_core::nevershow::{NeverShowFile, mark_dock};
 use pikko_shell_core::toplevel::Toplevel;
 use pikko_web_host::layer::{Edges, LayerSpec};
 
@@ -89,6 +90,9 @@ pub struct DockState {
     /// Installed apps and the launchable ids, read when first needed.
     apps: Option<(Vec<AppEntry>, Vec<String>)>,
     last: Option<Event>,
+    /// The never-show list: its apps are marked, so the page leaves them out
+    /// of its PAP tree (Task 15).
+    never_show: NeverShowFile,
 }
 
 impl DockState {
@@ -134,7 +138,10 @@ impl DockState {
         let (all, launchable) = self
             .apps
             .get_or_insert_with(|| (apps::installed(), apps::launchable()));
-        let (pinned, running) = dock_apps(pinned, all, launchable, windows);
+        let (mut pinned, mut running) = dock_apps(pinned, all, launchable, windows);
+        let list = self.never_show.current();
+        mark_dock(&mut pinned, windows, &list);
+        mark_dock(&mut running, windows, &list);
         Event::Dock { pinned, running }
     }
 

@@ -139,6 +139,7 @@ export function Apps() {
                   type="checkbox"
                   role="switch"
                   aria-label={`Start ${app.name} when I sign in`}
+                  data-pap-key={`settings.apps.startup.${app.desktop_id}`}
                   checked={app.on}
                   onChange={(e) => setStart(app.desktop_id, (e.target as HTMLInputElement).checked)}
                 />

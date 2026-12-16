@@ -13,6 +13,11 @@
 //!   cannot send); ids are u32 or host-issued string tokens;
 //! - an `Option` field may be sent as `null` or left out (JSON.stringify
 //!   drops `undefined`); every other field must be present.
+//!
+//! One exception: `pap_frame` carries a page's PAP frame as JSON, ids and
+//! number values included. The host holds it to the app bridge's PAP rules
+//! (`pikko_app_bridge::decode_pap_frame`: its canonical shape, unknown
+//! fields refused, PAP's limits) before it goes anywhere.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -93,6 +98,19 @@ pub enum Call {
     /// answers with an error.
     SurfaceMenu {
         open: bool,
+    },
+
+    /// PAP (see-only): the page (re)starts its tree for the agent. The reply
+    /// is `{"on": bool}`, whether anyone observes it now. Only the dock, the
+    /// menu bar, the app grid and the home may (`pap_surface_name`).
+    PapOpen,
+    /// One frame of the page's tree (`PapPageFrame`, the app bridge's type).
+    /// The host strips every action from it and places its root at the
+    /// surface's screen bounds. There is no call to answer an invoke: the
+    /// host refuses them itself.
+    PapFrame {
+        #[ts(type = "import(\"./apps/PapPageFrame\").PapPageFrame")]
+        frame: serde_json::Value,
     },
 
     /// Ask the assistant. agentd decides whether it runs, asks first or refuses.
@@ -781,6 +799,7 @@ impl Call {
             | Call::SurfaceReleaseKeyboard
             | Call::SurfaceSetNativeSlot { .. }
             | Call::SurfaceMenu { .. } => Namespace::Surface,
+            Call::PapOpen | Call::PapFrame { .. } => Namespace::Pap,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
             | Call::AgentDecline { .. }

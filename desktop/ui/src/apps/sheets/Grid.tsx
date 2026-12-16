@@ -5,6 +5,10 @@
 // is shown as text, never as markup. Keyboard: arrows, Enter (down), Tab
 // (right), Shift+Tab (left), F2 (edit), Home and End within the sheet, and
 // any printable key starts typing in the formula bar.
+//
+// For the agent, each cell that shows is keyed `sheet.cell.<A1>`; the cells
+// drawn just past the edges (to fill a partly scrolled row or column) are
+// not, so a key always names a cell one can see.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { type CellData, cellRef, colName, COL_W, HEAD_H, HEAD_W, keyOf, ROW_H } from "./types";
 
@@ -138,10 +142,14 @@ export function Grid(p: Props) {
     }
   };
 
+  const rowTop = (r: number) => (r - firstRow) * ROW_H - (scroll.top - firstRow * ROW_H);
+  const colLeft = (c: number) => (c - firstCol) * COL_W - (scroll.left - firstCol * COL_W);
   const rows = [];
   for (let r = firstRow; r < rowEnd; r++) {
     const cells = [];
+    const rowShows = rowTop(r) < bodyH && rowTop(r) + ROW_H > 0;
     for (let c = firstCol; c < colEnd; c++) {
+      const shows = rowShows && colLeft(c) < bodyW && colLeft(c) + COL_W > 0;
       const selected = r === p.row && c === p.col;
       const data = p.cells.get(keyOf(r, c));
       const text = selected && p.draft !== null ? p.draft : (data?.shown ?? "");
@@ -155,7 +163,8 @@ export function Grid(p: Props) {
           aria-label={text === "" ? cellRef(r, c) : undefined}
           class={`cell ${kind}${selected ? " sel" : ""}${data?.bold ? " bold" : ""}`}
           data-cell={cellRef(r, c)}
-          style={{ left: `${(c - firstCol) * COL_W - (scroll.left - firstCol * COL_W)}px`, width: `${COL_W}px` }}
+          data-pap-key={shows ? `sheet.cell.${cellRef(r, c)}` : undefined}
+          style={{ left: `${colLeft(c)}px`, width: `${COL_W}px` }}
           onMouseDown={(e) => {
             e.preventDefault();
             p.gridRef.current?.focus();
@@ -173,7 +182,7 @@ export function Grid(p: Props) {
         role="row"
         aria-rowindex={r + 2}
         class="row"
-        style={{ top: `${HEAD_H + (r - firstRow) * ROW_H - (scroll.top - firstRow * ROW_H)}px`, height: `${ROW_H}px` }}
+        style={{ top: `${HEAD_H + rowTop(r)}px`, height: `${ROW_H}px` }}
       >
         <div role="rowheader" class={`rowhead${r === p.row ? " on" : ""}`} style={{ width: `${HEAD_W}px` }}>
           {r + 1}

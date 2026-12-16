@@ -84,9 +84,10 @@ function modeOf(f: ProxyForm): ProxyMode | string {
   };
 }
 
-function Switch({ on, label, onChange }: { on: boolean; label: string; onChange(v: boolean): void }) {
+/** `pap` is the switch's key for the agent (`settings.wifi.…`). */
+function Switch({ on, label, pap, onChange }: { on: boolean; label: string; pap: string; onChange(v: boolean): void }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} class="wifi-switch" onClick={() => onChange(!on)} />
+    <button type="button" role="switch" aria-checked={on} aria-label={label} data-pap-key={pap} class="wifi-switch" onClick={() => onChange(!on)} />
   );
 }
 
@@ -194,7 +195,7 @@ export function Wifi() {
         {wifi?.has_wifi ? (
           <div class="wifi-row">
             <span class="wifi-name">Wi-Fi</span>
-            <Switch on={wifi.enabled} label="Wi-Fi" onChange={setEnabled} />
+            <Switch on={wifi.enabled} label="Wi-Fi" pap="settings.wifi.enabled" onChange={setEnabled} />
           </div>
         ) : null}
         {wifi?.has_wifi && wifi.switched_off ? (
@@ -221,6 +222,7 @@ export function Wifi() {
                       <Switch
                         on={n.metered}
                         label={`Metered connection for ${n.ssid}`}
+                        pap={`settings.wifi.metered.${n.token}`}
                         onChange={(on) =>
                           run(appCall({ call: "net_metered_set", args: { token: n.token, on } }), () => void loadWifi())
                         }
@@ -330,6 +332,7 @@ export function Wifi() {
               <Switch
                 on={w.metered}
                 label={`Metered connection for ${w.name}`}
+                pap={`settings.wifi.wired_metered.${w.token}`}
                 onChange={(on) =>
                   run(appCall({ call: "net_metered_set", args: { token: w.token, on } }), () => void loadWired())
                 }
@@ -357,6 +360,7 @@ export function Wifi() {
             <Switch
               on={wifi?.hotspot_on ?? false}
               label="Hotspot"
+              pap="settings.wifi.hotspot"
               onChange={(on) =>
                 run(appCall({ call: "net_hotspot_set", args: { on, ssid: hotspotName } }), () => void loadWifi())
               }
@@ -377,6 +381,7 @@ export function Wifi() {
             <Switch
               on={v.on}
               label={v.name}
+              pap={`settings.wifi.vpn.${v.token}`}
               onChange={(on) =>
                 run(appCall({ call: "net_vpn_set", args: { token: v.token, on } }), () => void loadVpn())
               }

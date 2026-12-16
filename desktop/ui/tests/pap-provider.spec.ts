@@ -307,7 +307,7 @@ test("contract names match pap-v1.proto", () => {
     return op === "<<" ? Number(a) << Number(b) : op === "*" ? Number(a) * Number(b) : Number(a);
   };
   for (const [bit, value] of Object.entries(pap.STATE)) expect(value, bit).toBe(rustConst(bit));
-  expect(Object.keys(pap.STATE)).toHaveLength(11);
+  expect(Object.keys(pap.STATE)).toHaveLength(12);
   expect(pap.MAX_PART_BYTES).toBe(rustConst("MAX_PART_BYTES"));
   expect(pap.MAX_PART_NODES).toBe(rustConst("MAX_PART_NODES"));
   expect(pap.LONG_VALUE_BYTES).toBe(rustConst("LONG_VALUE_BYTES"));
@@ -391,6 +391,30 @@ test("first frame is a snapshot with keys and roles", async ({ page }) => {
   expect(save!.bounds).toEqual(rect);
   // No helper-only bit, ever.
   for (const n of nodes) expect((n.states ?? 0) & pap.STATE.HIDDEN).toBe(0);
+});
+
+test("see-only areas carry the SEE_ONLY bit, descendants and all", async ({ page }) => {
+  await open(page, "seeonly");
+  const seq = await firstSnapshot(page);
+  const nodes = nodesOf(seq);
+  const bit = (k: string) => (nodes.find((n) => n.key === k)!.states ?? 0) & pap.STATE.SEE_ONLY;
+  expect(pap.STATE.SEE_ONLY).toBe(1 << 11);
+  expect(bit("area")).toBeTruthy();
+  expect(bit("inside")).toBeTruthy();
+  expect(bit("outside")).toBe(0);
+  expect(bit("mover")).toBe(0);
+  const mover = nodes.find((n) => n.key === "mover")!;
+  await settled(page);
+  const before = (await frames(page)).length;
+  await page.locator("[data-pap-key=mover]").evaluate((b) => document.querySelector("[data-pap-key=area]")!.append(b));
+  await expect
+    .poll(async () =>
+      (await frames(page))
+        .slice(before)
+        .flatMap((f) => (f.kind === "diff" ? f.upserts : []))
+        .some((u) => u.id === mover.id && ((u.states ?? 0) & pap.STATE.SEE_ONLY) !== 0),
+    )
+    .toBe(true);
 });
 
 test("changing one attribute sends one field", async ({ page }) => {

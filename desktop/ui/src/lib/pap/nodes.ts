@@ -13,7 +13,16 @@
 // in rowCount. A secure element (a password field, or anything marked
 // data-pap-secure) never carries its value or caret, its text is never read
 // (not for its own name, an ancestor's name, a label reference or an
-// editable's value), and it stays secure for its element's lifetime.
+// editable's value), and it stays secure for its element's lifetime. Inside
+// an element marked data-pap-see-only, nodes offer no verb but scrolling.
+// An element the shell protects (data-pikko-protected: an agent card, an
+// approval, a banner) or leaves out (data-pap-omit: the home's thread, a
+// never-show app's dock item) is never read at all: no node, no text, not
+// as a label. Inside data-pap-no-title, title attributes (hover text) are
+// never read; a data-pap-no-value field's value and caret are never read.
+//
+// Bounds are layout points (CSS px), relative to the surface's top-left
+// corner, whatever the screen's scale: the host's own rects are points too.
 import {
   LEAF,
   NAME_FROM_CONTENT,
@@ -169,7 +178,6 @@ class Walk {
   private cutMarked = false;
   private readonly active: Element | null;
   private readonly sel: Selection | null;
-  private readonly dpr: number;
   private readonly pending: [FullNode, RelationKind, Element[]][] = [];
 
   constructor(
@@ -180,7 +188,6 @@ class Walk {
     this.tree = { root: 0, order: [], byId: new Map(), parent: new Map(), els: new Map(), focus: 0 };
     this.active = document.activeElement;
     this.sel = document.getSelection();
-    this.dpr = window.devicePixelRatio || 1;
   }
 
   run(): Tree {
@@ -212,6 +219,7 @@ class Walk {
     if (!isRoot) {
       if (SKIP_TAGS.has(el.tagName.toUpperCase())) return;
       if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true") return;
+      if (isUnread(el)) return;
       if (el instanceof HTMLInputElement && el.type === "hidden") return;
       // A row of a viewport-only container counts only where it shows.
       if (ctx.rows?.has(el) && !meets(el.getBoundingClientRect(), ctx.rowClip!)) return;
@@ -290,13 +298,13 @@ class Walk {
       name,
       description: descriptionOf(el, name),
       states: statesOf(el, focused, secure, inert, meets(rect, clip)),
-      bounds: toRect(rect, this.dpr),
+      bounds: toRect(rect),
       children: [],
       actions: actionsOf(el, role, secure, scrollable),
       relations: [],
       rowCount: 0,
     };
-    if (!secure) {
+    if (!secure && !valueUnread(el)) {
       if (isEditableRoot(el)) {
         const et = editableText(el, focused || el.contains(this.active) ? this.sel : null, isSecure);
         node.value = { text: et.text };
@@ -356,7 +364,7 @@ function hasLabel(el: Element): boolean {
   return (
     (el.getAttribute("aria-label") ?? "").trim() !== "" ||
     (el.getAttribute("aria-labelledby") ?? "").trim() !== "" ||
-    (el.getAttribute("title") ?? "").trim() !== ""
+    titleOf(el) !== ""
   );
 }
 
@@ -440,7 +448,8 @@ function textIn(el: Element): string {
       SKIP_TAGS.has(e.tagName.toUpperCase()) ||
       e.hasAttribute("hidden") ||
       e.getAttribute("aria-hidden") === "true" ||
-      isSecure(e)
+      isSecure(e) ||
+      isUnread(e)
     ) {
       return true;
     }
@@ -473,6 +482,38 @@ function idrefs(el: Element, attr: string): Element[] {
     });
 }
 
+/** What marks an element the shell protects from computer control (an
+ * agent card, an approval, a banner). The same name as protect.ts's
+ * PROTECTED_ATTR, not imported: that module pulls in the shell's bridge,
+ * which an app page must never load. */
+const PROTECTED_ATTR = "data-pikko-protected";
+
+/** Leaves an element and everything in it out of the tree. */
+const OMIT_ATTR = "data-pap-omit";
+const UNREAD = `[${PROTECTED_ATTR}], [${OMIT_ATTR}]`;
+
+/** `el` is protected by the shell or left out: it and everything in it are
+ * never read. */
+function isUnread(el: Element): boolean {
+  return el.hasAttribute(PROTECTED_ATTR) || el.hasAttribute(OMIT_ATTR);
+}
+
+/** `el` or an element around it is never read. */
+function insideUnread(el: Element): boolean {
+  return el.closest(UNREAD) !== null;
+}
+
+/** `el`'s hover text, unless it is inside data-pap-no-title. */
+function titleOf(el: Element): string {
+  if (el.closest("[data-pap-no-title]")) return "";
+  return clean(el.getAttribute("title") ?? "");
+}
+
+/** `el`'s value is never read (an ask field's draft). */
+function valueUnread(el: Element): boolean {
+  return el.hasAttribute("data-pap-no-value");
+}
+
 /** `el` or an element around it is secure. */
 export function insideSecure(el: Element): boolean {
   for (let e: Element | null = el; e; e = e.parentElement) if (isSecure(e)) return true;
@@ -482,7 +523,7 @@ export function insideSecure(el: Element): boolean {
 function refText(el: Element, attr: string): string {
   return clean(
     idrefs(el, attr)
-      .filter((t) => !insideSecure(t))
+      .filter((t) => !insideSecure(t) && !insideUnread(t))
       .map((t) => clean(t.getAttribute("aria-label") ?? "") || textIn(t))
       .join(" "),
   );
@@ -503,7 +544,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
   }
   if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) {
     const labels = [...(el.labels ?? [])]
-      .filter((l) => !insideSecure(l))
+      .filter((l) => !insideSecure(l) && !insideUnread(l))
       .map(textIn)
       .filter(Boolean)
       .join(" ");
@@ -518,7 +559,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
   const caption = { FIELDSET: "legend", FIGURE: "figcaption", TABLE: "caption" }[el.tagName];
   if (caption) {
     const c = el.querySelector(`:scope > ${caption}`);
-    if (c && !insideSecure(c)) {
+    if (c && !insideSecure(c) && !insideUnread(c)) {
       const t = textIn(c);
       if (t) return t;
     }
@@ -531,7 +572,7 @@ function nameOf(el: Element, role: PapRole, isRoot: boolean, secure: boolean): s
     const t = textIn(el);
     if (t) return t;
   }
-  return clean(el.getAttribute("title") ?? "");
+  return titleOf(el);
 }
 
 function descriptionOf(el: Element, name: string): string {
@@ -539,7 +580,7 @@ function descriptionOf(el: Element, name: string): string {
   if (by) return by;
   const d = clean(el.getAttribute("aria-description") ?? "");
   if (d) return d;
-  const title = clean(el.getAttribute("title") ?? "");
+  const title = titleOf(el);
   return title !== name ? title : "";
 }
 
@@ -569,6 +610,7 @@ function statesOf(el: Element, focused: boolean, secure: boolean, inert: boolean
   if (el.getAttribute("aria-required") === "true" || (el as { required?: unknown }).required === true) s |= STATE.REQUIRED;
   const invalid = el.getAttribute("aria-invalid");
   if (invalid !== null && invalid !== "false") s |= STATE.INVALID;
+  if (el.closest("[data-pap-see-only]")) s |= STATE.SEE_ONLY;
   return s;
 }
 
@@ -637,6 +679,10 @@ function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: bool
   if (el.hasAttribute("data-pap-context-menu")) a.push(V.context_menu);
   if (a.length) a.push(V.scroll_into_view);
   if (scrollable && !LEAF.has(role)) a.push(V.scroll_by);
+  // A part the app publishes to be read only (Settings' pages, whose every
+  // change goes through agentd's set_pref tiers): it may be scrolled to read
+  // it, nothing more, so an invoke of any other verb there is refused.
+  if (el.closest("[data-pap-see-only]")) return a.filter((v) => v === V.scroll_into_view || v === V.scroll_by);
   return a;
 }
 
@@ -647,9 +693,9 @@ function actionsOf(el: Element, role: PapRole, secure: boolean, scrollable: bool
 const I32 = 2 ** 31 - 1;
 const i32 = (n: number) => Math.max(-I32, Math.min(I32, Math.round(n)));
 
-/** CSS px x devicePixelRatio, relative to the viewport (the surface). */
-function toRect(r: DOMRect, dpr: number): PapRect {
-  return { x: i32(r.left * dpr), y: i32(r.top * dpr), w: Math.max(0, i32(r.width * dpr)), h: Math.max(0, i32(r.height * dpr)) };
+/** Layout points (CSS px), relative to the viewport (the surface). */
+function toRect(r: DOMRect): PapRect {
+  return { x: i32(r.left), y: i32(r.top), w: Math.max(0, i32(r.width)), h: Math.max(0, i32(r.height)) };
 }
 
 function meets(r: DOMRect | Box, clip: Box): boolean {

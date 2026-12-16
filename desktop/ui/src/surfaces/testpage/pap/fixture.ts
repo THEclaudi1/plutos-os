@@ -51,6 +51,17 @@ const fixtures: Record<string, (host: HTMLElement) => void> = {
     host.append(el("textarea", { "aria-label": "Notes", "data-pap-key": "notes" }));
     host.append(el("a", { href: "#help" }, "Help"));
   },
+  // A see-only area (data-pap-see-only) with a nested control, beside a
+  // control outside it and a loose button a test moves into the area.
+  seeonly(host) {
+    host.append(el("button", { "data-pap-key": "outside" }, "Outside"));
+    const area = el("div", { "data-pap-see-only": "", "data-pap-key": "area", role: "group", "aria-label": "Read only" });
+    const inner = el("div", {});
+    inner.append(el("button", { "data-pap-key": "inside" }, "Inside"));
+    area.append(inner);
+    host.append(area);
+    host.append(el("button", { "data-pap-key": "mover" }, "Mover"));
+  },
   // A 10 kB textarea, in Tamil, emoji and English.
   typing(host) {
     const lines: string[] = [];

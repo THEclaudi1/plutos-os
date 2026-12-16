@@ -559,6 +559,22 @@ fn parse_exact<T: DeserializeOwned + Serialize>(raw: &str) -> Result<T, AppError
     Ok(value)
 }
 
+/// A PAP frame a shell surface sent (`pikko_bridge::Call::PapFrame` carries
+/// it as JSON), held to exactly the rules an app's `pap_frame` is: its
+/// canonical shape (unknown fields refused, a whole number allowed in a
+/// float field) and PAP's limits. The shell's bridge capped the message's
+/// size before parsing.
+pub fn decode_pap_frame(sent: &Value) -> Result<crate::pap::PapPageFrame, AppError> {
+    let bad = |e: serde_json::Error| AppError::Malformed(e.to_string());
+    let frame: crate::pap::PapPageFrame = serde_json::from_value(sent.clone()).map_err(bad)?;
+    let canonical = serde_json::to_value(&frame).map_err(bad)?;
+    if !same_shape(&canonical, sent) {
+        return Err(AppError::Malformed("not the canonical form".into()));
+    }
+    crate::pap::check_frame(&frame)?;
+    Ok(frame)
+}
+
 fn same_shape(canonical: &Value, sent: &Value) -> bool {
     match (canonical, sent) {
         (Value::Object(c), Value::Object(s)) => {
