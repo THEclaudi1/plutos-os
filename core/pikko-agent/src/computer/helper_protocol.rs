@@ -77,6 +77,12 @@ pub enum Request {
         scope: PapScope,
         #[serde(default)]
         shape: pap_tree::Shape,
+        /// False: a pure look, nothing kept (see `PapRead::keep`).
+        #[serde(
+            default = "super::pap::wire::keep_by_default",
+            skip_serializing_if = "super::pap::wire::is_true"
+        )]
+        keep: bool,
     },
     /// agentd's `[pap]` values, once at session start (F28).
     PapConfig {
@@ -285,11 +291,13 @@ pub async fn handle(helper: &dyn InputHelper, req: Request) -> Response {
             since,
             scope,
             shape,
+            keep,
         } => helper
             .pap_read(PapRead {
                 since,
                 scope,
                 shape,
+                keep,
             })
             .await
             .map(|u| Response::PapFrames {

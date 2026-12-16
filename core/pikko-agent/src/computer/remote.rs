@@ -486,6 +486,7 @@ impl InputHelper for RemoteHelper {
             since: req.since,
             scope: req.scope,
             shape: req.shape,
+            keep: req.keep,
         };
         // Frames that aren't base64 are a garbled answer: the helper is replaced.
         old_helper(

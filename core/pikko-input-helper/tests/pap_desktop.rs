@@ -97,6 +97,7 @@ struct Guard {
 
 fn req(since: Option<u64>, scope: PapScope) -> PapRead {
     PapRead {
+        keep: true,
         since,
         scope,
         shape: Shape::default(),
@@ -2051,4 +2052,39 @@ fn see_text_off_drops_every_value_of_that_app() {
         named(&mirror_of(&u), Role::MultilineTextInput, "Body").value_text(),
         Some("my diary")
     );
+}
+
+/// `pikko pap dump` reads with `keep` false: a pure look. However many of
+/// them come, the trees a session kept and the ids it was given stay.
+#[test]
+fn pure_looks_never_evict_what_a_read_kept() {
+    let mut d = Desktop::new();
+    let json = two_mails();
+    let both = [mail_window(), back_mail()];
+    let first = read(&mut d, &json, &both, &req(None, PapScope::All));
+    let kept_seq = last_seq(&first);
+    let ids = ids_of(&mirror_of(&first));
+    let (kept, next) = (d.kept_seqs(), d.next_seq());
+
+    // Ten looks (more than KEEP_READS) that don't even see the back window.
+    let look = PapRead {
+        keep: false,
+        ..req(Some(kept_seq), PapScope::All)
+    };
+    for _ in 0..10 {
+        let u = read(&mut d, &json, &[mail_window()], &look);
+        let fs = frames(&u);
+        assert_eq!(fs[0].header.base_seq, 0, "always a snapshot");
+        assert!(!root_children(&mirror_of(&u)).is_empty());
+    }
+    assert_eq!(d.kept_seqs(), kept, "nothing kept");
+    assert_eq!(d.next_seq(), next, "no seqs taken");
+    assert!(d.kept(kept_seq).is_some(), "the tree behind a pending ask");
+
+    // The back window's ids are as they were, and the session's diff from
+    // its own seq still works.
+    let again = read(&mut d, &json, &both, &req(Some(kept_seq), PapScope::All));
+    assert_eq!(frames(&again)[0].header.base_seq, kept_seq, "a diff");
+    let whole = read(&mut d, &json, &both, &req(None, PapScope::All));
+    assert_eq!(ids_of(&mirror_of(&whole)), ids, "the same ids");
 }

@@ -681,6 +681,7 @@ impl Session {
     /// from a snapshot. False when the helper can't read app trees.
     async fn read_tree(&mut self, deps: &SessionDeps) -> Result<bool, HelperError> {
         let req = |since| PapRead {
+            keep: true,
             since,
             scope: PapScope::All,
             shape: deps.pap.shape(),

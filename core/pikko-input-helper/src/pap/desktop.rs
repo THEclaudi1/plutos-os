@@ -546,6 +546,26 @@ impl Desktop {
         out
     }
 
+    /// As [`build`](Self::build), a pure look: the ids and verbs the read
+    /// handed out, and the read count that ages them, are put back as they
+    /// were, so nothing a session holds is forgotten by it (`pikko pap
+    /// dump`). The tree's ids are the session's where a source is the same;
+    /// a source new to this read gets an id the next real read may give to
+    /// another, which only matters to whoever reads this one tree.
+    pub fn look<R: AtspiRead>(
+        &mut self,
+        tree: Option<&mut AtspiTree<R>>,
+        view: &View,
+        scope: &PapScope,
+        shape: &Shape,
+    ) -> Built {
+        let (ids, verbs) = (self.ids.clone(), self.verbs.clone());
+        let built = self.build(tree, view, scope, shape);
+        self.ids = ids;
+        self.verbs = verbs;
+        built
+    }
+
     /// The tree sent with `seq` as its last frame's seq, if still kept.
     pub fn kept(&self, seq: u64) -> Option<&Mirror> {
         self.kept.iter().find(|k| k.seq == seq).map(|k| &k.mirror)

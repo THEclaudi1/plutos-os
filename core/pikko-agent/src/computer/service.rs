@@ -843,6 +843,7 @@ impl ComputerService {
             return helper_failure(e);
         }
         let read = PapRead {
+            keep: false,
             since: None,
             scope: PapScope::All,
             shape: self.session_pap().shape(),
@@ -854,9 +855,10 @@ impl ComputerService {
             }
             Err(e) => return helper_failure(e),
         };
-        match dump_tree(&update, window) {
-            Some(json) => Response::PapDump { json },
-            None => Self::refused(CANT_READ_SCREEN),
+        match dump_tree(&update, window, MAX_DUMP_BYTES) {
+            Ok(json) => Response::PapDump { json },
+            Err(DumpError::Unreadable) => Self::refused(CANT_READ_SCREEN),
+            Err(DumpError::TooBig) => Self::refused(DUMP_TOO_BIG),
         }
     }
 
@@ -914,6 +916,21 @@ impl ComputerService {
     }
 }
 
+/// The most a dump may be (the JSON text, in bytes).
+pub const MAX_DUMP_BYTES: usize = 3 * 1024 * 1024;
+/// What a dump over [`MAX_DUMP_BYTES`] says.
+pub const DUMP_TOO_BIG: &str =
+    "The screen is too big to print at once. Try one window: pikko pap dump --window TITLE";
+
+/// Why [`dump_tree`] has no text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DumpError {
+    /// The answer isn't a whole, valid snapshot.
+    Unreadable,
+    /// The JSON would be over the cap.
+    TooBig,
+}
+
 /// The dump's text: the helper's tree, applied to a mirror of its own (so a
 /// secure node has no value, as for the model), then
 /// - nothing under a node the helper hid (`HIDDEN`: a never-show window, a
@@ -923,8 +940,20 @@ impl ComputerService {
 ///   such as Plutos's own panes, stay);
 ///
 /// then written as the debug JSON of `pap_schema::frame_to_json`, a list of
-/// snapshot frames. `None` when the answer isn't a whole, valid snapshot.
-pub fn dump_tree(update: &PapUpdate, window: Option<&str>) -> Option<String> {
+/// snapshot frames, at most `cap` bytes.
+pub fn dump_tree(
+    update: &PapUpdate,
+    window: Option<&str>,
+    cap: usize,
+) -> Result<String, DumpError> {
+    dump_tree_inner(update, window, cap).ok_or(DumpError::Unreadable)?
+}
+
+fn dump_tree_inner(
+    update: &PapUpdate,
+    window: Option<&str>,
+    cap: usize,
+) -> Option<Result<String, DumpError>> {
     use pap_schema::{Body, StringTable, decode_frame, encode_parts, frame_to_json};
     use pap_tree::{Mirror, States};
     if update.frames.is_empty() {
@@ -969,7 +998,12 @@ pub fn dump_tree(update: &PapUpdate, window: Option<&str>) -> Option<String> {
         }
         out.push(frame_to_json(&frame, &table));
     }
-    serde_json::to_string_pretty(&out).ok()
+    let text = serde_json::to_string_pretty(&out).ok()?;
+    Some(if text.len() > cap {
+        Err(DumpError::TooBig)
+    } else {
+        Ok(text)
+    })
 }
 
 fn helper_failure(e: HelperError) -> Response {

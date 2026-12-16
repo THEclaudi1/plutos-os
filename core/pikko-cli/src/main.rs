@@ -210,6 +210,21 @@ fn send(socket: &PathBuf, req: &Request) -> Result<Response, String> {
     serde_json::from_str(&reply).map_err(|_| "I got an answer I couldn't understand.".to_string())
 }
 
+/// What an agentd from before `pap_dump` answers to it, and what is said.
+const OLD_AGENTD_WORDS: &str = "I didn't understand that request.";
+const NEEDS_UPDATE: &str =
+    "This version of Plutos can't show that yet. Update Plutos and try again.";
+
+/// An older agentd's "didn't understand" to `pap dump` is a plain line.
+fn dump_reply(resp: Response) -> Response {
+    match resp {
+        Response::Error { message } if message == OLD_AGENTD_WORDS => Response::Error {
+            message: NEEDS_UPDATE.into(),
+        },
+        other => other,
+    }
+}
+
 /// Prints a response and returns the exit code: 0 fine, 1 error, 2 refused.
 fn show(resp: Response) -> u8 {
     let line = |s: &str| strip_control(s, false);
@@ -486,6 +501,9 @@ fn main() -> ExitCode {
     };
     match send(&socket, &req) {
         Ok(resp) if is_look => ExitCode::from(show_look(resp)),
+        Ok(resp) if matches!(req, Request::PapDump { .. }) => {
+            ExitCode::from(show(dump_reply(resp)))
+        }
         Ok(resp) if matches!(req, Request::Pending) => ExitCode::from(show_pending(resp, ids_only)),
         Ok(resp) => ExitCode::from(show(resp)),
         Err(msg) => {
@@ -497,7 +515,24 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tier, ago_at, parse_tier, tier_words};
+    use super::{NEEDS_UPDATE, Response, Tier, ago_at, dump_reply, parse_tier, tier_words};
+
+    #[test]
+    fn an_older_assistant_is_told_to_update_for_the_dump() {
+        let old = Response::Error {
+            message: "I didn't understand that request.".into(),
+        };
+        assert_eq!(
+            dump_reply(old),
+            Response::Error {
+                message: NEEDS_UPDATE.into()
+            }
+        );
+        let other = Response::Error {
+            message: "Something else.".into(),
+        };
+        assert_eq!(dump_reply(other.clone()), other);
+    }
 
     #[test]
     fn settable_tiers_accept_their_displayed_words_and_aliases() {

@@ -134,6 +134,7 @@ fn read(d: &mut Desktop, windows: &[CompWindow], native: Option<&SharedSources>)
         native,
     };
     let req = PapRead {
+        keep: true,
         since: None,
         scope: PapScope::All,
         shape: Shape::default(),

@@ -11,6 +11,14 @@ use serde::{Deserialize, Serialize};
 /// old helper, the Mac helper, a test stand-in).
 pub const CANT_READ_TREES: &str = "This helper can't read app trees.";
 
+pub(crate) fn keep_by_default() -> bool {
+    true
+}
+
+pub(crate) fn is_true(b: &bool) -> bool {
+    *b
+}
+
 /// One read of the merged desktop tree.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PapRead {
@@ -20,6 +28,12 @@ pub struct PapRead {
     #[serde(default)]
     pub since: Option<u64>,
     pub scope: PapScope,
+    /// False for a pure look (`pikko pap dump`): the helper answers a
+    /// snapshot and keeps nothing, takes no frame seqs and ages no ids, so
+    /// it never evicts a tree or a ref a running session relies on. Left
+    /// out of the JSON when true, so old lines are byte-identical.
+    #[serde(default = "keep_by_default", skip_serializing_if = "is_true")]
+    pub keep: bool,
     /// What part of each tree to send. The helper applies `viewport_only`;
     /// the rest shapes agentd's outline.
     #[serde(default)]

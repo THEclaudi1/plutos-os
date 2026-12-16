@@ -1900,3 +1900,94 @@ async fn pap_dump_window_filters_by_title() {
     let none = dump_text(r.computer.pap_dump(Some("Nope".into())).await);
     assert!(!none.contains("Notes") && !none.contains("Mail"), "{none}");
 }
+
+#[tokio::test]
+async fn pap_dump_during_a_session_is_a_pure_look_beside_it() {
+    let r = rig();
+    let config = r.dir.path().join("config.toml");
+    std::fs::write(&config, "[pap]\ntext_loop = true\nsettle_ms = 0\n").unwrap();
+    r.computer.set_pap_config(config);
+    let mut policy = Policy::defaults();
+    policy
+        .set("screen.read", pikko_agent::tier::Tier::AsksFirst)
+        .unwrap();
+    let undo = FallbackUndo::new(r.dir.path().join("staging"));
+    let _svc = Service::new(
+        Executor::new(policy, Registry::new(), Box::new(undo)),
+        ModelChooser::new(
+            Arc::new(ScriptedChat),
+            "http://127.0.0.1:1/v1".into(),
+            "m".into(),
+            Arc::new(MemoryStore::default()),
+            Arc::new(SpendTracker::new(0.0)),
+        ),
+        r.locked.clone(),
+    )
+    .with_computer(r.computer.clone());
+    r.helper.push_pap(pap_frames());
+    r.model.push(
+        "computer__node__act",
+        json!({ "node": "#5", "action": "press" }),
+    );
+    r.model.push(DONE, json!({ "summary": "Applied." }));
+    started(&r, "Press Apply").await;
+    until("the press question", || !r.computer.pending().is_empty()).await;
+    let before = r.helper.pap_reads().len();
+    let bars = r.helper.bar_states().len();
+
+    // The dump is answered while the session waits.
+    let text = dump_text(r.computer.pap_dump(None).await);
+    assert!(text.contains("Apply"), "{text}");
+    let reads = r.helper.pap_reads();
+    assert_eq!(reads.len(), before + 1);
+    let look = reads.last().unwrap();
+    assert!(!look.keep, "a pure look");
+    assert_eq!(look.since, None);
+    assert!(
+        reads[..before].iter().all(|q| q.keep),
+        "the session's own reads keep"
+    );
+    assert_eq!(
+        r.helper.bar_states().len(),
+        bars,
+        "the session's own bar is left alone"
+    );
+
+    // The session goes on from where it was: its next read names the seq
+    // it already had, never one the dump could have moved.
+    let q = r.computer.pending().remove(0);
+    r.computer.approve(q.id).await.expect("ours");
+    session_over(&r).await;
+    assert_eq!(r.helper.invokes()[0].pap_seq, 10, "the tree the model saw");
+    let after = r.helper.pap_reads();
+    assert!(
+        after[before + 1..]
+            .iter()
+            .all(|q| q.keep && q.since == Some(10)),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn pap_dump_over_its_cap_says_so() {
+    use pikko_agent::computer::service::{DumpError, dump_tree};
+    let update = pikko_agent::computer::pap::PapUpdate {
+        frames: dump_frames(),
+    };
+    let whole = dump_tree(&update, None, usize::MAX).unwrap();
+    assert!(dump_tree(&update, None, whole.len()).is_ok());
+    assert_eq!(
+        dump_tree(&update, None, whole.len() - 1),
+        Err(DumpError::TooBig)
+    );
+    // One window is smaller, and fits where the whole did not.
+    assert!(dump_tree(&update, Some("Notes"), whole.len() - 1).is_ok());
+    assert_eq!(
+        dump_tree(
+            &pikko_agent::computer::pap::PapUpdate::default(),
+            None,
+            usize::MAX
+        ),
+        Err(DumpError::Unreadable)
+    );
+}
