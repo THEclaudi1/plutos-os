@@ -321,12 +321,12 @@ print(f"run_bench: {path} {task} run {run}: {line['phase']}, "
 PY
 }
 
-start_agentd() { # SCRIPT: a fresh scripted agentd (the script mode)
+start_agentd() { # SCRIPT DUMP: a fresh scripted agentd (the script mode)
   stop_pid "$AGENTD_PID"
   rm -f "$XDG_RUNTIME_DIR/pikko/agentd.sock"
   # The helper outlives a session long enough for the idle sample.
   PIKKO_CC_IDLE_CLOSE_MS="$(((idle_s + 60) * 1000))" "$AGENTD_BIN" --fake-system --fake-cloud \
-    --fake-vision-script "$1" --fake-vision-dump "$TMP/dump" \
+    --fake-vision-script "$1" --fake-vision-dump "$2" \
     --fake-vision-text "(pretend description)" >>"$OUT/agentd.log" 2>&1 &
   AGENTD_PID=$!
   rig_wait '[ -S "$XDG_RUNTIME_DIR/pikko/agentd.sock" ]' 15 || { echo "run_bench: agentd did not start" >&2; exit 1; }
@@ -350,7 +350,8 @@ run_one() { # TASK PAGE GOAL PATH RUN
   done
   sleep 1 # its accessibility tree is read by then
   if [ "$model" = script ]; then
-    start_agentd "$SCRIPTS/bench-$task-$path.json"
+    # What the pretend model saw last (practice-app text only), for debugging a script.
+    start_agentd "$SCRIPTS/bench-$task-$path.json" "$OUT/dump/$path-$task-$run"
   fi
   cc_watch "$events"
   t0="$(secs_now)"
@@ -387,6 +388,9 @@ run_one() { # TASK PAGE GOAL PATH RUN
     echo "run_bench: pikko do didn't ask to start (exit $rc)" >&2
     phase=NotStarted
   fi
+  # The practice app's lines (labels only, never values), for each run.
+  mkdir -p "$OUT/practice"
+  cp "$TMP/practice.log" "$OUT/practice/$path-$task-$run.log"
   record "$task" "$path" "$run" "$phase" "$(python3 -c "import time; print(time.monotonic() - $t0)")" "$asked"
   stop_pid "$CC_WATCH_PID"
   CC_WATCH_PID=""

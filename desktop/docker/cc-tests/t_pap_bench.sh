@@ -40,6 +40,12 @@ echo "ok: report_self_test"
 "$BENCH/run_bench.sh" --runs 1 --model script --idle-s 5 --out "$OUT" >"$TMP/report.md"
 echo "--- runs"
 cat "$OUT/runs.jsonl"
+echo "--- list-150: the practice log and what the model saw last"
+for path in screenshot pap; do
+  echo "-- $path"
+  tail -n 5 "$OUT/practice/$path-list-150-1.log" || true
+  grep -E 'Item (1[3-6][0-9])' "$OUT/dump/$path-list-150-1/outline.txt" | head -n 12 || true
+done
 echo "--- report"
 cat "$TMP/report.md"
 for row in "Tokens per step (billed)" "Tokens per step (screen)" "Tokens per finished task (billed)" \
@@ -71,7 +77,9 @@ for path in screenshot pap; do
       "one run of $path $task"
   done
 done
-rig_assert_eq "$(jq -r 'select(.path == "screenshot" and .step > 0) | .picture' "$OUT/steps.jsonl" | sort -u)" true "every screenshot step sends a picture"
+# A step is its lines together (a yes's action is a second line, no picture).
+rig_assert_eq "$(jq -s -r '[.[] | select(.path == "screenshot" and .step > 0)] | group_by([.task, .run, .step])
+  | map(any(.picture)) | unique | map(tostring) | join(",")' "$OUT/steps.jsonl")" true "every screenshot step sends a picture"
 # The text loop really ran: some PAP steps send the outline alone (the
 # 200-row list is never thin), and those send far fewer bytes.
 n="$(jq -c 'select(.path == "pap" and .step > 0 and .picture == false)' "$OUT/steps.jsonl" | wc -l | tr -d ' ')"
