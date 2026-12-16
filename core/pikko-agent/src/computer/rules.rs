@@ -460,7 +460,7 @@ pub fn only_scrolls(verb: &str) -> bool {
 
 /// Plutos's own reading of an action's risk from its words; the helper
 /// checks with the same function just before it asks the app.
-pub use pap_tree::plutos_risk;
+pub use pap_tree::{plutos_risk, risk_name};
 
 /// The tier name for actions of risk `r` (`screen.read` … `screen.spend`).
 pub fn screen_tier(r: Risk) -> &'static str {
@@ -791,13 +791,9 @@ pub fn plan_pap(
     if desc.is_none() && !n.states.contains(States::ENABLED) {
         return Err(reject(NOT_NOW));
     }
-    // The node's name counts, but not a window's title (the compositor's):
-    // the helper reads the same words when it checks again.
-    let name = if path.len() == 2 && n.role == Role::Window {
-        ""
-    } else {
-        n.name.as_str()
-    };
+    // The node's name counts, but not a window's title: the helper reads
+    // the same words, by the same rule, when it checks again.
+    let name = risk_name(&path);
     let (label, app_risk) = match desc {
         Some(d) => (d.label.as_str(), d.risk),
         None => ("", Risk::Read),

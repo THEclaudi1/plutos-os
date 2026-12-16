@@ -2,7 +2,7 @@
 //! agentd judges with it and the helper checks again with it just before
 //! the app is asked, so both read the same words the same way.
 
-use crate::Risk;
+use crate::{Node, Risk, Role};
 
 /// Words that spend money.
 const SPEND: &[&str] = &["buy", "pay", "order", "transfer", "purchase", "checkout"];
@@ -47,6 +47,20 @@ pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
         }
     }
     risk
+}
+
+/// The node name [`plutos_risk`] reads for an action on the last node of
+/// `path` (the desktop tree, root first): that node's own name, but never a
+/// window's. A window under the desktop is named by its title, which the
+/// compositor gives and which names the whole window (often a document),
+/// so it says nothing about one action. agentd and the helper both judge
+/// with this rule, on the tree the model saw, so they read the same words.
+pub fn risk_name<'a>(path: &[&'a Node]) -> &'a str {
+    match path {
+        [_, w] if w.role == Role::Window => "",
+        [.., n] => n.name.as_str(),
+        [] => "",
+    }
 }
 
 /// `text`'s words, in small letters.

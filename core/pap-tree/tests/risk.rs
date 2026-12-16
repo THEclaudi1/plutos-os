@@ -52,3 +52,25 @@ fn risk_is_written_in_small_words() {
     let r: Risk = serde_json::from_str("\"spend\"").unwrap();
     assert_eq!(r, Risk::Spend);
 }
+
+#[test]
+fn a_windows_title_never_counts_but_every_other_name_does() {
+    use pap_tree::{Node, Role, risk_name};
+    let named = |id, role, name: &str| Node {
+        name: name.into(),
+        ..Node::new(id, role)
+    };
+    let desktop = named(1, Role::Desktop, "");
+    let window = named(2, Role::Window, "Send money - Bank");
+    let button = named(3, Role::Button, "Send");
+    let inner = named(4, Role::Window, "Send");
+    let pane = named(5, Role::Pane, "Send");
+    // The window under the desktop: its name is its title.
+    assert_eq!(risk_name(&[&desktop, &window]), "");
+    // Anything in it, a window-like node inside included, is its own name.
+    assert_eq!(risk_name(&[&desktop, &window, &button]), "Send");
+    assert_eq!(risk_name(&[&desktop, &window, &inner]), "Send");
+    // A pane under the desktop isn't a window.
+    assert_eq!(risk_name(&[&desktop, &pane]), "Send");
+    assert_eq!(risk_name(&[]), "");
+}

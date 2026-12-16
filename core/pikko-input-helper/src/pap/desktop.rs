@@ -556,6 +556,12 @@ impl Desktop {
         self.kept.iter().map(|k| k.seq).collect()
     }
 
+    /// The seq the next answer's first frame takes: every tree sent from
+    /// now on has a seq at or past it.
+    pub fn next_seq(&self) -> u64 {
+        self.next_seq
+    }
+
     /// Takes `n` frame seqs; returns the first.
     pub fn take_seqs(&mut self, n: usize) -> u64 {
         let first = self.next_seq;

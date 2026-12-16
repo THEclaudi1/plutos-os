@@ -531,6 +531,7 @@ async fn invoke_carries_unix_deadline_and_no_wait_for() {
     i.timeout_ms = 1500;
     i.wait_for = Some("node save enabled".into());
     let change_id = i.change_id;
+    let next = w.desktop.lock().unwrap().next_seq();
     let (out, ()) = tokio::join!(invoke(&w.desktop, &w.native, &ids, &env, i), async {
         // Peek at what was sent, then answer it.
         let got = loop {
@@ -550,7 +551,8 @@ async fn invoke_carries_unix_deadline_and_no_wait_for() {
         let f = w.provider.frame(Body::InvokeResult(pb::InvokeResult {
             request_id: got.request_id,
             status: pb::InvokeStatus::Done as i32,
-            result_seq: 9,
+            // This very frame shows it.
+            result_seq: w.provider.seq + 1,
             undo_token: Some(vec![1, 2, 3]),
             message: None,
         }));
@@ -563,7 +565,7 @@ async fn invoke_carries_unix_deadline_and_no_wait_for() {
     assert_eq!(
         out.unwrap(),
         PapInvokeOutcome::Done {
-            result_seq: 9,
+            result_seq: next,
             undo_token: Some(vec![1, 2, 3])
         }
     );
@@ -1142,4 +1144,151 @@ async fn no_input_starts_after_agentd_stops_waiting() {
     *env.check_takes.lock().unwrap() = std::time::Duration::from_secs(9);
     let out = run(&w, &env, &ids, inv(&w.seen, Some(new_note), "press")).await;
     assert_eq!(out, PapInvokeOutcome::FellBack(Fallback::Point));
+}
+
+// ---- Task 5 carries -----------------------------------------------------------
+
+#[tokio::test]
+async fn a_windows_own_name_counts_for_risk_on_neither_side() {
+    use pap_tree::Refs;
+    use pikko_agent::computer::ComputerAction;
+    use pikko_agent::computer::rules::plan_pap;
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    // The app calls its window "Send now", and offers a press on it.
+    change_tree(&mut w, |nodes, _| {
+        nodes[0].name = "Send now".into();
+        nodes[0].states |= States::ENABLED;
+        nodes[0].actions.push(1);
+    });
+    let seen = read(
+        &mut w.desktop.lock().unwrap(),
+        &[mail_window()],
+        Some(&w.native),
+    );
+    let window = named(&seen, "Practice Mail");
+    // agentd: the window's name is its title, which says nothing of a press.
+    let act = ComputerAction::Act {
+        node: format!("#{window}"),
+        action: "press".into(),
+        params: json!({}),
+    };
+    let plan = plan_pap(&act, &seen, &Refs::new(&seen), &NeverShow::default()).unwrap();
+    assert_eq!(plan.risk, Risk::Read);
+    // The helper reads the same: it asks the app, never "it changed".
+    let i = inv(&seen, Some(window), "press");
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            None
+        )
+    );
+    assert!(matches!(out.unwrap(), PapInvokeOutcome::Done { .. }));
+}
+
+#[tokio::test]
+async fn done_names_the_desktop_seq_not_the_apps() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    let next = w.desktop.lock().unwrap().next_seq();
+    assert!(next > w.seen.seq());
+    let i = inv(&w.seen, Some(new_note), "press");
+    let (out, ()) = tokio::join!(
+        invoke(&w.desktop, &w.native, &ids, &env, i),
+        answer_next(
+            &mut w.rx,
+            &mut w.provider,
+            &w.native,
+            pb::InvokeStatus::Done,
+            Some(vec![7])
+        )
+    );
+    // The provider's own seq is small; agentd only knows the desktop's.
+    assert!(w.provider.seq < 10);
+    assert_eq!(
+        out.unwrap(),
+        PapInvokeOutcome::Done {
+            result_seq: next,
+            undo_token: Some(vec![7])
+        }
+    );
+    // The next read is a tree at or past it.
+    let m = read(
+        &mut w.desktop.lock().unwrap(),
+        &[mail_window()],
+        Some(&w.native),
+    );
+    assert!(m.seq() >= next);
+}
+
+#[tokio::test(start_paused = true)]
+async fn done_waits_until_the_apps_tree_shows_it() {
+    let mut w = world();
+    let env = Env::default();
+    let ids = RequestIds::new();
+    let new_note = keyed(&w.seen, "notes.new");
+    let next = w.desktop.lock().unwrap().next_seq();
+    let t = tokio::time::Instant::now();
+    let i = inv(&w.seen, Some(new_note), "press");
+    let native = w.native.clone();
+    let (out, ()) = tokio::join!(invoke(&w.desktop, &w.native, &ids, &env, i), async {
+        let i = w.rx.recv().await.expect("an invoke");
+        // Done "from the frame after this one", which comes 300 ms later.
+        let result = w.provider.frame(Body::InvokeResult(pb::InvokeResult {
+            request_id: i.request_id,
+            status: pb::InvokeStatus::Done as i32,
+            result_seq: w.provider.seq + 2,
+            undo_token: None,
+            message: None,
+        }));
+        assert!(matches!(
+            native.lock().unwrap().get_mut(46, 1).unwrap().take(&result),
+            Taken::Applied(_)
+        ));
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let f = w.provider.frame(Body::Settle(pb::Settle { busy: false }));
+        assert!(matches!(
+            native.lock().unwrap().get_mut(46, 1).unwrap().take(&f),
+            Taken::Applied(_)
+        ));
+    });
+    assert_eq!(
+        out.unwrap(),
+        PapInvokeOutcome::Done {
+            result_seq: next,
+            undo_token: None
+        }
+    );
+    assert!(t.elapsed() >= std::time::Duration::from_millis(300));
+    // An app whose tree never shows it by the deadline: done, at no seq.
+    let i = inv(&w.seen, Some(new_note), "press");
+    let (out, ()) = tokio::join!(invoke(&w.desktop, &w.native, &ids, &env, i), async {
+        let i = w.rx.recv().await.expect("an invoke");
+        let result = w.provider.frame(Body::InvokeResult(pb::InvokeResult {
+            request_id: i.request_id,
+            status: pb::InvokeStatus::Done as i32,
+            result_seq: w.provider.seq + 50,
+            undo_token: None,
+            message: None,
+        }));
+        assert!(matches!(
+            native.lock().unwrap().get_mut(46, 1).unwrap().take(&result),
+            Taken::Applied(_)
+        ));
+    });
+    assert_eq!(
+        out.unwrap(),
+        PapInvokeOutcome::Done {
+            result_seq: 0,
+            undo_token: None
+        }
+    );
+    env.no_input();
 }

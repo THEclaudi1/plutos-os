@@ -142,7 +142,10 @@ pub struct PapInvoke {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PapInvokeOutcome {
-    /// The app did it; its tree shows the result from `result_seq`.
+    /// The app did it. Every desktop tree read with a seq at or past
+    /// `result_seq` shows the result (the helper turns the app's own seq
+    /// into the desktop's); 0 when the app's tree hadn't shown it by its
+    /// deadline, so no read is known to.
     Done {
         result_seq: u64,
         undo_token: Option<Vec<u8>>,
