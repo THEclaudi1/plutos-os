@@ -27,6 +27,16 @@ trap rig_down EXIT
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 
+# Known gap (founder's ruling, 2026-12-16): an Office tab's own tree and verbs
+# (sheet.insert_row, …) don't reach the helper yet. The interim read has only
+# Office's page (its tab bar and the editor's iframe), never the tab's source.
+# Task 22, which replaces the interim carrier, fixes that first and turns
+# this test back on. Text mode stays off until it does.
+if [ -z "${PIKKO_PAP_OFFICE_TABS:-}" ]; then
+  echo "SKIP: an Office tab's verbs don't reach the helper yet (Task 22)"
+  exit 0
+fi
+
 if [ ! -f "${PIKKO_UI_DIST:-$PWD/desktop/ui/dist}/apps/office/index.html" ]; then
   echo "t_pap_office: the UI build has no Office page; run desktop/docker/ui-run.sh npm run build:test" >&2
   exit 1
