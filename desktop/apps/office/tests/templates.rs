@@ -323,7 +323,7 @@ fn the_budget_says_what_is_left() {
         row_of(&wb, "Total in"),
         row_of(&wb, "Total out"),
         row_of(&wb, "What is left"),
-        row_of(&wb, "Over budget?"),
+        row_of(&wb, "Overspent?"),
     );
     let (pay, food) = (row_of(&wb, "Pay"), row_of(&wb, "Food"));
 

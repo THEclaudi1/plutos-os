@@ -196,7 +196,7 @@ bud += [cell(17, 0, "Total out", bold=True), cell(17, 1, "=SUM(B11:B17)", MONEY,
         cell(17, 2, "=SUM(C11:C17)", MONEY, True), cell(17, 3, "=B18-C18", MONEY, True)]
 bud += [cell(19, 0, "What is left", bold=True), cell(19, 1, "=B8-B18", MONEY, True),
         cell(19, 2, "=C8-C18", MONEY, True),
-        cell(20, 0, "Over budget?"), cell(20, 2, '=IF(C20<0,"Yes","No")')]
+        cell(20, 0, "Overspent?"), cell(20, 2, '=IF(C20<0,"Yes","No")')]
 write("budget.pikkosheet", book("Budget", [
     sheet("Budget", [190, 110, 110, 110], bud,
           [{"kind": "Pie", "title": "Where the money goes",
