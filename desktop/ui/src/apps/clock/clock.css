@@ -34,6 +34,10 @@
   overflow-y: auto;
   padding: 22px var(--side) 24px;
 }
+/* It reaches the window's edges, which would cut a ring around it. */
+.shown:focus-visible {
+  outline-offset: -4px;
+}
 .foot {
   position: relative;
   flex: none;

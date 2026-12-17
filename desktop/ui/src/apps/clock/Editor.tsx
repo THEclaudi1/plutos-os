@@ -164,7 +164,7 @@ export function Editor({ clock, box }: { clock: Clock; box: AlarmBox }) {
         ))}
       </div>
       {days === 0 && <p class="note">{once(there ? box.was?.date : null)}</p>}
-      <p class="note">Rings while you’re signed in, even when the screen is locked.</p>
+      <p class="note">Rings while you're signed in, even when the screen is locked.</p>
       <div class="actions">
         <Button primary submit data-at="save" data-pap-key="clock.alarm.save">
           Save

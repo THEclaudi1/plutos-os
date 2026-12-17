@@ -35,19 +35,31 @@ const answerLate = (page: Page) =>
     }
   });
 
-/** The names of what Tab reaches from here on, in its order. */
-async function tabOrder(page: Page): Promise<string[]> {
-  const names: string[] = [];
+/** What Tab reaches from here on, in its order: its name, and how far the window, or what scrolls,
+ * cuts into the ring around it. */
+async function tabThrough(page: Page) {
+  const stops: { name: string; cut: number }[] = [];
   for (;;) {
     await page.keyboard.press("Tab");
-    const name = await page.evaluate(() => {
+    const stop = await page.evaluate(() => {
       const el = document.activeElement;
-      return !el || el === document.body ? null : (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+      if (!el || el === document.body) return null;
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+      // The line at the bottom has the ring around all of it.
+      const ringed = (el.matches("input") && el.closest(".ask")) || el;
+      const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(ringed);
+      if (outlineStyle === "none") return { name, cut: Infinity };
+      const by = Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+      const r = ringed.getBoundingClientRect();
+      const within = ringed.parentElement!.closest(".shown")?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+      const cut = Math.max(within.left - r.left, within.top - r.top, r.right - within.right, r.bottom - within.bottom) + by;
+      return { name, cut: Math.max(0, Math.round(cut * 10) / 10) };
     });
-    if (name === null || names.includes(name)) return names;
-    names.push(name);
+    if (!stop || stops.some((s) => s.name === stop.name)) return stops;
+    stops.push(stop);
   }
 }
+const tabOrder = async (page: Page) => (await tabThrough(page)).map((stop) => stop.name);
 
 // ---- how it looks ---------------------------------------------------------------------------
 
@@ -167,6 +179,23 @@ test("Esc closes the box and changes nothing, wherever the keyboard is", async (
   expect(await asked(page, "clock_set_alarm")).toEqual([]);
 });
 
+test("the ring around what has the keyboard is never cut off", async ({ page }) => {
+  // More laps than fit, so that the list of them has the keyboard too.
+  const stopwatch = { runs: false, elapsed_ms: 990_000, laps: Array.from({ length: 99 }, () => 10_000) };
+  for (const size of [
+    { width: 560, height: 664 },
+    { width: 280, height: 332 },
+  ]) {
+    await open(page, clockWith({ stopwatch }), { size });
+    for (const item of ["view.stopwatch", "view.world", "view.alarms", "file.new_timer"]) {
+      await menu(page, item);
+      const stops = await tabThrough(page);
+      expect(stops.length, item).toBeGreaterThan(2);
+      expect(stops.filter((s) => s.cut > 0), `${item} in ${size.width} px`).toEqual([]);
+    }
+  }
+});
+
 // ---- alarms ---------------------------------------------------------------------------------
 
 test("a time is typed, or changed with the arrow keys", async ({ page }) => {
@@ -228,7 +257,7 @@ test("the box says that an alarm without days rings once, and when the ringer kn
   await open(page);
   await button(page, "13:45 Call the bank Tomorrow").click();
   await expect(box(page)).toContainText("Rings once, tomorrow.");
-  await expect(box(page)).toContainText("Rings while you’re signed in, even when the screen is locked.");
+  await expect(box(page)).toContainText("Rings while you're signed in, even when the screen is locked.");
   await button(page, "Monday").click();
   await expect(box(page)).not.toContainText("Rings once");
   await button(page, "Monday").click();
