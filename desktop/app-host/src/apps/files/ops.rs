@@ -29,6 +29,7 @@ use crate::backend::{AppCtx, ClipEntry, TokenTarget};
 /// Restore and move-back found something at the old place.
 pub const ALREADY_THERE: &str = pikko_shell_core::bin::ALREADY_THERE;
 const ALREADY_MOVED: &str = "That was already moved.";
+pub(super) const DRIVE_IS_GONE: &str = "The drive was removed, so that can't be undone.";
 const NO_ROOM_FOR_FOLDER: &str = "You can't put a folder inside itself.";
 const NO_PROGRAM: &str = "Plutos couldn't find a program to open that.";
 
@@ -683,6 +684,9 @@ pub async fn trash(files: &Files, ctx: &AppCtx, tokens: &[String]) -> Result<Fil
 
 pub async fn undo(files: &Files, ctx: &AppCtx) -> Result<FilesDone, String> {
     let step = files.undo.borrow_mut().pop();
+    if let Some(step) = &step {
+        files.jobs.taken_back(step);
+    }
     undo_step(files, ctx, step).await
 }
 
@@ -738,6 +742,7 @@ fn flatten(step: UndoStep, out: &mut Vec<UndoStep>) {
 async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), String> {
     match step {
         UndoStep::Batch(_) => Ok(()),
+        UndoStep::DriveGone => Err(DRIVE_IS_GONE.into()),
         UndoStep::MoveBack { from, to } => {
             // Both ends are checked again: the folders may have changed.
             let from = check(&ctx.roots, &from, Via::Link).map_err(|e| {

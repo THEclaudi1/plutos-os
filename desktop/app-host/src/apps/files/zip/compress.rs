@@ -5,13 +5,12 @@
 //! under a name of its own, and taken back with one press.
 
 use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::Metadata;
-use std::os::fd::OwnedFd;
 use std::os::unix::ffi::OsStrExt;
 
 use pikko_apps_core::zips::Origin;
-use rustix::fs::{Dir, ResolveFlags, openat, openat2};
+use rustix::fs::Dir;
 
 use super::*;
 
@@ -64,6 +63,7 @@ pub fn compress(files: &Files, ctx: &AppCtx, tokens: &[String]) -> Result<Extrac
         own_disk: !on_drive(ctx, &into),
         on_drive: items.iter().any(|item| on_drive(ctx, item)),
         home: into == ctx.roots.home,
+        anyway: false,
         title: format!("Compressing {title}"),
         name: zips::zip_name(&items, folder),
         work: Work::Compress(items),
@@ -82,10 +82,9 @@ pub(super) struct Held {
     folder: OwnedFd,
 }
 
-const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
-
 impl Held {
-    pub(super) fn around(items: &[PathBuf]) -> io::Result<Held> {
+    /// The folder around `items`, which have no links on their way.
+    pub(super) fn of(items: &[PathBuf]) -> io::Result<Held> {
         let mut folders = items.iter().filter_map(|item| item.parent());
         let first = folders.next().ok_or(io::ErrorKind::NotFound)?;
         let mut at = first.to_path_buf();
@@ -94,18 +93,16 @@ impl Held {
                 at.pop();
             }
         }
-        let how = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        let folder = openat2(CWD, &at, how, Mode::empty(), NO_LINKS)?;
+        let folder = open_folder(CWD, &at, OFlags::PATH, NO_LINKS)?;
         Ok(Held { at, folder })
     }
 
     fn reach(&self, at: &Path, how: OFlags) -> io::Result<File> {
-        let from_here = at
+        let below = at
             .strip_prefix(&self.at)
             .map_err(|_| io::ErrorKind::NotFound)?;
         let how = how | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let inside = ResolveFlags::BENEATH | NO_LINKS;
-        Ok(openat2(&self.folder, from_here, how, Mode::empty(), inside)?.into())
+        Ok(openat2(&self.folder, below, how, Mode::empty(), BELOW)?.into())
     }
 }
 

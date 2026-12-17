@@ -383,9 +383,30 @@ pub enum UndoStep {
     /// One action that touched several items (a paste, a trash of a
     /// selection): undone together, in reverse order.
     Batch(Vec<UndoStep>),
+    /// It was on a drive that went away. Another drive can come to the same
+    /// place with the same names on it, so it isn't tried there.
+    DriveGone,
 }
 
 impl UndoStep {
+    /// The drive at `drive` went away, and what would be taken back there.
+    pub fn drive_gone(&mut self, drive: &Path) {
+        let on_it = |p: &PathBuf| p.starts_with(drive);
+        let gone = match self {
+            UndoStep::MoveBack { from, to } => on_it(from) || on_it(to),
+            UndoStep::TrashCopies { paths } => paths.iter().any(on_it),
+            UndoStep::RemoveEmptyFolder { path } => on_it(path),
+            UndoStep::Batch(steps) => {
+                steps.iter_mut().for_each(|step| step.drive_gone(drive));
+                false
+            }
+            UndoStep::Restore { .. } | UndoStep::DriveGone => false,
+        };
+        if gone {
+            *self = UndoStep::DriveGone;
+        }
+    }
+
     /// Whether the step still has something to take back when the thing at
     /// `at` is gone. `at` is then where that was before the step, and none
     /// before the step that made it.
@@ -420,7 +441,9 @@ impl UndoStep {
                 }
                 !steps.is_empty()
             }
-            UndoStep::Restore { .. } | UndoStep::RemoveEmptyFolder { .. } => true,
+            UndoStep::Restore { .. } | UndoStep::RemoveEmptyFolder { .. } | UndoStep::DriveGone => {
+                true
+            }
         }
     }
 }
@@ -458,6 +481,10 @@ impl UndoStack {
         let mut at = Some(now.to_path_buf());
         // From the newest on, until it wasn't there yet.
         self.steps.retain_mut(|step| step.outlives(&mut at));
+    }
+    /// [`UndoStep::drive_gone`] for all of them.
+    pub fn drive_gone(&mut self, drive: &Path) {
+        self.steps.iter_mut().for_each(|s| s.drive_gone(drive));
     }
     pub fn len(&self) -> usize {
         self.steps.len()

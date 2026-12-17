@@ -5,6 +5,8 @@ mod making;
 #[path = "../../../../../apps-core/tests/zipmaker/mod.rs"]
 mod zipmaker;
 
+use std::os::unix::fs::symlink;
+use std::sync::mpsc;
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -14,7 +16,7 @@ use serde_json::{Value, json};
 use zipmaker::{Item, Maker};
 
 use super::*;
-use crate::apps::files::drives::{Drive, DriveSource, MediaDirs};
+use crate::apps::files::drives::{Drive, DriveSource, MediaDirs, STILL_COPYING};
 use crate::apps::files::trash::{RestoreError, TrashEntry, TrashError, TrashStore};
 use crate::apps::files::{LINK_OUTSIDE, NOT_A_FOLDER_HERE, OUTSIDE, launch_view};
 use crate::backend::AppBackend;
@@ -205,6 +207,8 @@ fn goa() -> Maker {
 }
 
 const DAMAGED: &str = "This zip is damaged, so nothing was extracted.";
+const GONE: &str = "The zip or its folder isn't there any more, so nothing was extracted.";
+const NOTHING: &str = "There's nothing to undo.";
 
 // ------------------------------------------------- shown, and nothing more
 
@@ -360,6 +364,15 @@ fn launch_with_anything_else_is_as_before() {
 
 // ----------------------------------------------------------------- the jobs
 
+/// What a test does while a job is at work, on the job's own thread.
+pub(super) type Meanwhile = Box<dyn FnMut(&Far, Progress) + Send>;
+
+pub(super) fn meanwhile(far: &Far, p: Progress) {
+    if let Some(does) = far.meanwhile.lock().unwrap().as_mut() {
+        does(far, p);
+    }
+}
+
 impl Desk {
     fn extract(&mut self, token: &str) -> Result<ExtractReply, String> {
         self.call(AppCall::FilesZipExtract {
@@ -370,6 +383,41 @@ impl Desk {
 
     fn start(&mut self, token: &str) {
         assert_eq!(self.extract(token), Ok(ExtractReply::Started));
+    }
+
+    /// Starts, and does `what` as soon as `files` files are out.
+    fn start_and(&mut self, token: &str, files: u32, what: impl FnOnce(&Far) + Send + 'static) {
+        let gate = self.files.jobs.gate.clone();
+        let shut = gate.lock().unwrap();
+        self.start(token);
+        self.once(files, what);
+        drop(shut);
+    }
+
+    /// Does `what` as soon as the first job is done with `files` files.
+    fn once(&self, files: u32, what: impl FnOnce(&Far) + Send + 'static) {
+        let mut what = Some(what);
+        let does = move |far: &Far, p: Progress| {
+            if p.files >= files
+                && let Some(what) = what.take()
+            {
+                what(far);
+            }
+        };
+        let far = self.files.jobs.line.borrow()[0].far.clone();
+        *far.meanwhile.lock().unwrap() = Some(Box::new(does));
+    }
+
+    /// Plugs a stick in, or pulls them all out.
+    fn stick(&mut self, at: Option<&Path>) {
+        *self.sticks.0.borrow_mut() = at.into_iter().map(Path::to_path_buf).collect();
+        self.call::<Value>(AppCall::FilesDrives).unwrap();
+    }
+
+    /// What Undo says, and how much it took back.
+    fn undo(&mut self, call: AppCall) -> (String, u32) {
+        let undone: FilesDone = self.call(call).unwrap();
+        (undone.message, undone.count)
     }
 
     fn until(&self, what: &str, is_so: impl Fn(&Desk) -> bool) {
@@ -386,14 +434,20 @@ impl Desk {
     }
 
     /// Waits for all the jobs, and gives what the page is told of them.
-    fn results(&mut self) -> Vec<JobEnd> {
+    fn ends(&mut self) -> Vec<JobEnd> {
         self.until("the jobs end", |d| d.files.jobs.line.borrow().is_empty());
         let view = self.jobs();
         assert!(view.jobs.is_empty());
-        // A result is given once, and nothing is left that isn't whole.
+        // A result is given once.
         assert_eq!(self.jobs(), JobsView::default());
-        assert_eq!(self.parts(), [""; 0]);
         view.ended
+    }
+
+    /// The same, and nothing is left that isn't whole.
+    fn results(&mut self) -> Vec<JobEnd> {
+        let ended = self.ends();
+        assert_eq!(self.parts(), [""; 0]);
+        ended
     }
 
     /// What every job said, in their order.
@@ -439,8 +493,7 @@ fn extract_then_undo() {
         AppCall::FilesJobUndo { job: 99 },
         AppCall::FilesUndo,
     ] {
-        let undone: FilesDone = desk.call(call).unwrap();
-        assert_eq!(undone.message, "There's nothing to undo.");
+        assert_eq!(desk.undo(call), (NOTHING.into(), 0));
     }
 }
 
@@ -464,6 +517,63 @@ fn a_job_is_undone_by_its_own_number() {
     // Ctrl+Z goes on from the newest.
     desk.call::<FilesDone>(AppCall::FilesUndo).unwrap();
     assert_eq!(left(&desk), ["two"]);
+}
+
+/// The same zip again makes a folder with the same name, when the first one is
+/// gone. The first one's Undo doesn't take that for its own.
+#[test]
+fn an_old_undo_leaves_a_new_folder_alone() {
+    for by_hand in [false, true] {
+        let mut desk = Desk::new();
+        let token = desk.zip("home/Goa trip.zip", &goa());
+        let folder = desk.home.join("Goa trip");
+        desk.start(&token);
+        let first = desk.results().pop().unwrap().job;
+        if by_hand {
+            fs::rename(&folder, desk.home.join("Mine")).unwrap();
+        } else {
+            assert_eq!(desk.undo(AppCall::FilesUndo), ("Undone.".into(), 1));
+            fs::remove_dir_all(desk.root.join("bin/Goa trip")).unwrap();
+            // A folder the person puts there isn't taken for it either.
+            fs::create_dir(&folder).unwrap();
+            let undone = desk.undo(AppCall::FilesJobUndo { job: first });
+            assert_eq!(undone, (NOTHING.into(), 0));
+            fs::remove_dir(&folder).unwrap();
+        }
+        desk.start(&token);
+        let second = desk.results().pop().unwrap().job;
+        let undone = desk.undo(AppCall::FilesJobUndo { job: first });
+        assert_eq!(undone, (NOTHING.into(), 0));
+        assert!(folder.join("notes.txt").is_file());
+        let undone = desk.undo(AppCall::FilesJobUndo { job: second });
+        assert_eq!(undone, ("Undone.".into(), 1));
+        assert!(!folder.exists());
+        assert_eq!(desk.home.join("Mine").exists(), by_hand);
+    }
+}
+
+#[test]
+fn another_stick_in_the_same_place_is_not_touched() {
+    let mut desk = Desk::new();
+    let stick = desk.root.join("media/STICK");
+    let here = desk.zip("home/one.zip", &goa());
+    let there = desk.zip("media/STICK/Goa trip.zip", &goa());
+    desk.stick(Some(&stick));
+    desk.start(&here);
+    desk.start(&there);
+    let job = desk.results()[1].job;
+    desk.stick(None);
+    // The next one has a folder with that name too.
+    desk.stick(Some(&stick));
+    let undone = desk.undo(AppCall::FilesJobUndo { job });
+    assert_eq!(undone, (NOTHING.into(), 0));
+    // Ctrl+Z says why, and doesn't take back something older instead.
+    let undone = desk.undo(AppCall::FilesUndo);
+    assert_eq!(undone, (ops::DRIVE_IS_GONE.into(), 0));
+    assert!(stick.join("Goa trip/notes.txt").is_file());
+    assert!(desk.home.join("one").is_dir());
+    assert_eq!(desk.undo(AppCall::FilesUndo), ("Undone.".into(), 1));
+    assert!(!desk.home.join("one").exists());
 }
 
 #[test]
@@ -556,16 +666,39 @@ fn cancel_leaves_nothing_behind() {
     drop(shut);
     assert_eq!(desk.messages(), [STOPPED, "Goa trip is ready."]);
     // There is nothing of it to undo, and one press too many does nothing.
-    let undone: FilesDone = desk.call(AppCall::FilesJobUndo { job }).unwrap();
-    assert_eq!(undone.message, "There's nothing to undo.");
+    let undone = desk.undo(AppCall::FilesJobUndo { job });
+    assert_eq!(undone, (NOTHING.into(), 0));
     desk.call::<Value>(AppCall::FilesJobCancel { job }).unwrap();
     let top: Vec<_> = fs::read_dir(&desk.home).unwrap().collect();
     assert_eq!(top.len(), 2);
 }
 
 #[test]
+fn cancel_halfway_leaves_nothing_behind() {
+    let mut desk = Desk::new();
+    let token = desk.zip("home/Goa trip.zip", &goa());
+    let (say, at_work) = mpsc::channel();
+    let (go_on, wait) = mpsc::channel::<()>();
+    desk.start_and(&token, 1, move |_| {
+        say.send(()).unwrap();
+        wait.recv().unwrap();
+    });
+    desk.until("the job is halfway", |_| at_work.try_recv().is_ok());
+    assert_eq!(fs::read_dir(half_made(&desk.home)).unwrap().count(), 1);
+    assert_eq!(desk.parts().len(), 1);
+    let now = desk.jobs().jobs.remove(0);
+    assert_eq!((now.state, now.files), (JobState::Running, 1));
+    desk.call::<Value>(AppCall::FilesJobCancel { job: now.job })
+        .unwrap();
+    assert_eq!(desk.jobs().jobs[0].state, JobState::Stopping);
+    go_on.send(()).unwrap();
+    assert_eq!(desk.messages(), [STOPPED]);
+    assert_eq!(desk.tree("home"), ["Goa trip.zip"]);
+}
+
+#[test]
 fn cancel_does_not_wait_for_a_slow_disk() {
-    let (done, slow) = std::sync::mpsc::channel::<()>();
+    let (done, slow) = mpsc::channel::<()>();
     let asked = Cell::new(0);
     let go_on = || {
         asked.set(asked.get() + 1);
@@ -604,6 +737,21 @@ fn a_huge_zip_asks_first() {
     assert_eq!(desk.tree("home"), ["zeros.zip"]);
 }
 
+/// Nobody was asked about the one that is in its place now.
+#[test]
+fn a_zip_that_turned_huge_while_it_waited_is_left_alone() {
+    let mut desk = Desk::new();
+    let token = desk.zip("home/Goa trip.zip", &goa());
+    let gate = desk.files.jobs.gate.clone();
+    let shut = gate.lock().unwrap();
+    desk.start(&token);
+    let huge = Maker::of([Item::file("zeros", b"").says(1_100_000_000)]);
+    desk.zip("home/Goa trip.zip", &huge);
+    drop(shut);
+    assert_eq!(desk.messages(), [GONE]);
+    assert_eq!(desk.tree("home"), ["Goa trip.zip"]);
+}
+
 #[test]
 fn no_room_says_why_and_never_asks() {
     let mut desk = Desk::new();
@@ -622,7 +770,7 @@ fn a_waiting_job_whose_folder_is_gone_says_so() {
     desk.zip("home/three.zip", &goa());
     let (inbox, mail) = (desk.home.join("Inbox"), desk.root.join("mail"));
     fs::create_dir(&inbox).unwrap();
-    std::os::unix::fs::symlink(desk.home.join("three.zip"), inbox.join("three.zip")).unwrap();
+    symlink(desk.home.join("three.zip"), inbox.join("three.zip")).unwrap();
     let moved = desk.token(&inbox.join("three.zip"));
     let gate = desk.files.jobs.gate.clone();
     let shut = gate.lock().unwrap();
@@ -632,10 +780,9 @@ fn a_waiting_job_whose_folder_is_gone_says_so() {
     fs::remove_dir_all(desk.home.join("Gone")).unwrap();
     // A link in the folder's place isn't followed.
     fs::remove_dir_all(&inbox).unwrap();
-    std::os::unix::fs::symlink(&mail, &inbox).unwrap();
+    symlink(&mail, &inbox).unwrap();
     drop(shut);
-    let why = "The zip or its folder isn't there any more, so nothing was extracted.";
-    assert_eq!(desk.messages(), ["one is ready.", why, why]);
+    assert_eq!(desk.messages(), ["one is ready.", GONE, GONE]);
     assert_eq!(desk.tree("mail"), [""; 0]);
 }
 
@@ -644,8 +791,7 @@ fn a_pulled_stick_says_so() {
     let mut desk = Desk::new();
     let stick = desk.root.join("media/STICK");
     let token = desk.zip("media/STICK/Goa trip.zip", &goa());
-    desk.sticks.0.borrow_mut().push(stick.clone());
-    desk.call::<Value>(AppCall::FilesDrives).unwrap();
+    desk.stick(Some(&stick));
     let gate = desk.files.jobs.gate.clone();
     let shut = gate.lock().unwrap();
     desk.start(&token);
@@ -655,6 +801,48 @@ fn a_pulled_stick_says_so() {
     assert_eq!(desk.messages(), [DRIVE_GONE]);
 }
 
+/// What was half-made may still be on the stick: it stays on the list, also
+/// when the person said Cancel just before.
+#[test]
+fn a_stick_pulled_halfway_says_so() {
+    for cancelled in [false, true] {
+        let mut desk = Desk::new();
+        let stick = desk.root.join("media/STICK");
+        let token = desk.zip("media/STICK/Goa trip.zip", &goa());
+        desk.stick(Some(&stick));
+        let (at, (say, part)) = (stick.clone(), mpsc::channel());
+        desk.start_and(&token, 1, move |far| {
+            say.send(half_made(&at)).unwrap();
+            fs::remove_dir_all(&at).unwrap();
+            far.stop.store(cancelled, Relaxed);
+        });
+        // Files hears of it after the job's first error.
+        desk.sticks.0.borrow_mut().clear();
+        let said: Vec<_> = desk.ends().into_iter().map(|e| e.message).collect();
+        assert_eq!(said, [if cancelled { STOPPED } else { DRIVE_GONE }]);
+        let left: Vec<_> = desk.parts().iter().map(|p| part_at(p).unwrap()).collect();
+        assert_eq!(left, [part.recv().unwrap()]);
+        assert!(!stick.exists());
+    }
+}
+
+/// As no drive does.
+#[test]
+fn a_network_folder_is_not_disconnected_while_files_come_out() {
+    let mut desk = Desk::new();
+    let token = desk.zip("home/Goa trip.zip", &goa());
+    let share = TokenTarget::Uri("smb://nas/photos".into());
+    let share = desk.ctx.tokens.borrow_mut().issue(share);
+    let gate = desk.files.jobs.gate.clone();
+    let shut = gate.lock().unwrap();
+    desk.start(&token);
+    desk.until("the job runs", |d| d.told.get() > 0);
+    let eject = AppCall::FilesEject { token: share };
+    assert_eq!(desk.call::<Value>(eject), Err(STILL_COPYING.into()));
+    drop(shut);
+    desk.results();
+}
+
 #[test]
 fn what_a_job_leaves_on_a_stick_stays_on_the_list() {
     let desk = Desk::new();
@@ -662,11 +850,14 @@ fn what_a_job_leaves_on_a_stick_stays_on_the_list() {
     let jobs = &desk.files.jobs;
     jobs.parts.add(&part);
     // Its disk is gone, and the list is read again at the next start.
+    jobs.parts.forget(&part);
     jobs.parts.clean(&desk.parts());
     assert_eq!(desk.parts().len(), 1);
     assert_eq!(part_at(&desk.parts()[0]), Some(part.clone()));
     // It is back.
     fs::create_dir_all(part.join("day 1")).unwrap();
+    jobs.parts.forget(&part);
+    assert_eq!(desk.parts().len(), 1);
     jobs.parts.clean(&desk.parts());
     assert_eq!(desk.parts(), [""; 0]);
     assert_eq!(desk.tree("media"), ["STICK"]);
@@ -724,14 +915,20 @@ fn what_a_crash_left_is_removed_and_nothing_else() {
 }
 
 #[test]
-fn bin_in_the_home_folder_gets_a_number() {
+fn bin_and_snap_in_the_home_folder_get_a_number() {
     let mut desk = Desk::new();
-    for (at, made) in [("home/bin.zip", "bin (2)"), ("home/Post/bin.zip", "bin")] {
+    for (at, made) in [
+        ("home/bin.zip", "bin (2)"),
+        ("home/snap.zip", "snap (2)"),
+        ("home/Post/bin.zip", "bin"),
+        ("home/Post/snap.zip", "snap"),
+    ] {
         let token = desk.zip(at, &goa());
         desk.start(&token);
         assert_eq!(desk.messages(), [format!("{made} is ready.")]);
     }
     assert!(!desk.home.join("bin").exists());
+    assert!(!desk.home.join("snap").exists());
 }
 
 #[test]
@@ -739,7 +936,7 @@ fn a_link_to_a_zip_comes_out_beside_the_link() {
     let mut desk = Desk::new();
     desk.zip("home/Post/a3f9.zip", &goa());
     let link = desk.home.join("Goa trip.zip");
-    std::os::unix::fs::symlink(desk.home.join("Post/a3f9.zip"), &link).unwrap();
+    symlink(desk.home.join("Post/a3f9.zip"), &link).unwrap();
     let token = desk.token(&link);
     desk.start(&token);
     assert_eq!(desk.messages(), ["Goa trip is ready."]);
@@ -764,7 +961,7 @@ fn a_folder_files_cannot_show_is_not_picked() {
     let (post, mail) = (desk.home.join("Post"), desk.root.join("mail"));
     fs::create_dir(&post).unwrap();
     fs::write(desk.home.join("a.txt"), "a").unwrap();
-    std::os::unix::fs::symlink(&mail, desk.home.join("link")).unwrap();
+    symlink(&mail, desk.home.join("link")).unwrap();
     assert_eq!(picked(&desk.ctx, &post), Ok(post.clone()));
     for (at, why) in [
         (mail, OUTSIDE),
@@ -842,19 +1039,197 @@ fn someone_without_a_page_gets_a_notification() {
     assert_eq!(*desk.said.borrow(), said);
 }
 
+// ---------------------------------------- others write there at the same time
+
+/// Four files, and two folders that have a date.
+fn four() -> Maker {
+    Maker::of([
+        Item::file("a.txt", b"1"),
+        Item::folder("x/"),
+        Item::file("x/1", b"2"),
+        Item::folder("x/y/"),
+        Item::file("x/y/2", b"3"),
+        Item::file("x/y/3", b"4"),
+    ])
+}
+
+/// The folder in `at` that a job is filling.
+fn half_made(at: &Path) -> PathBuf {
+    let mut all = fs::read_dir(at).unwrap().map(|e| e.unwrap().path());
+    all.find(|p| p.to_str().unwrap().ends_with(PART)).unwrap()
+}
+
+/// Another folder, where no job may go.
+struct Mail(PathBuf);
+
+/// All that is in it.
+const MAIL: [&str; 2] = ["y", "y/keep.txt"];
+
+impl Mail {
+    fn of(desk: &Desk) -> Mail {
+        let mail = Mail(desk.root.join("mail"));
+        fs::create_dir(mail.0.join("y")).unwrap();
+        fs::write(mail.0.join("y/keep.txt"), "mine").unwrap();
+        mail
+    }
+
+    /// When it changed, and the folder in it.
+    fn dates(&self) -> [SystemTime; 2] {
+        ["", "y"].map(|at| fs::metadata(self.0.join(at)).unwrap().modified().unwrap())
+    }
+}
+
+#[test]
+fn a_link_in_a_folders_place_is_not_followed() {
+    // What is still to come is the folder `x/y`, the file `x/y/3`, or only
+    // the dates.
+    for (files, says) in [(2, GONE), (3, GONE), (4, "Goa trip is ready.")] {
+        let mut desk = Desk::new();
+        let token = desk.zip("home/Goa trip.zip", &four());
+        let mail = Mail::of(&desk);
+        let dates = mail.dates();
+        let (home, to) = (desk.home.clone(), mail.0.clone());
+        desk.start_and(&token, files, move |_| {
+            let part = half_made(&home);
+            fs::rename(part.join("x"), part.join("z")).unwrap();
+            symlink(to, part.join("x")).unwrap();
+        });
+        assert_eq!(desk.messages(), [says], "{files}");
+        assert_eq!(desk.tree("mail"), MAIL);
+        assert_eq!(mail.dates(), dates);
+        if says == GONE {
+            assert_eq!(desk.tree("home"), ["Goa trip.zip"]);
+        }
+    }
+}
+
+#[test]
+fn a_pipe_in_a_folders_place_is_not_waited_for() {
+    let mut desk = Desk::new();
+    let token = desk.zip("home/Goa trip.zip", &four());
+    let home = desk.home.clone();
+    desk.start_and(&token, 4, move |_| {
+        let part = half_made(&home);
+        fs::rename(part.join("x"), part.join("z")).unwrap();
+        rustix::fs::mkfifoat(CWD, part.join("x"), Mode::RWXU).unwrap();
+    });
+    assert_eq!(desk.messages(), ["Goa trip is ready."]);
+}
+
+/// The folder the zip is in gets another name, and perhaps something else its
+/// old one. The files don't go there, and what was half-made goes away where
+/// the folder is now.
+#[test]
+fn a_folder_that_moves_meanwhile_keeps_nothing_half_made() {
+    for files in [1, 4] {
+        for instead in ["nothing", "a link", "a folder"] {
+            let mut desk = Desk::new();
+            let token = desk.zip("home/Inbox/Goa trip.zip", &four());
+            let mail = Mail::of(&desk).0;
+            let [inbox, old] = ["Inbox", "Old"].map(|n| desk.home.join(n));
+            desk.start_and(&token, files, move |_| {
+                fs::rename(&inbox, old).unwrap();
+                match instead {
+                    "a link" => symlink(mail, inbox).unwrap(),
+                    "a folder" => fs::create_dir(inbox).unwrap(),
+                    _ => {}
+                }
+            });
+            let said: Vec<_> = desk.ends().into_iter().map(|e| e.message).collect();
+            assert_eq!(said, [GONE], "{files} {instead}");
+            assert_eq!(desk.tree("home/Old"), ["Goa trip.zip"]);
+            assert_eq!(desk.tree("mail"), MAIL);
+            if instead == "a folder" {
+                assert_eq!(desk.tree("home/Inbox"), [""; 0]);
+            }
+        }
+    }
+}
+
+#[test]
+fn nothing_is_reached_through_a_link() {
+    let desk = Desk::new();
+    let mail = Mail::of(&desk);
+    let dates = mail.dates();
+    let disk = Place::open(&desk.home).unwrap();
+    let [new, link, near] = ["new", "link", "near"].map(|n| desk.home.join(n));
+    fs::create_dir_all(new.join("y")).unwrap();
+    symlink(&mail.0, &link).unwrap();
+    symlink("new", &near).unwrap();
+    let no = |done: io::Result<()>| assert_eq!(done.unwrap_err().kind(), io::ErrorKind::NotFound);
+    for at in [
+        // A link that leads out, somewhere on the way and as the last folder;
+        // one that stays in the folder the job is for; and places outside.
+        link.join("y"),
+        link.clone(),
+        near.join("y"),
+        mail.0.clone(),
+        desk.home.join("new/../../mail"),
+    ] {
+        no(disk.make_file(&at.join("a"), 0o600).map(drop));
+        no(disk.make_folder(&at.join("a"), 0o700));
+        no(disk.rename(&new, &at.join("a")));
+        no(disk.rename(&at.join("keep.txt"), &desk.home.join("a")));
+        no(disk.date_folder(&at, SystemTime::UNIX_EPOCH));
+        disk.remove_file(&at.join("keep.txt"));
+        disk.remove_folder(&at.join("y"));
+        disk.remove_folder(&at);
+    }
+    assert_eq!(desk.tree("mail"), MAIL);
+    assert_eq!(mail.dates(), dates);
+    // Told to remove a link, it removes the link.
+    assert_eq!(desk.tree("home"), ["near", "new", "new/y"]);
+    // And no folder is opened through one.
+    symlink(&desk.home, desk.root.join("short")).unwrap();
+    assert!(Place::open(&desk.root.join("short")).is_err());
+    assert!(Place::open(&desk.root.join("short/new")).is_err());
+    assert!(Place::open(&new).is_ok());
+}
+
 #[test]
 fn a_new_name_never_replaces_anything() {
     let desk = Desk::new();
     let disk = Place {
         zone: glib::TimeZone::utc(),
+        ..Place::open(&desk.home).unwrap()
     };
     let [new, old, free] = ["new", "old", "free"].map(|n| desk.home.join(n));
-    fs::create_dir(&new).unwrap();
-    fs::create_dir(&old).unwrap();
-    let taken = disk.rename(&new, &old).unwrap_err();
-    assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
-    disk.rename(&new, &free).unwrap();
-    assert_eq!(desk.tree("home"), ["free", "old"]);
+    // Also on a disk that can't be told not to replace.
+    let slow = |from: &Path, to: &Path| {
+        let ((from, old), (to, new)) = (disk.around(from)?, disk.around(to)?);
+        take_name(&from, old, &to, new)
+    };
+    let quick = |from: &Path, to: &Path| disk.rename(from, to);
+    let ways: [&dyn Fn(&Path, &Path) -> io::Result<()>; 2] = [&quick, &slow];
+    for rename in ways {
+        fs::create_dir(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        let taken = rename(&new, &old).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        rename(&new, &free).unwrap();
+        assert!(free.is_dir());
+        assert_eq!(desk.tree("home"), ["free", "old"]);
+        // A zip, where there is a folder or a file.
+        fs::write(&new, "new").unwrap();
+        for (at, has) in [(&old, None), (&free, Some("mine"))] {
+            if let Some(text) = has {
+                fs::remove_dir(at).unwrap();
+                fs::write(at, text).unwrap();
+            }
+            let taken = rename(&new, at).unwrap_err();
+            assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read_to_string(at).ok().as_deref(), has);
+        }
+        fs::remove_file(&free).unwrap();
+        rename(&new, &free).unwrap();
+        assert_eq!(fs::read_to_string(&free).unwrap(), "new");
+        assert_eq!(desk.tree("home"), ["free", "old"]);
+        fs::remove_file(&free).unwrap();
+        // Nothing is made when there is nothing to give a name to.
+        rename(&new, &free).unwrap_err();
+        assert_eq!(desk.tree("home"), ["old"]);
+        fs::remove_dir(&old).unwrap();
+    }
     assert!(Disk::free(&disk, &desk.home).is_some_and(|free| free > 0));
 
     let day = |month, day| LocalTime {

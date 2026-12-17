@@ -11,16 +11,22 @@
 //! Opening a zip only shows it, whoever opens it. Files are taken out when
 //! the page asks for it, and the page asks when a person double-clicks the
 //! zip, presses Enter or presses a button.
+//!
+//! Other programs may write to the same folders, also ones that are locked in
+//! and may write nowhere else. So a job reaches everything it makes from a
+//! folder it holds open, and through no link ([`Place`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File};
+use std::ffi::OsStr;
+use std::fs::{self, File, FileTimes};
 use std::io;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::{Either, select};
 use gtk4::gio::{self, prelude::*};
@@ -30,7 +36,10 @@ use pikko_app_bridge::{ExtractReply, FilesDone, JobEnd, JobState, JobView, JobsV
 use pikko_apps_common::notify::banner;
 use pikko_apps_core::files::{UNDO_CAPACITY, UndoStack, UndoStep, display_name, follow};
 use pikko_apps_core::zips::{self, Disk, LocalTime, PART, Plan, Progress, ZipError};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags};
+use rustix::fs::{
+    AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, ResolveFlags, StatVfs, fstat, openat,
+    openat2, renameat, renameat_with, statat, unlinkat,
+};
 use rustix::io::Errno;
 use uuid::Uuid;
 
@@ -208,6 +217,8 @@ pub async fn extract(
     to: To,
     anyway: bool,
 ) -> Result<ExtractReply, String> {
+    // The window can close before its zip is read.
+    let _stay = stay();
     let zip = Source::of(ctx, token)?;
     let (plan, bytes) = read_list(&zip, Arc::default()).await?;
     let ask = plan
@@ -227,6 +238,7 @@ pub async fn extract(
         own_disk: !on_drive(ctx, &into),
         on_drive: on_drive(ctx, &zip.file) || on_drive(ctx, &into),
         home: into == ctx.roots.home,
+        anyway,
         title: format!("Extracting {}", zip.name),
         name: zip.name,
         work: Work::Extract(zip.file),
@@ -307,13 +319,15 @@ struct Task {
     own_disk: bool,
     /// `into` is the home folder itself.
     home: bool,
+    /// The person was asked about a zip that grows huge, and said yes.
+    anyway: bool,
     /// What it reads or `into` is on a drive that can be pulled out.
     on_drive: bool,
 }
 
 /// What the worker thread and the window share: how far the job is, and
 /// whether it has to stop.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Far {
     stop: AtomicBool,
     files: AtomicU32,
@@ -321,6 +335,9 @@ struct Far {
     /// How much there is: of no files, as long as they are being counted.
     of: AtomicU32,
     size: AtomicU64,
+    /// Tests do something here while the job is at work.
+    #[cfg(test)]
+    meanwhile: Mutex<Option<tests::Meanwhile>>,
 }
 
 impl Far {
@@ -541,9 +558,7 @@ impl Jobs {
             let outcome = match self.worked(task.clone(), far).await {
                 Ok(done) => Ok(done),
                 Err(e) => {
-                    use ZipError::{Changed, Io, Unreadable};
-                    let gone = matches!(e, Io(_) | Unreadable { .. } | Changed { .. })
-                        && pulled_out(&hub, &task).await;
+                    let gone = of_a_disk(&e) && pulled_out(&hub, &task).await;
                     Err(match gone {
                         true => task.work.drive_gone().to_owned(),
                         false => task.work.words(&e),
@@ -602,9 +617,13 @@ impl Jobs {
             });
         }
         if let Some(made) = &made {
-            self.undo.borrow_mut().push(UndoStep::TrashCopies {
+            let step = UndoStep::TrashCopies {
                 paths: vec![made.clone()],
-            });
+            };
+            // Its name was free, so what an earlier job made there is gone: that
+            // job's Undo would take this one for it.
+            self.taken_back(&step);
+            self.undo.borrow_mut().push(step);
             let mut all = self.made.borrow_mut();
             all.push_front((job.id, made.clone()));
             all.truncate(UNDO_CAPACITY);
@@ -666,6 +685,8 @@ impl Jobs {
     /// is the folder around it that moved.
     pub fn moved(&self, from: &Path, to: &Path) {
         let mut made = self.made.borrow_mut();
+        // The name was free: what a job made there before is gone.
+        made.retain(|(_, at)| !at.starts_with(to));
         let mut ended = self.ended.borrow_mut();
         let of_jobs = made.iter_mut().map(|(_, at)| at);
         for at in of_jobs.chain(ended.iter_mut().filter_map(|e| e.made.as_mut())) {
@@ -673,6 +694,22 @@ impl Jobs {
                 *at = now;
             }
         }
+    }
+
+    /// `step` was taken back, or is about something that is gone: no message
+    /// takes it back again.
+    pub fn taken_back(&self, step: &UndoStep) {
+        if let UndoStep::TrashCopies { paths } = step {
+            self.made.borrow_mut().retain(|(_, at)| !paths.contains(at));
+        }
+    }
+
+    /// The drive at `drive` went away. What was done on it can't be taken back
+    /// any more, also not on another one that comes to the same place.
+    pub fn drive_gone(&self, drive: &Path) {
+        self.undo.borrow_mut().drive_gone(drive);
+        let mut made = self.made.borrow_mut();
+        made.retain(|(_, at)| !at.starts_with(drive));
     }
 }
 
@@ -689,6 +726,12 @@ pub async fn undo(files: &Files, ctx: &AppCtx, id: u32) -> Result<FilesDone, Str
         UndoStep::TrashCopies { paths: vec![made] }
     });
     ops::undo_step(files, ctx, step).await
+}
+
+/// Whether a disk that went away can be behind `e`.
+fn of_a_disk(e: &ZipError) -> bool {
+    use ZipError::{Changed, Io, Unreadable};
+    matches!(e, Io(_) | Unreadable { .. } | Changed { .. })
 }
 
 /// Whether a drive the job needs is gone. The news may come a little after
@@ -716,68 +759,74 @@ struct Done {
 
 /// Writes a job's result to where it is until it is whole.
 type Write<'a> =
-    Box<dyn FnOnce(&Path, &Place, &mut dyn FnMut(Progress) -> bool) -> Result<(), ZipError> + 'a>;
+    Box<dyn FnOnce(&Path, &mut dyn FnMut(Progress) -> bool) -> Result<(), ZipError> + 'a>;
 
 /// All of one job.
 fn work(task: &Task, far: &Far, parts: &Parts) -> Result<Done, ZipError> {
     // It may have waited a while: what it reads is looked at now, and the
     // folder has to be where it was.
+    let disk = &Place::open(&task.into).map_err(ZipError::Io)?;
+    let room = disk.free(&task.into);
+    let gone = || ZipError::Io(io::ErrorKind::NotFound.into());
     let go_on = || !far.stop.load(Relaxed);
-    let room = free(&task.into);
     let (name, left_out, write): (String, Option<String>, Write) = match &task.work {
         Work::Extract(file) => {
             let mut zip = open(file).map_err(ZipError::Io)?;
+            let bytes = zip.metadata().map_err(ZipError::Io)?.len();
             let plan = zips::look(&mut zip, zips::stem(&task.name), &go_on)?;
+            if !task.anyway && plan.question(bytes).is_some() {
+                // Another zip is in its place, and nobody was asked about that
+                // one.
+                return Err(gone());
+            }
             plan.fits(room, task.own_disk)?;
             (
                 plan.folder_name().to_owned(),
                 plan.left_out(),
-                Box::new(move |part, disk, tick| {
+                Box::new(move |part, tick| {
                     zips::extract(&mut zip, &plan, part, task.own_disk, disk, tick)
                 }),
             )
         }
         Work::Compress(items) => {
-            let gone = |_| ZipError::Io(io::ErrorKind::NotFound.into());
-            let from = compress::Held::around(items).map_err(gone)?;
+            let from = compress::Held::of(items).map_err(|_| gone())?;
             let load = zips::gather(items, &from, &go_on)?;
             load.fits(room, task.own_disk)?;
             far.holds(load.files(), load.size());
             (
                 task.name.clone(),
                 load.left_out(),
-                Box::new(move |part, disk, tick| {
+                Box::new(move |part, tick| {
                     zips::compress(load, &from, part, task.own_disk, disk, tick)
                 }),
             )
         }
     };
-    if fs::canonicalize(&task.into).map_err(ZipError::Io)? != task.into {
-        return Err(ZipError::Io(io::ErrorKind::NotFound.into()));
-    }
 
     let id = Uuid::new_v4().simple().to_string();
     let part = task.into.join(zips::part_name(&name, &id));
     parts.add(&part);
-    let disk = Place {
-        zone: glib::TimeZone::local(),
-    };
     let mut tick = |p: Progress| {
         far.files.store(p.files, Relaxed);
         far.bytes.store(p.bytes, Relaxed);
+        #[cfg(test)]
+        tests::meanwhile(far, p);
         go_on()
     };
-    let done = write(&part, &disk, &mut tick).and_then(|()| {
-        let named = name_it(task, &name, &part, &disk, &go_on);
+    let done = write(&part, &mut tick).and_then(|()| {
+        let named = name_it(task, &name, &part, disk, &go_on);
         if named.is_err() {
-            remove(&part);
+            match task.work {
+                Work::Extract(_) => disk.remove_folder(&part),
+                Work::Compress(_) => disk.remove_file(&part),
+            }
         }
         named
     });
     match &done {
         // The stick may be gone, with a part of the result on it: the next
         // start looks.
-        Err(ZipError::Io(_)) if !task.own_disk => {}
+        Err(e) if !task.own_disk && of_a_disk(e) => {}
         _ => parts.forget(&part),
     }
     done.map(|made| Done { made, left_out })
@@ -794,27 +843,19 @@ fn name_it(
     if task.own_disk {
         // Or a power cut could leave a folder that looks whole and is full of
         // empty files. (A stick is written out when it is ejected.)
-        let whole = File::open(part).map_err(ZipError::Io)?;
-        let written = or_stop(move || rustix::fs::syncfs(whole), go_on)?;
+        let folder = disk.folder.try_clone().map_err(ZipError::Io)?;
+        let written = or_stop(move || rustix::fs::syncfs(folder), go_on)?;
         written.map_err(|e| ZipError::Io(e.into()))?;
     }
     if !go_on() {
         return Err(ZipError::Stopped);
     }
+    disk.still_there().map_err(ZipError::Io)?;
     let folder = matches!(task.work, Work::Extract(_));
-    // Ubuntu runs programs from a folder called bin in the home folder.
-    let taken = |name: &str| task.home && name == "bin";
+    // Ubuntu runs programs from a folder called bin in the home folder, and
+    // programs from its store keep what they know in one called snap.
+    let taken = |name: &str| task.home && matches!(name, "bin" | "snap");
     zips::finish(part, name, folder, disk, &taken).map_err(ZipError::Io)
-}
-
-/// Takes away a folder or a zip that isn't whole, and nothing else that may
-/// be there now.
-fn remove(part: &Path) {
-    let _ = match fs::symlink_metadata(part) {
-        Ok(it) if it.is_dir() => fs::remove_dir_all(part),
-        Ok(it) if it.is_file() => fs::remove_file(part),
-        _ => Ok(()),
-    };
 }
 
 /// What `slow` gives, or `Stopped` as soon as `go_on` says no: a slow disk can
@@ -835,32 +876,132 @@ fn or_stop<T: Send + 'static>(
 }
 
 fn free(at: &Path) -> Option<u64> {
-    let disk = rustix::fs::statvfs(at).ok()?;
+    room(rustix::fs::statvfs(at))
+}
+
+fn room(disk: rustix::io::Result<StatVfs>) -> Option<u64> {
+    let disk = disk.ok()?;
     // A network folder that can't say has no blocks at all.
     (disk.f_blocks > 0).then(|| disk.f_bavail.saturating_mul(disk.f_frsize))
 }
 
-/// The disk the new folder goes to.
+/// Through no link, wherever on the way it is.
+const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
+/// And only down from the folder it starts in.
+const BELOW: ResolveFlags = NO_LINKS.union(ResolveFlags::BENEATH);
+
+/// Opens a folder. Where a link or a file is in the place of it, or of one on
+/// the way, or it was moved out of the one it was in, it isn't there any more.
+fn open_folder(from: impl AsFd, at: &Path, how: OFlags, by: ResolveFlags) -> io::Result<OwnedFd> {
+    let how = how | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match openat2(from, at, how, Mode::empty(), by) {
+        Err(Errno::LOOP | Errno::NOTDIR | Errno::XDEV) => Err(io::ErrorKind::NotFound.into()),
+        opened => Ok(opened?),
+    }
+}
+
+/// A new file in `folder`, never one that is there.
+fn new_file(folder: &OwnedFd, name: &OsStr, mode: u32) -> io::Result<File> {
+    let new = OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mode = Mode::from_raw_mode(mode);
+    Ok(openat(folder, name, OFlags::WRONLY | new, mode)?.into())
+}
+
+/// The folder the result goes to, held open for as long as the job takes.
+/// All the job makes is reached from here and never by a whole path: another
+/// program that may write there can put a link in the place of any folder at
+/// any moment, and the files would land wherever that leads.
 struct Place {
+    folder: OwnedFd,
+    at: PathBuf,
     zone: glib::TimeZone,
 }
 
+impl Place {
+    /// `at` had no links in it when it was checked.
+    fn open(at: &Path) -> io::Result<Place> {
+        Ok(Place {
+            folder: open_folder(CWD, at, OFlags::RDONLY, NO_LINKS)?,
+            at: at.to_path_buf(),
+            zone: glib::TimeZone::local(),
+        })
+    }
+
+    /// Fails when the folder isn't where it was: someone renamed it meanwhile,
+    /// or put it in the Bin, and wouldn't find the result in it.
+    fn still_there(&self) -> io::Result<()> {
+        let now = fstat(open_folder(CWD, &self.at, OFlags::PATH, NO_LINKS)?)?;
+        let then = fstat(&self.folder)?;
+        if (now.st_dev, now.st_ino) == (then.st_dev, then.st_ino) {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    /// The folder that `at` is in, and the name `at` has there.
+    fn around<'a>(&self, at: &'a Path) -> io::Result<(OwnedFd, &'a OsStr)> {
+        let below = at.strip_prefix(&self.at).ok();
+        let (folder, name) = below
+            .and_then(|at| Some((at.parent()?, at.file_name()?)))
+            .ok_or(io::ErrorKind::NotFound)?;
+        // The folder itself has no name of its own here.
+        let folder = Path::new(".").join(folder);
+        Ok((
+            open_folder(&self.folder, &folder, OFlags::PATH, BELOW)?,
+            name,
+        ))
+    }
+}
+
 impl Disk for Place {
-    fn free(&self, at: &Path) -> Option<u64> {
-        free(at)
+    fn free(&self, _: &Path) -> Option<u64> {
+        room(rustix::fs::fstatvfs(&self.folder))
+    }
+
+    fn make_file(&self, at: &Path, mode: u32) -> io::Result<File> {
+        let (folder, name) = self.around(at)?;
+        new_file(&folder, name, mode)
+    }
+
+    fn make_folder(&self, at: &Path, mode: u32) -> io::Result<()> {
+        let (folder, name) = self.around(at)?;
+        Ok(rustix::fs::mkdirat(
+            folder,
+            name,
+            Mode::from_raw_mode(mode),
+        )?)
+    }
+
+    fn date_folder(&self, at: &Path, when: SystemTime) -> io::Result<()> {
+        let below = at
+            .strip_prefix(&self.at)
+            .map_err(|_| io::ErrorKind::NotFound)?;
+        // A pipe in the folder's place isn't waited for.
+        let how = OFlags::RDONLY | OFlags::NONBLOCK;
+        let folder = open_folder(&self.folder, below, how, BELOW)?;
+        File::from(folder).set_times(FileTimes::new().set_modified(when))
+    }
+
+    fn remove_folder(&self, at: &Path) {
+        if let Ok((folder, name)) = self.around(at) {
+            // The system's own way to what is open here. From there on, std
+            // goes down from folder to folder and follows no link.
+            let open = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+            let _ = fs::remove_dir_all(open.join(name));
+        }
+    }
+
+    fn remove_file(&self, at: &Path) {
+        if let Ok((folder, name)) = self.around(at) {
+            let _ = unlinkat(folder, name, AtFlags::empty());
+        }
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        match rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-            // Network folders can't be told not to replace. What gets its
-            // name here is a folder, and a folder takes the place of nothing
-            // but an empty one.
-            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) if from.is_dir() => {
-                if exists(to) {
-                    return Err(io::ErrorKind::AlreadyExists.into());
-                }
-                fs::rename(from, to)
-            }
+        let ((from, old), (to, new)) = (self.around(from)?, self.around(to)?);
+        match renameat_with(&from, old, &to, new, RenameFlags::NOREPLACE) {
+            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => take_name(&from, old, &to, new),
             done => Ok(done?),
         }
     }
@@ -894,6 +1035,27 @@ impl Disk for Place {
     }
 }
 
+/// Gives `old` in `from` the name `new` in `to` where the disk can't be told
+/// not to replace what is there, as in network folders and on some drives.
+fn take_name(from: &OwnedFd, old: &OsStr, to: &OwnedFd, new: &OsStr) -> io::Result<()> {
+    let stat = |folder: &OwnedFd, name: &OsStr| statat(folder, name, AtFlags::SYMLINK_NOFOLLOW);
+    if FileType::from_raw_mode(stat(from, old)?.st_mode) == FileType::Directory {
+        // A folder takes the place of nothing but an empty one.
+        return match stat(to, new) {
+            Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+            Err(_) => Ok(renameat(from, old, to, new)?),
+        };
+    }
+    // A file takes the place of any other. So the name gets an empty file
+    // first, which never replaces anything, and that one is replaced.
+    drop(new_file(to, new, 0o600)?);
+    let done = renameat(from, old, to, new);
+    if done.is_err() {
+        let _ = unlinkat(to, new, AtFlags::empty());
+    }
+    Ok(done?)
+}
+
 // ------------------------------------------------------ what isn't whole yet
 
 /// The folders and zips that aren't whole yet, in a file: what is in it at
@@ -921,6 +1083,12 @@ fn part_at(uri: &str) -> Option<PathBuf> {
     (name.starts_with('.') && name.ends_with(PART)).then_some(path)
 }
 
+/// Whether the disk `part` was on is there, and says that `part` isn't.
+fn is_gone(part: &Path) -> bool {
+    let no = |e: io::Error| e.kind() == io::ErrorKind::NotFound;
+    part.parent().is_some_and(Path::is_dir) && fs::symlink_metadata(part).is_err_and(no)
+}
+
 impl Parts {
     /// Changes the list and writes it. A disk that is full keeps nobody from
     /// using a stick: without the list, only the cleaning up is lost.
@@ -945,9 +1113,10 @@ impl Parts {
         });
     }
 
-    /// Takes `part` off the list, when it has its real name or is removed.
+    /// Takes `part` off the list, when it has its real name or is removed. On
+    /// a stick that was pulled out meanwhile, nobody can say.
     fn forget(&self, part: &Path) {
-        if !exists(part) {
+        if is_gone(part) {
             self.change(|uris| uris.retain(|u| part_at(u).as_deref() != Some(part)));
         }
     }
@@ -958,12 +1127,13 @@ impl Parts {
             let Some(part) = part_at(uri) else {
                 return true;
             };
-            // Its disk isn't there now. The next start looks again.
-            if !part.parent().is_some_and(Path::is_dir) {
-                return false;
-            }
-            remove(&part);
-            !exists(&part)
+            let _ = match fs::symlink_metadata(&part) {
+                Ok(it) if it.is_dir() => fs::remove_dir_all(&part),
+                Ok(it) if it.is_file() => fs::remove_file(&part),
+                _ => Ok(()),
+            };
+            // Or its disk isn't there now, and the next start looks again.
+            is_gone(&part)
         };
         let gone: Vec<&String> = left.iter().filter(|uri| done(uri)).collect();
         self.change(|uris| uris.retain(|u| !gone.contains(&u)));

@@ -47,13 +47,13 @@ Checked in the code on `main` (f468d3e3).
 
 Only real zip files work this way. Word files and e-books are zips inside too, and they keep opening as they do today. Both buttons are also in the File menu.
 
-**Where the files land.** In one new folder named after the zip, beside it. If everything in the zip is already in one folder, that folder is used as it is, so there is never a folder inside a folder of the same name. A single file gets a folder too, and so does a folder whose name starts with a dot: those names can change how programs start, so they never land straight in someone's home. "Extract to…" asks for the folder with the system's own dialog, and takes any place Files can show.
+**Where the files land.** In one new folder named after the zip, beside it. If everything in the zip is already in one folder, that folder is used as it is, so there is never a folder inside a folder of the same name. A single file gets a folder too, and so does a folder whose name starts with a dot: those names can change how programs start, so they never land straight in someone's home. For the same reason a folder called `bin` or `snap` gets a number there. "Extract to…" asks for the folder with the system's own dialog, and takes any place Files can show.
 
 **Making a zip.** With files or folders selected, "Compress" is in the File menu and the preview panel. One item gives `Report.zip`, several give `Archive.zip`, beside the first one. The new zip is selected with its name ready to change.
 
 **While it runs,** one line at the bottom, where messages already show: "Extracting Goa trip.zip", a thin line for how far it is, "42 of 120 files" and Cancel. A second job waits its turn and says so. If the window is closed, the job finishes and a notification says "Goa trip is ready."
 
-**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it. Closing Files ends Undo, as it does today.
+**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it, and never a folder that another job made under the same name. Closing Files ends Undo, as it does today. Taking a drive out ends it for what was done on that drive.
 
 ## Zips that want to do harm
 
@@ -67,6 +67,7 @@ Each row has a test that uses a zip made for it.
 | A small zip that grows huge | The panel shows the real size. If it doesn't fit, it can't start, and the line at the bottom says why. If it is over 1 GB and over 100 times the zip's own size, that line asks first: "This 2 MB zip holds 40 GB. Extract it anyway?", with "Don't extract" as the blue button |
 | Sizes made up so that their sum comes out small | The sum is checked as it is added, and a sum too large to count doesn't fit either |
 | A file that turns out longer than the zip said | It stops, and what it wrote is removed |
+| A small zip whose files all share the same bytes, or a file that gives nothing out, to keep the computer busy for hours | The first is damaged: "This zip is damaged, so nothing was extracted." Cancel stops the second as quickly as any other |
 | More than 100,000 files and folders together, counting the folders that only appear in paths, or a list over 64 MB | "This zip has too many files for Plutos to open." It is refused before the list is kept in memory |
 | Folders more than 64 deep | Refused the same way: "The folders in this zip go too deep for Plutos to open." |
 | The same name twice, also when only big and small letters differ on a stick | The second gets a number |
@@ -78,6 +79,8 @@ Each row has a test that uses a zip made for it.
 
 Only the list is read when a zip is selected or opened. Nothing inside is unpacked until the person double-clicks it, presses Enter or presses a button. A zip that is only selected is looked at after a short pause, and moving on stops the look.
 
+**Other programs in the same folder.** A program that may write to Downloads could put a link in the place of the new folder, or of one in it, while the files come out, and they would land wherever it leads. So Files opens the folder they go to once, and writes everything from there and through no link. If that folder gets another name meanwhile, or goes to the Bin, nothing is extracted, and what was half-made is removed from where the folder is now.
+
 **Enough room.** The files have to fit on the disk they go to. On the computer's own disk, anything over 100 MB also has to leave 1 GB free, since a full disk stops the desktop. The room is checked again while writing, as other programs use it too.
 
 ## Rules for both directions
@@ -85,7 +88,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 - Work is written to a `.pikko-part` folder or file beside the result and renamed when whole, never over something that is there. Cancel or a full disk removes it.
 - A crash, a power cut or a pulled stick can leave one behind. Files keeps a short list of its running jobs on the computer, and removes what they left the next time it starts with that disk present. It removes only what is on that list.
 - Dates are kept. Names are written as UTF-8.
-- **Compress** leaves out links and says so, and includes hidden files. If one file can't be read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none.
+- **Compress** leaves out links and says so, and includes hidden files. It reads from a folder it holds open and through no link, also when another program puts one there meanwhile: nothing private from elsewhere gets into a zip that is sent to someone. If one file can't be read, or changes while it is read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none.
 - Zips over 4 GB work in both directions. Windows packs very large files in a variant called Deflate64; reading it takes one more small library (MIT licence).
 - A job uses under 50 MB of memory whatever the zip's size, because data is streamed.
 
@@ -93,7 +96,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 
 | Part | What it does |
 |---|---|
-| `desktop/apps-core/src/zips.rs` | Look, extract and compress, with the limits above. It is given an open zip, a folder, a way to report progress, a way to stop, the free space, and a way to rename that never replaces (Files has one; Rust's own library has neither). So every rule is tested without a window |
+| `desktop/apps-core/src/zips.rs` | Look, extract and compress, with the limits above. It is given an open zip, a folder, a way to report progress, a way to stop, the free space, and ways to write that follow no link and never replace anything (Files has them; Rust's own library doesn't). So every rule is tested without a window |
 | Its reader and its writer | Our own, about 300 lines each, for the zip's list and what stands before each file, so the limits hold while it reads and the memory it needs is known. Packing and unpacking use the same compression library as today |
 | `desktop/app-host/src/apps/files/zip.rs` | Runs one job at a time on a worker thread, keeps the app alive until it ends, sends progress to the page at most five times a second, keeps the list of running jobs, and adds the undo step |
 | `desktop/app-bridge` | Calls to look, extract, extract to, compress, cancel, undo one job, and list running jobs, and one progress event. The page still only holds tokens, never paths |

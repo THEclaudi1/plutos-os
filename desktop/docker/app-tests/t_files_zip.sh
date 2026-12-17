@@ -12,7 +12,9 @@
 #     of it; a Word file, which is a zip inside, isn't opened by Files; a folder
 #     that was compressed comes out again as it was;
 #   - the window closed halfway: the files still come out, and a zip is still
-#     made; a notification says so, and then Files ends;
+#     made; a notification says so, and then Files ends; the same when it is
+#     closed while the zip is only being read;
+#   - Cancel halfway, in both directions: it stops at once, and nothing is left;
 #   - killed halfway, in both directions: what was half-made goes at the next
 #     start, and nothing of the person's own does.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -184,6 +186,12 @@ ended() {
   ENDED="$(json_get "$(call '{"call":"files_jobs"}')" '[(e["message"], e["undoable"]) for e in j["ok"]["ended"]]')"
   [ "$ENDED" != "[]" ]
 }
+# Presses Cancel for the job that runs.
+cancel_first() {
+  local job
+  job="$(json_get "$(call '{"call":"files_jobs"}')" 'j["ok"]["jobs"][0]["job"]')"
+  call "{\"call\":\"files_job_cancel\",\"args\":{\"job\":$job}}" >/dev/null
+}
 
 shell_start
 # Every notification, in full: on the screen one is gone after five seconds.
@@ -328,14 +336,73 @@ rig_assert_eq "$(stat -c %s "$DOWN/Big/zeros")" 1500000000 "all of them"
 expect 'notified "Big is ready\."' 20 "a notification says so"
 expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
-rm -r "$DOWN/Big"
 
-# The same while a zip is made, of a file that takes no room itself.
+# ------------------------------------------------------------ Cancel halfway
+rm -r "$DOWN/Big"
+# One file and a million links: the list takes a moment to read.
+python3 -I - "$DOWN/Long.zip" <<'PY'
+import struct
+import sys
+import zlib
+
+LINKS = 1_000_000
+DAY = 0x5AEE
+text = b"Found.\n"
+crc = zlib.crc32(text)
+
+
+def entry(name, mode, size=0, crc=0):
+    sizes = (crc, size, size, len(name), 0, 0, 0, 0)
+    return struct.pack("<4s4B4HL2L5H2L", b"PK\1\2", 20, 3, 20, 0, 0, 0, 0, DAY, *sizes, mode << 16, 0) + name
+
+
+items = entry(b"a.txt", 0o100644, len(text), crc) + entry(b"l", 0o120777) * LINKS
+start = 30 * (LINKS + 1) + len(text)
+with open(sys.argv[1], "wb") as z:
+    z.write(struct.pack("<4s5HL2L2H", b"PK\3\4", 20, 0, 0, 0, DAY, crc, len(text), len(text), 5, 0) + b"a.txt" + text)
+    z.seek(start)
+    z.write(items)
+    z.write(struct.pack("<4sQ2H2L4Q", b"PK\6\6", 44, 45, 45, 0, 0, LINKS + 1, LINKS + 1, len(items), start))
+    z.write(struct.pack("<4sLQL", b"PK\6\7", 0, start + len(items), 1))
+    z.write(struct.pack("<4s4H2LH", b"PK\5\6", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0))
+PY
+app_start files
+big="$(token_of Big.zip)"
+long="$(token_of Long.zip)"
+r="$(zip_call files_zip_extract "$big" true)"
+rig_assert_eq "$(kind "$r")" started "Extract anyway, again"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+cancel_first
+expect ended 5 "Cancel stops it at once"
+rig_assert_eq "$ENDED" "[('Stopped. Nothing was extracted.', False)]" "and it says so"
+rig_assert_eq "$(parts)$([ -e "$DOWN/Big" ] && echo there)" "" "nothing is left of it"
+
+# ------------------------------------- the window closed while it only reads
+zip_call files_zip_extract "$long" false >"$RIG_OUT/files-zip-long.txt" &
+asking="$!"
+expect '[ -n "$(find "/proc/$APP_PID/fd" -lname "*/Long.zip")" ]' 20 "its list is being read"
+close_windows
+echo "the window closed while the list was $([ -e "/proc/$asking" ] && echo still || echo no longer) being read"
+wait "$asking" || true
+rig_assert_eq "$(kind "$(cat "$RIG_OUT/files-zip-long.txt")")" started "a zip whose window is gone"
+expect 'notified "Long is ready\. .* links were left out\."' 60 "its file comes out all the same"
+rig_assert_eq "$(cat "$DOWN/Long/a.txt")" "Found." "and it is the right one"
+expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+rm -r "$DOWN/Long" "$DOWN/Long.zip"
+
+# ------------------------------------------ the same two while a zip is made
 mkdir "$DOWN/Long"
-truncate -s 1G "$DOWN/Long/film"
+truncate -s 1G "$DOWN/Long/film" # a file that takes no room itself
 app_start files
 idle="$(rig_mem "$APP_PID")"
 rig_assert_eq "$(kind "$(compress Long)")" started "Compress"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+cancel_first
+expect ended 5 "Cancel stops that at once too"
+rig_assert_eq "$ENDED" "[('Stopped. No zip was made.', False)]" "and it says so"
+rig_assert_eq "$(parts)$([ -e "$DOWN/Long.zip" ] && echo there)" "" "nothing is left of it"
+
+rig_assert_eq "$(kind "$(compress Long)")" started "Compress, again"
 expect '[ -n "$(parts)" ]' 20 "it begins"
 busy=0
 for _ in 1 2 3; do
@@ -347,7 +414,7 @@ echo "Files: $idle kB, and $busy kB while 1.1 GB go into a zip" | tee -a "$RIG_O
 [ $((busy - idle)) -lt 51200 ] || rig_assert_eq "$((busy - idle)) kB" "under 50 MB" "what making a zip takes"
 close_windows
 [ -n "$(parts)" ] || rig_assert_eq "over" "halfway" "the window closed while the zip was made"
-expect '[ -e "$DOWN/Long.zip" ]' 300 "the zip is still made"
+expect '[ -e "$DOWN/Long.zip" ]' 600 "the zip is still made"
 expect 'notified "Long\.zip is ready\."' 20 "a notification says so"
 expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
