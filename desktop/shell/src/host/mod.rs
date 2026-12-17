@@ -616,7 +616,6 @@ impl Host {
             Surface::MenuBar if self.menubar_engaged.borrow().as_ref() == Some(window) => {
                 self.release_menubar_keyboard();
             }
-            Surface::Ringing => self.release_ring_keyboard(),
             _ => {}
         }
         if self.dock_page.borrow().as_ref() == Some(window) {

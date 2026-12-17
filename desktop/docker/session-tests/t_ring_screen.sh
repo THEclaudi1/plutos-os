@@ -31,7 +31,7 @@ LOGIND_CALLS="$RIG_OUT/mock-logind.calls"
 rig_mock_systemd
 laptop_start
 
-# The lock screen as systemd reports it, and as it reports itself.
+# The lock screen as systemd reports it (it runs once the shell started it), and as it reports itself.
 LOCK_UNIT_PATH=/org/freedesktop/systemd1/unit/pikko_2dlock_2eservice
 python3 - "$LOCK_UNIT_PATH" <<'PY'
 import sys
@@ -52,6 +52,10 @@ rig_wait 'rig_bus_has session org.pikkoos.Lock1' 10
 gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.pikkoos.Lock1 Covered "<false>" >/dev/null
 
+unit_is() { # active | inactive
+  gdbus call --session -d org.freedesktop.systemd1 -o "$LOCK_UNIT_PATH" \
+    -m org.freedesktop.DBus.Properties.Set org.freedesktop.systemd1.Unit ActiveState "<'$1'>" >/dev/null
+}
 covered() { # true | false
   gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
     -m org.freedesktop.DBus.Properties.Set org.pikkoos.Lock1 Covered "<$1>" >/dev/null
@@ -60,6 +64,7 @@ unlock() { # what pikko-lock does after the password
   gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
     -m org.freedesktop.login1.Session.SetLockedHint false >/dev/null
   covered false
+  unit_is inactive
 }
 locks() { grep -c 'StartUnit "pikko-lock.service" "replace"' "$RIG_SYSTEMD_CALLS" || true; }
 sleeps() { grep -c 'CALL Suspend' "$LOGIND_CALLS" 2>/dev/null || true; }
@@ -95,6 +100,7 @@ expect_dark 15 "nobody touches the computer"
 rig_assert_eq "$(locks)" 0 "the lock is still to come"
 tell StartTimer 1 Rice
 rig_wait '[ "$(locks)" = 1 ]' 6 || rig_assert_eq "$(locks)" 1 "a ring asks for the lock"
+unit_is active
 sleep 1.5
 ! lit || rig_assert_eq "the screen is on" "dark until the lock covers it" "nobody sees the open desktop"
 covered true

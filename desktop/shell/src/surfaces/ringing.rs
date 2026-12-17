@@ -10,7 +10,8 @@ use pikko_web_host::layer::{Edges, LayerSpec};
 /// The layer-shell namespace of the card.
 pub const NAMESPACE: &str = "pikko-ringing";
 
-/// The 580 px card with room for its shadow, and a height until the page asks for what it needs.
+/// The bar, at most 600 px wide, with room for its shadow, and a height until the page asks for
+/// what it needs.
 pub const SIZE: (i32, i32) = (720, 220);
 
 /// In the middle of `monitor`'s top edge. It leaves the menu bar's room out of account: the page
