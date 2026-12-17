@@ -4,7 +4,7 @@
 # systemd, logind and the lock screen.
 # - A ring turns the screens on. When a lock was due, they stay dark until it covers them, so
 #   nobody sees the desktop of a computer that would have been locked.
-# - They go off again by themselves.
+# - They go off again by themselves. Once it is locked the next ring turns them on at once.
 # - While the lock doesn't come they stay dark, until a key turns them on as ever. Without a
 #   password there is no lock to wait for.
 # - Plugged in, a computer with an alarm on doesn't put itself to sleep. On battery it does,
@@ -72,6 +72,9 @@ expect_dark() { # SECONDS WHAT
     rig_assert_eq "lit, $(shell_json 's["idle"]')" "dark" "$2"
   }
 }
+stop_all() {
+  while [ "$(ringing)" != 0 ]; do tell Answer "$(ring_id)" stop; done
+}
 sleep_after() { # MINUTES on both, 0 for never
   gsettings set org.pikkoos.power sleep-ac-minutes "$1"
   gsettings set org.pikkoos.power sleep-battery-minutes "$1"
@@ -81,7 +84,8 @@ sleep_after 0
 ringer_start
 # Dark after 4 s without input, and the lock 30 s later. Asleep after 5 s, once that is on.
 PIKKO_IDLE_TEST=4,30 PIKKO_SLEEP_TEST_S=5 shell_start
-rig_spawn python3 desktop/docker/rig/testapp.py --fullscreen "A letter" >"$RIG_OUT/testapp.log" 2>&1
+rig_spawn python3 desktop/docker/rig/testapp.py --fullscreen --record "$RIG_OUT/typed.txt" "A letter" \
+  >"$RIG_OUT/testapp.log" 2>&1
 rig_wait 'rig_shot open && [ "$(rig_pixel open 100 2)" = "#13579B" ]' 20 ||
   rig_assert_eq "$(rig_pixel open 100 2)" "#13579B" "a window over the whole screen"
 
@@ -98,10 +102,12 @@ rig_wait lit 2 || rig_assert_eq "dark" "lit" "the screen comes on with the lock"
 rig_assert_eq "$(ringing)" 1 "it rings"
 
 expect_dark 15 "it goes off again by itself"
+tell StartTimer 1 Egg
+rig_wait lit 4 || rig_assert_eq "dark" "lit" "locked, it comes on at once for the next one"
 rig_assert_eq "$(locks)" 1 "it was locked already"
 
 # ------------------------------------------------- a lock that never comes
-tell Answer "$(ring_id)" stop
+stop_all
 unlock
 rig_key Escape
 rig_wait lit 5 || rig_assert_eq "dark" "lit" "a key turns the screen on"

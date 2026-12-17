@@ -3,7 +3,8 @@
 # (docs/superpowers/specs/2026-12-17-clock-design.md), with the real pikko-ringer. Its sound is the
 # rig's stand-ins.
 #   desktop/docker/rig-run.sh desktop/docker/session-tests/run.sh t_lock_ring
-# - The screen turns blue. The page says what it is and when, and never its name.
+# - The screen turns blue, also when it is locked while something rings already, and when the
+#   ringer is slow to answer. The page says what it is and when, and never its name.
 # - The password field keeps the keyboard. Tab reaches Stop, Enter stops it, and the keyboard is
 #   back in the password field.
 # - What was missed is a quiet card, and the screen stays dark.
@@ -34,8 +35,6 @@ rm -f /etc/pikko-test/slow
 lock_rig_up
 rm -f "$RIG_OUT"/wpctl.* "$RIG_OUT"/pw-play.*
 ringer_start
-lock_start
-lock_wait_covered
 
 page_says() { [[ "$(lock_json 's["dom_text"]')" == *"$1"* ]]; }
 ground_is() { rig_shot ground && [ "$(rig_pixel ground 5 5)" = "$1" ]; }
@@ -51,6 +50,33 @@ expect_page() { # TEXT WHAT
 expect_password() { # WHAT
   rig_wait '[ "$(lock_atspi focused)" = yes ]' 5 || rig_assert_eq "the keyboard is elsewhere" "in the password field" "$1"
 }
+
+rings() { # WHAT: a timer that rings now
+  tell StartTimer 1 Rice
+  rig_wait '[ "$(ringing)" = 1 ]' 5 || rig_assert_eq "$(ringing)" 1 "$1"
+}
+
+# --- something rings already when the screen is locked
+rings "a timer"
+for n in 1 2 3 4 5; do
+  lock_start
+  lock_wait_covered
+  expect_ground "$BLUE" "lock $n shows what rings already"
+  lock_type_and_enter "$PASSPHRASE"
+  lock_wait_exit 20 || rig_assert_eq "$?" 0 "lock $n ends"
+done
+
+tell Answer "$(ring_id)" stop
+
+# --- and the ringer is slow to answer
+rings "another timer"
+kill -STOP "$RINGER_PID"
+lock_start
+lock_wait_covered
+sleep 3
+kill -CONT "$RINGER_PID"
+expect_ground "$BLUE" "it is asked again"
+tell Answer "$(ring_id)" stop
 
 expect_ground "$INK" "a quiet lock screen is dark"
 expect_password "the keyboard to begin with"

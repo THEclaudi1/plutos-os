@@ -10,7 +10,7 @@
 # - A locked screen has no card (pikko-lock shows what rings itself). Unlocked, it is back.
 # - What was missed stays until OK.
 # - It goes when the ringer dies and is back when the ringer is. A page whose web process died is
-#   made again with what rings.
+#   made again with what rings, and what is typed goes into the window again.
 # - The ringer hears from the shell about 12 or 24 hours, the battery and the lid.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
@@ -44,15 +44,15 @@ ringer_start
 shell_start
 
 ring_windows() { shell_json 'sum(x["kind"] == "ringing" and x["visible"] for x in s["surfaces"])'; }
-# The names of the shell's own accessibility tree, as "role:name" lines.
+# What the shell's own accessibility tree says, as "role:name" and "role:text" lines.
 shell_names() {
   rig_atspi_dump | python3 -c '
 import json, sys
 
 def walk(n, inside):
     inside = inside or (n["role"] == "application" and "pikko" in n["name"].lower())
-    if inside and n["name"]:
-        yield n["role"] + ":" + n["name"]
+    if inside:
+        yield from (n["role"] + ":" + n[k] for k in ("name", "text") if n[k])
     for c in n.get("children", []):
         yield from walk(c, inside)
 
@@ -90,7 +90,7 @@ expect_typed "one" "the window has the keyboard"
 
 tell StartTimer 1 Rice
 expect_card Rice "a timer rings, with its name"
-shell_names | grep -q 'Press Super and P to answer' || rig_assert_eq "$(shell_names)" "how to answer" "a screen reader is told"
+shell_names | grep -q 'Rice\. Press Super and P to answer\.' || rig_assert_eq "$(shell_names)" "how to answer" "a screen reader is told"
 rig_type " two"
 expect_typed "one two" "the window still has the keyboard"
 
@@ -147,9 +147,13 @@ ringer_end KILL
 expect_no_card "nobody rings"
 ringer_start
 expect_card Rice "a new ringer rings on"
+rig_key super+p
+sleep 0.5
 kill -KILL "$(shell_json 's["web_process_pids"][0]')"
 sleep 1
 expect_card Rice "a new page shows what rings"
+rig_type " five"
+expect_typed "one two three four five" "and the window has the keyboard, which the dead page had"
 tell Answer "$(ring_id)" stop
 expect_no_card "stopped elsewhere"
 
@@ -167,7 +171,7 @@ path = sys.argv[1]
 book = json.load(open(path))
 book["alarms"] = [{
     "id": 77, "hour": then.hour, "minute": then.minute, "days": 0, "date": then.date().isoformat(),
-    "name": "Yoga", "on": True, "after": set_at.isoformat(), "snoozed": None,
+    "name": "Yoga", "on": True, "done": False, "after": set_at.isoformat(), "snoozed": None,
 }]
 json.dump(book, open(path, "w"))
 PY

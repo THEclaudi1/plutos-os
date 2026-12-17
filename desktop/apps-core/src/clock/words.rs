@@ -164,6 +164,11 @@ mod tests {
                 "Your 7:00 AM alarm didn't ring. The computer was asleep or off.",
             ),
             (
+                miss(alarm, Why::Moved),
+                "Your 7:00 alarm didn't ring. The clock was moved past it.",
+                "Your 7:00 AM alarm didn't ring. The clock was moved past it.",
+            ),
+            (
                 miss(timer, Why::NoAnswer),
                 "Your 10 minute timer ended at 15:20.",
                 "Your 10 minute timer ended at 3:20 PM.",

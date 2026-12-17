@@ -159,7 +159,7 @@ fn when_the_alarm_stops_and_a_timer_goes_on_the_level_is_back() {
 
 #[test]
 fn what_someone_changed_while_it_rang_stays() {
-    for (volume, muted, stays) in [("0.70", false, "0.70"), ("0.50", true, "0.50 muted")] {
+    for (volume, muted, stays) in [("0.55", false, "0.55"), ("0.50", true, "0.50 muted")] {
         let c = Computer::new("0.20", false);
         let sound = c.ringer();
         sound.want(Want::Alarm);
@@ -169,10 +169,47 @@ fn what_someone_changed_while_it_rang_stays() {
         if muted {
             c.write("wpctl.muted", "");
         }
+        c.wait("the next chime", |c| c.chimes().len() == 2);
+        assert_eq!(c.level(""), stays, "it isn't turned up again");
         drop(sound);
         assert_eq!(c.level(""), stays);
         assert!(!c.note());
     }
+}
+
+/// Some sound cards know only steps, so 50% reads as 51% or 48%. Nobody changed it.
+#[test]
+fn a_level_that_the_sound_card_rounds_is_put_back() {
+    for rounded in ["0.51", "0.48"] {
+        let c = Computer::new("0.20", false);
+        let sound = c.ringer();
+        sound.want(Want::Alarm);
+        c.wait("the sound is up", |c| c.level("") == "0.50" && c.note());
+        c.wait("the first chime", |c| !c.chimes().is_empty());
+        c.write("wpctl.volume", rounded);
+        drop(sound);
+        assert_eq!(c.level(""), "0.20", "{rounded}");
+    }
+}
+
+/// The alarm comes right after the computer starts.
+#[test]
+fn a_sound_system_that_starts_late_is_turned_up_too() {
+    let c = Computer::new("0.40", true);
+    c.write("wpctl.down", "");
+    c.write("pw-play.fails", "");
+    let sound = c.ringer();
+    sound.want(Want::Alarm);
+    c.wait("a chime that failed", |c| !c.chimes().is_empty());
+    assert_eq!(c.level(""), "0.40 muted");
+    for name in ["wpctl.down", "pw-play.fails"] {
+        fs::remove_file(c.path(name)).expect("there");
+    }
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    sound.want(Want::Nothing);
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
 }
 
 /// Headphones are connected while it rings: the speakers that were turned up are the ones put
@@ -189,6 +226,40 @@ fn the_output_that_was_turned_up_is_the_one_put_back() {
     drop(sound);
     assert_eq!(c.level(""), "0.40 muted");
     assert_eq!(c.level(".61"), "0.50", "the headphones are left alone");
+}
+
+/// The headphones are taken off, and the speakers were muted for the night.
+#[test]
+fn an_output_that_takes_over_is_turned_up_too() {
+    let c = Computer::new("0.80", false);
+    c.write("wpctl.volume.61", "0.60");
+    c.write("wpctl.muted.61", "");
+    let sound = c.ringer();
+    sound.want(Want::Alarm);
+    c.wait("the first chime", |c| !c.chimes().is_empty());
+    c.write("wpctl.default", "61");
+    c.wait("the speakers are up", |c| c.level(".61") == "0.50");
+    drop(sound);
+    assert_eq!(c.level(".61"), "0.60 muted");
+    assert_eq!(c.level(""), "0.80");
+    assert!(!c.note());
+}
+
+/// What was turned up last time is gone, so its level can't be put back.
+#[test]
+fn an_output_that_is_gone_doesnt_keep_the_next_alarm_silent() {
+    let c = Computer::new("0.40", true);
+    fs::create_dir(c.path("clock")).expect("made");
+    c.write(
+        "clock/sound.json",
+        &format!(r#"{{"output":"99","boot":"{BOOT}","was":{{"percent":20,"muted":false}}}}"#),
+    );
+    let sound = c.ringer();
+    sound.want(Want::Alarm);
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    drop(sound);
+    assert_eq!(c.level(""), "0.40 muted");
+    assert!(!c.note());
 }
 
 #[test]
