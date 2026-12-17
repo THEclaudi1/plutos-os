@@ -508,6 +508,10 @@ impl AppBackend for ClockApp {
         AppId::Clock
     }
 
+    fn top_tabs(&self) -> Option<&'static [&'static str]> {
+        Some(&["Alarms", "Stopwatch", "World clock"])
+    }
+
     async fn handle(&self, call: AppCall, ctx: &AppCtx) -> Result<Value, String> {
         let app = &self.0;
         // What came of a change the ringer says by itself.

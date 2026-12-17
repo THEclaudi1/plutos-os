@@ -1,6 +1,7 @@
 //! One app window: an undecorated `gtk::ApplicationWindow` (the compositor
-//! draws the 40 px title bar) with one web view at `pikko://app/<page>/`,
-//! a title the page sets, and a focus that returns to the page.
+//! draws the 40 px title bar, unless the app asks for a top of its own:
+//! [`Top`]) with one web view at `pikko://app/<page>/`, a title the page
+//! sets, and a focus that returns to the page.
 //!
 //! The window shows only after `LoadEvent::Finished` (no white flash). While
 //! the app is hidden its view is destroyed (the web process exits with the
@@ -28,10 +29,15 @@ use crate::apps::office::{self, Kind};
 use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::cli::Place;
 use crate::events::{self, EventLog};
+use crate::top::Top;
 
 /// What a page may not do is refused with these words, and a page that is
 /// gone gets no answer worth giving.
 const GONE: &str = "This window is closing.";
+
+/// What a page hears that marks a tab (`app_set_tab`) in a window whose bar
+/// the compositor draws.
+const NO_TABS: &str = "This window has no tabs.";
 
 /// A window as a backend sees it: enough to close it, or send its page an
 /// event, and nothing that keeps it alive.
@@ -207,13 +213,27 @@ impl AppEnv {
             .backend
             .window_title()
             .unwrap_or_else(|| title_of(self.app).to_owned());
+        let tabs = self.backend.top_tabs();
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
             .title(title)
-            .decorated(false)
+            .decorated(tabs.is_some())
             .default_width(w)
             .default_height(h)
             .build();
+        let view = Rc::new(RefCell::new(None));
+        let top = tabs.map(|tabs| {
+            let page = WindowHandle {
+                window: window.downgrade(),
+                view: view.clone(),
+                events: self.events.clone(),
+                tab: None,
+            };
+            Top::new(&window, self.app, title_of(self.app), tabs, move |tab| {
+                let json = json!({"event": "tab", "data": {"tab": tab}}).to_string();
+                page.emit_tagged(&tab.to_string(), &json);
+            })
+        });
         if let Some(page) = launch.page {
             self.settings_page.set(Some(page));
         }
@@ -232,7 +252,8 @@ impl AppEnv {
             id,
             page,
             window,
-            view: Rc::new(RefCell::new(None)),
+            top,
+            view,
             state: RefCell::new(None),
             last_death: Cell::new(None),
             tokens: Rc::new(RefCell::new(tokens)),
@@ -393,6 +414,8 @@ pub struct AppWindow {
     /// backend chose for how the window was launched (the Viewer's PDF page).
     page: String,
     pub window: gtk4::ApplicationWindow,
+    /// The top the window draws itself, for an app that asks for one.
+    pub top: Option<Top>,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
     /// What the page last kept (`app_save_state`).
     state: RefCell<Option<String>>,
@@ -495,6 +518,19 @@ impl AppWindow {
         }
     }
 
+    /// Shows `what` in the window: below its own top, if it draws one.
+    fn set_content(&self, what: Option<&gtk4::Widget>) {
+        match &self.top {
+            Some(top) => top.set_page(what),
+            None => self.window.set_child(what),
+        }
+    }
+
+    /// Where the page starts in the window (px).
+    fn page_origin(&self) -> (i32, i32) {
+        (0, self.top.as_ref().map_or(0, Top::height))
+    }
+
     pub fn focus_page(&self) {
         if let Some(v) = self.view.borrow().as_ref() {
             v.grab_focus();
@@ -581,7 +617,7 @@ impl AppWindow {
             .start_page()
             .unwrap_or_else(|| "index.html".to_owned());
         web.load_uri(&format!("{prefix}{page}"));
-        self.window.set_child(Some(&web));
+        self.set_content(Some(web.upcast_ref()));
         *self.view.borrow_mut() = Some(web);
     }
 
@@ -589,6 +625,7 @@ impl AppWindow {
     /// Reload button, which clears the count and makes the view again.
     fn show_crash_card(self: &Rc<Self>, env: &Rc<AppEnv>) {
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        card.add_css_class("stopped");
         card.set_valign(gtk4::Align::Center);
         card.set_halign(gtk4::Align::Center);
         let title = gtk4::Label::new(Some("This app stopped working"));
@@ -604,12 +641,13 @@ impl AppWindow {
         reload.connect_clicked(move |_| {
             if let (Some(win), Some(env)) = (weak.upgrade(), weak_env.upgrade()) {
                 win.last_death.set(None);
-                win.window.set_child(None::<&gtk4::Widget>);
+                win.set_content(None);
                 win.attach_view(&env);
             }
         });
-        self.window.set_child(Some(&card));
+        self.set_content(Some(card.upcast_ref()));
         self.window.present();
+        reload.grab_focus();
     }
 
     /// Destroys the view; the window stays. `terminate`: every view of the
@@ -637,7 +675,7 @@ impl AppWindow {
                 }
             });
         }
-        self.window.set_child(None::<&gtk4::Widget>);
+        self.set_content(None);
         if let Some(v) = self.view.borrow_mut().take()
             && terminate
         {
@@ -702,6 +740,9 @@ fn with_pap<R>(env: &AppEnv, win: &Rc<AppWindow>, f: impl FnOnce(&mut PapSurface
         });
         surface
     });
+    // The helper reads a window's places from the window's corner, and the
+    // page gives its own from the page's.
+    surface.set_origin(win.page_origin());
     f(surface)
 }
 
@@ -776,6 +817,16 @@ pub async fn handle_message(
         AppCall::AppSetTitle { title } => {
             win.window.set_title(Some(&title));
             Reply::ok(id, Value::Null)
+        }
+        AppCall::AppSetTab { tab: shown } => {
+            let marked = match &win.top {
+                Some(top) => top.mark(shown),
+                None => Err(NO_TABS),
+            };
+            match marked {
+                Ok(()) => Reply::ok(id, Value::Null),
+                Err(why) => Reply::err(id, why.to_owned()),
+            }
         }
         AppCall::AppRequestClose => {
             // Office: the page has asked the person and the answer is to go.

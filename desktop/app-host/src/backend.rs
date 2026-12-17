@@ -173,6 +173,14 @@ pub trait AppBackend {
         None
     }
 
+    /// The tabs in the top of the app's window, which then is the window's
+    /// own (`crate::top`; `Some(&[])`: one without tabs). `None`, as for most
+    /// apps: the compositor draws its bar. An app that answers here also needs
+    /// its icon in `top.rs` and a rule in `desktop/session/data/labwc/rc.xml`.
+    fn top_tabs(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
     /// Session `session` (an Office tab's, see `office::Tabs`) is over for good:
     /// the backend lets go of all it has for it, and a call for it that is
     /// still under way brings nothing back. `keep_draft`: nobody was asked
