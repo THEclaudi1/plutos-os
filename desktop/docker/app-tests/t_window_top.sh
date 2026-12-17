@@ -11,7 +11,12 @@
 #   goes to a side (Super+Left), fills (Super+Up) and goes away (Super+H);
 #   then its corners are square.
 # - The tabs and the three buttons work with the mouse and the keyboard, and
-#   a screen reader gets their names and which tab is chosen.
+#   a screen reader gets their names and which tab is chosen. Esc in the top
+#   gives the page the keyboard back, and a shortcut pressed there (Ctrl+N)
+#   reaches the page.
+# - The page is told the system's high contrast (the `contrast` event) when
+#   it is ready, again when it is made anew, and when the setting changes.
+# - Right to left, the window buttons stay where every window has them.
 # - At 360 px, at the least size and with large text nothing is cut off or
 #   lies over anything else; high contrast; the top stays while the page is
 #   hidden or has stopped.
@@ -84,10 +89,13 @@ EOF
 rig_up --labwc-config "$D/labwc"
 PIKKO_TEST_NO_MENUBAR=0 shell_start
 app_start clock
+CLOCK_PID="$APP_PID"
 
 win() { shell_json "[t for t in s['toplevels'] if t['app_id'] == 'org.pikkoos.Clock'][0]['$1']"; }
 shows() { app_json "s['windows'][0]['top']$1"; }
 heard() { app_json "s['event_counts'].get('tab:$1', 0)"; }
+told() { app_json "s['event_counts'].get('contrast', 0)"; }
+told_more() { [ "$(told)" -gt "$1" ] && echo yes || echo no; }
 count() { app_title | sed 's/^Count //'; }
 size() { echo "$W by $H"; }
 px() { rig_pixel "top-$1" "$2" "$3"; }
@@ -217,6 +225,7 @@ page_ran() { [[ "$(app_title)" =~ ^Count\ [0-9]+$ ]]; }
 rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran"
 rig_wait 'win id' 20 || rig_assert_eq "$(shell_json 's["toplevels"]')" "Clock's window" "the desktop has its window"
 ID="$(win id)"
+soon told 1 "the page is told the contrast once it is ready"
 
 # ------------------------------------------------------------------ the look
 window active
@@ -299,6 +308,19 @@ soon count "$((before + 1))" "the keyboard is with the page"
 rig_key Tab
 soon focused "['Alarms']" "Tab goes on from the page to the top"
 picture focus
+rig_key Escape
+soon focused "[]" "Esc gives the page the keyboard back"
+before="$(count)"
+rig_key space
+soon count "$((before + 1))" "where it was"
+rig_key Tab
+soon focused "['Alarms']" "Tab, to the top again"
+before="$(count)"
+rig_key ctrl+n
+soon count "$((before + 10))" "a shortcut pressed in the top reaches the page"
+soon focused "[]" "and the page has the keyboard then"
+rig_key Tab
+soon focused "['Alarms']" "Tab, to the top once more"
 before="$(heard 0)"
 rig_key space
 soon 'heard 0' "$((before + 1))" "a key on a tab tells the page"
@@ -382,6 +404,7 @@ rig_key super+Up
 soon 'win maximised' True "Super+Up fills"
 rig_key super+Up
 soon 'win maximised' False "and gives back"
+was_told="$(told)"
 rig_key super+h
 soon 'win minimised' True "Super+H puts it away"
 before="$(count)"
@@ -391,6 +414,7 @@ picture hidden
 soon 'app_json "s[\"windows\"][0][\"has_view\"]"' True "it comes back with its page"
 rig_wait page_ran 20 || true
 is "$(count)" "$before" "as it was"
+soon "told_more $was_told" yes "a page made anew is told the contrast again"
 
 # ------------------------------------------------------------- a small window
 "$HAND" to 100 $((Y + 20)) down glide 130 $((Y + 25)) wait 200 glide 500 $((Y + 60)) up
@@ -440,10 +464,14 @@ is "$((W > 200 && W < 300 && H == 101))" 1 "the window stays big enough to use (
 
 # ------------------------------------------------- high contrast, large text
 "$HAND" to $((X + W + 4)) $((Y + H + 4)) down wait 200 glide $((X + 564)) $((Y + 504)) up
+was_told="$(told)"
 gsettings set org.gnome.desktop.a11y.interface high-contrast true
+soon "told_more $was_told" yes "the page is told when high contrast is switched on"
 window contrast 12151C
 is "$(px contrast $((X + W / 2)) $((Y + 40)))" "#12151C" "a dark line in high contrast"
+was_told="$(told)"
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
+soon "told_more $was_told" yes "and off"
 for text in 1.5 3.0; do
   gsettings set org.gnome.desktop.interface text-scaling-factor "$text"
   window "text-$text"
@@ -487,6 +515,7 @@ rig_wait page_ran 20 || is "$(app_title)" "Count N" "and the page is back"
 window loose-again
 "$HAND" to $((X + 100)) $((Y + 20)) down glide $((X + 70)) $((Y + 20)) wait 200 glide 130 100 up
 app_start calculator
+CALC_PID="$APP_PID"
 rig_wait page_ran 30 || is "$(app_title)" "Count N" "the Calculator ran"
 reply="$(app_call_as calculator '{"id":3,"body":{"call":"app_set_tab","args":{"tab":0}}}')"
 is "$(json_get "$reply" 'j["err"]')" "This window has no tabs." "app_set_tab in a window without a top"
@@ -527,6 +556,27 @@ soon 'win maximised' False "Restore"
 window end
 hand 'top["buttons"][2]' click
 soon "shell_json \"[t['app_id'] for t in s['toplevels'] if t['app_id'] == 'org.pikkoos.Clock']\"" "[]" "Close"
+
+# ------------------------------------------------------------ right to left
+# Nothing else on the screen: the window is found by its edge.
+kill "$CLOCK_PID" "$CALC_PID" 2>/dev/null || true
+rig_wait '! kill -0 "$CLOCK_PID" 2>/dev/null && ! kill -0 "$CALC_PID" 2>/dev/null' 10 ||
+  is running gone "Clock and the Calculator have ended"
+export PIKKO_APP_TEST_RTL=1
+app_start clock
+unset PIKKO_APP_TEST_RTL
+rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran, right to left"
+window rtl
+# order PARTS: how the places of those parts of the top go across.
+order() {
+  app_json "[p[0] for p in s['windows'][0]['top']['$1']]" | python3 -c '
+import ast, sys
+x = ast.literal_eval(sys.stdin.read())
+print("rightwards" if x == sorted(x) else "leftwards" if x == sorted(x, reverse=True) else x)'
+}
+is "$(order buttons)" rightwards "right to left, Minimise, Maximise and Close stay where every window has them"
+is "$(order tabs)" leftwards "and the tabs read from the right"
+tidy "the top, right to left"
 
 if [ "$BAD" != 0 ]; then
   echo "$BAD checks of the window's own top are not right" >&2

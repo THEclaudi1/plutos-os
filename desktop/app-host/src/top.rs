@@ -14,8 +14,18 @@
 //! (`{"event": "tab", "data": {"tab": 1}}`); the page says what it shows with
 //! `app_set_tab`, and then the top marks it.
 //!
+//! The top follows the system's high contrast, and tells the page, which
+//! WebKit doesn't (it never matches `prefers-contrast`):
+//! `{"event": "contrast", "data": {"high": true}}`, once the page says it is
+//! ready (`app_ready`, just before the answer: a page listens from its
+//! start) and on every change.
+//!
 //! In a window too narrow for everything the name goes first, then the tabs
 //! become one button with a menu. The window gets no narrower than that.
+//!
+//! The keyboard reaches the top from the page by Tab, and goes back by Tab or
+//! Esc. A shortcut pressed in the top (a key with Ctrl, as Ctrl+N) is the
+//! page's: the page gets it, and the keyboard with it.
 
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
@@ -26,6 +36,9 @@ use gtk4::subclass::prelude::*;
 use gtk4::{cairo, gdk, gio, glib, gsk};
 use pikko_app_bridge::AppId;
 use pikko_shell_core::a11y::{A11Y_SCHEMA, HIGH_CONTRAST_KEY};
+use serde_json::json;
+
+use crate::window::WindowHandle;
 
 /// What a page hears when it marks a tab its window hasn't got.
 const NO_SUCH_TAB: &str = "This window has no such tab.";
@@ -517,24 +530,76 @@ fn draw(area: &gtk4::DrawingArea, cr: &cairo::Context, w: i32, h: i32, drawing: 
     let _ = cr.stroke();
 }
 
-/// Marks `window` while the system asks for high contrast. The settings it
-/// returns must be kept: they carry the signal.
-fn follow_contrast(window: &gtk4::ApplicationWindow) -> Option<gio::Settings> {
+/// What a page hears when a tab is chosen in its window's top.
+fn tab_event(tab: u8) -> String {
+    json!({"event": "tab", "data": {"tab": tab}}).to_string()
+}
+
+/// What a page hears of the system's high contrast.
+fn contrast_event(high: bool) -> String {
+    json!({"event": "contrast", "data": {"high": high}}).to_string()
+}
+
+/// Marks `window` while the system asks for high contrast, and tells `page`
+/// when that changes. The settings it returns must be kept: they carry the
+/// signal.
+fn follow_contrast(window: &gtk4::ApplicationWindow, page: WindowHandle) -> Option<gio::Settings> {
     // Looked up first: GSettings ends the process over a schema that is missing.
     gio::SettingsSchemaSource::default()?.lookup(A11Y_SCHEMA, true)?;
     let settings = gio::Settings::new(A11Y_SCHEMA);
     let weak = window.downgrade();
-    let mark = move |s: &gio::Settings| {
+    let mark = move |high: bool| {
         let Some(w) = weak.upgrade() else { return };
-        if s.boolean(HIGH_CONTRAST_KEY) {
+        if high {
             w.add_css_class("hc");
         } else {
             w.remove_css_class("hc");
         }
     };
-    mark(&settings);
-    settings.connect_changed(Some(HIGH_CONTRAST_KEY), move |s, _| mark(s));
+    let marks = mark.clone();
+    // Heard before the key is first read: GSettings needn't tell of a change
+    // to a key that was read before anyone listened.
+    settings.connect_changed(Some(HIGH_CONTRAST_KEY), move |s, _| {
+        let high = s.boolean(HIGH_CONTRAST_KEY);
+        marks(high);
+        page.emit(&contrast_event(high));
+    });
+    mark(settings.boolean(HIGH_CONTRAST_KEY));
     Some(settings)
+}
+
+/// What is shown below the top: the page, or what stands in for it.
+fn page_below(handle: &gtk4::WindowHandle) -> Option<gtk4::Widget> {
+    handle.next_sibling()
+}
+
+/// Keys the top has no use for are the page's. Esc gives it the keyboard
+/// back; a shortcut (a key with Ctrl, as Ctrl+N for a new alarm) goes to the
+/// page as if it had been pressed there, and the keyboard with it. Tab, the
+/// arrows, Space and Enter stay the top's, and so does every key while the
+/// menu of the one button is open.
+fn pass_keys_on(row: &Row, folded: &gtk4::MenuButton, handle: &gtk4::WindowHandle) {
+    let keys = gtk4::EventControllerKey::new();
+    let (folded, handle) = (folded.downgrade(), handle.downgrade());
+    keys.connect_key_pressed(move |keys, key, _, state| {
+        let held = state & gtk4::accelerator_get_default_mod_mask();
+        let leave = key == gdk::Key::Escape && held.is_empty();
+        let shortcut = held.contains(gdk::ModifierType::CONTROL_MASK)
+            && ![gdk::Key::Tab, gdk::Key::ISO_Left_Tab, gdk::Key::KP_Tab].contains(&key);
+        let menu_open = folded.upgrade().is_some_and(|f| f.is_active());
+        let page = handle.upgrade().as_ref().and_then(page_below);
+        match page {
+            Some(page) if (leave || shortcut) && !menu_open => {
+                page.grab_focus();
+                if shortcut {
+                    keys.forward(&page);
+                }
+                glib::Propagation::Stop
+            }
+            _ => glib::Propagation::Proceed,
+        }
+    });
+    row.add_controller(keys);
 }
 
 /// A window's own top, and the place for the page below it.
@@ -549,18 +614,20 @@ pub struct Top {
     folded: gtk4::MenuButton,
     /// The menu of the one button: its state is the tab the page shows.
     choose: gio::SimpleAction,
-    _contrast: Option<gio::Settings>,
+    /// Whom the top tells which tab was chosen, and the contrast.
+    page: WindowHandle,
+    contrast: Option<gio::Settings>,
 }
 
 impl Top {
     /// Gives `window`, not shown yet, a top with `app`'s icon, `name` and
-    /// `tabs`. `on_tab` hears which tab is chosen.
+    /// `tabs`. `page` hears which tab is chosen, and the contrast.
     pub fn new(
         window: &gtk4::ApplicationWindow,
         app: AppId,
         name: &str,
         tabs: &'static [&'static str],
-        on_tab: impl Fn(u8) + 'static,
+        page: WindowHandle,
     ) -> Top {
         ensure_styles();
         window.add_css_class("own-top");
@@ -580,7 +647,8 @@ impl Top {
             icon.set_paintable(Some(&svg));
         }
 
-        let on_tab = Rc::new(on_tab);
+        let tell = page.clone();
+        let on_tab = Rc::new(move |tab: u8| tell.emit_tagged(&tab.to_string(), &tab_event(tab)));
         let strip = gtk4::Box::builder()
             .spacing(TAB_GAP)
             .accessible_role(gtk4::AccessibleRole::TabList)
@@ -610,7 +678,7 @@ impl Top {
                 on_tab(tab);
             }
         });
-        let folded = fold(window, &menu);
+        let folded = fold(&menu);
 
         let minimise = Sign::new("Minimise", MINIMISE, |w| w.minimize());
         let fill = Sign::new("Maximise", MAXIMISE, |w| {
@@ -624,6 +692,9 @@ impl Top {
         });
         let close = Sign::new("Close", CLOSE, |w| w.close());
         let signs = gtk4::Box::new(gtk4::Orientation::Horizontal, 0);
+        // Where every window has them, Close last, in a right-to-left
+        // language too (the tabs read from the right then).
+        signs.set_direction(gtk4::TextDirection::Ltr);
         signs.append(&minimise.button);
         signs.append(&fill.button);
         signs.append(&close.button);
@@ -653,6 +724,8 @@ impl Top {
         let all = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         all.append(&handle);
         window.set_child(Some(&all));
+        back_after_click(window, &folded, &handle);
+        pass_keys_on(&row, &folded, &handle);
 
         let top = Top {
             all,
@@ -662,16 +735,27 @@ impl Top {
             tabs: buttons,
             folded,
             choose,
-            _contrast: follow_contrast(window),
+            contrast: follow_contrast(window, page.clone()),
+            page,
         };
         // The first one, until the page says otherwise; a top may have none.
         let _ = top.mark(0);
         top
     }
 
+    /// Tells the page whether the system asks for high contrast. For when it
+    /// says it is ready: it hears nothing before.
+    pub fn tell_contrast(&self) {
+        let high = self
+            .contrast
+            .as_ref()
+            .is_some_and(|s| s.boolean(HIGH_CONTRAST_KEY));
+        self.page.emit(&contrast_event(high));
+    }
+
     /// Shows `page` below the top, in place of what was there.
     pub fn set_page(&self, page: Option<&gtk4::Widget>) {
-        if let Some(old) = self.handle.next_sibling() {
+        if let Some(old) = page_below(&self.handle) {
             self.all.remove(&old);
         }
         if let Some(page) = page {
@@ -732,48 +816,53 @@ impl Top {
             "tabs": places(&parts.tabs),
             "folded": place(parts.folded.upcast_ref()),
             "buttons": places(&parts.buttons),
-            "page": self.handle.next_sibling().map(|p| place(&p)),
+            "page": page_below(&self.handle).map(|p| place(&p)),
         })
     }
 }
 
 /// The one button the tabs become in a narrow window, with `menu` behind it.
-fn fold(window: &gtk4::ApplicationWindow, menu: &gio::Menu) -> gtk4::MenuButton {
+fn fold(menu: &gio::Menu) -> gtk4::MenuButton {
     let popover = gtk4::PopoverMenu::from_model(Some(menu));
     popover.set_has_arrow(false);
     let folded = gtk4::MenuButton::builder()
         .popover(&popover)
         .can_shrink(true)
         .build();
-    // As the tabs: a click leaves the keyboard with the page. GTK would leave
-    // it on this button when the menu closes.
     if let Some(button) = folded.first_child() {
         button.set_focus_on_click(false);
     }
+    folded
+}
+
+/// As with the tabs, a click on the one button leaves the keyboard with the
+/// page. GTK gives it to the button when its menu closes; it goes back.
+fn back_after_click(
+    window: &gtk4::ApplicationWindow,
+    folded: &gtk4::MenuButton,
+    handle: &gtk4::WindowHandle,
+) {
     let clicked = Rc::new(Cell::new(false));
     let press = gtk4::GestureClick::new();
     press.set_propagation_phase(gtk4::PropagationPhase::Capture);
     let set = clicked.clone();
     press.connect_pressed(move |_, _, _, _| set.set(true));
     folded.add_controller(press);
-    let weak = folded.downgrade();
+    let (folded, handle) = (folded.downgrade(), handle.downgrade());
     window.connect_focus_widget_notify(move |w| {
-        let Some(folded) = weak.upgrade() else { return };
+        let Some(folded) = folded.upgrade() else {
+            return;
+        };
         let on_it = GtkWindowExt::focus(w).is_some_and(|f| f.is_ancestor(&folded));
         if on_it && !folded.is_active() && clicked.replace(false) {
-            let w = w.downgrade();
+            let handle = handle.clone();
             glib::idle_add_local_once(move || {
-                let page = w
-                    .upgrade()
-                    .and_then(|w| w.child())
-                    .and_then(|all| all.last_child());
-                if let Some(page) = page {
+                if let Some(page) = handle.upgrade().as_ref().and_then(page_below) {
                     page.grab_focus();
                 }
             });
         }
     });
-    folded
 }
 
 #[cfg(test)]
@@ -827,6 +916,21 @@ mod tests {
             );
             assert!(wide >= CLOCK.folded.0, "{width}: {wide}");
         }
+    }
+
+    /// What a page hears from its window's top.
+    #[test]
+    fn what_the_page_hears() {
+        let heard = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        assert_eq!(
+            heard(tab_event(2)),
+            json!({"event": "tab", "data": {"tab": 2}})
+        );
+        assert_eq!(
+            heard(contrast_event(true)),
+            json!({"event": "contrast", "data": {"high": true}})
+        );
+        assert_eq!(heard(contrast_event(false))["data"]["high"], false);
     }
 
     #[test]
