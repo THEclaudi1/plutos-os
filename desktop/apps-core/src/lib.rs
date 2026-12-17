@@ -2,6 +2,7 @@
 
 pub mod appmenu;
 pub mod calc;
+pub mod clock;
 pub mod drafts;
 pub mod files;
 pub mod notes;

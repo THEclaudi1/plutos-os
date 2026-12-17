@@ -401,6 +401,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -2165,6 +2166,8 @@ name = "pikko-apps-core"
 version = "0.1.0"
 dependencies = [
  "chardetng",
+ "chrono",
+ "chrono-tz",
  "encoding_rs",
  "serde",
  "serde_json",
