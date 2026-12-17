@@ -211,5 +211,8 @@ mod tests {
             "view.world",
         ];
         assert_eq!(ids, wanted);
+        // The page takes Ctrl+N as well.
+        let new_alarm = &menu[0].items[0];
+        assert_eq!(new_alarm.shortcut.as_deref(), Some("Ctrl+N"));
     }
 }

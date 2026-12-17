@@ -149,6 +149,8 @@ title_is "Alarm 10" "its new page learns the alarm with its launch"
 rig_assert_eq "$(json_get "$(call '{"call":"app_ready"}')" 'j["ok"]["launch"]')" "{'alarm': None}" "and only once"
 view_is '[t["name"] for t in v["timers"]]' "['Rice', 'Bread']" 5 "what was set meanwhile is there"
 
+rig_assert_eq "$(app_json 's["bridge_errors"]')" 0 "every call was one Clock may make"
+
 # ------------------------------------------------------------- kept
 rig_assert_eq "$(stat -c '%a %n' "$(dirname "$STATE")" "$STATE" | tr '\n' ' ')" "700 $(dirname "$STATE") 600 $STATE " "only the person can read it"
 kill "$APP_PID"
@@ -157,6 +159,5 @@ app_start clock
 rig_wait '[[ "$(app_title)" =~ ^Count\ [0-9]+$ ]]' 30 || rig_assert_eq "$(app_title)" "Count N" "a window without an alarm"
 rig_assert_eq "$(view '[c["name"] for c in v["cities"]], v["stopwatch"]["runs"], len(v["stopwatch"]["laps"])')" "(['Mumbai', 'London'], True, 1)" "the cities and the stopwatch are as they were"
 rig_assert_eq "$(view 'v["stopwatch"]["elapsed_ms"] > 20000')" True "and it went on"
-rig_assert_eq "$(app_json 's["bridge_errors"]')" 0 "every call was one Clock may make"
 
 echo "clock_host ok"

@@ -177,7 +177,7 @@ done
 # after asking); flatpak is (the App Store's Flathub source).
 deps="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
 ! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on snapd: $deps"
-for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex fonts-noto-core libvte-2.91-gtk4-0 tzdata; do
+for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex fonts-noto-core libvte-2.91-gtk4-0 pipewire-bin tzdata wireplumber; do
   grep -q "$want" <<<"$deps" || fail "pikko-apps does not depend on $want: $deps"
 done
 
@@ -249,7 +249,7 @@ out="$(XDG_DATA_HOME="$(mktemp -d)" dbus-run-session -- gdbus call --session --d
 grep -q '"rings":\[\]' <<<"$out" || fail "pikko-ringer answered: $out"
 # What it makes the sound with, what the world clock goes by, and where its cities are from.
 grep -qx 'Exec=pikko-app clock' /usr/share/applications/org.pikkoos.Clock.desktop || fail "the Clock entry's Exec"
-for f in /usr/bin/pw-play /usr/bin/wpctl /usr/share/zoneinfo/Asia/Kolkata /usr/share/doc/pikko-apps/NOTICE-cities; do
+for f in /usr/bin/pw-play /usr/bin/pw-dump /usr/bin/wpctl /usr/share/zoneinfo/Asia/Kolkata /usr/share/doc/pikko-apps/NOTICE-cities; do
   [ -e "$f" ] || fail "$f is missing (Clock)"
 done
 

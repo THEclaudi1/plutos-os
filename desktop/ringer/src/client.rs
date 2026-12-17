@@ -116,20 +116,19 @@ async fn change<T>(
         Ok(ringer) => what(ringer).await,
         Err(e) => Err(e),
     };
-    done.map_err(|e| match e {
-        zbus::Error::MethodError(name, Some(words), _)
-            if matches!(
-                name.as_str(),
-                "org.freedesktop.DBus.Error.Failed" | "org.freedesktop.DBus.Error.InvalidArgs"
-            ) =>
-        {
-            words
-        }
-        e => {
-            eprintln!("the ringer didn't make a change: {e}");
-            NO_ANSWER.to_owned()
-        }
-    })
+    done.map_err(words_of)
+}
+
+/// The ringer's own words when it refused, else that there is no ringer that makes a change. It
+/// refuses with `Failed` or `InvalidArgs`, which zbus gives back as its `fdo` errors.
+fn words_of(e: zbus::Error) -> String {
+    if let zbus::Error::FDO(refused) = &e
+        && let fdo::Error::Failed(words) | fdo::Error::InvalidArgs(words) = refused.as_ref()
+    {
+        return words.clone();
+    }
+    eprintln!("the ringer didn't make a change: {e}");
+    NO_ANSWER.to_owned()
 }
 
 /// Does what a typed sentence asks for; the id of the new alarm or timer.
@@ -353,6 +352,39 @@ async fn ask<T: Said>(ringer: &RingerProxy<'_>) -> zbus::Result<Option<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbus::message::Message;
+
+    /// What comes back from the bus when the ringer refused, or answered with something else.
+    fn reply(name: &str, words: &str) -> zbus::Error {
+        let call = Message::method_call("/org/pikkoos/Ringer1", "PauseTimer")
+            .build(&())
+            .expect("a call");
+        let reply = Message::error(&call.header(), name).build(&(words,));
+        zbus::Error::from(reply.expect("a reply"))
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_ringers_own_words() {
+        let gone = "That one isn't there any more.";
+        let failed = reply("org.freedesktop.DBus.Error.Failed", gone);
+        assert_eq!(words_of(failed), gone);
+        let unclear = reply(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "I didn't get that.",
+        );
+        assert_eq!(words_of(unclear), "I didn't get that.");
+        // No ringer, one that doesn't answer, or an answer that isn't a refusal.
+        for name in [
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NoReply",
+            "org.freedesktop.DBus.Error.UnknownMethod",
+            "org.pikkoos.Ringer1.Error.Other",
+        ] {
+            assert_eq!(words_of(reply(name, "details")), NO_ANSWER, "{name}");
+        }
+        let no_bus = zbus::Error::InputOutput(std::io::Error::other("no bus").into());
+        assert_eq!(words_of(no_bus), NO_ANSWER);
+    }
 
     #[test]
     fn a_question_ends_the_wait_and_nothing_else_does() {
