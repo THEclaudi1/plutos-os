@@ -124,6 +124,8 @@ assets = [
   ["../apps/office/data/templates/essay.pikkodoc", "usr/share/pikko/templates/", "644"],
   ["../apps/photos-core/data/places.bin", "usr/share/pikko/places/", "644"],
   ["../apps/photos-core/data/NOTICE", "usr/share/pikko/places/", "644"],
+  # The cities of Clock are part of the program; this is their credit.
+  ["../apps-core/data/NOTICE", "usr/share/doc/pikko-apps/NOTICE-cities", "644"],
   ["../apps/webapps/data/pikko-web-letter.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
   ["../apps/madeapp/data/pikko-made-app.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
   # The built-in apps' icons, the same drawings the dock and the Apps grid show

@@ -227,6 +227,8 @@ mod tests {
         assert!(lines.len() > 5000, "{}", lines.len());
         let ids: HashSet<u32> = lines.iter().map(|(c, _)| c.id).collect();
         assert_eq!(ids.len(), lines.len(), "no number twice");
+        let shown: HashSet<_> = lines.iter().map(|(c, _)| (c.name, c.country)).collect();
+        assert_eq!(shown.len(), lines.len(), "two that look the same");
         for (c, names) in &lines {
             assert!(!c.name.is_empty() && !c.country.is_empty(), "{c:?}");
             assert!(c.zone.parse::<chrono_tz::Tz>().is_ok(), "{c:?}");
@@ -235,7 +237,7 @@ mod tests {
             assert!(
                 names
                     .split(',')
-                    .all(|n| !n.is_empty() && fold(n) == n && n.len() <= 200),
+                    .all(|n| !n.is_empty() && fold(n) == n && n.chars().count() <= MAX_TYPED),
                 "{names}"
             );
         }
@@ -256,5 +258,26 @@ mod tests {
             let c = find(typed)[0];
             assert_eq!((c.name, c.country, c.zone), (name, country, zone));
         }
+    }
+
+    #[test]
+    fn a_region_tells_two_of_a_name_apart() {
+        let found = find("aurora");
+        let mut zones: Vec<_> = found.iter().map(|c| (c.country, c.zone)).collect();
+        zones.sort_unstable();
+        assert_eq!(
+            zones,
+            [
+                ("Colorado, United States", "America/Denver"),
+                ("Illinois, United States", "America/Chicago"),
+            ]
+        );
+        // And no quarters of a city.
+        let paris = find("paris");
+        assert_eq!((paris[0].name, paris[0].country), ("Paris", "France"));
+        assert!(
+            paris.iter().all(|c| !c.name.contains(char::is_numeric)),
+            "{paris:?}"
+        );
     }
 }
