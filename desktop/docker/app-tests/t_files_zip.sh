@@ -9,7 +9,9 @@
 #     that was picked; a zip that grows huge asks first; other apps reach none
 #     of it; a Word file, which is a zip inside, isn't opened by Files;
 #   - the window closed halfway: the files still come out, a notification says
-#     so, and then Files ends;
+#     so, and then Files ends; the same when it is closed while the zip is only
+#     being read;
+#   - Cancel halfway: it stops at once, and nothing is left;
 #   - killed halfway: what was half-made goes at the next start, and nothing of
 #     the person's own does.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -269,8 +271,61 @@ expect 'notified "Big is ready\."' 20 "a notification says so"
 expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
 
-# ------------------------------------------------------------ killed halfway
+# ------------------------------------------------------------ Cancel halfway
 rm -r "$DOWN/Big"
+# One file and a million links: the list takes a moment to read.
+python3 -I - "$DOWN/Long.zip" <<'PY'
+import struct
+import sys
+import zlib
+
+LINKS = 1_000_000
+DAY = 0x5AEE
+text = b"Found.\n"
+crc = zlib.crc32(text)
+
+
+def entry(name, mode, size=0, crc=0):
+    sizes = (crc, size, size, len(name), 0, 0, 0, 0)
+    return struct.pack("<4s4B4HL2L5H2L", b"PK\1\2", 20, 3, 20, 0, 0, 0, 0, DAY, *sizes, mode << 16, 0) + name
+
+
+items = entry(b"a.txt", 0o100644, len(text), crc) + entry(b"l", 0o120777) * LINKS
+start = 30 * (LINKS + 1) + len(text)
+with open(sys.argv[1], "wb") as z:
+    z.write(struct.pack("<4s5HL2L2H", b"PK\3\4", 20, 0, 0, 0, DAY, crc, len(text), len(text), 5, 0) + b"a.txt" + text)
+    z.seek(start)
+    z.write(items)
+    z.write(struct.pack("<4sQ2H2L4Q", b"PK\6\6", 44, 45, 45, 0, 0, LINKS + 1, LINKS + 1, len(items), start))
+    z.write(struct.pack("<4sLQL", b"PK\6\7", 0, start + len(items), 1))
+    z.write(struct.pack("<4s4H2LH", b"PK\5\6", 0, 0, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0))
+PY
+app_start files
+big="$(token_of Big.zip)"
+long="$(token_of Long.zip)"
+r="$(zip_call files_zip_extract "$big" true)"
+rig_assert_eq "$(kind "$r")" started "Extract anyway, again"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+job="$(json_get "$(call '{"call":"files_jobs"}')" 'j["ok"]["jobs"][0]["job"]')"
+call "{\"call\":\"files_job_cancel\",\"args\":{\"job\":$job}}" >/dev/null
+expect ended 5 "Cancel stops it at once"
+rig_assert_eq "$ENDED" "[('Stopped. Nothing was extracted.', False)]" "and it says so"
+rig_assert_eq "$(parts)$([ -e "$DOWN/Big" ] && echo there)" "" "nothing is left of it"
+
+# ------------------------------------- the window closed while it only reads
+zip_call files_zip_extract "$long" false >"$RIG_OUT/files-zip-long.txt" &
+asking="$!"
+expect '[ -n "$(find "/proc/$APP_PID/fd" -lname "*/Long.zip")" ]' 20 "its list is being read"
+close_windows
+echo "the window closed while the list was $([ -e "/proc/$asking" ] && echo still || echo no longer) being read"
+wait "$asking" || true
+rig_assert_eq "$(kind "$(cat "$RIG_OUT/files-zip-long.txt")")" started "a zip whose window is gone"
+expect 'notified "Long is ready\. .* links were left out\."' 60 "its file comes out all the same"
+rig_assert_eq "$(cat "$DOWN/Long/a.txt")" "Found." "and it is the right one"
+expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+rm -r "$DOWN/Long" "$DOWN/Long.zip"
+
+# ------------------------------------------------------------ killed halfway
 # The person's own, whatever they are called.
 mkdir "$DOWN/Mine.pikko-part" "$DOWN/.Holiday.0123.pikko-part"
 echo mine | tee "$DOWN/Mine.pikko-part/a" >"$DOWN/.Holiday.0123.pikko-part/a"
