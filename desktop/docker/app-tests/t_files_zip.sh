@@ -254,12 +254,15 @@ rig_assert_eq "$(cat "$DOCS/Goa trip/notes.txt")" "Bring the blue towel." "in th
 rig_assert_eq "$([ -e "$DOWN/Goa trip" ] && echo there || echo no)" no "and not beside the zip"
 
 # ----------------------------------------------- the window closed halfway
+idle="$(rig_mem "$APP_PID")"
 r="$(zip_call files_zip_extract "$big" true)"
 rig_assert_eq "$(kind "$r")" started "Extract anyway"
 expect '[ -n "$(parts)" ]' 20 "it begins"
+busy="$(rig_mem "$APP_PID")"
+echo "Files: $idle kB, and $busy kB while 1.5 GB come out" | tee "$RIG_OUT/files-zip-mem.txt"
+[ $((busy - idle)) -lt 51200 ] || rig_assert_eq "$((busy - idle)) kB" "under 50 MB" "what a job takes"
 close_windows
 [ -n "$(parts)" ] || rig_assert_eq "over" "halfway" "the window closed while the files came out"
-echo "extracting 1.5 GB with no window: $(rig_mem "$APP_PID") kB" | tee "$RIG_OUT/files-zip-mem.txt"
 expect '[ -e "$DOWN/Big" ]' 180 "the files still come out"
 rig_assert_eq "$(stat -c %s "$DOWN/Big/zeros")" 1500000000 "all of them"
 expect 'notified "Big is ready\."' 20 "a notification says so"
