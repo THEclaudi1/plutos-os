@@ -152,7 +152,7 @@ rig_assert_eq "$(ringing)" 1 "and it rings on"
 
 # --- larger text and less motion
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
-gsettings set org.gnome.desktop.a11y.interface reduced-motion true
+gsettings set org.gnome.desktop.interface enable-animations false
 lock_start
 lock_wait_covered
 expect_ground "$BLUE" "it still rings"

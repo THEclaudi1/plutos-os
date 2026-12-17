@@ -32,7 +32,7 @@ use pikko_bridge::{Call, Event, LockAuthState, LockCard, NativeSlot, Rect, Ringi
 use pikko_lock::{ask, shellinfo, since, slept};
 use pikko_login::session::{SessionRef, own_session, set_locked_hint};
 use pikko_ringer::client;
-use pikko_shell_core::a11y::{A11Y_SCHEMA, REDUCED_MOTION_KEY, web_zoom_level};
+use pikko_shell_core::a11y::web_zoom_level;
 use pikko_shell_core::agent::AgentClient;
 use pikko_signin_core::slept::held_text;
 use pikko_web_host::password::PasswordField;
@@ -559,21 +559,6 @@ fn in_window(r: Rect, scale: f64) -> Rect {
     }
 }
 
-/// Settings' "Reduce motion" is a key WebKit doesn't know. What it does follow, for a page's
-/// `prefers-reduced-motion`, is GTK's own setting.
-fn follow_reduced_motion() {
-    let source = gio::SettingsSchemaSource::default();
-    let known = source
-        .and_then(|s| s.lookup(A11Y_SCHEMA, true))
-        .is_some_and(|s| s.has_key(REDUCED_MOTION_KEY));
-    if known
-        && gio::Settings::new(A11Y_SCHEMA).boolean(REDUCED_MOTION_KEY)
-        && let Some(gtk) = gtk4::Settings::default()
-    {
-        gtk.set_gtk_enable_animations(false);
-    }
-}
-
 fn make_handler(
     view: glib::WeakRef<WebView>,
     field: PasswordField,
@@ -680,7 +665,6 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
         &css,
         gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
-    follow_reduced_motion();
     let views = match ShellViews::new() {
         Ok(v) => v,
         Err(_) => return fail("web views refused to start"),
