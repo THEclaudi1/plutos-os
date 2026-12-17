@@ -22,9 +22,27 @@ export function useNext(wait: number | null) {
   });
 }
 
+/** Room for the ring around what has the keyboard, which isn't part of it. */
+const RING = 6;
+
 /** One of the three pages: what scrolls, and what stays at the bottom. */
 export function Page({ title, foot, children }: { title: string; foot: ComponentChildren; children: ComponentChildren }) {
   const shown = useRef<HTMLDivElement>(null);
+  // WebKit scrolls what gets the keyboard only up to the edge, so its ring would be cut off there. Once
+  // it has done that, before the next frame, a little more.
+  const reveal = (e: FocusEvent) => {
+    const el = e.target as HTMLElement;
+    const box = shown.current;
+    if (!box || el === box) return;
+    requestAnimationFrame(() => {
+      if (document.activeElement !== el) return;
+      const view = box.getBoundingClientRect();
+      const at = el.getBoundingClientRect();
+      if (at.height + 2 * RING > view.height) return;
+      if (at.top - RING < view.top) box.scrollTop -= view.top - (at.top - RING);
+      else if (at.bottom + RING > view.bottom) box.scrollTop += at.bottom + RING - view.bottom;
+    });
+  };
   const [alone, setAlone] = useState(false);
   const again = useAgain();
   useEffect(() => {
@@ -41,7 +59,14 @@ export function Page({ title, foot, children }: { title: string; foot: Component
       <h1 class="sr-only" tabIndex={-1} data-at="page">
         {title}
       </h1>
-      <div class="shown" ref={shown} tabIndex={alone ? 0 : undefined} role={alone ? "group" : undefined} aria-label={alone ? title : undefined}>
+      <div
+        class="shown"
+        ref={shown}
+        tabIndex={alone ? 0 : undefined}
+        role={alone ? "group" : undefined}
+        aria-label={alone ? title : undefined}
+        onFocusIn={reveal}
+      >
         {children}
       </div>
       {foot && <div class="foot">{foot}</div>}

@@ -49,7 +49,9 @@ async function tabThrough(page: Page) {
   const stops: { name: string; cut: number }[] = [];
   for (;;) {
     await page.keyboard.press("Tab");
-    const stop = await page.evaluate(() => {
+    const stop = await page.evaluate(async () => {
+      // What scrolls has a frame to bring the ring into sight.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const el = document.activeElement;
       if (!el || el === document.body) return null;
       const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
@@ -829,7 +831,8 @@ test("only the answer for what is typed now counts", async ({ page }) => {
   expect(await words(page).isVisible()).toBe(true);
   await wait(0);
   await search(page).fill("Li");
-  await expect(page.getByRole("option")).toHaveText(["Lisbon Portugal", "Lima Peru"]);
+  // Lisbon was added above.
+  await expect(page.getByRole("option")).toHaveText(["Lisbon Portugal, in your list already", "Lima Peru"]);
   await expect(words(page)).toHaveCount(0);
 });
 
