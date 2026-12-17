@@ -193,13 +193,13 @@ fn templates_are_for_everyone_and_name_no_currency() {
 }
 
 /// The grid's columns are all 96 px wide (desktop/ui/src/apps/sheets/types.ts),
-/// about 13 letters: anything longer is cut off with dots.
+/// about 12 letters: anything longer is cut off with dots.
 #[test]
 fn what_a_workbook_says_fits_its_cells() {
     for t in [OfficeTemplate::Invoice, OfficeTemplate::Budget] {
         for c in &workbook(t).sheets[0].cells {
             assert!(
-                c.input.starts_with('=') || c.input.chars().count() <= 14,
+                c.input.starts_with('=') || c.input.chars().count() <= 12,
                 "{}: {:?} is cut off",
                 t.file_name(),
                 c.input

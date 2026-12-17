@@ -145,20 +145,20 @@ def book(title, sheets):
     return {"format_version": 1, "title": title, "sheets": sheets}
 
 
-# Every column in the grid is as wide as about 13 letters, so labels are short.
+# Every column in the grid is as wide as about 12 letters, so labels are short.
 # Money has no sign (Number2): the same sheet works in any currency.
 MONEY = "Number2"
 
 # Invoice
 inv = [cell(0, 0, "Invoice", bold=True),
-       cell(1, 0, "Invoice no."), cell(1, 1, "type a number"),
-       cell(2, 0, "Date"), cell(2, 1, "type the date"),
-       cell(3, 0, "Pay by"), cell(3, 1, "type the date"),
+       cell(1, 0, "Invoice no."), cell(1, 1, "a number"),
+       cell(2, 0, "Date"), cell(2, 1, "the date"),
+       cell(3, 0, "Pay by"), cell(3, 1, "the date"),
        cell(5, 0, "From", bold=True), cell(5, 2, "To", bold=True)]
-for i, what in enumerate(["name", "address", "email"]):
-    inv += [cell(6 + i, 0, f"Your {what}"), cell(6 + i, 2, f"Their {what}")]
+for i, (ours, theirs) in enumerate([("Your name", "Their name"), ("Address", "Address"), ("Email", "Email")]):
+    inv += [cell(6 + i, 0, ours), cell(6 + i, 2, theirs)]
 inv += [cell(10, i, t, bold=True) for i, t in enumerate(["Description", "Quantity", "Price", "Amount"])]
-lines = [("What you sold", "2", "50"), ("What you did", "1", "120"), ("Another item", "3", "15"),
+lines = [("Item or work", "2", "50"), ("Item or work", "1", "120"), ("Item or work", "3", "15"),
          ("", "", ""), ("", "", ""), ("", "", "")]
 for i, (what, qty, price) in enumerate(lines):
     r = 11 + i
@@ -174,7 +174,7 @@ inv += [cell(18, 2, "Subtotal"), cell(18, 3, "=SUM(D12:D17)", MONEY),
 write("invoice.pikkosheet", book("Invoice", [sheet("Invoice", [220, 110, 150, 110], inv)]))
 
 # Budget
-bud = [cell(0, 0, "My budget", bold=True), cell(1, 0, "Month"), cell(1, 1, "type the month"),
+bud = [cell(0, 0, "My budget", bold=True), cell(1, 0, "Month"), cell(1, 1, "the month"),
        cell(3, 0, "Money in", bold=True), cell(3, 1, "Planned", bold=True), cell(3, 2, "Actual", bold=True),
        cell(3, 3, "Difference", bold=True)]
 income = [("Pay", 3000), ("Other income", 200), ("Gifts", 0)]

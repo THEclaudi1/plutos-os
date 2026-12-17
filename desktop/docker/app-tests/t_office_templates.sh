@@ -62,13 +62,30 @@ from_template() {
   rig_assert_eq "$(find "$HOME/Documents" -type f | wc -l)" 0 "opening the $words made no file"
 }
 
-# type_at DOWN RIGHT TEXT: from A1, in the cell that many steps away.
-type_at() {
+# go_to CELL KEY TIMES [KEY TIMES]: presses the arrow keys until CELL is the
+# selected one, as the formula bar names it.
+go_to() {
+  local cell="$1" key n
+  shift
   rig_wait 'has_keys Spreadsheet' 20 || fail_seen "no" "the grid" "the workbook has the keyboard"
-  for _ in $(seq 1 "$1"); do rig_key Down; done
-  for _ in $(seq 1 "$2"); do rig_key Right; done
-  rig_type "$3"
-  rig_key Return
+  while [ "$#" -gt 0 ]; do
+    key="$1" n="$2"
+    shift 2
+    for _ in $(seq 1 "$n"); do
+      rig_key "$key"
+      sleep 0.15
+    done
+  done
+  rig_wait "shows ':Formula bar:$cell '" 10 || fail_seen "another cell" "$cell" "the arrow keys reach it"
+}
+
+# sums WHAT NUMBER…: each number is on screen.
+sums() {
+  local what="$1" sum
+  shift
+  for sum in "$@"; do
+    rig_wait "shows ':$sum'" 20 || fail_seen "not shown" "$sum" "$what"
+  done
 }
 
 from_template letter Letter "Dear (their name),"
@@ -76,26 +93,29 @@ rig_shot template-letter
 from_template CV CV "Education and training"
 rig_shot template-cv
 
-# 2 x 50, 1 x 120 and 3 x 15 with 10% tax; then 4 of the first one (B12).
+# 2 x 50, 1 x 120 and 3 x 15 with 10% tax; then 4 of the first one. (The
+# window shows 14 rows: at the total, the lines still show too.)
 from_template invoice Invoice "Invoice no."
-rig_wait "shows '291.50'" 20 || fail_seen "not shown" "291.50" "the invoice's total"
 rig_shot template-invoice
-type_at 11 1 4
-for sum in 200.00 365.00 36.50 401.50; do
-  rig_wait "shows '$sum'" 20 || fail_seen "not shown" "$sum" "four of the first line: the amount, subtotal, tax and total"
-done
+go_to A22 Down 21
+sums "the invoice's amounts, subtotal, tax and total" 100.00 120.00 45.00 265.00 10.00% 26.50 291.50
+rig_shot template-invoice-total
+go_to B12 Up 10 Right 1
+rig_type 4
+rig_key Return
+sums "four of the first line" 200.00 365.00 36.50 401.50
 rig_wait 'titled "Invoice (not saved) - Office"' 20 || fail_seen "$(app_title)" "Invoice (not saved)" "the edit isn't saved anywhere yet"
 
-# 3200 in, 2500 planned; then 500 is spent on food (C12).
-from_template budget Budget "What is left"
-for sum in 3200.00 2500.00 700.00; do
-  rig_wait "shows '$sum'" 20 || fail_seen "not shown" "$sum" "the budget's sums"
-done
+# 3200 in, 2500 planned; then 500 is spent on food, where 450 was planned.
+from_template budget Budget "Money in"
 rig_shot template-budget
-type_at 11 2 500
-for sum in -50.00 2700.00; do
-  rig_wait "shows '$sum'" 20 || fail_seen "not shown" "$sum" "500 spent on food: over by 50, and what is left"
-done
+go_to A21 Down 20
+sums "the budget's money in and out, and what is left" 3200.00 2500.00 700.00
+rig_shot template-budget-left
+go_to C12 Up 9 Right 2
+rig_type 500
+rig_key Return
+sums "500 spent on food" -50.00 500.00 2700.00
 
 from_template presentation Presentation "Title of your talk"
 rig_shot template-presentation
