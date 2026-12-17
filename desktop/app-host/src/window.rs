@@ -363,6 +363,7 @@ fn title_of(app: AppId) -> &'static str {
         AppId::Camera => "Camera",
         AppId::Settings => "Settings",
         AppId::Office => "Office",
+        AppId::Clock => "Clock",
     }
 }
 
@@ -371,6 +372,7 @@ fn default_size(app: AppId) -> (i32, i32) {
         AppId::Calculator => (380, 600),
         AppId::Convert => (720, 560),
         AppId::HwCheck => (760, 680),
+        AppId::Clock => (560, 704),
         _ => (960, 640),
     }
 }
