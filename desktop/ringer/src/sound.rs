@@ -25,10 +25,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use pikko_apps_core::private;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
-
-use crate::store::write_private;
 
 const GROWS_MS: u64 = 30_000;
 const QUIETEST_DB: f64 = -24.0;
@@ -301,7 +300,7 @@ impl Player {
         // Without the note a crash leaves the sound up. An alarm nobody hears is worse.
         if let Err(e) = serde_json::to_vec(&note)
             .map_err(std::io::Error::from)
-            .and_then(|text| write_private(&self.dir, NOTE, &text))
+            .and_then(|text| private::write(&self.dir.join(NOTE), &text))
         {
             eprintln!("pikko-ringer: the sound level can't be noted: {e}");
         }
