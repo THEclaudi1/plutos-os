@@ -8,6 +8,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -17,7 +18,6 @@ use tempfile::TempDir;
 
 const CHIME: &str = "/usr/share/pikko/sounds/chime.wav";
 const SPEAKERS: &str = "analog-output-speaker";
-const HEADPHONES: &str = "analog-output-headphones";
 
 /// A computer with its outputs. The stand-ins are links, so each test has its own.
 struct Computer(TempDir);
@@ -76,13 +76,7 @@ impl Computer {
     }
 
     fn ringer(&self) -> Sound {
-        let tools = Tools {
-            play: self.path("pw-play"),
-            ctl: self.path("wpctl"),
-            dump: self.path("pw-dump"),
-            chime: PathBuf::from(CHIME),
-        };
-        Sound::start(tools, self.path("clock"))
+        Sound::start(tools(self.0.path()), self.path("clock"))
     }
 
     fn note(&self) -> bool {
@@ -147,6 +141,16 @@ impl Computer {
             );
             sleep(Duration::from_millis(20));
         }
+    }
+}
+
+/// The stand-ins linked into `dir`.
+fn tools(dir: &Path) -> Tools {
+    Tools {
+        play: dir.join("pw-play"),
+        ctl: dir.join("wpctl"),
+        dump: dir.join("pw-dump"),
+        chime: PathBuf::from(CHIME),
     }
 }
 
@@ -350,6 +354,9 @@ fn a_level_that_cant_be_set_is_tried_again_up_and_back() {
     assert_eq!(c.level(""), "0.40 muted");
     assert!(c.sets() >= 4, "asked again: {}", c.read("wpctl.calls"));
     assert_eq!(c.notes().len(), 1, "noted before it was asked, once");
+    // Taken away while a chime plays: a change is made before a chime, in two steps.
+    let n = c.chimes().len();
+    c.wait("another chime", |c| c.chimes().len() > n);
     c.remove("wpctl.stuck");
     c.wait("the sound is up", |c| c.level("") == "0.50");
     assert_eq!(
@@ -370,6 +377,53 @@ fn a_level_that_cant_be_set_is_tried_again_up_and_back() {
     });
 }
 
+/// A raise is two steps, and the card takes the volume and not the mute: the ringer doesn't take
+/// what it did itself for someone else's level, and finishes it when it can.
+#[test]
+fn a_raise_that_took_halfway_is_finished_and_put_back() {
+    let c = Computer::new("0.40", true);
+    c.write("wpctl.stuck", "set-mute");
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("two chimes", |c| c.chimes().len() == 2);
+    assert_eq!(
+        c.level(""),
+        "0.50 muted",
+        "the volume took and the mute didn't"
+    );
+    let n = c.chimes().len();
+    c.wait("another chime", |c| c.chimes().len() > n);
+    c.remove("wpctl.stuck");
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    assert_eq!(
+        c.notes()[0].2,
+        level(40, true),
+        "what it was at first counts"
+    );
+    sound.want(Want::Nothing);
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+}
+
+/// Putting back is two steps too, and the card takes the volume and not the mute: the level
+/// stays noted until the mute takes as well.
+#[test]
+fn a_level_put_back_halfway_is_finished() {
+    let c = Computer::new("0.40", true);
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    c.write("wpctl.stuck", "set-mute");
+    sound.want(Want::Nothing);
+    c.wait("halfway", |c| c.level("") == "0.40");
+    assert!(c.note(), "kept until it is all back");
+    c.remove("wpctl.stuck");
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+}
+
 /// The sound system puts back the level it remembered right after it was turned up, as it may
 /// at signing in: once, it is turned up again. A person who turns it down after that keeps it.
 #[test]
@@ -384,7 +438,9 @@ fn a_level_the_sound_system_puts_back_at_once_is_turned_up_once_more() {
     c.wait("the next chime", |c| c.chimes().len() == 2);
     assert_eq!(c.level(""), "0.50", "up again");
     c.set_level("", "0.40", true);
-    c.wait("two more chimes", |c| c.chimes().len() == 4);
+    c.wait_for(Duration::from_secs(12), "two more chimes", |c| {
+        c.chimes().len() == 4
+    });
     assert_eq!(c.level(""), "0.40 muted");
     drop(sound);
     assert_eq!(c.level(""), "0.40 muted");
@@ -600,9 +656,17 @@ fn ringing_again_after_a_crash_remembers_the_first_level() {
     let c = Computer::new("0.40", true);
     let sound = c.ringer();
     sound.want(Want::Alarm(1));
+    // A ringer in a process of its own, killed as by `kill -9`: it never puts it back.
+    let mut first = Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", "a_ringer_to_kill", "--ignored"])
+        .env(TO_KILL, c.0.path())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("started");
     c.wait("the sound is up", |c| c.level("") == "0.50" && c.note());
-    // As good as `kill -9`: this one never puts it back.
-    std::mem::forget(sound);
+    first.kill().expect("killed");
+    first.wait().expect("ended");
     let again = c.ringer();
     again.want(Want::Alarm(1));
     c.wait("it went down and up again", |c| {
@@ -611,6 +675,70 @@ fn ringing_again_after_a_crash_remembers_the_first_level() {
     c.wait("the sound is up", |c| c.level("") == "0.50" && c.note());
     drop(again);
     assert_eq!(c.level(""), "0.40 muted");
+}
+
+#[test]
+/// Where `a_ringer_to_kill` finds its computer.
+const TO_KILL: &str = "PIKKO_RINGER_TO_KILL";
+
+/// Started by `ringing_again_after_a_crash_remembers_the_first_level`, which kills it.
+#[test]
+#[ignore = "a ringer for another test to kill"]
+fn a_ringer_to_kill() {
+    let Some(dir) = std::env::var_os(TO_KILL).map(PathBuf::from) else {
+        return;
+    };
+    let sound = Sound::start(tools(&dir), dir.join("clock"));
+    sound.want(Want::Alarm(1));
+    sleep(Duration::from_secs(120));
+    drop(sound);
+}
+
+/// Some cards know only steps and make 50% into 47%: what the card made of it is what the
+/// ringer set.
+#[test]
+fn a_raise_the_card_rounds_is_put_back() {
+    let c = Computer::new("0.20", false);
+    c.write("wpctl.rounds", "0.47");
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("the sound is up", |c| c.level("") == "0.47" && c.note());
+    drop(sound);
+    assert_eq!(c.level(""), "0.20");
+}
+
+/// A level above 100% is put back as it was, not to 100%.
+#[test]
+fn a_level_above_all_of_it_is_put_back() {
+    let c = Computer::new("1.20", true);
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    drop(sound);
+    assert_eq!(c.level(""), "1.20 muted");
+}
+
+/// A port or a sign-in brings back the level the sound system stored a moment later: a level
+/// that isn't the one the ringer set is looked at once more before it counts as someone else's.
+#[test]
+fn a_level_seen_in_passing_isnt_taken_for_someone_elses() {
+    let c = Computer::new("0.40", true);
+    c.write_notes(&json!([note(
+        "alsa_output.analog",
+        Some(SPEAKERS),
+        level(40, true),
+        seconds_ago(60)
+    )]));
+    let sound = c.ringer();
+    c.wait("it was looked at", |c| {
+        c.read("wpctl.calls").contains("get-volume")
+    });
+    sleep(Duration::from_millis(500));
+    c.set_level("", "0.50", false);
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+    drop(sound);
 }
 
 #[test]

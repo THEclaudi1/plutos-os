@@ -19,6 +19,11 @@
 //! What a level was is written to `sound.json` before it is changed. It is put back when the alarm
 //! ends, or later when its output or port comes back, unless someone has changed it since. A
 //! ringer that dies in the middle finds the note when it starts again.
+//!
+//! A change takes two steps, the volume and the mute: one that took halfway is the ringer's own,
+//! and finished later. A level that isn't the one the ringer set is looked at once more a moment
+//! later before it counts as someone else's, since a port or a sign-in brings back a stored level
+//! in steps.
 
 use std::fs;
 use std::io::{self, Read};
@@ -103,6 +108,13 @@ pub fn raised(now: Level) -> Option<Level> {
 /// Whether a level that was set to `to` is still that.
 fn same(now: Level, to: Level) -> bool {
     now.muted == to.muted && now.percent.abs_diff(to.percent) <= STEP
+}
+
+/// Whether `now` is made of `from` and `to` alone: a change of two steps, the volume and the
+/// mute, that took halfway, all or not at all.
+fn between(now: Level, from: Level, to: Level) -> bool {
+    let near = |l: Level| now.percent.abs_diff(l.percent) <= STEP;
+    (near(from) || near(to)) && (now.muted == from.muted || now.muted == to.muted)
 }
 
 /// The level in what `wpctl get-volume` says ("Volume: 0.40 [MUTED]").
@@ -252,6 +264,10 @@ struct Note {
     /// Its number while this ringer runs: after that a number may be another output's.
     #[serde(skip)]
     number: Option<String>,
+    /// Seen once at another level than `to`: looked at again before that counts as someone
+    /// else's, since a port or a sign-in brings back a stored level a moment later.
+    #[serde(skip)]
+    differs: bool,
 }
 
 /// What became of a level that was to be put back.
@@ -339,7 +355,8 @@ struct Player {
 impl Player {
     fn run(mut self, told: &Receiver<Want>) {
         let mut want = Want::Nothing;
-        let mut since = Instant::now();
+        // When the chime began to grow: at the first chime, once the sound is seen to.
+        let mut since: Option<Instant> = None;
         // A ringer that died while it rang left the sound up; one that ended checks it was put back.
         self.put_back_all(None, false);
         loop {
@@ -359,12 +376,12 @@ impl Player {
                         // An alarm begins quietly, also after a timer or another alarm, and is
                         // turned up even when an earlier one was turned down again.
                         (_, Want::Alarm(_)) => {
-                            since = Instant::now();
+                            since = None;
                             self.hush();
                             self.heard = None;
                         }
                         (Want::Nothing, Want::Timer) => {
-                            since = Instant::now();
+                            since = None;
                             self.hush();
                         }
                         (_, Want::Timer) => self.put_back_all(None, false),
@@ -386,7 +403,7 @@ impl Player {
                 self.put_back_all(None, false);
             }
             if want != Want::Nothing {
-                self.keep_playing(want, since);
+                self.keep_playing(want, &mut since);
             }
         }
     }
@@ -408,7 +425,7 @@ impl Player {
     }
 
     /// Starts the chime when none is playing.
-    fn keep_playing(&mut self, want: Want, since: Instant) {
+    fn keep_playing(&mut self, want: Want, since: &mut Option<Instant>) {
         if let Some(child) = &mut self.playing {
             let stuck = self.started.is_some_and(|t| t.elapsed() >= PLAY_TAKES);
             if matches!(child.try_wait(), Ok(None)) && !stuck {
@@ -423,7 +440,9 @@ impl Player {
             self.turn_up();
         }
         self.started = Some(Instant::now());
-        let gain = gain(since.elapsed().as_millis() as u64);
+        // Turning the sound up takes a moment first, and the first chime is still the quietest.
+        let begun = *since.get_or_insert_with(Instant::now);
+        let gain = gain(begun.elapsed().as_millis() as u64);
         self.playing = Command::new(&self.tools.play)
             .arg("--volume")
             .arg(format!("{gain:.3}"))
@@ -456,6 +475,10 @@ impl Player {
         let Some((number, output)) = self.output(DEFAULT_OUTPUT) else {
             return; // The sound system doesn't answer yet.
         };
+        // A note for this output learns its number: the output may come back under another one.
+        for note in self.notes.iter_mut().filter(|n| n.output.is(&output)) {
+            note.number = Some(number.clone());
+        }
         let again = match &mut self.heard {
             Some(h) if h.number == number && h.output.alike(&output) => {
                 if !std::mem::take(&mut h.check) {
@@ -484,7 +507,9 @@ impl Player {
             return;
         };
         let noted = self.notes.iter().position(|n| n.output.is(&output));
-        let as_it_was = noted.is_some_and(|i| same(now, self.notes[i].was));
+        // As it was, or as the ringer left it when its change took halfway.
+        let as_it_was =
+            noted.is_some_and(|i| same(now, self.notes[i].was) || same(now, self.notes[i].to));
         if again && !as_it_was {
             return; // Someone turned it down again: that is theirs.
         }
@@ -504,6 +529,7 @@ impl Player {
                     to,
                     at: seconds_now(),
                     number: Some(number.clone()),
+                    differs: false,
                 });
                 if self.notes.len() > MOST_NOTES {
                     self.notes.remove(0);
@@ -514,14 +540,20 @@ impl Player {
             }
         };
         self.set(&number, to);
-        let Some(after) = self.level(&number).filter(|l| raised(*l).is_none()) else {
+        self.notes[i].differs = false;
+        let Some(after) = self.level(&number) else {
             return; // Tried again before the next chime.
         };
-        // What the card made of it. Far from it, it is someone else's level: not put back then.
+        // What the card made of it, or of a change that took halfway (the volume and not the
+        // mute, or the other way round): the ringer's doing. Far from both, it is someone else's
+        // level: not put back then.
         let rounded = after.muted == to.muted && after.percent.abs_diff(to.percent) <= ROUNDS;
-        if rounded && self.notes[i].to != after {
+        if (rounded || between(after, self.notes[i].was, to)) && self.notes[i].to != after {
             self.notes[i].to = after;
             self.write_notes();
+        }
+        if raised(after).is_some() {
+            return; // Tried again before the next chime.
         }
         self.heard = Some(Heard {
             number,
@@ -551,8 +583,12 @@ impl Player {
                     kept.push(note);
                     continue;
                 }
-                match self.put_back(&mut note, &mut default) {
-                    Back::Later => kept.push(note),
+                let to = note.to;
+                match self.put_back(&mut note, &mut default, last) {
+                    Back::Later => {
+                        changed |= note.to != to;
+                        kept.push(note);
+                    }
                     Back::Set if last => kept.push(note),
                     Back::Set | Back::Left => changed = true,
                 }
@@ -571,8 +607,14 @@ impl Player {
         }
     }
 
-    /// `default` is the output that plays now, asked once for all the notes.
-    fn put_back(&self, note: &mut Note, default: &mut Option<Option<(String, Output)>>) -> Back {
+    /// `default` is the output that plays now, asked once for all the notes. `last`: the ringer
+    /// ends, and doesn't look again.
+    fn put_back(
+        &self,
+        note: &mut Note,
+        default: &mut Option<Option<(String, Output)>>,
+        last: bool,
+    ) -> Back {
         let Some((number, output)) = default.get_or_insert_with(|| self.output(DEFAULT_OUTPUT))
         else {
             return Back::Later; // Without a sound system nothing is known.
@@ -590,11 +632,20 @@ impl Player {
             return Back::Later;
         };
         if !same(now, note.to) {
-            return Back::Left;
+            if last || std::mem::replace(&mut note.differs, true) {
+                return Back::Left;
+            }
+            return Back::Later;
         }
+        note.differs = false;
         self.set(&number, note.was);
         match self.level(&number) {
             Some(after) if same(after, note.was) => Back::Set,
+            // Not at all, or halfway: still the ringer's doing, finished later.
+            Some(after) if between(after, note.was, note.to) => {
+                note.to = after;
+                Back::Later
+            }
             _ => Back::Later,
         }
     }
@@ -602,18 +653,17 @@ impl Player {
     /// Which output `which` is (`@DEFAULT_AUDIO_SINK@` or a number): its number, and what stays.
     fn output(&self, which: &str) -> Option<(String, Output)> {
         let found = inspected(&self.ctl(&["inspect", which])?)?;
-        let route = match &found.card {
-            None => None,
-            Some(card) => {
-                let dump = run(
-                    &self.tools.dump,
-                    &[card.0.as_str()],
-                    DUMP_SAYS,
-                    self.deadline(),
-                )?;
-                route_in(&dump, card)?
-            }
-        };
+        // Which port plays. Unknown when pw-dump can't tell: an alarm is turned up all the same,
+        // and only a note that doesn't know its port either is this output's.
+        let route = found.card.as_ref().and_then(|card| {
+            let dump = run(
+                &self.tools.dump,
+                &[card.0.as_str()],
+                DUMP_SAYS,
+                self.deadline(),
+            )?;
+            route_in(&dump, card)?
+        });
         Some((
             found.number,
             Output {
@@ -629,7 +679,8 @@ impl Player {
 
     fn set(&self, number: &str, to: Level) {
         let percent = format!("{}%", to.percent);
-        let volume = ["set-volume", number, percent.as_str(), "-l", "1.0"];
+        // No limit: a level above 100% is put back as it was.
+        let volume = ["set-volume", number, percent.as_str()];
         let mute = ["set-mute", number, if to.muted { "1" } else { "0" }];
         // Never louder than meant, not even for a moment.
         if to.muted {
@@ -748,6 +799,18 @@ fn seconds_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_that_took_halfway_is_told_from_someone_elses() {
+        let level = |percent, muted| Level { percent, muted };
+        let (was, to) = (level(40, true), level(50, false));
+        for ours in [was, to, level(50, true), level(40, false), level(51, false)] {
+            assert!(between(ours, was, to), "{ours:?}");
+        }
+        for theirs in [level(30, false), level(45, true), level(70, false)] {
+            assert!(!between(theirs, was, to), "{theirs:?}");
+        }
+    }
 
     #[test]
     fn it_grows_for_thirty_seconds() {

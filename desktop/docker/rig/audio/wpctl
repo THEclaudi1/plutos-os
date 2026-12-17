@@ -9,11 +9,13 @@ while it is the default, 61 is gone; $RIG_OUT/wpctl.gone.61 takes 61 away too.
 "headphones" in $RIG_OUT/wpctl.route plugs headphones into 57's card: 57 then
 plays through them, at a level of their own (pw-dump 45 says which port
 plays). $RIG_OUT/wpctl.down stands for a sound system that isn't running:
-every call fails; $RIG_OUT/wpctl.stuck for one that refuses every change.
+every call fails; $RIG_OUT/wpctl.stuck for one that refuses every change,
+or only the one it holds ("set-mute" or "set-volume").
 
 - get-volume OUTPUT prints the volume set last (0.40 at first), with
   " [MUTED]" while muted;
-- set-volume OUTPUT N% -l 1.0 sets it;
+- set-volume OUTPUT N% [-l 1.0] sets it, to 100% at most with -l 1.0; a card
+  that knows only steps makes 50% into what $RIG_OUT/wpctl.rounds holds;
 - set-mute OUTPUT toggle|0|1;
 - inspect OUTPUT prints the output's number, name and card, as wpctl does;
 - set-default ID accepts the ids pw-dump lists (57, 61, 70);
@@ -73,19 +75,20 @@ def files(output):
     return "wpctl.volume" + end, os.path.join(out, "wpctl.muted" + end)
 
 
-def change():
-    if os.path.exists(os.path.join(out, "wpctl.stuck")):
+def change(command):
+    stuck = read("wpctl.stuck", None)
+    if stuck is not None and stuck in ("", command):
         sys.exit(1)
 
 
-percent = len(args) == 5 and args[0] == "set-volume" and args[3:] == ["-l", "1.0"] \
+percent = len(args) in (3, 5) and args[0] == "set-volume" and args[3:] in ([], ["-l", "1.0"]) \
     and args[2].endswith("%") and args[2][:-1].isdigit()
 if len(args) == 2 and args[0] == "get-volume":
     volume, muted = files(args[1])
     print(f"Volume: {read(volume, '0.40')}" + (" [MUTED]" if os.path.exists(muted) else ""))
 elif len(args) == 3 and args[0] == "set-mute" and args[2] in ("toggle", "0", "1"):
     _, muted = files(args[1])
-    change()
+    change(args[0])
     mute = not os.path.exists(muted) if args[2] == "toggle" else args[2] == "1"
     if mute:
         open(muted, "w").close()
@@ -104,8 +107,12 @@ elif percent and args[1] == "80":
     pass
 elif percent:
     volume, _ = files(args[1])
-    change()
+    change(args[0])
+    value = int(args[2][:-1]) / 100
+    if len(args) == 5:
+        value = min(value, 1.0)
+    rounds = read("wpctl.rounds", None)
     with open(os.path.join(out, volume), "w") as f:
-        f.write(f"{int(args[2][:-1]) / 100:.2f}\n")
+        f.write((rounds if rounds and args[2] == "50%" else f"{value:.2f}") + "\n")
 else:
     sys.exit(2)
