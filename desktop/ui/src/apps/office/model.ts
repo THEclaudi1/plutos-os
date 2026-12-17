@@ -31,12 +31,12 @@ export interface Template {
 /** "From a template", in the order Home shows them. The files are in the
  * package (apps/office/data/templates); the host opens them, not the page. */
 export const TEMPLATES: readonly Template[] = [
-  { id: "letter", kind: "doc", name: "Letter", hint: "Ask, thank or complain" },
-  { id: "cv", kind: "doc", name: "CV", hint: "Experience and skills" },
-  { id: "invoice", kind: "sheet", name: "Invoice", hint: "Lines, tax and total" },
-  { id: "budget", kind: "sheet", name: "Budget", hint: "Money in and money out" },
-  { id: "presentation", kind: "slides", name: "Presentation", hint: "Nine slides for a talk" },
-  { id: "essay", kind: "doc", name: "Essay", hint: "Arguments and conclusion" },
+  { id: "letter", kind: "doc", name: "Letter", hint: "Ask or thank" },
+  { id: "cv", kind: "doc", name: "CV", hint: "Work and skills" },
+  { id: "invoice", kind: "sheet", name: "Invoice", hint: "Lines, tax, total" },
+  { id: "budget", kind: "sheet", name: "Budget", hint: "Money in and out" },
+  { id: "presentation", kind: "slides", name: "Presentation", hint: "Nine slides" },
+  { id: "essay", kind: "doc", name: "Essay", hint: "Make a case" },
 ];
 
 /** The most files open at once. Each editor is a page of its own, and the

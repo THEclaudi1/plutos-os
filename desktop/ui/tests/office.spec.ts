@@ -178,6 +178,20 @@ test("From a template: each one opens a new untitled file in the right editor", 
   expect(await serious(page)).toEqual([]);
 });
 
+test("each template's name and hint can be read whole in a small window", async ({ page }) => {
+  await mount(page);
+  // Office's window opens at 960 by 640 on a 1440 by 900 screen.
+  await page.setViewportSize({ width: 960, height: 640 });
+  const cut = await page.locator(".template").evaluateAll((cards) =>
+    cards.flatMap((card) =>
+      [...card.querySelectorAll<HTMLElement>(".template-name, .template-hint")]
+        .filter((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight || e.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom)
+        .map((e) => e.textContent),
+    ),
+  );
+  expect(cut).toEqual([]);
+});
+
 test("the plus makes Home show", async ({ page }) => {
   await mount(page);
   await newSheet(page);
