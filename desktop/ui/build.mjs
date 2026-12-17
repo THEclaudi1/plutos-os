@@ -40,6 +40,7 @@ const TITLES = {
   // The apps' (dist/apps/<name>).
   calculator: "Calculator",
   camera: "Camera",
+  clock: "Clock",
   docs: "Docs",
   files: "Files",
   music: "Music",

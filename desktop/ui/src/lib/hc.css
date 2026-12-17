@@ -22,6 +22,8 @@
   --quiet: var(--ink);
   --hairline: var(--ink);
   --edge: var(--ink);
+  --chosen: var(--page);
+  --switch-off: var(--ink);
 }
 
 [data-reduce-motion] *,

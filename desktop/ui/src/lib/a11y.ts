@@ -20,3 +20,12 @@ export function applyA11y(d: A11y) {
   const scale = Number.isFinite(d.text_scale) ? Math.min(MAX_SCALE, Math.max(MIN_SCALE, d.text_scale)) : 1;
   root.style.setProperty("--text-scale", String(scale));
 }
+
+/** For an app's page, which is sent no `a11y` event: high contrast as the system has it. Its text
+ * grows with WebKit's own zoom, and app.css stops what moves. */
+export function followContrast() {
+  const more = window.matchMedia("(prefers-contrast: more)");
+  const set = () => document.documentElement.toggleAttribute("data-hc", more.matches);
+  more.addEventListener("change", set);
+  set();
+}
