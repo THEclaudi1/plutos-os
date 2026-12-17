@@ -654,8 +654,6 @@ fn an_old_note_is_dropped_and_no_more_than_eight_are_kept() {
 #[test]
 fn ringing_again_after_a_crash_remembers_the_first_level() {
     let c = Computer::new("0.40", true);
-    let sound = c.ringer();
-    sound.want(Want::Alarm(1));
     // A ringer in a process of its own, killed as by `kill -9`: it never puts it back.
     let mut first = Command::new(std::env::current_exe().expect("this program"))
         .args(["--exact", "a_ringer_to_kill", "--ignored"])
@@ -677,7 +675,6 @@ fn ringing_again_after_a_crash_remembers_the_first_level() {
     assert_eq!(c.level(""), "0.40 muted");
 }
 
-#[test]
 /// Where `a_ringer_to_kill` finds its computer.
 const TO_KILL: &str = "PIKKO_RINGER_TO_KILL";
 
