@@ -1,0 +1,630 @@
+// The accessibility pass (Task 31, design 9.2.16) over every surface the
+// shell shows:
+// - axe finds nothing serious or critical, with high contrast off and on;
+// - the host's `a11y` event sets `data-hc`, `data-reduce-motion` and the
+//   root font scale, and takes them away again;
+// - high contrast: every piece of text is at least 7:1 against the solid
+//   colour behind it;
+// - reduced motion: every transition and animation lasts 0s;
+// - text scale: every piece of text grows with the scale;
+// - each surface's main flow is done with keys only, and focus comes back
+//   where it was after Esc.
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { AppGroup } from "../src/gen/AppGroup";
+import type { Call } from "../src/gen/Call";
+import type { Event } from "../src/gen/Event";
+import type { NotificationView } from "../src/gen/NotificationView";
+import type { PowerView } from "../src/gen/PowerView";
+import type { ResultGroup } from "../src/gen/ResultGroup";
+import { calls, clearCalls, emit, mount, type MountOptions } from "./harness";
+
+// ---------------------------------------------------------------- fixtures
+
+const ID = "6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d";
+const CHANGE = "0b7a3e21-5c4d-4e6f-9a8b-1c2d3e4f5a6b";
+
+const BAR: Event = {
+  event: "menu_bar",
+  data: {
+    front_app: "Firefox",
+    front_detail: "firefox_firefox · Plutos OS",
+    clock: "Fri 27 Nov  10:42",
+    wifi: { ssid: "Home", strength: 74 },
+    network: "wifi",
+    battery: { percent: 82, charging: false },
+  },
+};
+const INDICATOR: Event = { event: "indicator", data: { state: { kind: "device", label: "AI on device" } } };
+
+const DOCK: Event = {
+  event: "dock",
+  data: {
+    pinned: [
+      { desktop_id: "firefox_firefox.desktop", name: "Firefox", detail: null, windows: [3], active_window: 3 },
+      { desktop_id: "org.gnome.Nautilus.desktop", name: "Files", detail: null, windows: [], active_window: null },
+    ],
+    running: [],
+  },
+};
+const APPROVAL: Event = {
+  event: "agent_card",
+  data: {
+    kind: "needs_approval",
+    id: ID,
+    summary: "I'll free up 22 GB. This is exactly what goes.",
+    details: ["Old installers in Downloads (14 files), 11.8 GB", "Browser cache, 6.1 GB"],
+    not_run: ["Move old photos to the external drive"],
+    approve_label: "Free up 22 GB",
+    place: "device",
+  },
+};
+const DONE: Event = {
+  event: "agent_card",
+  data: { kind: "done", message: "Done. 22 GB is free.", place: "device", change_id: CHANGE },
+};
+
+const CONTROL: Event = {
+  event: "control",
+  data: {
+    opened: true,
+    bluetooth: true,
+    focus: false,
+    night_light: false,
+    brightness: 70,
+    volume: 40,
+    outputs: [
+      { node: 57, name: "Speakers", default: true },
+      { node: 61, name: "HDMI", default: false },
+    ],
+    device_only: false,
+  },
+};
+const WIFI = {
+  enabled: true,
+  available: true,
+  switched_off: false,
+  networks: [
+    { token: "w1-0", ssid: "Home-5G", strength: 74, secure: true, active: true },
+    { token: "w1-1", ssid: "Library", strength: 40, secure: false, active: false },
+  ],
+};
+const TIERS = [
+  { kind: "just_does_it", label: "Just does it", actions: ["Volume and sound", "Wi-Fi"] },
+  { kind: "asks_first", label: "Asks first", actions: ["Deleting files"] },
+  { kind: "only_you", label: "Only you", actions: ["Passwords"] },
+];
+
+const MAIL: NotificationView = {
+  id: 4,
+  app: "Mail",
+  summary: "New mail from Asha",
+  body: "Lunch at 1?\nBring the slides.",
+  actions: [
+    { action: "archive", label: "Archive" },
+    { action: "reply", label: "Reply" },
+  ],
+  clickable: true,
+};
+const FILES: NotificationView = {
+  id: 5,
+  app: "Files",
+  summary: "Copied 3 files",
+  body: "To Documents",
+  actions: [],
+  clickable: false,
+};
+const HISTORY: AppGroup[] = [
+  { app: "Mail", notifications: [MAIL] },
+  { app: "Files", notifications: [FILES] },
+];
+
+const GROUPS: ResultGroup[] = [
+  {
+    kind: "apps",
+    items: [
+      { token: "t-app", title: "TestApp", detail: "Application", open_with: [], copyable: false, pinnable: true },
+      { token: "t-edit", title: "Text Editor", detail: "Application", open_with: [], copyable: false, pinnable: false },
+    ],
+  },
+  {
+    kind: "files",
+    items: [
+      {
+        token: "t-notes",
+        title: "test notes.txt",
+        detail: "~/Documents",
+        open_with: [{ desktop_id: "org.gnome.TextEditor.desktop", name: "Text Editor" }],
+        copyable: true,
+        pinnable: false,
+      },
+    ],
+  },
+];
+const results = (groups: ResultGroup[], query_id: number): Event => ({ event: "results", data: { query_id, groups } });
+
+const ASK_SHUT_DOWN: PowerView = { action: "shut_down", ask: true, apps: [], more: 0, busy: [], update: false };
+const STILL_OPEN: PowerView = {
+  action: "shut_down",
+  ask: false,
+  apps: ["TestApp", "Text Editor"],
+  more: 0,
+  busy: ["Firefox is downloading"],
+  update: true,
+};
+
+const WALLPAPER: Event = {
+  event: "wallpaper",
+  data: {
+    opened: true,
+    choices: ["sunrise", "dawn", "night", "monsoon"],
+    screens: [
+      { output: "HEADLESS-1", label: "laptop screen", current: "dawn" },
+      { output: "HEADLESS-2", label: "DELL U2720Q", current: "sunrise" },
+    ],
+  },
+};
+
+type Fixture = {
+  name: string;
+  surface: string;
+  events: Event[];
+  opts?: MountOptions;
+  /** Waits until the surface shows everything it will. */
+  settle?: (page: Page) => Promise<void>;
+};
+
+const armed = (page: Page) => page.waitForTimeout(700);
+
+/** Every surface the shell shows, as the host opens it. */
+const FIXTURES: Fixture[] = [
+  { name: "menu bar", surface: "menubar", events: [BAR, INDICATOR], opts: { query: "?output=HEADLESS-1" } },
+  {
+    name: "menu bar, menu open",
+    surface: "menubar",
+    events: [BAR, INDICATOR],
+    settle: async (page) => {
+      await emit(page, { event: "keyboard_focus" });
+      await page.keyboard.press("ArrowDown");
+      await expect(page.getByRole("menu", { name: "Plutos menu" })).toBeVisible();
+    },
+  },
+  { name: "dock", surface: "dock", events: [DOCK, INDICATOR] },
+  {
+    name: "dock, approval",
+    surface: "dock",
+    events: [DOCK, INDICATOR, APPROVAL],
+    settle: async (page) => {
+      await expect(page.locator('[data-part="card"]')).toHaveAttribute("data-armed", "true");
+    },
+  },
+  {
+    name: "dock, done",
+    surface: "dock",
+    events: [DOCK, INDICATOR, DONE],
+    settle: async (page) => {
+      await expect(page.locator('[data-part="card"]')).toHaveAttribute("data-armed", "true");
+    },
+  },
+  {
+    name: "control centre",
+    surface: "control",
+    events: [CONTROL],
+    opts: { replies: { net_wifi_list: { ok: WIFI }, agent_tiers: { ok: TIERS } } },
+    settle: async (page) => {
+      await expect(page.getByRole("region", { name: "What the AI does without asking" })).toContainText("Only you");
+    },
+  },
+  { name: "banners", surface: "banners", events: [{ event: "banners", data: [MAIL, FILES] }] },
+  { name: "notification history", surface: "history", events: [{ event: "history", data: HISTORY }] },
+  { name: "osd", surface: "osd", events: [{ event: "osd", data: { kind: "volume", percent: 45 } }] },
+  {
+    name: "command bar",
+    surface: "cmdbar",
+    events: [results([], 0)],
+    settle: async (page) => {
+      await page.getByRole("combobox", { name: "Search" }).fill("te");
+      await emit(page, results(GROUPS, 3));
+      await expect(page.getByRole("option")).toHaveCount(3);
+    },
+  },
+  {
+    name: "power question",
+    surface: "dialog",
+    events: [{ event: "power", data: ASK_SHUT_DOWN }],
+    opts: { query: "?kind=power" },
+    settle: armed,
+  },
+  {
+    name: "power, still open",
+    surface: "dialog",
+    events: [{ event: "power", data: STILL_OPEN }],
+    opts: { query: "?kind=power" },
+    settle: armed,
+  },
+  { name: "restart toast", surface: "dialog", events: [], opts: { query: "?kind=restart" } },
+  {
+    name: "first-plug card",
+    surface: "dialog",
+    events: [{ event: "first_plug", data: { head: "DP-1", label: "DELL U2720Q", side: "right", main: false } }],
+  },
+  {
+    name: "unplug toast",
+    surface: "dialog",
+    events: [{ event: "toast", data: { text: "3 windows moved to the laptop screen" } }],
+    opts: { query: "?kind=toast" },
+  },
+  { name: "wallpaper picker", surface: "wallpaper", events: [WALLPAPER] },
+];
+
+async function open(page: Page, f: Fixture) {
+  await mount(page, f.surface, f.events, f.opts);
+  await f.settle?.(page);
+}
+
+const a11y = (high_contrast: boolean, reduce_motion: boolean, text_scale: number): Event => ({
+  event: "a11y",
+  data: { high_contrast, reduce_motion, text_scale },
+});
+
+async function serious(page: Page) {
+  const r = await new AxeBuilder({ page }).analyze();
+  return r.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+}
+
+async function made(page: Page, name: Call["call"]) {
+  return (await calls(page)).filter((c) => c.call === name);
+}
+
+/** Presses Tab (at most `max` times) until `target` has the focus. */
+async function tabTo(page: Page, target: Locator, max = 20) {
+  for (let i = 0; i < max; i++) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  await expect(target).toBeFocused();
+}
+
+/**
+ * Text on the page that is too faint: every visible element with text of
+ * its own (and every field with a value), its colour against the solid
+ * colour behind it (translucent backgrounds laid over it), below `min`.
+ * Text with no solid colour anywhere behind it fails too. Controls that
+ * are unavailable (`disabled`, `aria-disabled`) are left out, as WCAG does.
+ */
+function faintText(page: Page, min: number) {
+  return page.evaluate((min) => {
+    type RGBA = [number, number, number, number];
+    const parse = (c: string): RGBA | null => {
+      const m = /rgba?\(([^)]+)\)/.exec(c);
+      if (!m) return null;
+      const p = m[1]!.split(/[ ,/]+/).filter(Boolean).map(Number);
+      return [p[0]!, p[1]!, p[2]!, p.length > 3 ? p[3]! : 1];
+    };
+    const over = (top: RGBA, under: RGBA): RGBA => {
+      const a = top[3];
+      return [
+        top[0] * a + under[0] * (1 - a),
+        top[1] * a + under[1] * (1 - a),
+        top[2] * a + under[2] * (1 - a),
+        1,
+      ];
+    };
+    const lum = (c: RGBA) => {
+      const ch = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+    };
+    const ratio = (a: RGBA, b: RGBA) => {
+      const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x) as [number, number];
+      return (hi + 0.05) / (lo + 0.05);
+    };
+    /** The colour behind `el`: its own and its ancestors' backgrounds,
+     * laid over the nearest solid one. */
+    const behind = (el: Element): RGBA | null => {
+      const layers: RGBA[] = [];
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = parse(getComputedStyle(e).backgroundColor);
+        if (c && c[3] > 0) {
+          layers.push(c);
+          if (c[3] >= 1) {
+            return layers.reduceRight<RGBA | null>((under, top) => (under ? over(top, under) : top), null);
+          }
+        }
+      }
+      return null;
+    };
+    const visible = (el: Element) => {
+      const s = getComputedStyle(el);
+      if (s.visibility !== "visible" || Number(s.opacity) === 0) return false;
+      // Text for screen readers only (clipped to a pixel) isn't shown.
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1 && !el.closest("[aria-hidden=true]");
+    };
+    const out: string[] = [];
+    for (const el of Array.from(document.body.querySelectorAll("*"))) {
+      const own = Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "");
+      const field = (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) && el.value !== "";
+      if (!(own || field) || !visible(el)) continue;
+      if (el.closest("[disabled], [aria-disabled=true]")) continue;
+      const fg = parse(getComputedStyle(el).color);
+      const bg = behind(el);
+      const what = `${el.tagName.toLowerCase()}${el.className ? `.${String(el.className).split(" ").join(".")}` : ""} "${(el.textContent ?? (el as HTMLInputElement).value).trim().slice(0, 30)}"`;
+      if (!fg || !bg) {
+        out.push(`${what}: no solid colour behind it`);
+        continue;
+      }
+      const r = ratio(over(fg, bg), bg);
+      if (r < min) out.push(`${what}: ${r.toFixed(2)}:1`);
+    }
+    return out;
+  }, min);
+}
+
+/** Every element (and its ::before and ::after) whose transitions or
+ * animations take time. */
+function moving(page: Page) {
+  return page.evaluate(() => {
+    const out: string[] = [];
+    const long = (v: string) => v.split(",").some((d) => Number.parseFloat(d) > 0);
+    for (const el of Array.from(document.querySelectorAll("*"))) {
+      for (const pseudo of [null, "::before", "::after"]) {
+        const s = getComputedStyle(el, pseudo);
+        if (long(s.transitionDuration) || (s.animationName !== "none" && long(s.animationDuration))) {
+          out.push(`${el.tagName.toLowerCase()}.${String(el.className)}${pseudo ?? ""}`);
+        }
+      }
+    }
+    return out;
+  });
+}
+
+/** The font size of every visible piece of text, in page order. */
+function textSizes(page: Page) {
+  return page.evaluate(() =>
+    Array.from(document.body.querySelectorAll("*"))
+      .filter(
+        (el) =>
+          Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "") &&
+          el.getBoundingClientRect().width > 0,
+      )
+      .map((el) => ({
+        what: `${el.tagName.toLowerCase()} "${el.textContent!.trim().slice(0, 30)}"`,
+        px: Number.parseFloat(getComputedStyle(el).fontSize),
+      })),
+  );
+}
+
+// --------------------------------------------------------- every surface
+
+for (const f of FIXTURES) {
+  test(`axe, plain and high contrast: ${f.name}`, async ({ page }) => {
+    await open(page, f);
+    expect(await serious(page)).toEqual([]);
+    await emit(page, a11y(true, false, 1));
+    expect(await serious(page)).toEqual([]);
+  });
+
+  test(`high contrast is at least 7:1: ${f.name}`, async ({ page }) => {
+    await open(page, f);
+    await emit(page, a11y(true, false, 1));
+    await expect(page.locator("html")).toHaveAttribute("data-hc", "");
+    expect(await faintText(page, 7)).toEqual([]);
+  });
+
+  test(`reduced motion stops every transition: ${f.name}`, async ({ page }) => {
+    await open(page, f);
+    await emit(page, a11y(false, true, 1));
+    await expect(page.locator("html")).toHaveAttribute("data-reduce-motion", "");
+    expect(await moving(page)).toEqual([]);
+  });
+
+  test(`text scale grows every piece of text: ${f.name}`, async ({ page }) => {
+    await open(page, f);
+    await emit(page, a11y(false, false, 1));
+    const before = await textSizes(page);
+    expect(before.length).toBeGreaterThan(0);
+    await emit(page, a11y(false, false, 1.5));
+    await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("24px");
+    const after = await textSizes(page);
+    const wrong = before
+      .map((b, i) => ({ ...b, now: after[i]?.px ?? 0 }))
+      .filter((b) => Math.abs(b.now - b.px * 1.5) > 0.05)
+      .map((b) => `${b.what}: ${b.px}px -> ${b.now}px`);
+    expect(wrong).toEqual([]);
+  });
+}
+
+test("the a11y event sets the page's switches, and takes them away again", async ({ page }) => {
+  await mount(page, "dock", [DOCK, INDICATOR]);
+  const html = page.locator("html");
+  await emit(page, a11y(true, true, 2));
+  await expect(html).toHaveAttribute("data-hc", "");
+  await expect(html).toHaveAttribute("data-reduce-motion", "");
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+  await emit(page, a11y(false, false, 1));
+  await expect(html).not.toHaveAttribute("data-hc");
+  await expect(html).not.toHaveAttribute("data-reduce-motion");
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("16px");
+  // Out of range (the host clamps it too): never below 0.5 or above 3.
+  await emit(page, a11y(false, false, 40));
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("48px");
+});
+
+// ------------------------------------------------- keyboard-only flows
+
+test("keyboard only: the menu bar's menu, and focus back after Esc", async ({ page }) => {
+  await mount(page, "menubar", [BAR, INDICATOR], {
+    replies: { shell_open: { ok: { name: "Plutos OS preview on Ubuntu 26.04 LTS", version: "0.1.0" } } },
+  });
+  const mark = page.getByRole("button", { name: "Plutos menu" });
+  await emit(page, { event: "keyboard_focus" });
+  await expect(mark).toBeFocused();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", { name: "Plutos menu" });
+  await expect(menu.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const card = page.getByRole("dialog", { name: "About Plutos OS" });
+  await expect(card).toBeVisible();
+  // The bar holds the keyboard the host gave it (Super+M): Esc closes the
+  // card and gives the keyboard back to the app it came from.
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  expect(await made(page, "surface_release_keyboard")).toHaveLength(1);
+  await expect(mark).not.toBeFocused();
+  // Not held (Tab from the bar itself): Esc closes the card and the focus
+  // is back on the Pikko menu.
+  await page.keyboard.press("Tab");
+  await expect(mark).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(card).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(card).toBeHidden();
+  await expect(mark).toBeFocused();
+  // Restart from the keyboard asks the host once.
+  await clearCalls(page);
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "About this computer" })).toBeFocused();
+  // Settings, App store, Force quit, Sleep, then Restart.
+  for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", { name: "Restart" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await made(page, "power_request")).toEqual([{ call: "power_request", args: { action: "restart" } }]);
+});
+
+test("keyboard only: the dock's ask, its approval, and focus back after Esc", async ({ page }) => {
+  await mount(page, "dock", [DOCK, INDICATOR]);
+  const ask = page.getByRole("textbox", { name: "Ask the computer" });
+  await emit(page, { event: "ask_bar_focus", data: { placeholder: "Ask your computer anything" } });
+  await expect(ask).toBeFocused();
+  await page.keyboard.type("free up space");
+  await page.keyboard.press("Enter");
+  expect(await made(page, "agent_ask")).toEqual([{ call: "agent_ask", args: { text: "free up space" } }]);
+  await emit(page, APPROVAL);
+  const card = page.locator('[data-part="card"]');
+  await expect(card).toHaveAttribute("data-armed", "true");
+  const approve = page.getByRole("button", { name: "Free up 22 GB" });
+  await tabTo(page, approve);
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => made(page, "agent_approve")).toEqual([{ call: "agent_approve", args: { id: ID } }]);
+  await emit(page, DONE);
+  await expect(card).toContainText("Done. 22 GB is free.");
+  await tabTo(page, card.getByRole("button", { name: "Undo" }));
+  // The dock holds the keyboard the host gave it (Super): Esc closes the
+  // card and gives the keyboard back to the app it came from.
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  expect(await made(page, "surface_release_keyboard")).toHaveLength(1);
+  // Not held (the card reached by Tab): Esc closes it and the focus is
+  // back in the ask bar.
+  await emit(page, { event: "keyboard_released" });
+  await emit(page, DONE);
+  await expect(card).toHaveAttribute("data-armed", "true");
+  await ask.focus();
+  await tabTo(page, card.getByRole("button", { name: "Undo" }));
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(ask).toBeFocused();
+});
+
+test("keyboard only: the control centre's slider, and Esc closes", async ({ page }) => {
+  await mount(page, "control", [CONTROL], { replies: { net_wifi_list: { ok: WIFI }, agent_tiers: { ok: TIERS } } });
+  const sound = page.getByRole("slider", { name: "Sound" });
+  await tabTo(page, sound);
+  await clearCalls(page);
+  await page.keyboard.press("ArrowRight");
+  await expect(sound).toHaveAttribute("aria-valuenow", "45");
+  await expect(sound).toHaveAttribute("aria-valuetext", "45%");
+  await expect.poll(async () => (await made(page, "sound_set_volume")).at(-1)).toEqual({
+    call: "sound_set_volume",
+    args: { percent: 45 },
+  });
+  await page.keyboard.press("Escape");
+  expect(await made(page, "surface_close")).toEqual([{ call: "surface_close" }]);
+});
+
+test("keyboard only: a banner's action", async ({ page }) => {
+  await mount(page, "banners", [{ event: "banners", data: [MAIL, FILES] }]);
+  await tabTo(page, page.getByRole("button", { name: "Archive" }));
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => made(page, "notify_action")).toEqual([
+    { call: "notify_action", args: { id: 4, action: "archive" } },
+  ]);
+});
+
+test("keyboard only: the command bar opens a result, and focus back after Esc", async ({ page }) => {
+  await mount(page, "cmdbar", [results([], 0)]);
+  const field = page.getByRole("combobox", { name: "Search" });
+  await expect(field).toBeFocused();
+  await page.keyboard.type("te");
+  await emit(page, results(GROUPS, 3));
+  await expect(page.getByRole("option")).toHaveCount(3);
+  await page.keyboard.press("ArrowDown");
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => made(page, "search_open")).toEqual([{ call: "search_open", args: { token: "t-edit" } }]);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("menu", { name: "Actions" }).getByRole("menuitem").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await clearCalls(page);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => made(page, "surface_close")).toEqual([{ call: "surface_close" }]);
+});
+
+// The still-open list takes the keyboard only when the question was
+// answered from the keyboard (the host's rule, Task 29); this is that
+// path: the question, then the list, keys only.
+test("keyboard only: the power dialog, question then the apps still open", async ({ page }) => {
+  await mount(page, "dialog", [{ event: "power", data: ASK_SHUT_DOWN }], { query: "?kind=power" });
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Shut down", exact: true })).toBeFocused();
+  await armed(page);
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  expect(await made(page, "power_confirm")).toEqual([{ call: "power_confirm" }]);
+  // Ten seconds on, the list: Cancel has the focus again.
+  await emit(page, { event: "power", data: STILL_OPEN });
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("button", { name: "Shut down anyway" })).toBeFocused();
+  await armed(page);
+  await clearCalls(page);
+  await page.keyboard.press("Enter");
+  expect(await made(page, "power_confirm")).toEqual([{ call: "power_confirm" }]);
+});
+
+// Fix round 1: what a screen reader is told stays the ARIA pattern's.
+test("screen readers hear a combo box, menu buttons and the history's name", async ({ page }) => {
+  await mount(page, "cmdbar", [results([], 0)]);
+  const field = page.getByRole("combobox", { name: "Search" });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.type("te");
+  await emit(page, results(GROUPS, 3));
+  await expect(field).toHaveAttribute("aria-expanded", "true");
+  await expect(field).toHaveAttribute("aria-controls", "results");
+  const active = await field.getAttribute("aria-activedescendant");
+  expect(active).toBeTruthy();
+  await expect(page.locator(`#${active}`)).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /^Actions/ })).toHaveAttribute("aria-haspopup", "menu");
+
+  await mount(page, "menubar", [BAR, INDICATOR]);
+  await expect(page.getByRole("button", { name: "Plutos menu" })).toHaveAttribute("aria-haspopup", "menu");
+
+  // The history says what it is as it opens: its heading has the focus.
+  await mount(page, "history", [{ event: "history", data: HISTORY }]);
+  await expect(page.getByRole("heading", { name: "Notifications" })).toBeFocused();
+});

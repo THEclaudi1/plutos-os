@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Hardware check
+Comment=See what will work on this computer
+Exec=pikko-app hwcheck
+Icon=computer
+Terminal=false
+Categories=System;
+Keywords=hardware;check;wifi;sound;camera;compatible;
+StartupWMClass=org.pikkoos.HwCheck
+StartupNotify=true
+DBusActivatable=false

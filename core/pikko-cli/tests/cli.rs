@@ -1,0 +1,452 @@
+//! Starts the real daemon in its fake-system mode and drives it with `pikko`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+struct Daemon {
+    child: Child,
+    socket: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn agentd_binary() -> PathBuf {
+    // Built once for the whole run: the tests run side by side, and each
+    // starting its own `cargo build` made them queue on cargo's lock.
+    static AGENTD: OnceLock<PathBuf> = OnceLock::new();
+    AGENTD.get_or_init(build_agentd).clone()
+}
+
+fn build_agentd() -> PathBuf {
+    // The daemon lives in another package, so make sure it is built.
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = Command::new(cargo)
+        .args(["build", "-p", "agentd", "--quiet"])
+        .status()
+        .expect("run cargo");
+    assert!(status.success(), "could not build agentd");
+    // .../target/debug/deps/cli-xxxx -> .../target/debug/agentd
+    let exe = std::env::current_exe().unwrap();
+    exe.parent().unwrap().parent().unwrap().join("agentd")
+}
+
+fn start() -> Daemon {
+    let dir = tempfile::tempdir().unwrap();
+    let socket = dir.path().join("run").join("agentd.sock");
+    let log = dir.path().join("agentd.log");
+    let mut child = Command::new(agentd_binary())
+        .arg("--socket")
+        .arg(&socket)
+        .arg("--fake-system")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&log).expect("agentd log"))
+        .spawn()
+        .expect("start agentd");
+    // Generous: a busy CI machine can take a while to start a debug build.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !socket.exists() {
+        if let Some(status) = child.try_wait().unwrap() {
+            panic!(
+                "agentd exited early ({status}): {}",
+                std::fs::read_to_string(&log).unwrap_or_default()
+            );
+        }
+        assert!(
+            Instant::now() < deadline,
+            "agentd did not start: {}",
+            std::fs::read_to_string(&log).unwrap_or_default()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Daemon {
+        child,
+        socket,
+        _dir: dir,
+    }
+}
+
+fn pikko(socket: &Path, args: &[&str]) -> (i32, String) {
+    let out = assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .arg("--socket")
+        .arg(socket)
+        .args(args)
+        .output()
+        .unwrap();
+    (
+        out.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+    )
+}
+
+fn approval_id(output: &str) -> String {
+    output
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Approval id:"))
+        .expect("an approval id line")
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn simple_command_runs_without_a_model() {
+    let d = start();
+    let (code, out) = pikko(&d.socket, &["ask", "brightness up"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Set brightness to"), "{out}");
+}
+
+#[test]
+fn cleanup_asks_then_undo_puts_back() {
+    let d = start();
+    let (code, out) = pikko(&d.socket, &["ask", "free up space"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Moves"), "{out}");
+    let id = approval_id(&out);
+
+    let (code, out) = pikko(&d.socket, &["approve", &id]);
+    assert_eq!(code, 0, "{out}");
+
+    // Approving the same request again must not run it again.
+    let (code, _) = pikko(&d.socket, &["approve", &id]);
+    assert_ne!(code, 0);
+
+    let (code, out) = pikko(&d.socket, &["undo"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("Put back"), "{out}");
+
+    let (_, out) = pikko(&d.socket, &["history"]);
+    assert!(out.contains("Moves"), "{out}");
+}
+
+#[test]
+fn tiers_can_be_listed_and_changed_but_not_user_only() {
+    let d = start();
+    let (code, out) = pikko(&d.socket, &["tiers"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("storage.delete"));
+    let (code, _) = pikko(
+        &d.socket,
+        &["tiers", "set", "display.brightness", "asks", "first"],
+    );
+    assert_eq!(code, 0);
+    // Brightness now needs approval.
+    let (_, out) = pikko(&d.socket, &["ask", "brightness up"]);
+    assert!(out.contains("Approval id:"), "{out}");
+    let (code, _) = pikko(
+        &d.socket,
+        &["tiers", "set", "auth.password", "just_does_it"],
+    );
+    assert_ne!(code, 0);
+}
+
+#[test]
+fn user_only_is_rejected_before_contacting_the_daemon() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .arg("--socket")
+        .arg(dir.path().join("nope.sock"))
+        .args(["tiers", "set", "display.brightness", "user_only"])
+        .assert()
+        .code(1)
+        .stderr("Pick one of: just_does_it, asks_first, off.\n");
+}
+
+#[test]
+fn missing_daemon_gives_a_plain_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let (code, _) = pikko(&dir.path().join("nope.sock"), &["ask", "mute"]);
+    assert_eq!(code, 1);
+}
+
+#[test]
+fn emptying_the_recoverable_area_asks_and_says_it_cannot_be_undone() {
+    let d = start();
+    // Nothing has been moved aside yet.
+    let (code, out) = pikko(&d.socket, &["empty-staging"]);
+    assert_eq!(code, 2, "{out}");
+    let (_, out) = pikko(&d.socket, &["ask", "free up space"]);
+    let id = approval_id(&out);
+    assert_eq!(pikko(&d.socket, &["approve", &id]).0, 0);
+
+    let (code, out) = pikko(&d.socket, &["empty-staging"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("can't be undone"), "{out}");
+    let id = approval_id(&out);
+    let (code, _) = pikko(&d.socket, &["approve", &id]);
+    assert_eq!(code, 0);
+    // The cleanup can no longer be put back.
+    let (code, _) = pikko(&d.socket, &["undo"]);
+    assert_ne!(code, 0);
+}
+
+#[test]
+fn device_only_switch_works_from_the_command_line() {
+    let d = start();
+    let (code, out) = pikko(&d.socket, &["device-only", "on"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, _) = pikko(&d.socket, &["device-only", "off"]);
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn control_sequences_from_the_daemon_never_reach_the_terminal() {
+    let d = start();
+    let downloads = d.socket.parent().unwrap().join("fake-home/Downloads");
+    // The daemon seeds its pretend home just after it starts listening.
+    let seeded = Instant::now() + Duration::from_secs(30);
+    while !downloads.join("setup.deb").exists() {
+        assert!(Instant::now() < seeded, "fake home was not seeded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let evil = downloads.join("evil\u{1b}[2Jname.iso");
+    std::fs::write(&evil, b"x").unwrap();
+    let f = std::fs::OpenOptions::new().write(true).open(&evil).unwrap();
+    f.set_modified(std::time::SystemTime::now() - Duration::from_secs(60 * 86_400))
+        .unwrap();
+    let (code, out) = pikko(&d.socket, &["ask", "free up space"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("evilname.iso"), "{out}");
+    assert!(
+        !out.contains('\u{1b}'),
+        "escape character reached the terminal"
+    );
+}
+
+// ---- look, pending and screen-access (fake daemon with a canned reply) ----
+
+use pikko_ipc::{PendingQuestion, Response, Where};
+use std::io::{BufRead, Write};
+
+/// Answers every request with `reply`, on a socket in a temporary folder.
+fn canned(reply: Response) -> (PathBuf, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fake.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let line = serde_json::to_string(&reply).unwrap();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut req = String::new();
+            let _ = r.read_line(&mut req);
+            let mut w = stream;
+            let _ = writeln!(w, "{line}");
+        }
+    });
+    (path, dir)
+}
+
+#[test]
+fn look_prints_description_and_place() {
+    let (sock, _d) = canned(Response::Looked {
+        description: "A calculator window.".into(),
+        place: Some(Where::Cloud),
+    });
+    let (code, out) = pikko(&sock, &["look"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "A calculator window.\n(looked using the cloud)\n");
+    let (sock, _d) = canned(Response::Looked {
+        description: "Mail.".into(),
+        place: Some(Where::Device),
+    });
+    let (_, out) = pikko(&sock, &["look", "--window", "Mail"]);
+    assert!(out.ends_with("(looked on this device)\n"), "{out}");
+}
+
+#[test]
+fn look_needs_approval_exits_3_and_prints_the_command() {
+    let id = uuid::Uuid::new_v4();
+    let (sock, _d) = canned(Response::NeedsApproval {
+        id,
+        summary: "Let me look at your screen?".into(),
+        details: vec!["It goes to the cloud.".into()],
+        not_run: vec![],
+        approve_label: None,
+        place: Some(Where::Cloud),
+    });
+    let (code, out) = pikko(&sock, &["look"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("It goes to the cloud."), "{out}");
+    assert!(out.contains(&format!("Run: pikko approve {id}")), "{out}");
+}
+
+fn two_questions() -> (uuid::Uuid, uuid::Uuid, Response) {
+    let (a, b) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let q = |id, s: &str, d: &[&str]| PendingQuestion {
+        id,
+        summary: s.into(),
+        details: d.iter().map(|x| x.to_string()).collect(),
+        approve_label: None,
+        place: None,
+    };
+    (
+        a,
+        b,
+        Response::Pending(vec![
+            q(a, "Send the email?", &["To: Sam", "Subject: Hi"]),
+            q(b, "Close Mail?", &[]),
+        ]),
+    )
+}
+
+#[test]
+fn pending_prints_id_and_summary_lines() {
+    let (a, b, resp) = two_questions();
+    let (sock, _d) = canned(resp);
+    let (code, out) = pikko(&sock, &["pending"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        format!("{a}  Send the email?\n  To: Sam\n  Subject: Hi\n{b}  Close Mail?\n")
+    );
+}
+
+#[test]
+fn pending_ids_prints_only_ids() {
+    let (a, b, resp) = two_questions();
+    let (sock, _d) = canned(resp);
+    let (_, out) = pikko(&sock, &["pending", "--ids"]);
+    assert_eq!(out, format!("{a}\n{b}\n"));
+}
+
+#[test]
+fn pending_empty_says_nothing_is_waiting() {
+    let (sock, _d) = canned(Response::Pending(vec![]));
+    let (code, out) = pikko(&sock, &["pending"]);
+    assert_eq!(code, 0);
+    assert_eq!(out, "Nothing is waiting for you.\n");
+}
+
+#[test]
+fn screen_access_status_defaults_to_off() {
+    // No settings tool on the path means the answer is off, never on.
+    let empty = tempfile::tempdir().unwrap();
+    let out = assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .env("PATH", empty.path())
+        .args(["screen-access", "status"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Screen access is off.\n"
+    );
+}
+
+// ---- do and stop ----
+
+/// Like `canned`, but also hands back every request line the fake daemon saw.
+fn recording(
+    reply: Response,
+) -> (
+    PathBuf,
+    tempfile::TempDir,
+    std::sync::mpsc::Receiver<String>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rec.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let line = serde_json::to_string(&reply).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut r = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut req = String::new();
+            let _ = r.read_line(&mut req);
+            let _ = tx.send(req.trim().to_string());
+            let mut w = stream;
+            let _ = writeln!(w, "{line}");
+        }
+    });
+    (path, dir, rx)
+}
+
+fn goal_approval(id: uuid::Uuid) -> Response {
+    Response::NeedsApproval {
+        id,
+        summary: "Let me do this on your screen?".into(),
+        details: vec![
+            "Goal: open the calculator".into(),
+            "I will look at your screen.".into(),
+        ],
+        not_run: vec![],
+        approve_label: None,
+        place: Some(Where::Cloud),
+    }
+}
+
+#[test]
+fn do_prints_goal_details_and_the_approve_command_and_exits_3() {
+    let id = uuid::Uuid::new_v4();
+    let (sock, _d, rx) = recording(goal_approval(id));
+    let (code, out) = pikko(&sock, &["do", "open the calculator"]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("Goal: open the calculator"), "{out}");
+    assert!(out.contains(&format!("Run: pikko approve {id}")), "{out}");
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["type"], "do");
+    assert_eq!(req["goal"], "open the calculator");
+    assert!(req.get("allow_while_shared").is_none(), "{req}");
+}
+
+#[test]
+fn do_even_while_sharing_sets_the_flag() {
+    let (sock, _d, rx) = recording(goal_approval(uuid::Uuid::new_v4()));
+    let (code, _) = pikko(
+        &sock,
+        &["do", "--even-while-sharing", "open", "the", "calculator"],
+    );
+    assert_eq!(code, 3);
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["goal"], "open the calculator");
+    assert_eq!(req["allow_while_shared"], true);
+}
+
+#[test]
+fn stop_with_no_session_says_nothing_to_stop() {
+    let (sock, _d, rx) = recording(Response::Done {
+        message: "There is nothing to stop.".into(),
+        place: None,
+        change_id: None,
+        result: None,
+    });
+    let (code, out) = pikko(&sock, &["stop"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out, "There is nothing to stop.\n");
+    assert_eq!(rx.recv().unwrap(), r#"{"type":"stop"}"#);
+}
+
+#[test]
+fn unknown_flag_is_refused() {
+    let (sock, _d, rx) = recording(goal_approval(uuid::Uuid::new_v4()));
+    let (code, _) = pikko(&sock, &["do", "--sudo-mode", "open the calculator"]);
+    assert_ne!(code, 0);
+    assert_ne!(code, 3);
+    assert!(
+        rx.try_recv().is_err(),
+        "nothing may be sent for an unknown flag"
+    );
+}
+
+#[test]
+fn decline_with_an_id_sends_decline() {
+    let id = uuid::Uuid::new_v4();
+    let (sock, _d, rx) = recording(Response::Done {
+        message: "Okay, I won't.".into(),
+        place: None,
+        change_id: None,
+        result: None,
+    });
+    let (code, out) = pikko(&sock, &["decline", &id.to_string()]);
+    assert_eq!(code, 0, "{out}");
+    let req: serde_json::Value = serde_json::from_str(&rx.recv().unwrap()).unwrap();
+    assert_eq!(req["type"], "decline");
+    assert_eq!(req["id"], id.to_string());
+}

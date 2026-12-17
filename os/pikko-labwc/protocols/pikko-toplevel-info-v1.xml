@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="pikko_toplevel_info_v1">
+  <copyright>
+    Copyright 2026 Plutos OS contributors.
+    Licensed under the GNU General Public License, version 2 only, as labwc is.
+  </copyright>
+
+  <description summary="window list with ids, geometry, pid and stacking">
+    Plutos's own window list for computer control. It is advertised only to
+    clients on the trusted socket; clients with a security context never see
+    it. Geometry is the client area (the xdg window geometry, without the
+    server-side title bar and borders) in layout points.
+  </description>
+
+  <interface name="pikko_toplevel_info_manager_v1" version="1">
+    <description summary="lists every mapped window and keeps the list current">
+      After subscribe the compositor sends one toplevel event for every window
+      that is mapped now and one for each window that maps later.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Destroys the manager. Toplevel objects already created stay valid
+        until they are destroyed or the window closes.
+      </description>
+    </request>
+
+    <request name="subscribe">
+      <description summary="start sending windows">
+        Starts the stream described above. A second call does nothing.
+      </description>
+    </request>
+
+    <event name="toplevel">
+      <description summary="a window exists">
+        A new window. Its state follows as the toplevel's own events,
+        ending with done.
+      </description>
+      <arg name="toplevel" type="new_id" interface="pikko_toplevel_info_v1"/>
+    </event>
+
+    <event name="finished">
+      <description summary="the manager will send no more events">
+        Sent when the compositor shuts the manager down. The client should
+        destroy it.
+      </description>
+    </event>
+  </interface>
+
+  <interface name="pikko_toplevel_info_v1" version="1">
+    <description summary="one window">
+      Each change to a window is sent as the fields that changed, always in
+      this order: id (first event only), app_id, title, geometry, pid (first
+      event only), stacking, state, then done. The first batch carries every
+      field. Geometry events are sent at most once per frame while a window
+      moves or resizes.
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the toplevel object"/>
+    </request>
+
+    <event name="id">
+      <description summary="the compositor's id for the window">
+        labwc's view id. It stays the same for the window's life.
+      </description>
+      <arg name="id" type="uint"/>
+    </event>
+
+    <event name="app_id">
+      <description summary="application id (WM_CLASS for X11 windows)"/>
+      <arg name="app_id" type="string"/>
+    </event>
+
+    <event name="title">
+      <description summary="window title"/>
+      <arg name="title" type="string"/>
+    </event>
+
+    <event name="geometry">
+      <description summary="client-area rectangle in layout points">
+        The client area, without the server-side title bar and borders.
+        output names the output that holds most of it.
+      </description>
+      <arg name="output" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+    </event>
+
+    <event name="pid">
+      <description summary="process id of the window's client">
+        0 if unknown. Xwayland windows report the X client's pid, Wayland
+        clients the pid of the connection.
+      </description>
+      <arg name="pid" type="uint"/>
+    </event>
+
+    <event name="stacking">
+      <description summary="position in the stack">
+        0 is the topmost window.
+      </description>
+      <arg name="stacking" type="uint"/>
+    </event>
+
+    <event name="state">
+      <description summary="window state bits">
+        Bits: 1 focused, 2 minimised, 4 maximised, 8 fullscreen.
+      </description>
+      <arg name="state" type="uint"/>
+    </event>
+
+    <event name="done">
+      <description summary="the batch of changes is complete"/>
+    </event>
+
+    <event name="closed">
+      <description summary="the window is gone">
+        No more events follow. The client should destroy the object.
+      </description>
+    </event>
+  </interface>
+</protocol>

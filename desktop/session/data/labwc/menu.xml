@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  labwc menus for the Plutos (preview) session. The root menu: Terminal and
+  Log out. Terminal is the safe desktop's fallback, working even when the
+  shell is dead: it runs only /usr/bin/pikko-shellctl open-terminal (it
+  starts a terminal on the apps' socket, never the real one). Log out runs
+  /usr/bin/pikko-shellctl log-out: while the shell runs, the shell's own
+  Log out ("Log out now?", then apps asked to close and the ones still open
+  listed); with the shell down (the safe desktop), logind ends the session
+  at once, as there is nothing to ask with. Never labwc's Exit. The window
+  menu keeps the usual actions.
+-->
+<openbox_menu>
+  <menu id="root-menu" label="">
+    <item label="Terminal"><action name="Execute" command="/usr/bin/pikko-shellctl open-terminal" /></item>
+    <item label="Log out"><action name="Execute" command="/usr/bin/pikko-shellctl log-out" /></item>
+  </menu>
+  <menu id="client-menu" label="">
+    <item label="Minimize"><action name="Iconify" /></item>
+    <item label="Maximize"><action name="ToggleMaximize" /></item>
+    <item label="Full screen"><action name="ToggleFullscreen" /></item>
+    <item label="Always on top"><action name="ToggleAlwaysOnTop" /></item>
+    <item label="Move"><action name="Move" /></item>
+    <item label="Resize"><action name="Resize" /></item>
+    <separator />
+    <item label="Close"><action name="Close" /></item>
+  </menu>
+</openbox_menu>

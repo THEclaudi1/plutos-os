@@ -1,0 +1,79 @@
+/* Accessibility. Plain rows, switches and sliders; nothing loads from
+   anywhere else. */
+.access {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1rem 1.5rem 2rem;
+  overflow-y: auto;
+  max-width: 44rem;
+}
+.access h2 {
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  margin: 0 0 0.5rem;
+}
+.access-note {
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  margin: 0.25rem 0.75rem 0.5rem;
+}
+.access-note-inline {
+  display: block;
+  color: var(--grey);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.access-error {
+  color: var(--peach);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.access-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.25rem;
+}
+.access-name {
+  flex: 1;
+  min-width: 10rem;
+  unicode-bidi: isolate;
+}
+.access-value {
+  min-width: 3.5rem;
+  text-align: right;
+  color: var(--grey);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.access input[type="checkbox"],
+.access input[type="range"] {
+  accent-color: var(--coral);
+}
+.access input[type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.access input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .access * {
+    transition: none;
+  }
+}

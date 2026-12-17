@@ -1,0 +1,170 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.pikkoos.appearance" path="/org/pikkoos/appearance/">
+    <key name="scheme-mode" type="s">
+      <choices>
+        <choice value="follow"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+        <choice value="auto"/>
+      </choices>
+      <default>'follow'</default>
+      <summary>Light or dark</summary>
+      <description>follow: use the system choice. auto: light by day, dark at night.</description>
+    </key>
+    <key name="wallpaper-mode" type="s">
+      <choices>
+        <choice value="bundled"/>
+        <choice value="photo"/>
+        <choice value="slideshow"/>
+        <choice value="time-of-day"/>
+      </choices>
+      <default>'bundled'</default>
+      <summary>Wallpaper kind</summary>
+      <description>Where the wallpaper comes from.</description>
+    </key>
+    <key name="wallpaper-photo" type="s">
+      <default>''</default>
+      <summary>Wallpaper photo</summary>
+      <description>A file name inside ~/.local/share/pikko/wallpapers/. Empty means none chosen.</description>
+    </key>
+    <key name="slideshow-minutes" type="i">
+      <range min="5" max="1440"/>
+      <default>30</default>
+      <summary>Slideshow interval</summary>
+      <description>Minutes between wallpapers in a slideshow.</description>
+    </key>
+    <key name="desktop-icons" type="b">
+      <default>true</default>
+      <summary>Desktop icons</summary>
+      <description>Show files and folders on the desktop.</description>
+    </key>
+    <key name="dock-autohide" type="b">
+      <default>true</default>
+      <summary>Automatically hide and show the dock</summary>
+      <description>The dock hides until the pointer rests on the bottom edge of the screen. Off keeps it always shown, with room reserved for it.</description>
+    </key>
+    <key name="dock-position" type="s">
+      <choices>
+        <choice value="bottom"/>
+        <choice value="left"/>
+        <choice value="right"/>
+      </choices>
+      <default>'bottom'</default>
+      <summary>Dock position</summary>
+      <description>Which screen edge the dock sits on.</description>
+    </key>
+    <key name="lock-clock-style" type="s">
+      <choices>
+        <choice value="large"/>
+        <choice value="small"/>
+      </choices>
+      <default>'large'</default>
+      <summary>Lock screen clock</summary>
+      <description>Size of the clock on the lock screen.</description>
+    </key>
+  </schema>
+
+  <schema id="org.pikkoos.power" path="/org/pikkoos/power/">
+    <key name="sleep-ac-minutes" type="i">
+      <range min="0" max="120"/>
+      <default>30</default>
+      <summary>Sleep on mains power</summary>
+      <description>Minutes of inactivity before sleep when plugged in. 0 means never.</description>
+    </key>
+    <key name="sleep-battery-minutes" type="i">
+      <range min="0" max="120"/>
+      <default>10</default>
+      <summary>Sleep on battery</summary>
+      <description>Minutes of inactivity before sleep on battery. 0 means never.</description>
+    </key>
+    <key name="lid-close-action" type="s">
+      <choices>
+        <choice value="sleep"/>
+        <choice value="nothing"/>
+      </choices>
+      <default>'sleep'</default>
+      <summary>When the lid closes</summary>
+      <description>What closing the laptop lid does.</description>
+    </key>
+    <key name="battery-saver-auto" type="b">
+      <default>true</default>
+      <summary>Battery saver</summary>
+      <description>Turn battery saver on at 20% when running on battery.</description>
+    </key>
+  </schema>
+
+  <schema id="org.pikkoos.displays" path="/org/pikkoos/displays/">
+    <key name="night-light-schedule" type="s">
+      <choices>
+        <choice value="manual"/>
+        <choice value="sunset"/>
+        <choice value="custom"/>
+      </choices>
+      <default>'manual'</default>
+      <summary>Night light schedule</summary>
+      <description>manual: only when switched on. sunset: sunset to sunrise. custom: the times below.</description>
+    </key>
+    <key name="night-light-from" type="s">
+      <default>'21:00'</default>
+      <summary>Night light from</summary>
+      <description>Start time, HH:MM, used by the custom schedule.</description>
+    </key>
+    <key name="night-light-to" type="s">
+      <default>'07:00'</default>
+      <summary>Night light until</summary>
+      <description>End time, HH:MM, used by the custom schedule.</description>
+    </key>
+  </schema>
+
+  <schema id="org.pikkoos.notifications" path="/org/pikkoos/notifications/">
+    <key name="quiet-hours" type="b">
+      <default>false</default>
+      <summary>Quiet hours</summary>
+      <description>Hold banners between the quiet times.</description>
+    </key>
+    <key name="quiet-from" type="s">
+      <default>'22:00'</default>
+      <summary>Quiet from</summary>
+      <description>Start of quiet hours, HH:MM.</description>
+    </key>
+    <key name="quiet-to" type="s">
+      <default>'07:00'</default>
+      <summary>Quiet until</summary>
+      <description>End of quiet hours, HH:MM.</description>
+    </key>
+    <key name="alert-sound" type="s">
+      <choices>
+        <choice value="message"/>
+        <choice value="bell"/>
+        <choice value="complete"/>
+        <choice value="off"/>
+      </choices>
+      <default>'message'</default>
+      <summary>Alert sound</summary>
+      <description>The sound a notification makes.</description>
+    </key>
+    <key name="rules-json" type="s">
+      <default>'{}'</default>
+      <summary>Per-app rules</summary>
+      <description>Per-app notification rules as JSON, at most 64 KB. Validated by Settings.</description>
+    </key>
+  </schema>
+
+  <schema id="org.pikkoos.input" path="/org/pikkoos/input/">
+    <key name="fcitx5" type="b">
+      <default>false</default>
+      <summary>Typing in more languages</summary>
+      <description>Start fcitx5 for Tamil, Hindi and other input methods.</description>
+    </key>
+  </schema>
+
+  <schema id="org.pikkoos.accessibility" path="/org/pikkoos/accessibility/">
+    <key name="magnifier-scale" type="d">
+      <range min="1.5" max="8.0"/>
+      <default>2.0</default>
+      <summary>Magnifier zoom</summary>
+      <description>The starting zoom of the magnifier (labwc initScale).</description>
+    </key>
+  </schema>
+</schemalist>

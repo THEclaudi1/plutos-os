@@ -1,0 +1,9 @@
+# Pre-agreed order to shrink an ISO that is over 2,000,000,000 bytes (plan Task 17).
+# build-iso.sh --trim-upto K applies steps 1..K in this order. Columns:
+#   <k> <name> <squashfs bytes saved, measured by Task 3 (os/spikes/a-casper/RESULT.md TRIM_SAVINGS)>
+# If the ISO is still over after step 4, the build fails: the hosting choice
+# (a split asset or another host) is the founder's.
+1 squashfs-tuning 8003584 # xz with 1M blocks (SQUASHFS_COMP) instead of mksquashfs's default gzip 128K; Task 3: 8,003,584 below zstd-19 1M, the next best
+2 exclude-docs-man-locales 112168960 # dpkg path-exclude for usr/share/doc, man, info and locales other than en; Task 3: 105,447,424 for docs/man/info, 112,168,960 with locales
+3 kernel-generic-not-hwe 112427008 # linux-generic, not linux-generic-hwe-26.04; already Task 3's KERNEL, so packages.list has it and this step only checks
+4 drop-fwupd 55349248 # purge fwupd; the hardware check's Firmware row then says it cannot be checked from the live system

@@ -1,0 +1,18 @@
+# Plutos's defaults for GNOME's shared settings; installed beside the schemas,
+# where glib-compile-schemas applies it. A person's own choice still wins.
+# The cursor Plutos's labwc and greeter files name (Settings writes this
+# setting's value into labwc's environment, so without it GNOME's Adwaita
+# replaced Yaru).
+#
+# Type for third-party GTK apps, to match the desktop's own: Inter for the
+# interface (10.5pt is 14px at 96 dpi, the shell's body size), IBM Plex Mono
+# for code. Grayscale smoothing with slight hinting is how GTK renders on
+# Wayland anyway; it is stated so a different default upstream cannot bring
+# back colour fringes.
+[org.gnome.desktop.interface]
+cursor-theme='Yaru'
+font-name='Inter 10.5'
+document-font-name='Inter 10.5'
+monospace-font-name='IBM Plex Mono 10'
+font-antialiasing='grayscale'
+font-hinting='slight'

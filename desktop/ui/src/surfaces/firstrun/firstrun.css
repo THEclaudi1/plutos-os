@@ -1,0 +1,269 @@
+/* First-run: an opaque sunrise (the overlay would otherwise show the menu
+   bar and dock through it) and one glass card in the middle. */
+.firstrun {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  line-height: 1.4;
+  letter-spacing: var(--ls-headline);
+  user-select: none;
+  background: linear-gradient(180deg, var(--ink) 0%, var(--moon) 38%, var(--rust) 76%, var(--coral) 100%);
+}
+[data-hc] .firstrun {
+  background: #000;
+}
+
+.panel {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 28px 32px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(46, 43, 51, 0.78);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.6);
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.brand {
+  color: var(--mist);
+}
+
+.counter {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+  color: var(--peach);
+}
+.title {
+  margin: 0;
+  font-family: var(--font-heading);
+  font-size: var(--fs-large-title);
+  font-weight: var(--fw-semibold);
+  line-height: 2.125rem;
+  letter-spacing: var(--ls-large-title);
+  outline-offset: 4px;
+}
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 120px;
+  animation: var(--anim-lift-in);
+}
+.body {
+  max-width: var(--measure);
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-regular);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
+}
+
+button {
+  font-family: var(--font-ui);
+  cursor: pointer;
+  color: inherit;
+}
+button:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* Where may Pikko's AI run? */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.choice {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+}
+.choice-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
+}
+.choice-note {
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
+  color: var(--grey);
+}
+.choice[aria-checked="true"] {
+  border-color: var(--sky);
+  background: rgba(140, 203, 234, 0.14);
+}
+.choice[aria-checked="true"] .choice-note {
+  color: var(--mist);
+}
+[data-hc] .choice-note {
+  color: var(--mist);
+}
+
+/* The key */
+.key-field {
+  display: flex;
+}
+.key-slot {
+  flex: 1;
+  border-radius: 10px;
+}
+.caps {
+  display: flex;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+}
+.cap {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.cap[aria-checked="true"] {
+  background: var(--mist);
+  color: var(--ink);
+}
+.key-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.say {
+  margin: 0;
+  min-height: 1.25rem;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
+  color: var(--peach);
+}
+
+/* Privacy */
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+  text-align: left;
+}
+.switch-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-medium);
+  line-height: 1.5rem;
+  letter-spacing: var(--ls-headline);
+}
+.switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.25);
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--mist);
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+.switch-row[aria-checked="true"] .switch {
+  background: var(--coral);
+}
+.switch-row[aria-checked="true"] .switch::after {
+  transform: translateX(18px);
+}
+
+.error {
+  margin: 0;
+  min-height: 1.25rem;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: 1.25rem;
+  letter-spacing: var(--ls-footnote);
+  color: var(--peach);
+}
+
+.actions {
+  display: flex;
+  gap: 10px;
+}
+.btn {
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.btn.go {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: #16141a;
+  font-weight: var(--fw-semibold);
+}
+.btn.go:hover {
+  background: #d2a786;
+}
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+/* Back comes last for the keyboard (title, choices, primary, Skip) but sits at the left. */
+.btn.back {
+  order: -1;
+  margin-right: auto;
+}

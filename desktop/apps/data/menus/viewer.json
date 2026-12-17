@@ -1,0 +1,44 @@
+[
+ {
+  "label": "File",
+  "items": [
+   {
+    "id": "file.close",
+    "label": "Close",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "View",
+  "items": [
+   {
+    "id": "view.zoom_in",
+    "label": "Zoom in",
+    "shortcut": "Ctrl++",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.zoom_out",
+    "label": "Zoom out",
+    "shortcut": "Ctrl+-",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.fit_width",
+    "label": "Fit width",
+    "shortcut": "Ctrl+0",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

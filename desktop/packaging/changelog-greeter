@@ -1,0 +1,6 @@
+pikko-greeter (0.1.0-1) unstable; urgency=medium
+
+  * First preview of the Plutos sign-in screen, lock screen and greetd
+    configuration (installing it never changes the display manager).
+
+ -- Arunachalam Kalimuthu <arunabimanyu7@gmail.com>  Mon, 30 Nov 2026 00:00:00 +0000

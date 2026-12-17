@@ -1,0 +1,54 @@
+Live session files (plan Task 19)
+=================================
+
+Part A (medium rules; the untouched-disk guarantee). Shipped by the pikko-live package
+(packaging/pikko-live/install.list), active only when the image boots live (boot=casper):
+
+  udev/90-pikko-live-no-automount.rules
+      The computer's own disks (every block device not on the USB bus) get UDISKS_IGNORE=1,
+      UDISKS_AUTO=0; a swap partition on them never becomes ready for systemd. The rule gates
+      itself on boot=casper (IMPORT{cmdline}), so the same image installed to disk does not
+      hide its own disks. A stick the user plugs in (USB) stays visible.
+  initramfs/pikko-live-no-swap  (initramfs-tools hook)
+      In a casper initramfs: removes casper-bottom/13swap (casper's only swap path: swapon on
+      every swap partition of /dev/[hsv]d*; casper has no option to turn it off) and appends
+      pikko-live-no-swap.conf to casper.conf. Does nothing without casper's scripts.
+  pikko-live-no-swap.conf
+      export LIVEMEDIA_TIMEOUT=3600. casper reads it only from /etc/casper.conf (copied into
+      the initramfs), not from the kernel line. Its wait loop stops at 60, so the scan of
+      other disks for the medium never runs; the stick is found by live-media= only.
+  Kernel line (build-iso.sh LIVE_GUARDS, every entry): live-media=/dev/disk/by-label/PIKKO_OS
+      systemd.swap=0 noresume.
+  fsck: the live system has an empty /etc/fstab and no unit checks a foreign disk; nothing
+      mounts one, and the rule hides them from udisks.
+
+Tests: docker/image-tests/t_live_medium.sh (static: rule, hook, initrd, rootfs; part of run.sh)
+and docker/image-tests/t_live_untouched.sh (QEMU: Windows-like NTFS disk and a dirty-ext4-plus-swap
+disk stay byte-identical through a live boot and the hardware check; with a negative control).
+Task 22 reruns the boot test with the real session and the real UI-run hardware check.
+
+Part B (the live session; shipped by pikko-live, live boot only, boot=casper):
+
+  greetd-live.toml, pikko-live-config.service
+      The service runs before greetd.service and bind-mounts greetd-live.toml over
+      /etc/greetd/config.toml (and over the sign-in package's /usr/share/pikko/greeter/greetd.toml,
+      which its greetd.service drop-in names; that step may fail when the file is not there), so
+      greetd's initial_session signs the live user "pikko" straight into /usr/bin/pikko-session.
+      After a log out greetd shows its plain text login. The same service installs and compiles
+      the dconf default below. An installed system never runs it (ConditionKernelCommandLine).
+  dconf/profile-user, dconf/pikko.d/00-live
+      dconf database "pikko": pinned-apps has pikko-install.desktop first. Installed by the
+      service into the live system's writable layer, so the installed system's profile is never
+      changed.
+  pikko-install.desktop
+      "Install Plutos OS", runs the installer launcher through pkexec.
+  pikko-live-note/ (own cargo workspace: GTK 4 + gtk4-layer-shell), systemd/pikko-live-note.service
+      The note "Trying Plutos OS. Nothing on this computer is touched." on a top-layer surface,
+      top centre, with no input region. User unit wanted by pikko-session.target, live only.
+  systemd/pikko-live-hwcheck.service
+      User unit: opens the hardware check (pikko-app hwcheck, Task 21's bundle) once on the first
+      live login; the marker is in the live user's state directory.
+  pikko-hwcheck.desktop
+      Launcher for the same screen, so it can be opened again from the app list.
+
+Rig test t_live_note.sh was not written (founder ruling P36: no tests on this track).

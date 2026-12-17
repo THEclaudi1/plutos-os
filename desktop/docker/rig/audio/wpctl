@@ -1,0 +1,40 @@
+#!/usr/bin/python3 -I
+"""Stand-in for WirePlumber's wpctl in the rig (no PipeWire there). Each run
+appends its arguments, one JSON list per line, to $RIG_OUT/wpctl.calls.
+get-volume @DEFAULT_AUDIO_SINK@ prints the volume set last (0.40 at first),
+with " [MUTED]" while muted; set-volume @DEFAULT_AUDIO_SINK@ N% -l 1.0 sets
+it; set-mute @DEFAULT_AUDIO_SINK@ toggle mutes or unmutes; set-default ID
+accepts the ids pw-dump lists (57, 61, 70); set-volume 80 N% -l 1.0 is the
+app stream's. Anything else exits 2, as wpctl
+does."""
+import json
+import os
+import sys
+
+out = os.environ.get("RIG_OUT", "/tmp/rig-out")
+args = sys.argv[1:]
+with open(os.path.join(out, "wpctl.calls"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+state = os.path.join(out, "wpctl.volume")
+muted = os.path.join(out, "wpctl.muted")
+if args == ["get-volume", "@DEFAULT_AUDIO_SINK@"]:
+    try:
+        v = open(state).read().strip()
+    except OSError:
+        v = "0.40"
+    print(f"Volume: {v}" + (" [MUTED]" if os.path.exists(muted) else ""))
+elif args == ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]:
+    if os.path.exists(muted):
+        os.remove(muted)
+    else:
+        open(muted, "w").close()
+elif len(args) == 5 and args[:2] == ["set-volume", "@DEFAULT_AUDIO_SINK@"] and args[3:] == ["-l", "1.0"] \
+        and args[2].endswith("%") and args[2][:-1].isdigit():
+    open(state, "w").write(f"{int(args[2][:-1]) / 100:.2f}\n")
+elif len(args) == 2 and args[0] == "set-default" and args[1] in ("57", "61", "70"):
+    pass
+elif len(args) == 5 and args[0] == "set-volume" and args[1] == "80" and args[3:] == ["-l", "1.0"] \
+        and args[2].endswith("%") and args[2][:-1].isdigit():
+    pass
+else:
+    sys.exit(2)

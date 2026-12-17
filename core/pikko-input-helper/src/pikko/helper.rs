@@ -1,0 +1,801 @@
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use pap_schema::StringTable;
+use pikko_agent::computer::pap::{
+    MAX_INVOKE_TIMEOUT_MS, PapConfig, PapFiles, PapFilesQuery, PapInvoke, PapInvokeOutcome,
+    PapRead, PapUpdate,
+};
+use pikko_agent::computer::{
+    BarState, Capture, ComputerAction, Element, HelperError, HelperEvent, InputHelper, Point, Rect,
+};
+
+use super::a11y_switch::{A11ySwitch, ZbusA11yStatus};
+use super::activity::{Activity, PauseLatch};
+use super::atspi::{AtspiRead, AtspiTree, NodeRef, ZbusAtspi};
+use super::breakflag::BreakFlag;
+use super::capture::WindowSource;
+use super::config::PikkoConfig;
+use super::elements::{self, NoShellGuard, Seen, ShellGuard};
+use super::input::{Pad, WlInput};
+use super::keymap::{CANT_TYPE, TypeStep, key_plan, shortcut_plan, type_plan};
+use super::layout::RgbaFrame;
+use super::perform::{self, Act};
+use super::toplevels::LiveSource;
+use super::windows::{CompWindow, proc_scope_app_id};
+use super::wl::WlHandle;
+use super::xkb::XkbLookup;
+use crate::pap::consumer::Consumer;
+use crate::pap::desktop::{Desktop, SourceRef, View};
+use crate::pap::interim::{self, SharedSources};
+use crate::pap::invoke::{self, InvokeEnv, RequestIds};
+use crate::pap::serve::{serve, serve_into};
+
+/// Says how many windows and shell surfaces have their app's own tree
+/// (counts only); `Desktop::build` reads those from it (Task 16). Only
+/// when the counts change, so a session's reads don't fill the journal.
+fn log_native(native: &SharedSources, view: &View) {
+    static LAST: std::sync::Mutex<Option<(usize, usize)>> = std::sync::Mutex::new(None);
+    let counts = {
+        let sources = native.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            interim::window_sources(&sources, view.windows).len(),
+            interim::shell_sources(&sources).len(),
+        )
+    };
+    if let Some((windows, shell)) = native_line_due(&LAST, counts) {
+        eprintln!(
+            "pap read: {windows} window(s) and {shell} shell surface(s) have their app's own tree"
+        );
+    }
+}
+
+/// `now` when it differs from the counts last logged (none at first: the
+/// first nonzero counts are logged), recording it.
+fn native_line_due(
+    last: &std::sync::Mutex<Option<(usize, usize)>>,
+    now: (usize, usize),
+) -> Option<(usize, usize)> {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    let was = last.unwrap_or((0, 0));
+    *last = Some(now);
+    (was != now).then_some(now)
+}
+
+/// The virtual devices and the layout they type with, made on first use.
+struct Input {
+    pad: Pad<WlInput>,
+    lookup: XkbLookup,
+}
+
+/// See `PikkoHelper::rings`.
+#[derive(Default)]
+struct Rings {
+    live: Option<Consumer>,
+    /// When connecting last failed. Reads go on without rings.
+    failed: Option<Instant>,
+}
+
+pub struct PikkoHelper {
+    pub(super) config: PikkoConfig,
+    /// Tripped by the pause latch (Task 22): a running `Type` or drag stops.
+    break_flag: BreakFlag,
+    input: Arc<std::sync::Mutex<Option<Input>>>,
+    /// The shell's guard (R5): the D-Bus client in a real run (`with_guard`),
+    /// and when none was given every read is refused; `--fake-guard` stands
+    /// one in.
+    guard: Arc<dyn ShellGuard>,
+    /// Set for one `--even-while-sharing` session: `guard` then leaves a
+    /// shared screen out of its answer.
+    allow_shared: Arc<std::sync::atomic::AtomicBool>,
+    /// What a real key or the mouse does while a session is on (R6).
+    latch: Arc<PauseLatch>,
+    /// The hardware-input watcher, started on first use.
+    activity: std::sync::Mutex<Option<Activity>>,
+    /// The AT-SPI reader, connected on first use.
+    atspi: Arc<std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>>,
+    /// The PAP desktop tree's ids and the trees sent lately (Task 4).
+    desktop: Arc<std::sync::Mutex<Desktop>>,
+    /// agentd's `[pap]` values, from its last `PapConfig`.
+    // Kept now, read from Task 29 (the settle stage).
+    pap_config: std::sync::Mutex<PapConfig>,
+    /// Invoke request ids (Task 17): each sent once, never again.
+    request_ids: RequestIds,
+    /// Trees from the apps themselves: from their rings (`rings`), and from
+    /// Plutos's own apps and shell on the stage 2 socket (`pap::interim`;
+    /// none while it is off).
+    native: SharedSources,
+    /// The connection that brings apps' rings, only while somebody reads
+    /// trees.
+    rings: tokio::sync::Mutex<Rings>,
+    /// Wait between choosing the output and requesting the copy.
+    #[cfg(feature = "test-hooks")]
+    pub(super) delay_before_copy: Option<std::time::Duration>,
+    /// The connection thread to the trusted display, started on first use.
+    pub(super) wl: tokio::sync::Mutex<Option<Arc<WlHandle>>>,
+    /// The latest screen picture, in memory only and overwritten by the next.
+    #[allow(dead_code)] // read by the look pipeline (Tasks 20 and 23)
+    pub(super) latest: tokio::sync::Mutex<Option<RgbaFrame>>,
+    /// The live window list `capture` and `elements` follow.
+    pub(super) windows: Arc<dyn WindowSource>,
+}
+
+impl PikkoHelper {
+    pub fn new(config: PikkoConfig) -> Self {
+        let windows: Arc<dyn WindowSource> = Arc::new(LiveSource::new(config.display.clone()));
+        let break_flag = BreakFlag::new();
+        let allow_shared = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        Self {
+            guard: Arc::new(elements::SharedOk::new(
+                Arc::new(NoShellGuard),
+                allow_shared.clone(),
+            )),
+            allow_shared,
+            config,
+            wl: tokio::sync::Mutex::new(None),
+            latest: tokio::sync::Mutex::new(None),
+            windows,
+            latch: Arc::new(PauseLatch::new(break_flag.clone())),
+            activity: std::sync::Mutex::new(None),
+            break_flag,
+            input: Arc::new(std::sync::Mutex::new(None)),
+            atspi: Arc::new(std::sync::Mutex::new(None)),
+            desktop: Arc::new(std::sync::Mutex::new(Desktop::new())),
+            pap_config: std::sync::Mutex::new(PapConfig::default()),
+            request_ids: RequestIds::new(),
+            native: SharedSources::default(),
+            rings: tokio::sync::Mutex::default(),
+            #[cfg(feature = "test-hooks")]
+            delay_before_copy: std::env::var("PIKKO_HELPER_DELAY_BEFORE_COPY_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .map(std::time::Duration::from_millis),
+        }
+    }
+
+    #[cfg(feature = "test-hooks")]
+    pub fn with_fake_guard(mut self, file: std::path::PathBuf) -> Self {
+        self.guard = Arc::new(elements::SharedOk::new(
+            Arc::new(elements::FileGuard(file)),
+            self.allow_shared.clone(),
+        ));
+        self
+    }
+
+    /// Uses `guard` to reach the shell.
+    pub fn with_guard(mut self, guard: Arc<dyn ShellGuard>) -> Self {
+        self.guard = Arc::new(elements::SharedOk::new(guard, self.allow_shared.clone()));
+        self
+    }
+
+    /// Reads the windows and the accessibility tree once, on a blocking
+    /// thread. The accessibility switch is on for the length of the read and
+    /// put back after (R16).
+    async fn read_seen(&self, screens: Vec<Rect>, want_focus: bool) -> Result<Seen, HelperError> {
+        let windows = self.windows.clone();
+        let atspi = self.atspi.clone();
+        let never_show = self.config.never_show.clone();
+        tokio::task::spawn_blocking(move || {
+            let list = windows
+                .windows()
+                .map_err(|_| HelperError::Failed("I can't list the windows right now.".into()))?;
+            let status = ZbusA11yStatus::connect();
+            let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+            let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                // A bus that can't be reached reads nothing: every window is hidden whole.
+                *slot = ZbusAtspi::connect()
+                    .ok()
+                    .map(|r| AtspiTree::new(r, Vec::new()));
+            }
+            Ok(elements::collect(
+                slot.as_mut(),
+                &list,
+                &never_show,
+                &screens,
+                &proc_scope_app_id,
+                want_focus,
+            ))
+        })
+        .await
+        .map_err(|_| HelperError::Failed("I couldn't read the screen.".into()))?
+    }
+
+    /// Reads the desktop for PAP after the guard answered `state`: runs `f`
+    /// on the desktop, the AT-SPI reader and what the read sees, on a
+    /// blocking thread, with the accessibility switch on for the length of
+    /// the read (R16).
+    async fn on_desktop<T: Send + 'static>(
+        &self,
+        state: &elements::GuardState,
+        screens: Vec<Rect>,
+        f: impl FnOnce(&mut Desktop, Option<&mut AtspiTree<ZbusAtspi>>, &View) -> T + Send + 'static,
+    ) -> Result<T, HelperError> {
+        let (windows, atspi, desktop, native) = (
+            self.windows.clone(),
+            self.atspi.clone(),
+            self.desktop.clone(),
+            self.native.clone(),
+        );
+        let never_show = self.config.never_show.clone();
+        let system_prompt = state.system_prompt;
+        let protected: Vec<Rect> = state.protected.iter().map(|p| p.rect).collect();
+        tokio::task::spawn_blocking(move || {
+            let list = windows
+                .windows()
+                .map_err(|_| HelperError::Failed("I can't list the windows right now.".into()))?;
+            let status = ZbusA11yStatus::connect();
+            let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+            let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                // A bus that can't be reached reads nothing: every window is hidden whole.
+                *slot = ZbusAtspi::connect()
+                    .ok()
+                    .map(|r| AtspiTree::new(r, Vec::new()));
+            }
+            let mut desktop = desktop.lock().unwrap_or_else(|e| e.into_inner());
+            let view = View {
+                windows: &list,
+                screens: &screens,
+                never_show: &never_show,
+                scope_of: &proc_scope_app_id,
+                system_prompt,
+                protected: &protected,
+                native: Some(&native),
+            };
+            Ok(f(&mut desktop, slot.as_mut(), &view))
+        })
+        .await
+        .map_err(|_| HelperError::Failed("I couldn't read the screen.".into()))?
+    }
+
+    /// Opens the virtual devices if needed and does one action whose points
+    /// are already found (`perform`, Task 30, has run every check).
+    async fn run_act(&self, action: Act, screens: Vec<Rect>) -> Result<(), HelperError> {
+        let (input, display, breaks) = (
+            self.input.clone(),
+            self.config.display.clone(),
+            self.break_flag.clone(),
+        );
+        let (atspi, windows) = (self.atspi.clone(), self.windows.clone());
+        tokio::task::spawn_blocking(move || {
+            let mut slot = input.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(Input::connect(&display, breaks)?);
+            }
+            let Some(inp) = slot.as_mut() else {
+                return Err(HelperError::Unreachable);
+            };
+            let result = inp.run(&action, &screens, &atspi, &*windows);
+            if matches!(&result, Err(HelperError::Failed(w)) if w == super::input::LOST)
+                || matches!(result, Err(HelperError::Unreachable))
+            {
+                *slot = None; // a broken connection is made again next time
+            }
+            result
+        })
+        .await
+        .map_err(|_| HelperError::Failed("I couldn't do that.".into()))?
+    }
+
+    /// Starts the hardware-input watcher if it isn't running. Needs the
+    /// runtime the shell calls run on. If the compositor has no such
+    /// protocol the watcher stays absent and activity is unknown.
+    fn ensure_activity(&self) {
+        let mut slot = self.activity.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(Activity::alive) {
+            return;
+        }
+        *slot = None;
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            *slot = Activity::start(
+                &self.config.display,
+                self.latch.clone(),
+                self.guard.clone(),
+                rt,
+            );
+        }
+    }
+
+    pub fn config(&self) -> &PikkoConfig {
+        &self.config
+    }
+
+    /// Starts the stage 2 PAP socket if the config turns it on (inside the
+    /// runtime). None when it is off or can't start (said on stderr).
+    pub fn start_interim(&self) -> Option<interim::Listener> {
+        match interim::listen(
+            &self.config,
+            self.native.clone(),
+            Arc::new(interim::ProcPeers),
+        ) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("pap interim: the socket didn't start: {e}");
+                None
+            }
+        }
+    }
+
+    /// Follows the apps' rings from now on, if it doesn't yet: the first
+    /// read of a session or a dump waits a moment for the apps' first
+    /// trees. Without rings (an older compositor, say) every window is read
+    /// as before.
+    async fn follow_rings(&self) {
+        let limits = &self.config.rings;
+        let mut rings = self.rings.lock().await;
+        if rings.live.as_ref().is_some_and(Consumer::alive) {
+            return;
+        }
+        rings.live = None;
+        if rings
+            .failed
+            .is_some_and(|t| t.elapsed() < limits.connect_again)
+        {
+            return;
+        }
+        match Consumer::start(
+            self.config.display.clone(),
+            limits.clone(),
+            self.config.never_show.clone(),
+            self.native.clone(),
+        )
+        .await
+        {
+            Ok(c) => {
+                c.ready().await;
+                *rings = Rings {
+                    live: Some(c),
+                    failed: None,
+                };
+            }
+            Err(e) => {
+                // Once, not at every read.
+                if rings.failed.replace(Instant::now()).is_none() {
+                    eprintln!("pap rings: not followed: {e}");
+                }
+            }
+        }
+    }
+
+    /// One read of the desktop for PAP: what `f` makes of it.
+    async fn read_pap<T: Send + 'static>(
+        &self,
+        f: impl FnOnce(&mut Desktop, Option<&mut AtspiTree<ZbusAtspi>>, &View) -> Result<T, HelperError>
+        + Send
+        + 'static,
+    ) -> Result<T, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // The shell is asked first (R5): a locked or shared screen is refused.
+        let state = elements::check(&*self.guard).await?;
+        // Nothing is read while a system prompt is open.
+        if !state.system_prompt {
+            self.follow_rings().await;
+        }
+        let screens = self.screens_now().await?;
+        let native = self.native.clone();
+        self.on_desktop(&state, screens, move |desktop, tree, view| {
+            log_native(&native, view);
+            f(desktop, tree, view)
+        })
+        .await?
+    }
+
+    /// Whether the trusted display accepts a connection. Nothing is sent.
+    pub fn display_reachable(&self) -> bool {
+        std::os::unix::net::UnixStream::connect(&self.config.display).is_ok()
+    }
+}
+
+#[async_trait]
+impl InputHelper for PikkoHelper {
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        self.screens_now().await
+    }
+    async fn capture(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        self.capture_now(window).await
+    }
+    async fn elements(&self) -> Result<Vec<Element>, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // The shell is asked first (R5), before anything is read.
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::elements_after_guard(
+            &state,
+            &screens,
+            &self.config.never_show,
+            self.read_seen(screens.clone(), false),
+        )
+        .await
+    }
+    async fn element_at(&self, p: Point) -> Result<Option<Element>, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::element_at_after_guard(
+            &state,
+            &screens,
+            p,
+            self.read_seen(screens.clone(), false),
+        )
+        .await
+    }
+    async fn focused(&self) -> Result<Option<Element>, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        let state = elements::check(&*self.guard).await?;
+        let screens = self.screens_now().await?;
+        elements::focused_after_guard(&state, &screens, self.read_seen(screens.clone(), true)).await
+    }
+    async fn perform(&self, a: &ComputerAction) -> Result<(), HelperError> {
+        self.perform_seen(a, None).await
+    }
+    async fn perform_seen(
+        &self,
+        a: &ComputerAction,
+        pap_seq: Option<u64>,
+    ) -> Result<(), HelperError> {
+        // The shell opens apps and needs no screen; everything else does.
+        let on_screen = !matches!(
+            a,
+            ComputerAction::Look { .. }
+                | ComputerAction::Done { .. }
+                | ComputerAction::GiveUp { .. }
+                | ComputerAction::AskUser { .. }
+                | ComputerAction::OpenApp { .. }
+        );
+        if on_screen && !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        perform::perform_seen(&*self.guard, &Live(self), a, pap_seq).await
+    }
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        self.ensure_activity();
+        // Unknown counts as active: the safe answer is to pause.
+        Ok(self.latch.since(t).unwrap_or(true))
+    }
+    async fn bar(&self, state: BarState) -> Result<(), HelperError> {
+        // The watcher is on before any bar is up, and the latch knows the new
+        // state before the shell does, so a key pressed while the call is in
+        // flight is judged by the state the person is about to see.
+        self.ensure_activity();
+        self.latch.bar_sent(&state);
+        self.guard.bar(state).await
+    }
+    async fn shared(&self) -> Result<bool, HelperError> {
+        Ok(self.guard.guard().await?.shared)
+    }
+    async fn allow_shared(&self, allow: bool) -> Result<(), HelperError> {
+        self.allow_shared
+            .store(allow, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    async fn pap_read(&self, req: PapRead) -> Result<PapUpdate, HelperError> {
+        self.read_pap(move |desktop, tree, view| serve(desktop, tree, view, &req))
+            .await
+    }
+    async fn pap_read_lasting(
+        &self,
+        req: PapRead,
+        mut strings: StringTable,
+    ) -> Result<(PapUpdate, StringTable), HelperError> {
+        self.read_pap(move |desktop, tree, view| {
+            let mut update = serve_into(desktop, tree, view, &req, &mut strings)?;
+            update.lasting = true;
+            Ok((update, strings))
+        })
+        .await
+    }
+    async fn pap_end(&self) -> Result<(), HelperError> {
+        let live = self.rings.lock().await.live.take();
+        if let Some(c) = live {
+            c.stop().await;
+        }
+        Ok(())
+    }
+    async fn pap_config(&self, c: PapConfig) -> Result<(), HelperError> {
+        // Kept for the stages that use it (settle, canvas).
+        *self.pap_config.lock().unwrap_or_else(|e| e.into_inner()) = c;
+        Ok(())
+    }
+    async fn pap_invoke(&self, inv: PapInvoke) -> Result<PapInvokeOutcome, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // The shell is asked first (R5): a locked or shared screen is refused,
+        // and while a system prompt is open nothing is done.
+        let state = elements::check(&*self.guard).await?;
+        if state.system_prompt {
+            return Ok(PapInvokeOutcome::HandOver(SYSTEM_PROMPT_OPEN.into()));
+        }
+        let mut inv = inv;
+        // agentd bounds it too; the helper's own bounds stand whoever asks.
+        inv.timeout_ms = inv.timeout_ms.clamp(100, MAX_INVOKE_TIMEOUT_MS);
+        invoke::invoke(
+            &self.desktop,
+            &self.native,
+            &self.request_ids,
+            &LiveEnv(self),
+            inv,
+        )
+        .await
+    }
+    async fn pap_files(&self, q: PapFilesQuery) -> Result<PapFiles, HelperError> {
+        if !self.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        // A locked or shared screen is refused, as for any read.
+        elements::check(&*self.guard).await?;
+        // The desktop first, then the sources (the order every reader takes).
+        let d = self.desktop.lock().unwrap_or_else(|e| e.into_inner());
+        let s = self.native.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(invoke::files(&d, &s, &q))
+    }
+    async fn events(&self) -> Result<Vec<HelperEvent>, HelperError> {
+        // The shell's own events (its buttons) and the latch's Pause, in order.
+        let shell = self.guard.events().await;
+        let own = self.latch.take_events();
+        match shell {
+            Ok(mut all) => {
+                all.extend(own);
+                Ok(all)
+            }
+            // The shell not answering must not lose a Pause the helper noticed itself.
+            Err(_) if !own.is_empty() => Ok(own),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+const SYSTEM_PROMPT_OPEN: &str = "This needs you: Your computer is asking you to prove it's you.";
+const CANT_LIST: &str = "I can't list the windows right now.";
+
+/// The compositor's windows now, read on a blocking thread.
+async fn windows_now(windows: Arc<dyn WindowSource>) -> Result<Vec<CompWindow>, HelperError> {
+    tokio::task::spawn_blocking(move || windows.windows())
+        .await
+        .map_err(|_| HelperError::Failed(CANT_LIST.into()))?
+        .map_err(|_| HelperError::Failed(CANT_LIST.into()))
+}
+
+/// The helper's live side, as `invoke` sees it (Task 17).
+struct LiveEnv<'a>(&'a PikkoHelper);
+
+#[async_trait]
+impl InvokeEnv for LiveEnv<'_> {
+    fn now_unix_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    }
+    async fn user_active_since(&self, t: Instant) -> Result<bool, HelperError> {
+        InputHelper::user_active_since(self.0, t).await
+    }
+    async fn press_node(&self, id: u64, seq: u64, name: &str) -> Result<(), HelperError> {
+        // Through `perform`: the node is found where it is now, it must
+        // still have the name it was judged by in tree `seq`, and the shell,
+        // Plutos's surfaces, Settings and see-only parts are checked.
+        if !self.0.display_reachable() {
+            return Err(HelperError::Unreachable);
+        }
+        perform::perform_press(&*self.0.guard, &Live(self.0), id, seq, name).await
+    }
+    async fn shortcut(&self, src: &SourceRef, combo: &str) -> Result<bool, HelperError> {
+        let list = windows_now(self.0.windows.clone()).await?;
+        let focused = {
+            let sources = self.0.native.lock().unwrap_or_else(|e| e.into_inner());
+            invoke::source_window_focused(&list, &sources, src)
+        };
+        // A key for another window would land there: none is pressed.
+        if !focused {
+            return Ok(false);
+        }
+        perform::perform_shortcut(&*self.0.guard, &Live(self.0), combo).await?;
+        Ok(true)
+    }
+}
+
+/// The helper's live side, as `perform` sees it.
+struct Live<'a>(&'a PikkoHelper);
+
+#[async_trait]
+impl perform::Surface for Live<'_> {
+    fn never_show(&self) -> &pikko_agent::computer::NeverShow {
+        &self.0.config.never_show
+    }
+    async fn begin(&self) {
+        self.0.break_flag.reset();
+    }
+    async fn screens(&self) -> Result<Vec<Rect>, HelperError> {
+        self.0.screens_now().await
+    }
+    async fn elements(
+        &self,
+        state: &elements::GuardState,
+        screens: &[Rect],
+    ) -> Result<Vec<Element>, HelperError> {
+        elements::elements_after_guard(
+            state,
+            screens,
+            &self.0.config.never_show,
+            self.0.read_seen(screens.to_vec(), false),
+        )
+        .await
+    }
+    async fn run(&self, act: Act, screens: Vec<Rect>) -> Result<(), HelperError> {
+        self.0.run_act(act, screens).await
+    }
+    async fn pap_ref(
+        &self,
+        state: &elements::GuardState,
+        screens: &[Rect],
+        r: &str,
+        pap_seq: Option<u64>,
+    ) -> Result<Option<Element>, HelperError> {
+        // Read now, not the last tree sent: a window may have moved since.
+        let r = r.to_string();
+        self.0
+            .on_desktop(state, screens.to_vec(), move |desktop, tree, view| {
+                desktop.ref_now(tree, view, &r, pap_seq)
+            })
+            .await
+    }
+    async fn input_refusal(
+        &self,
+        _state: &elements::GuardState,
+        at: Option<Point>,
+    ) -> Result<Option<&'static str>, HelperError> {
+        // The windows now: a Settings window anywhere it lands, and the
+        // see-only parts of the apps' own trees.
+        let list = windows_now(self.0.windows.clone()).await?;
+        let sources = self.0.native.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(invoke::input_refusal(&list, &sources, at))
+    }
+}
+
+impl Input {
+    fn connect(display: &std::path::Path, breaks: BreakFlag) -> Result<Self, HelperError> {
+        let lookup = XkbLookup::from_env()?;
+        let dev = WlInput::connect(display, lookup.keymap_text(), lookup.masks())?;
+        #[allow(unused_mut)]
+        let mut pad = Pad::new(dev, breaks);
+        #[cfg(feature = "test-hooks")]
+        {
+            let ms = |k: &str| {
+                std::env::var(k)
+                    .ok()
+                    .and_then(|v| v.parse::<u64>().ok())
+                    .map(std::time::Duration::from_millis)
+            };
+            if let Some(d) = ms("PIKKO_HELPER_DRAG_STEP_MS") {
+                pad.drag_step = d;
+            }
+            if let Some(d) = ms("PIKKO_HELPER_KEY_HOLD_MS") {
+                pad.key_hold = d;
+            }
+        }
+        Ok(Self { pad, lookup })
+    }
+
+    fn run(
+        &mut self,
+        a: &Act,
+        screens: &[Rect],
+        atspi: &Arc<std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>>,
+        windows: &dyn WindowSource,
+    ) -> Result<(), HelperError> {
+        match a {
+            Act::Click(p, b, n) => self.pad.click(*p, *b, *n, screens),
+            Act::Drag(from, to) => self.pad.drag(*from, *to, screens),
+            Act::Scroll(at, dir, amount) => self.pad.scroll(*at, *dir, *amount, screens),
+            Act::Press(combo) => {
+                let plan = key_plan(combo, &self.lookup)?;
+                self.pad.keys(&plan)
+            }
+            Act::Shortcut(combo) => {
+                let plan = shortcut_plan(combo, &self.lookup)?;
+                self.pad.keys(&plan)
+            }
+            Act::Type(text) => {
+                let steps = type_plan(text, &self.lookup);
+                // Text the keys can't make goes in through AT-SPI. If there is
+                // nowhere to put it, nothing at all is typed.
+                if steps.iter().any(|s| matches!(s, TypeStep::Insert(_))) {
+                    focused_editable(atspi, windows)
+                        .map_err(|_| HelperError::Failed(CANT_TYPE.into()))?;
+                }
+                self.pad
+                    .type_steps(&steps, &mut |t| insert_into_focused(atspi, windows, t))
+            }
+        }
+    }
+}
+
+/// The focused node of the focused window's app, if it takes text.
+fn focused_editable(
+    atspi: &std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>,
+    windows: &dyn WindowSource,
+) -> Result<NodeRef, String> {
+    let list = windows.windows()?;
+    let win = list
+        .iter()
+        .filter(|w| w.focused() && !w.minimised())
+        .min_by_key(|w| w.stacking)
+        .cloned()
+        .ok_or("no window has focus")?;
+    let status = ZbusA11yStatus::connect();
+    let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+    let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.is_none() {
+        *slot = ZbusAtspi::connect()
+            .ok()
+            .map(|r| AtspiTree::new(r, Vec::new()));
+    }
+    let tree = slot
+        .as_mut()
+        .ok_or("the accessibility bus is not reachable")?;
+    tree.begin_read(list);
+    let apps = tree.apps().ok_or("the accessibility bus did not answer")?;
+    let app = apps
+        .iter()
+        .find(|a| a.pid == Some(win.pid))
+        .ok_or("the focused app is not on the bus")?;
+    let node = tree
+        .focused_node(std::slice::from_ref(&app.root), elements::FOCUS_CAP)
+        .ok_or("nothing in the window has keyboard focus")?;
+    let raw = tree
+        .reader_mut()
+        .raw(&node)
+        .ok_or("the focused object did not answer")?;
+    if raw.states.iter().any(|s| s == "editable") {
+        Ok(node)
+    } else {
+        Err("the focused object takes no text".into())
+    }
+}
+
+fn insert_into_focused(
+    atspi: &std::sync::Mutex<Option<AtspiTree<ZbusAtspi>>>,
+    windows: &dyn WindowSource,
+    text: &str,
+) -> Result<(), String> {
+    let node = focused_editable(atspi, windows)?;
+    let status = ZbusA11yStatus::connect();
+    let _switch = status.as_ref().ok().map(|s| A11ySwitch::on(s));
+    let mut slot = atspi.lock().unwrap_or_else(|e| e.into_inner());
+    let tree = slot
+        .as_mut()
+        .ok_or("the accessibility bus is not reachable")?;
+    tree.reader_mut().insert_text(&node, text)
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::native_line_due;
+
+    #[test]
+    fn native_counts_are_logged_only_when_they_change() {
+        let last = std::sync::Mutex::new(None);
+        assert_eq!(native_line_due(&last, (0, 0)), None, "nothing to say");
+        assert_eq!(native_line_due(&last, (2, 1)), Some((2, 1)));
+        for _ in 0..5 {
+            assert_eq!(native_line_due(&last, (2, 1)), None, "the same reads");
+        }
+        assert_eq!(native_line_due(&last, (3, 1)), Some((3, 1)));
+        assert_eq!(native_line_due(&last, (0, 0)), Some((0, 0)), "all gone");
+    }
+}

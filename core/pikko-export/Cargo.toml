@@ -1,0 +1,18 @@
+[package]
+name = "pikko-export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Plutos export to Word and Excel files, written on zip with no office library"
+
+[dependencies]
+pikko-doc = { path = "../pikko-doc" }
+pikko-calc = { path = "../pikko-calc" }
+zip = { version = "~2", default-features = false, features = ["deflate"] }
+typst = "=0.15.1"
+typst-pdf = "=0.15.1"
+typst-layout = "=0.15.1"
+
+[dev-dependencies]
+pikko-ooxml = { path = "../pikko-ooxml" }

@@ -1,0 +1,43 @@
+{
+  "manifest_version": 3,
+  "name": "Plutos theme",
+  "version": "1.0.0",
+  "description": "Plutos OS colours for Firefox.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "theme@pikkoos.org",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "theme": {
+    "colors": {
+      "frame": "#16141A",
+      "frame_inactive": "#16141A",
+      "toolbar": "#101E2C",
+      "toolbar_text": "#F4E6D2",
+      "tab_background_text": "#F4E6D2",
+      "tab_selected": "#2D2931",
+      "tab_text": "#F4E6D2",
+      "tab_line": "#C98E62",
+      "toolbar_field": "#16141A",
+      "toolbar_field_text": "#F4E6D2",
+      "toolbar_field_border": "#2D2931",
+      "toolbar_field_focus": "#16141A",
+      "toolbar_field_text_focus": "#F4E6D2",
+      "toolbar_field_border_focus": "#8CCBEA",
+      "toolbar_vertical_separator": "#2D2931",
+      "icons": "#F4E6D2",
+      "icons_attention": "#C98E62",
+      "popup": "#101E2C",
+      "popup_text": "#F4E6D2",
+      "popup_border": "#2D2931",
+      "popup_highlight": "#2D2931",
+      "popup_highlight_text": "#F4E6D2",
+      "sidebar": "#101E2C",
+      "sidebar_text": "#F4E6D2",
+      "ntp_background": "#16141A",
+      "ntp_text": "#F4E6D2"
+    }
+  }
+}

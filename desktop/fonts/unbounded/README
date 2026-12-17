@@ -1,0 +1,11 @@
+Unbounded, the Plutos heading and clock face.
+
+Unbounded[wght].ttf from github.com/google/fonts (ofl/unbounded), unchanged,
+renamed Unbounded-VF.ttf (a bracket in a file name upsets packaging lists).
+One variable file, weights 200 to 900. SIL Open Font License 1.1, text in
+OFL.txt; Copyright 2022 The Unbounded Project Authors.
+
+Ubuntu has no package for it, so it is vendored here and installed to
+/usr/share/fonts/truetype/unbounded/ by pikko-system (os/packaging/pikko-system/
+install.list), by desktop/docker/ui.Dockerfile for the UI tests, and by the
+boot-theme packages that need it. It replaces fonts-sora everywhere.

@@ -1,0 +1,83 @@
+name: Phase
+# Republishes the apt repository every day so each release's
+# Phased-Update-Percentage grows with its age (10, 25, 50, then 100; R9).
+# A release whose notes start with "Phasing: immediate" is 100 at once.
+# Never runs on pre-releases and never builds code: it only re-reads the
+# published debs and rebuilds the repository around them.
+on:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+# bash -eo pipefail for every run step, so a failing command in a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+jobs:
+  phase:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # One Pages writer at a time: release.yml's publish job uses the same group.
+    concurrency:
+      group: pikko-pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find the current and previous two full releases
+        id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+                   --limit 20 --json tagName --jq '.[].tagName' | head -n 3)
+          if [ -z "$tags" ]; then
+            echo "::notice::There is no full release yet, so there is nothing to phase."
+            exit 0
+          fi
+          echo "latest=$(printf '%s\n' "$tags" | head -n 1)" >> "$GITHUB_OUTPUT"
+          echo "tags=$(printf '%s' "$tags" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+      - name: Put those releases in the pool and work out each percentage
+        if: steps.releases.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAGS: ${{ steps.releases.outputs.tags }}
+        run: |
+          set -eu
+          sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils gnupg
+          # shellcheck disable=SC2086 # TAGS is a space-separated list of release tags
+          sh core/packaging/release/phase-fetch.sh site/pool/main/p/pikko "$RUNNER_TEMP/phase-table" $TAGS
+          cat "$RUNNER_TEMP/phase-table"
+      # The testing channel's suite (docs/design/2026-12-13-testing-channel.md) is rebuilt with every
+      # site, or this deploy would remove it.
+      - name: Fetch the last few test builds, for the testing suite
+        if: steps.releases.outputs.latest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh core/packaging/release/testing-fetch.sh testing-debs 5
+      - name: Build the signed apt repository
+        if: steps.releases.outputs.latest != ''
+        env:
+          PIKKO_APT_SIGNING_KEY: ${{ secrets.PIKKO_APT_SIGNING_KEY }}
+        run: sh core/packaging/release/build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs
+      - name: Verify the site, or deploy nothing
+        if: steps.releases.outputs.latest != ''
+        env:
+          LATEST: ${{ steps.releases.outputs.latest }}
+        run: |
+          sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --require-version "${LATEST#v}"
+          if [ -d site/dists/testing ]; then sh core/packaging/release/verify-apt-site.sh site site/pikko-archive-keyring.gpg --suite testing; fi
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.releases.outputs.latest != ''
+        with:
+          path: site
+      - id: deployment
+        if: steps.releases.outputs.latest != ''
+        uses: actions/deploy-pages@v4

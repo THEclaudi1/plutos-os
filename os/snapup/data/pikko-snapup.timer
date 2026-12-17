@@ -1,0 +1,14 @@
+[Unit]
+Description=Look for a good moment to prepare a Pikko update
+# One switch: "sudo pikko updates off" renames this file aside, which stops snapshot updates too.
+ConditionPathExists=/etc/apt/apt.conf.d/52pikko-auto-updates
+
+[Timer]
+# The window itself (1 AM to 5 AM by default) is checked by the program, so changing it in
+# /etc/pikko/snapup.toml needs no timer edit.
+OnCalendar=hourly
+RandomizedDelaySec=15min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,16 @@
+[package]
+name = "pikko-bridge"
+description = "The typed bridge between Plutos's web surfaces and the shell host, with per-surface permissions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-syscore = { path = "../syscore" }
+serde = { version = "~1.0", features = ["derive"] }
+serde_json = "~1.0"
+ts-rs = { version = "~12.0", features = ["uuid-impl", "no-serde-warnings"] }
+uuid = { version = "~1.29", features = ["serde"] }

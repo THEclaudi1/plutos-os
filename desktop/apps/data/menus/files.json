@@ -1,0 +1,198 @@
+[
+ {
+  "label": "File",
+  "items": [
+   {
+    "id": "file.new_window",
+    "label": "New window",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.new_folder",
+    "label": "New folder",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "file.close_window",
+    "label": "Close window",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Edit",
+  "items": [
+   {
+    "id": "edit.cut",
+    "label": "Cut",
+    "shortcut": "Ctrl+X",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.copy",
+    "label": "Copy",
+    "shortcut": "Ctrl+C",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.paste",
+    "label": "Paste",
+    "shortcut": "Ctrl+V",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "edit.rename",
+    "label": "Rename",
+    "shortcut": "F2",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.move_to_bin",
+    "label": "Move to Bin",
+    "shortcut": "Delete",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.sep2",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "edit.select_all",
+    "label": "Select all",
+    "shortcut": "Ctrl+A",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "View",
+  "items": [
+   {
+    "id": "view.grid",
+    "label": "Grid",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.list",
+    "label": "List",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "view.show_hidden",
+    "label": "Show hidden files",
+    "shortcut": "Ctrl+H",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.preview",
+    "label": "Preview",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Go",
+  "items": [
+   {
+    "id": "go.home",
+    "label": "Home",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "go.recent",
+    "label": "Recent",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "go.bin",
+    "label": "Bin",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "go.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "go.up",
+    "label": "Up",
+    "shortcut": "Backspace",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

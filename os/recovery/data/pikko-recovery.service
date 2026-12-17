@@ -1,0 +1,23 @@
+[Unit]
+Description=Pikko recovery menu
+Documentation=file:///usr/share/doc/pikko-system/README
+After=systemd-user-sessions.service plymouth-quit-wait.service
+Conflicts=getty@tty1.service greetd.service gdm.service
+Before=getty@tty1.service
+
+[Service]
+Type=idle
+# A plain text menu on the first console: no desktop, no WebKit (R7).
+ExecStart=/usr/bin/pikko-recovery
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=pikko-recovery.target

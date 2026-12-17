@@ -1,0 +1,617 @@
+//! Linux: pictures of one screen, through `ext_image_copy_capture` (the
+//! output source from `ext_output_image_capture_source_manager_v1`), or
+//! `zwlr_screencopy` when the ext globals are missing or `force_screencopy`
+//! is set. Pixels travel through shm buffers backed by an anonymous memfd and
+//! are kept in memory only: a PNG is made in `PikkoHelper::capture`, never a
+//! file.
+
+use std::fs::File;
+use std::os::fd::{AsFd, FromRawFd};
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use pikko_agent::computer::{Capture, HelperError, Point, Rect};
+use wayland_client::protocol::wl_buffer::{self, WlBuffer};
+use wayland_client::protocol::wl_output::WlOutput;
+use wayland_client::protocol::wl_shm::{self, WlShm};
+use wayland_client::protocol::wl_shm_pool::{self, WlShmPool};
+use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, WEnum};
+use wayland_protocols::ext::image_capture_source::v1::client::ext_image_capture_source_v1::{self, ExtImageCaptureSourceV1};
+use wayland_protocols::ext::image_capture_source::v1::client::ext_output_image_capture_source_manager_v1::{
+    self, ExtOutputImageCaptureSourceManagerV1,
+};
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_frame_v1::{self, ExtImageCopyCaptureFrameV1};
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_manager_v1::{self, ExtImageCopyCaptureManagerV1};
+use wayland_protocols::ext::image_copy_capture::v1::client::ext_image_copy_capture_session_v1::{self, ExtImageCopyCaptureSessionV1};
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1};
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::{self, ZwlrScreencopyManagerV1};
+
+use super::helper::PikkoHelper;
+use super::layout::{
+    OutputInfo, Px, RgbaFrame, crop_window, frame_from_shm, frame_to_png, origin_most,
+    window_pixels,
+};
+use super::toplevels;
+use super::windows::CompWindow;
+use super::wl::{State, WlHandle};
+
+const NO_CAPTURE: &str = "This computer can't share its screen with me.";
+/// No screen-capture global at all: the helper is on the apps' restricted
+/// socket, not the trusted one, so it never gets a frame.
+const NOT_HERE: &str = "I can't see the screen from here.";
+
+/// Why a capture did not give a picture.
+pub enum Fail {
+    /// The screen was unplugged.
+    Gone,
+    Other(String),
+}
+
+type Outcome = Result<RgbaFrame, Fail>;
+
+/// The shared memory one copy is written into.
+struct ShmBuf {
+    file: File,
+    pool: WlShmPool,
+    buffer: WlBuffer,
+}
+
+/// The one capture in flight.
+pub struct Job {
+    id: u64,
+    pub output_global: u32,
+    pub result: Option<Outcome>,
+    source: Option<ExtImageCaptureSourceV1>,
+    session: Option<ExtImageCopyCaptureSessionV1>,
+    ext_frame: Option<ExtImageCopyCaptureFrameV1>,
+    sc_frame: Option<ZwlrScreencopyFrameV1>,
+    buf: Option<ShmBuf>,
+    // What the compositor asked for.
+    size: Option<(u32, u32)>,
+    formats: Vec<wl_shm::Format>,
+    sc_buffer: Option<(wl_shm::Format, u32, u32, u32)>,
+    // What was used for the copy.
+    layout: Option<(u32, u32, u32, Px)>,
+    y_invert: bool,
+    copying: bool,
+}
+
+impl Job {
+    fn new(id: u64, output_global: u32) -> Self {
+        Self {
+            id,
+            output_global,
+            result: None,
+            source: None,
+            session: None,
+            ext_frame: None,
+            sc_frame: None,
+            buf: None,
+            size: None,
+            formats: Vec::new(),
+            sc_buffer: None,
+            layout: None,
+            y_invert: false,
+            copying: false,
+        }
+    }
+
+    /// Gives every object of this capture back to the compositor.
+    pub fn destroy(self) {
+        if let Some(f) = &self.ext_frame {
+            f.destroy();
+        }
+        if let Some(f) = &self.sc_frame {
+            f.destroy();
+        }
+        if let Some(s) = &self.session {
+            s.destroy();
+        }
+        if let Some(s) = &self.source {
+            s.destroy();
+        }
+        if let Some(b) = &self.buf {
+            b.buffer.destroy();
+            b.pool.destroy();
+        }
+    }
+}
+
+/// Starts a capture of one screen; the answer lands in `state.job.result`.
+pub fn start_capture(
+    state: &mut State,
+    qh: &QueueHandle<State>,
+    output_global: u32,
+    output: &WlOutput,
+    force_screencopy: bool,
+) -> Result<(), &'static str> {
+    state.next_job += 1;
+    let id = state.next_job;
+    let mut job = Job::new(id, output_global);
+    if !force_screencopy
+        && let (Some(source_mgr), Some(copy_mgr)) =
+            (&state.ext_source_manager, &state.ext_copy_manager)
+    {
+        #[cfg(feature = "test-hooks")]
+        eprintln!("capture: ext-image-copy-capture");
+        let source = source_mgr.create_source(output, qh, ());
+        let session = copy_mgr.create_session(
+            &source,
+            ext_image_copy_capture_manager_v1::Options::empty(),
+            qh,
+            id,
+        );
+        job.source = Some(source);
+        job.session = Some(session);
+    } else if let Some(mgr) = &state.screencopy {
+        #[cfg(feature = "test-hooks")]
+        eprintln!("capture: wlr-screencopy");
+        job.sc_frame = Some(mgr.capture_output(0, output, qh, id));
+    } else {
+        return Err(NOT_HERE);
+    }
+    if state.shm.is_none() {
+        job.destroy();
+        return Err(NO_CAPTURE);
+    }
+    state.job = Some(job);
+    Ok(())
+}
+
+/// A shm buffer of `stride * height` bytes in a fresh anonymous memfd.
+fn make_buffer(
+    shm: &WlShm,
+    qh: &QueueHandle<State>,
+    w: u32,
+    h: u32,
+    stride: u32,
+    format: wl_shm::Format,
+) -> Result<ShmBuf, String> {
+    let size = u64::from(stride) * u64::from(h);
+    let (Ok(size_i), Ok(w_i), Ok(h_i), Ok(stride_i)) = (
+        i32::try_from(size),
+        i32::try_from(w),
+        i32::try_from(h),
+        i32::try_from(stride),
+    ) else {
+        return Err("The screen is too big for me to copy.".into());
+    };
+    // SAFETY: memfd_create returns a new descriptor or -1; a valid one is owned by the File.
+    let fd = unsafe { libc::memfd_create(c"pikko-capture".as_ptr(), libc::MFD_CLOEXEC) };
+    if fd < 0 {
+        return Err("I couldn't set aside memory for the screen.".into());
+    }
+    // SAFETY: `fd` is a valid descriptor nobody else owns.
+    let file = unsafe { File::from_raw_fd(fd) };
+    file.set_len(size)
+        .map_err(|_| "I couldn't set aside memory for the screen.".to_string())?;
+    let pool = shm.create_pool(file.as_fd(), size_i, qh, ());
+    let buffer = pool.create_buffer(0, w_i, h_i, stride_i, format, qh, ());
+    Ok(ShmBuf { file, pool, buffer })
+}
+
+/// How a shm format lays its bytes out, if Pikko can read it.
+fn px_of(f: wl_shm::Format) -> Option<Px> {
+    match f {
+        wl_shm::Format::Argb8888 => Some(Px::Bgra),
+        wl_shm::Format::Xrgb8888 => Some(Px::Bgrx),
+        wl_shm::Format::Abgr8888 => Some(Px::Rgba),
+        wl_shm::Format::Xbgr8888 => Some(Px::Rgbx),
+        _ => None,
+    }
+}
+
+/// The first format of the list Pikko can read, preferring ones without alpha.
+fn pick_format(formats: &[wl_shm::Format]) -> Option<wl_shm::Format> {
+    [
+        wl_shm::Format::Xrgb8888,
+        wl_shm::Format::Argb8888,
+        wl_shm::Format::Xbgr8888,
+        wl_shm::Format::Abgr8888,
+    ]
+    .into_iter()
+    .find(|f| formats.contains(f))
+}
+
+/// Reads the finished copy out of its memfd.
+fn read_frame(job: &Job) -> Outcome {
+    let (Some(buf), Some((w, h, stride, px))) = (&job.buf, job.layout) else {
+        return Err(Fail::Other("The screen copy never started.".into()));
+    };
+    let mut data = vec![0u8; stride as usize * h as usize];
+    buf.file
+        .read_exact_at(&mut data, 0)
+        .map_err(|_| Fail::Other("I couldn't read the screen copy.".into()))?;
+    frame_from_shm(&data, w, h, stride, px, job.y_invert)
+        .ok_or_else(|| Fail::Other("The screen copy was not what I expected.".into()))
+}
+
+fn gone_or(state: &State, job: &Job, words: &str) -> Fail {
+    if state.output_exists(job.output_global) {
+        Fail::Other(words.to_string())
+    } else {
+        Fail::Gone
+    }
+}
+
+/// Runs `f` on the job with this id, if it is still the current one.
+fn with_job(state: &mut State, id: u64, f: impl FnOnce(&State, &mut Job)) {
+    let Some(mut job) = state.job.take() else {
+        return;
+    };
+    if job.id == id && job.result.is_none() {
+        f(state, &mut job);
+    }
+    state.job = Some(job);
+}
+
+impl Dispatch<WlShm, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlShm,
+        _: wl_shm::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlShmPool, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlShmPool,
+        _: wl_shm_pool::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<WlBuffer, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlBuffer,
+        _: wl_buffer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtOutputImageCaptureSourceManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ExtOutputImageCaptureSourceManagerV1,
+        _: ext_output_image_capture_source_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCaptureSourceV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCaptureSourceV1,
+        _: ext_image_capture_source_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ExtImageCopyCaptureManagerV1,
+        _: ext_image_copy_capture_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureSessionV1, u64> for State {
+    fn event(
+        state: &mut Self,
+        session: &ExtImageCopyCaptureSessionV1,
+        event: ext_image_copy_capture_session_v1::Event,
+        id: &u64,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        use ext_image_copy_capture_session_v1::Event as E;
+        let shm = state.shm.clone();
+        with_job(state, *id, |st, job| match event {
+            E::BufferSize { width, height } => job.size = Some((width, height)),
+            E::ShmFormat {
+                format: WEnum::Value(f),
+            } => job.formats.push(f),
+            E::Done => {
+                if job.copying {
+                    return;
+                }
+                let (Some((w, h)), Some(shm)) = (job.size, shm.as_ref()) else {
+                    job.result = Some(Err(Fail::Other(NO_CAPTURE.into())));
+                    return;
+                };
+                let Some(format) = pick_format(&job.formats) else {
+                    job.result = Some(Err(Fail::Other(
+                        "The screen is in a format I can't read.".into(),
+                    )));
+                    return;
+                };
+                let stride = w.saturating_mul(4);
+                match make_buffer(shm, qh, w, h, stride, format) {
+                    Ok(buf) => {
+                        let frame = session.create_frame(qh, job.id);
+                        frame.attach_buffer(&buf.buffer);
+                        frame.damage_buffer(
+                            0,
+                            0,
+                            i32::try_from(w).unwrap_or(i32::MAX),
+                            i32::try_from(h).unwrap_or(i32::MAX),
+                        );
+                        frame.capture();
+                        job.layout = Some((w, h, stride, px_of(format).unwrap_or(Px::Bgrx)));
+                        job.buf = Some(buf);
+                        job.ext_frame = Some(frame);
+                        job.copying = true;
+                    }
+                    Err(words) => job.result = Some(Err(Fail::Other(words))),
+                }
+            }
+            E::Stopped => job.result = Some(Err(gone_or(st, job, "The screen stopped sharing."))),
+            _ => {}
+        });
+    }
+}
+
+impl Dispatch<ExtImageCopyCaptureFrameV1, u64> for State {
+    fn event(
+        state: &mut Self,
+        _: &ExtImageCopyCaptureFrameV1,
+        event: ext_image_copy_capture_frame_v1::Event,
+        id: &u64,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use ext_image_copy_capture_frame_v1::Event as E;
+        with_job(state, *id, |st, job| match event {
+            E::Ready => job.result = Some(read_frame(job)),
+            E::Failed { .. } => job.result = Some(Err(gone_or(st, job, "The screen copy failed."))),
+            _ => {}
+        });
+    }
+}
+
+impl Dispatch<ZwlrScreencopyManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwlrScreencopyManagerV1,
+        _: zwlr_screencopy_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+impl Dispatch<ZwlrScreencopyFrameV1, u64> for State {
+    fn event(
+        state: &mut Self,
+        frame: &ZwlrScreencopyFrameV1,
+        event: zwlr_screencopy_frame_v1::Event,
+        id: &u64,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        use zwlr_screencopy_frame_v1::Event as E;
+        let shm = state.shm.clone();
+        // Version 3 says when every buffer type was announced; before that the
+        // one `buffer` event is all there is.
+        let copy_now = |job: &mut Job| {
+            if job.copying {
+                return;
+            }
+            let (Some((format, w, h, stride)), Some(shm)) = (job.sc_buffer, shm.as_ref()) else {
+                job.result = Some(Err(Fail::Other(
+                    "The screen didn't say how to copy it.".into(),
+                )));
+                return;
+            };
+            let Some(px) = px_of(format) else {
+                job.result = Some(Err(Fail::Other(
+                    "The screen is in a format I can't read.".into(),
+                )));
+                return;
+            };
+            match make_buffer(shm, qh, w, h, stride, format) {
+                Ok(buf) => {
+                    frame.copy(&buf.buffer);
+                    job.layout = Some((w, h, stride, px));
+                    job.buf = Some(buf);
+                    job.copying = true;
+                }
+                Err(words) => job.result = Some(Err(Fail::Other(words))),
+            }
+        };
+        with_job(state, *id, |st, job| match event {
+            E::Buffer {
+                format: WEnum::Value(f),
+                width,
+                height,
+                stride,
+            } => {
+                if job.sc_buffer.is_none() {
+                    job.sc_buffer = Some((f, width, height, stride));
+                }
+                if frame.version() < 3 {
+                    copy_now(job);
+                }
+            }
+            E::BufferDone => copy_now(job),
+            E::Flags { flags } => {
+                job.y_invert = matches!(flags, WEnum::Value(f) if f.contains(zwlr_screencopy_frame_v1::Flags::YInvert));
+            }
+            E::Ready { .. } => job.result = Some(read_frame(job)),
+            E::Failed => job.result = Some(Err(gone_or(st, job, "The screen copy failed."))),
+            _ => {}
+        });
+    }
+}
+
+/// The compositor's window list, as `capture` needs it. Task 19 replaces the
+/// one-shot snapshot with its live list.
+pub trait WindowSource: Send + Sync {
+    fn windows(&self) -> Result<Vec<CompWindow>, String>;
+}
+
+/// A fresh `pikko_toplevel_info_v1` snapshot on every call.
+pub struct SnapshotSource(pub PathBuf);
+
+impl WindowSource for SnapshotSource {
+    fn windows(&self) -> Result<Vec<CompWindow>, String> {
+        toplevels::snapshot(&self.0)
+    }
+}
+
+/// The window a request means: the topmost visible one whose title contains
+/// `title` (any capitals).
+fn window_named<'a>(windows: &'a [CompWindow], title: &str) -> Option<&'a CompWindow> {
+    let want = title.to_lowercase();
+    windows
+        .iter()
+        .filter(|w| !w.minimised() && w.title.to_lowercase().contains(&want))
+        .min_by_key(|w| w.stacking)
+}
+
+/// The screen holding the focused window, else the origin-most one.
+fn focused_output<'a>(windows: &[CompWindow], outputs: &'a [OutputInfo]) -> Option<&'a OutputInfo> {
+    let focused = windows
+        .iter()
+        .filter(|w| w.focused() && !w.minimised())
+        .min_by_key(|w| w.stacking);
+    focused
+        .and_then(|w| outputs.iter().find(|o| o.name == w.output))
+        .or_else(|| origin_most(outputs))
+}
+
+fn words(w: &str) -> HelperError {
+    HelperError::Failed(w.to_string())
+}
+
+impl PikkoHelper {
+    /// The connection thread, started on first use and again if it ended.
+    pub(super) async fn wl(&self) -> Result<Arc<WlHandle>, HelperError> {
+        let mut slot = self.wl.lock().await;
+        if let Some(h) = slot.as_ref().filter(|h| h.alive()) {
+            return Ok(h.clone());
+        }
+        let display = self.config.display.clone();
+        let handle = tokio::task::spawn_blocking(move || WlHandle::connect(&display))
+            .await
+            .map_err(|_| HelperError::Unreachable)??;
+        let handle = Arc::new(handle);
+        *slot = Some(handle.clone());
+        Ok(handle)
+    }
+
+    /// Every screen, in logical points.
+    pub(super) async fn screens_now(&self) -> Result<Vec<Rect>, HelperError> {
+        let outputs = self.wl().await?.outputs().await?;
+        if outputs.is_empty() {
+            return Err(words("I can't see any screen."));
+        }
+        Ok(super::layout::screens_from(&outputs))
+    }
+
+    /// One picture of the named screen. Nothing is written anywhere.
+    pub(super) async fn capture_output(&self, output: &str) -> Result<RgbaFrame, HelperError> {
+        self.wl()
+            .await?
+            .capture(output, self.config.force_screencopy)
+            .await
+    }
+
+    async fn window_list(&self) -> Result<Vec<CompWindow>, String> {
+        let source = self.windows.clone();
+        tokio::task::spawn_blocking(move || source.windows())
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    /// `capture(None)`: the screen holding the focused window. `capture(Some(t))`:
+    /// the window whose title contains `t`, cropped out of its screen.
+    pub(super) async fn capture_now(&self, window: Option<&str>) -> Result<Capture, HelperError> {
+        let outputs = self.wl().await?.outputs().await?;
+        let windows = self.window_list().await;
+        let (out, crop): (OutputInfo, Option<Rect>) = match window {
+            None => {
+                // No window list means no focus to follow: the first screen.
+                let found = match &windows {
+                    Ok(w) => focused_output(w, &outputs),
+                    Err(_) => origin_most(&outputs),
+                };
+                (
+                    found
+                        .cloned()
+                        .ok_or_else(|| words("I can't see any screen."))?,
+                    None,
+                )
+            }
+            Some(title) => {
+                let windows = windows.map_err(|_| words("I can't list the windows right now."))?;
+                let w = window_named(&windows, title).ok_or_else(|| {
+                    HelperError::Failed(format!("I can't find a window called \"{title}\"."))
+                })?;
+                let out = outputs
+                    .iter()
+                    .find(|o| o.name == w.output)
+                    .ok_or_else(|| words("I can't tell which screen that window is on."))?;
+                (out.clone(), Some(w.rect))
+            }
+        };
+        #[cfg(feature = "test-hooks")]
+        if let Some(d) = self.delay_before_copy {
+            tokio::time::sleep(d).await;
+        }
+        let frame = self.capture_output(&out.name).await?;
+        // Pixels per point, from the picture itself.
+        let scale = f64::from(frame.width) / f64::from(out.logical_w.max(1));
+        let out = OutputInfo { scale, ..out };
+        let (picture, origin) = match crop {
+            None => (
+                frame,
+                Point {
+                    x: f64::from(out.x),
+                    y: f64::from(out.y),
+                },
+            ),
+            Some(rect) => {
+                let (left, top, _, _) = window_pixels(frame.width, frame.height, &out, rect)
+                    .ok_or_else(|| words("That window is off the screen."))?;
+                let cut = crop_window(&frame, &out, rect)
+                    .ok_or_else(|| words("That window is off the screen."))?;
+                (
+                    cut,
+                    Point {
+                        x: f64::from(out.x) + f64::from(left) / scale,
+                        y: f64::from(out.y) + f64::from(top) / scale,
+                    },
+                )
+            }
+        };
+        let png = frame_to_png(&picture)?;
+        // The latest picture stays in memory, overwritten each time.
+        *self.latest.lock().await = Some(picture);
+        Ok(Capture { png, origin, scale })
+    }
+}

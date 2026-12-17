@@ -1,0 +1,13 @@
+[package]
+name = "pikko-signin-core"
+description = "Plutos sign-in work: signin-core (stub from the shared scaffolding; its task fills this in)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true

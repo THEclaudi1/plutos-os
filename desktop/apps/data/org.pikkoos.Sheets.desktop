@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=Sheets
+Comment=Work with numbers in a spreadsheet
+Exec=pikko-app sheets %U
+Icon=org.pikkoos.Office
+Terminal=false
+# Kept so shortcuts, pinned dock items, xdg-open and MIME defaults that name
+# this app still work: it runs Office (docs/design/2026-12-12-office-app.md),
+# and the Apps grid shows only Office.
+NoDisplay=true
+Categories=Office;Spreadsheet;
+Keywords=spreadsheet;excel;table;numbers;
+MimeType=application/x-pikko-sheet;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Office
+DBusActivatable=false
+X-Pikko-Builtin=true

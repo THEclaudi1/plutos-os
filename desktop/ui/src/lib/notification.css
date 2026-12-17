@@ -1,0 +1,129 @@
+/* One notification card (lib/components/Notification.tsx), for the
+   banners and the history panel. Over windows: a solid ink tint, no blur.
+   Type: Inter for the interface, IBM Plex Mono for the app's name (a
+   label). Outside text wraps anywhere and keeps its line breaks. */
+
+.note {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 14px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  color: var(--mist);
+}
+[data-hc] .note {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+/* The app's name (banners) or the summary (history) leaves room for the
+   dismiss button in the top right corner. */
+.note-app {
+  min-height: 24px;
+  padding-right: 30px;
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #d9cdc0;
+}
+.note:not(.with-app) > .note-open,
+.note:not(.with-app) > .note-text {
+  padding-right: 30px;
+}
+.note-dismiss {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--mist);
+  cursor: pointer;
+}
+.note-dismiss:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.note-open,
+.note-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+}
+.note-open {
+  cursor: pointer;
+  border-radius: 8px;
+}
+
+.summary {
+  display: block;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: 1.35;
+  letter-spacing: var(--ls-body);
+  overflow-wrap: anywhere;
+}
+.body {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 8;
+  overflow: hidden;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: 1.45;
+  letter-spacing: var(--ls-footnote);
+  color: #d9cdc0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.note-action {
+  min-height: 30px;
+  max-width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-action:hover {
+  background: rgba(255, 255, 255, 0.18);
+}

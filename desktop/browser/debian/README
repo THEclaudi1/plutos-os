@@ -1,0 +1,10 @@
+Metadata for the pikko-browser package. Build with ../build-deb.sh, which
+stages the files below, zips the two add-ons and runs dpkg-deb. There are no
+maintainer scripts: installing, upgrading or removing the package never
+touches a home folder or a running browser.
+
+  /usr/share/pikko/firefox/pikko-browser.xpi   desktop/browser/extension
+  /usr/share/pikko/firefox/pikko-theme.xpi     desktop/browser/theme
+  /etc/firefox/policies/policies.json          desktop/browser/policies.json
+  /usr/lib/mozilla/native-messaging-hosts/org.pikkoos.browser_host.json
+  /usr/libexec/pikko/pikko-browser-host        core/pikko-browser-host (release)

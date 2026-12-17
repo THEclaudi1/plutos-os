@@ -1,0 +1,67 @@
+/* The motion system's keyframes (tokens.css has the durations, easings and
+   distances). Every one animates only `opacity` and the individual
+   `scale` / `translate` properties: no layout, no paint, and a `transform`
+   on the same element (a centring translate(-50%)) is left alone. Each
+   keyframe set ends at the element's own resting style, so an exit is the
+   enter backwards and the two never disagree. Under reduced motion the
+   distances in tokens.css are zero, so these become plain fades. */
+
+@keyframes m-pop-in {
+  from {
+    opacity: 0;
+    scale: var(--m-scale);
+  }
+}
+@keyframes m-pop-out {
+  to {
+    opacity: 0;
+    scale: var(--m-scale);
+  }
+}
+@keyframes m-panel-in {
+  from {
+    opacity: 0;
+    scale: var(--m-scale-lg);
+    translate: 0 var(--m-rise);
+  }
+}
+@keyframes m-panel-out {
+  to {
+    opacity: 0;
+    scale: var(--m-scale-lg);
+  }
+}
+@keyframes m-rise-in {
+  from {
+    opacity: 0;
+    translate: 0 calc(var(--m-rise) * -1);
+  }
+}
+@keyframes m-rise-out {
+  to {
+    opacity: 0;
+    translate: 0 calc(var(--m-rise) * -1);
+  }
+}
+@keyframes m-lift-in {
+  from {
+    opacity: 0;
+    translate: 0 var(--m-rise);
+  }
+}
+@keyframes m-lift-out {
+  to {
+    opacity: 0;
+    translate: 0 var(--m-rise);
+  }
+}
+@keyframes m-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes m-fade-out {
+  to {
+    opacity: 0;
+  }
+}

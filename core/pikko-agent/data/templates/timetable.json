@@ -1,0 +1,206 @@
+{
+ "format_version": 1,
+ "title": "Timetable",
+ "sheets": [
+  {
+   "name": "Timetable",
+   "col_widths": [
+    90,
+    130,
+    130,
+    130,
+    130,
+    130
+   ],
+   "cells": [
+    {
+     "row": 0,
+     "col": 0,
+     "input": "Time",
+     "bold": true
+    },
+    {
+     "row": 0,
+     "col": 1,
+     "input": "Monday",
+     "bold": true
+    },
+    {
+     "row": 0,
+     "col": 2,
+     "input": "Tuesday",
+     "bold": true
+    },
+    {
+     "row": 0,
+     "col": 3,
+     "input": "Wednesday",
+     "bold": true
+    },
+    {
+     "row": 0,
+     "col": 4,
+     "input": "Thursday",
+     "bold": true
+    },
+    {
+     "row": 0,
+     "col": 5,
+     "input": "Friday",
+     "bold": true
+    },
+    {
+     "row": 1,
+     "col": 0,
+     "input": "[Time]"
+    },
+    {
+     "row": 1,
+     "col": 1,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 1,
+     "col": 2,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 1,
+     "col": 3,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 1,
+     "col": 4,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 1,
+     "col": 5,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 2,
+     "col": 0,
+     "input": "[Time]"
+    },
+    {
+     "row": 2,
+     "col": 1,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 2,
+     "col": 2,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 2,
+     "col": 3,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 2,
+     "col": 4,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 2,
+     "col": 5,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 3,
+     "col": 0,
+     "input": "[Time]"
+    },
+    {
+     "row": 3,
+     "col": 1,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 3,
+     "col": 2,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 3,
+     "col": 3,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 3,
+     "col": 4,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 3,
+     "col": 5,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 4,
+     "col": 0,
+     "input": "[Time]"
+    },
+    {
+     "row": 4,
+     "col": 1,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 4,
+     "col": 2,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 4,
+     "col": 3,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 4,
+     "col": 4,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 4,
+     "col": 5,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 5,
+     "col": 0,
+     "input": "[Time]"
+    },
+    {
+     "row": 5,
+     "col": 1,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 5,
+     "col": 2,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 5,
+     "col": 3,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 5,
+     "col": 4,
+     "input": "[Subject or task]"
+    },
+    {
+     "row": 5,
+     "col": 5,
+     "input": "[Subject or task]"
+    }
+   ],
+   "charts": []
+  }
+ ]
+}

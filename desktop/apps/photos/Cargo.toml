@@ -1,0 +1,15 @@
+[package]
+name = "pikko-photos"
+description = "Plutos Photos: the module behind the Photos app (library, groups, viewer, device-only edits). GTK-free."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pikko-photos-core = { path = "../photos-core" }
+serde_json = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

@@ -1,0 +1,26 @@
+[package]
+name = "pikko-office"
+description = "The Rust half of Docs (and later Sheets and Slides): documents on the internal format, chunked saves, autosave drafts, Office and PDF export through pikko-export, and the assistant's rewrite and create (GTK-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pikko-app-bridge = { path = "../../app-bridge" }
+pikko-apps-common = { path = "../common" }
+pikko-apps-core = { path = "../../apps-core" }
+pikko-calc = { path = "../../../core/pikko-calc" }
+pikko-doc = { path = "../../../core/pikko-doc" }
+pikko-ooxml = { path = "../../../core/pikko-ooxml" }
+pikko-ipc = { path = "../../../core/pikko-ipc" }
+pikko-shell-core = { path = "../../shell-core" }
+serde_json = "1"
+zbus.workspace = true
+tokio = { workspace = true, features = ["process", "time", "sync", "rt"] }
+uuid = { version = "~1.29", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"
+zip = { version = "~2", default-features = false, features = ["deflate"] }

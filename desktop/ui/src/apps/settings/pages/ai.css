@@ -1,0 +1,139 @@
+/* Power & battery. Every word that comes from the system is a number, a state
+   word or one of three profile names; the rows are clamped all the same. */
+.ai {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1rem 1.5rem 2rem;
+  overflow-y: auto;
+  max-width: 40rem;
+}
+.ai h2 {
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  margin: 0 0 0.5rem;
+}
+.ai-note {
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  margin: 0.25rem 0.75rem 0.5rem;
+}
+.ai-error {
+  color: var(--peach);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.ai-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.25rem;
+}
+.ai-name {
+  flex: 1;
+  min-width: 10rem;
+  unicode-bidi: isolate;
+}
+.ai-value {
+  text-align: left;
+  color: var(--grey);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.ai select {
+  max-width: 16rem;
+  background: rgba(244, 230, 210, 0.1);
+  border: 1px solid var(--grey);
+  border-radius: 0.375rem;
+  color: var(--mist);
+  font: inherit;
+  padding: 0.375rem 0.5rem;
+}
+.ai input[type="checkbox"] {
+  accent-color: var(--coral);
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.ai .ai-small {
+  background: none;
+  border: 1px solid var(--grey);
+  color: var(--mist);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  font: inherit;
+}
+.ai-ask {
+  padding: 0.75rem;
+  border: 1px solid var(--grey);
+  border-radius: 0.5rem;
+}
+.ai-ask-h {
+  font-weight: var(--fw-semibold);
+  margin: 0 0 0.25rem;
+}
+.ai-buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.ai button:focus-visible,
+.ai select:focus-visible,
+.ai input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.ai h3 {
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  margin: 0.75rem 0 0.25rem;
+}
+.ai-note-inline {
+  display: block;
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.ai-path {
+  overflow-wrap: anywhere;
+  unicode-bidi: plaintext;
+}
+.ai input[type="text"] {
+  max-width: 16rem;
+  background: rgba(244, 230, 210, 0.1);
+  border: 1px solid var(--grey);
+  border-radius: 0.375rem;
+  color: var(--mist);
+  font: inherit;
+  padding: 0.375rem 0.5rem;
+}
+.ai-log {
+  margin: 0.25rem 0.75rem;
+  padding-left: 1.25rem;
+  color: var(--grey);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  overflow-wrap: anywhere;
+}
+.ai-only-you {
+  margin-top: 0.75rem;
+  padding: 0.25rem 0.75rem;
+}
+.ai-only-you ul {
+  margin: 0.25rem 0;
+  padding-left: 1.25rem;
+}

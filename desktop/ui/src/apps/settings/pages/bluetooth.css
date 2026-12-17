@@ -1,0 +1,30 @@
+/* Bluetooth: the pairing prompt over the page. The code is shown large, in
+   the mono face, so six digits can be compared at a glance. */
+.bt-prompt {
+  padding: 1rem 1.25rem;
+  border-radius: 0.75rem;
+  background: rgba(244, 230, 210, 0.12);
+  border: 1px solid var(--grey);
+}
+.bt-prompt h2 {
+  margin: 0 0 0.5rem;
+}
+.bt-code {
+  margin: 0.5rem 0 1rem;
+  font-family: var(--font-ui);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-display);
+  letter-spacing: 0.3em;
+  font-variant-numeric: tabular-nums;
+  direction: ltr;
+}
+.bt-buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.bt input[type="text"] {
+  display: block;
+  margin-top: 0.25rem;
+}

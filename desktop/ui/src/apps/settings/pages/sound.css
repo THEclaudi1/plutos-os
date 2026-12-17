@@ -1,0 +1,92 @@
+/* Sound. Device and app names come from outside: they are text, never markup,
+   and are clamped so none can push anything off the page. */
+.sound {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1rem 1.5rem 2rem;
+  overflow-y: auto;
+  max-width: 40rem;
+}
+.sound h2 {
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  margin: 0 0 0.5rem;
+}
+.sound-note {
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.sound-error {
+  color: var(--peach);
+}
+.sound-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.25rem;
+}
+.sound-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+.sound-value {
+  width: 3rem;
+  text-align: right;
+  color: var(--grey);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.sound-slider {
+  flex: 2;
+  min-width: 6rem;
+  accent-color: var(--coral);
+}
+.sound-meter {
+  flex: 2;
+  height: 0.75rem;
+  border-radius: 0.375rem;
+  background: rgba(244, 230, 210, 0.14);
+  overflow: hidden;
+}
+.sound-meter-bar {
+  height: 100%;
+  background: var(--coral);
+}
+.sound select {
+  max-width: 16rem;
+  background: rgba(244, 230, 210, 0.1);
+  border: 1px solid var(--grey);
+  border-radius: 0.375rem;
+  color: var(--mist);
+  font: inherit;
+  padding: 0.375rem 0.5rem;
+}
+.sound .sound-small {
+  background: none;
+  border: 1px solid var(--grey);
+  color: var(--mist);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  font: inherit;
+}
+.sound button:focus-visible,
+.sound select:focus-visible,
+.sound input:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}

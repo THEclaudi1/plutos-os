@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=App store
+Comment=Find and install apps
+Exec=pikko-app store
+Icon=org.pikkoos.AppStore
+Terminal=false
+Categories=Settings;PackageManager;
+Keywords=apps;store;install;software;snap;flatpak;
+StartupNotify=true
+StartupWMClass=org.pikkoos.AppStore
+DBusActivatable=false
+X-Pikko-Builtin=true

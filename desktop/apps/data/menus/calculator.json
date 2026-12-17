@@ -1,0 +1,52 @@
+[
+ {
+  "label": "View",
+  "items": [
+   {
+    "id": "view.standard",
+    "label": "Standard",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.scientific",
+    "label": "Scientific",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "view.convert",
+    "label": "Convert",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Edit",
+  "items": [
+   {
+    "id": "edit.copy_result",
+    "label": "Copy result",
+    "shortcut": "Ctrl+C",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.clear_history",
+    "label": "Clear history",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

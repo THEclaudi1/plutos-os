@@ -1,0 +1,91 @@
+{
+ "format_version": 1,
+ "title": "Report",
+ "page": "A4",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 1,
+   "runs": [
+    {
+     "text": "[Report title]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "By [Your name], [Date]"
+    }
+   ]
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "runs": [
+    {
+     "text": "Summary"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "[Two or three sentences with the main point.]"
+    }
+   ]
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "runs": [
+    {
+     "text": "What I found"
+    }
+   ]
+  },
+  {
+   "type": "list",
+   "ordered": false,
+   "items": [
+    [
+     {
+      "text": "[First finding]"
+     }
+    ],
+    [
+     {
+      "text": "[Second finding]"
+     }
+    ],
+    [
+     {
+      "text": "[Third finding]"
+     }
+    ]
+   ]
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "runs": [
+    {
+     "text": "What to do next"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "[Your recommendation.]"
+    }
+   ]
+  }
+ ]
+}

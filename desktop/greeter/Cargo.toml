@@ -1,0 +1,72 @@
+[package]
+name = "pikko-greeter"
+description = "Plutos's sign-in screen: the greetd flow, the people, power and accessibility switches."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: org.pikkoos.GreeterTest1 and the
+# PIKKO_GREETER_{RUN_DIR,STATE_DIR,ORCA} variables.
+test-hooks = ["pikko-web-host/test-hooks"]
+
+[dependencies]
+pikko-auth = { path = "../auth" }
+pikko-bridge = { path = "../bridge" }
+pikko-login = { path = "../login" }
+pikko-shell-core = { path = "../shell-core" }
+pikko-signin-core = { path = "../signin-core" }
+pikko-web-host = { path = "../web-host" }
+async-channel = "2"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gtk4.workspace = true
+gtk4-layer-shell.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+webkit6.workspace = true
+zbus.workspace = true
+
+[[bin]]
+name = "pikko-greeter"
+path = "src/main.rs"
+
+# One package, pikko-greeter, for both greeter and lock screen (lock/Cargo.toml
+# carries no package metadata of its own: cargo-deb is run for this crate only,
+# and the assets below name the lock's files).
+[package.metadata.deb]
+name = "pikko-greeter"
+maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
+copyright = "2026 Pikko OS contributors"
+license-file = ["../../core/packaging/copyright", "0"]
+changelog = "../packaging/changelog-greeter"
+extended-description = """\
+Plutos's sign-in screen and lock screen, and the greetd configuration that \
+shows the sign-in screen. Installing it does not switch the computer's \
+display manager: that is a separate, deliberate step."""
+section = "x11"
+priority = "optional"
+depends = "$auto, greetd, labwc, libgtk4-layer-shell0, libwebkitgtk-6.0-4, accountsservice, libpam-gnome-keyring, fonts-inter, fonts-sora, fonts-ibm-plex, fonts-noto-core, pikko-desktop"
+recommends = "orca"
+maintainer-scripts = "debian"
+assets = [
+  ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-greeter/THIRD-PARTY-NOTICES.txt", "644"],
+  ["target/release/pikko-greeter", "usr/libexec/pikko/", "755"],
+  ["target/release/pikko-lock", "usr/libexec/pikko/", "755"],
+  ["data/libexec/pikko-greeter-labwc", "usr/libexec/pikko/", "755"],
+  ["data/greetd.toml", "usr/share/pikko/greeter/", "644"],
+  ["data/greetd-switch.toml", "usr/share/pikko/greeter/", "644"],
+  ["data/pikko-greeter-switch.service", "usr/lib/systemd/system/", "644"],
+  ["data/50-pikko-greeter-switch.rules", "usr/share/polkit-1/rules.d/", "644"],
+  ["data/labwc/rc.xml", "usr/share/pikko/greeter/labwc/", "644"],
+  ["data/labwc/menu.xml", "usr/share/pikko/greeter/labwc/", "644"],
+  ["data/labwc/environment", "usr/share/pikko/greeter/labwc/", "644"],
+  ["data/greetd.service.d/pikko.conf", "usr/lib/systemd/system/greetd.service.d/", "644"],
+  ["data/sysusers.conf", "usr/lib/sysusers.d/pikko-greeter.conf", "644"],
+  ["data/tmpfiles.conf", "usr/lib/tmpfiles.d/pikko-greeter.conf", "644"],
+  ["../lock/data/pikko-lock.service", "usr/lib/systemd/user/", "644"],
+  ["../lock/data/pikko-lock-fallback.service", "usr/lib/systemd/user/", "644"],
+  ["../lock/data/pam.d/pikko-lock", "etc/pam.d/", "644"],
+]

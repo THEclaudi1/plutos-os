@@ -1,0 +1,36 @@
+#!/bin/sh
+# initramfs hook (plan Task 19 Part A). For a live (casper) initramfs only:
+#  - takes casper's swap step (casper-bottom/13swap, which runs swapon on every swap
+#    partition of /dev/[hsv]d*) out of the image, so the live session never turns on swap
+#    on the computer's disks; casper has no option for this and 13swap is its only swap path;
+#  - appends pikko-live-no-swap.conf to casper.conf (the medium is only searched where
+#    live-media= points).
+# initramfs-tools copies the boot scripts first, then runs the hooks, then writes each
+# folder's ORDER file, so the removed script is gone from ORDER too. An initramfs without
+# casper (an installed system) is left exactly as it is.
+PREREQ="casper"
+prereqs()
+{
+	echo "$PREREQ"
+}
+
+case "$1" in
+prereqs)
+	prereqs
+	exit 0
+	;;
+esac
+
+conf="${PIKKO_LIVE_CONF:-/usr/share/pikko-live/pikko-live-no-swap.conf}"
+
+[ -n "${DESTDIR:-}" ] && [ -f "$DESTDIR/scripts/casper" ] || exit 0
+
+rm -f "$DESTDIR/scripts/casper-bottom/13swap"
+if [ -f "$conf" ]; then
+	mkdir -p "$DESTDIR/etc"
+	{
+		echo
+		cat "$conf"
+	} >>"$DESTDIR/etc/casper.conf"
+fi
+exit 0

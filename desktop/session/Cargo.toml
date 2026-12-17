@@ -1,0 +1,24 @@
+[package]
+name = "pikko-session"
+description = "Plutos (preview) session: the labwc supervisor, session start, and the apps' restricted Wayland socket."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Test rig only (never packaged): PIKKO_SESSION_NO_SYSTEMD=1 records systemd
+# calls to a file instead of making them, and pikko-session takes the labwc
+# binary, its config folder and the start command from the environment.
+test-hooks = []
+
+[dependencies]
+pikko-shell-core = { path = "../shell-core" }
+pikko-syscore = { path = "../syscore" }
+libc = "0.2"
+serde = "1"
+signal-hook = "0.3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+zbus.workspace = true

@@ -1,0 +1,88 @@
+{
+ "format_version": 1,
+ "title": "Letter",
+ "page": "A4",
+ "blocks": [
+  {
+   "type": "paragraph",
+   "align": "Right",
+   "runs": [
+    {
+     "text": "[Your name]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Right",
+   "runs": [
+    {
+     "text": "[Your address]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Right",
+   "runs": [
+    {
+     "text": "[Date]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "Dear [Name],"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "I am writing about [what this letter is about]."
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "[Say what you want to say here. Keep it short and clear.]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "[Say what you would like to happen next, and by when.]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "Yours sincerely,"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "[Your name]"
+    }
+   ]
+  }
+ ]
+}

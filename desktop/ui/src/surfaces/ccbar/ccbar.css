@@ -1,0 +1,104 @@
+/* The computer-control bar: one 40 px pill, centred in its surface (which
+   sits at the top centre of every screen, under the menu bar, over
+   everything). The prototype's glass: a thin light edge over a solid ink
+   tint at about 88% (no blur over windows). The coral dot says "live". */
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+}
+
+.pill {
+  height: 40px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 6px 0 14px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.7);
+  animation: var(--anim-rise-in);
+}
+.high-contrast .pill {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+/* Working: the logo, its moon orbiting; still when it waits or is paused. */
+.pulse {
+  flex: none;
+  display: flex;
+  color: var(--coral);
+}
+.pill[data-kind="paused"] .pulse,
+.pill[data-kind="needs_you"] .pulse {
+  color: var(--peach);
+}
+
+.words {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.headline {
+  flex: none;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  white-space: nowrap;
+}
+.step {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: #d9cdc0;
+}
+
+.ccb {
+  flex: none;
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  cursor: pointer;
+}
+.ccb:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+.ccb.go {
+  background: var(--coral);
+  color: var(--ink);
+}
+.ccb.go:hover {
+  background: color-mix(in srgb, var(--coral) 88%, white);
+}

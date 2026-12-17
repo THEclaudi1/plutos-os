@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Control centre and ask-first changes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(30px) saturate(140%);-webkit-backdrop-filter:blur(30px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+.tile{border:0;border-radius:16px;padding:14px;display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;cursor:pointer;font:500 13px Inter,system-ui,sans-serif;min-height:84px;background:rgba(255,255,255,.08);color:#EAF0F5}
+.tile[data-on="true"]{background:#EAF0F5;color:#0B1520}
+.seg{flex:1;border:0;border-radius:10px;padding:10px 8px;font:500 13px Inter,system-ui,sans-serif;cursor:pointer;background:transparent;color:#C9D6E0;min-height:40px}
+.seg[data-on="true"]{background:#EAF0F5;color:#0B1520}
+.btn{border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.04);color:#EAF0F5;border-radius:10px;padding:10px 16px;font:500 14px Inter,system-ui,sans-serif;cursor:pointer;min-height:44px;text-decoration:none;display:inline-flex;align-items:center}
+.btn.go{background:#FF8A66;border-color:#FF8A66;color:#1A0E09;font-weight:600}
+input[type=range]{width:100%;accent-color:#EAF0F5}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #EAF0F5; background: #0E2A3B">
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+  <div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+  <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(5,12,18,.45)"></div>
+
+  <div class="glass" style="position: absolute; top: 0; left: 0; right: 0; height: 36px; border-width: 0 0 1px 0; display: flex; align-items: center; justify-content: space-between; padding: 0 20px; font-size: 13px; z-index: 6">
+    <span style="display: flex; align-items: center; gap: 10px"><svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg><a href="Main.dc.html" style="color: #EAF0F5; text-decoration: none; font-family: Sora, sans-serif; font-weight: 600">Desktop</a></span>
+    <span style="font-family: 'IBM Plex Mono', monospace; font-size: 12px">Fri 27 Nov  11:03</span>
+    <span style="display: flex; gap: 16px"><span>AI on device</span><span>82%</span></span>
+  </div>
+
+  <div class="glass" style="position: absolute; left: 260px; top: 150px; width: 620px; border-radius: 22px; padding: 28px; display: flex; flex-direction: column; gap: 18px; box-shadow: 0 40px 100px -20px rgba(0,0,0,.7); z-index: 4">
+    <div style="display: flex; align-items: center; gap: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: #C9D6E0">
+      <span style="background: rgba(159,211,255,.14); color: #9FD3FF; padding: 3px 10px; border-radius: 6px">On this device</span>
+      <span>You asked: “free up space, my laptop is full”</span>
+    </div>
+    <sc-if value="{{ isAsk }}" hint-placeholder-val="{{ true }}">
+      <span style="font-family: Sora, sans-serif; font-weight: 600; font-size: 26px; line-height: 1.25">I'll free up 22 GB. This is exactly what goes.</span>
+      <div style="display: flex; flex-direction: column; font-size: 15px; font-variant-numeric: tabular-nums">
+        <div style="display: flex; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.1)"><span>Old installers in Downloads (14 files)</span><span>11.8 GB</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.1)"><span>Browser cache</span><span>6.1 GB</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 11px 0; border-bottom: 1px solid rgba(255,255,255,.1)"><span>Leftovers from old updates</span><span>3.4 GB</span></div>
+        <div style="display: flex; justify-content: space-between; padding: 11px 0"><span>Empty the bin</span><span>0.9 GB</span></div>
+      </div>
+      <span style="font-size: 14px; color: #C9D6E0; line-height: 1.6">Documents, photos and everything made for you stay untouched. A snapshot is taken first, so “undo that” puts it all back.</span>
+      <div style="display: flex; gap: 10px"><button class="btn go" type="button" onClick="{{ approve }}">Free up 22 GB</button><button class="btn" type="button">Let me pick</button><a class="btn" href="Main.dc.html">Cancel</a></div>
+    </sc-if>
+    <sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family: Sora, sans-serif; font-weight: 600; font-size: 26px">Done. 22 GB is free.</span>
+      <span style="font-size: 15px; color: #C9D6E0">Disk went from 94% to 72% full. Snapshot “Before clean-up, 11:03” is saved.</span>
+      <div style="display: flex; gap: 10px"><button class="btn" type="button" onClick="{{ undo }}">Undo that</button><a class="btn" href="Overview.dc.html">See all snapshots</a></div>
+    </sc-if>
+    <sc-if value="{{ isUndone }}" hint-placeholder-val="{{ false }}">
+      <span style="font-family: Sora, sans-serif; font-weight: 600; font-size: 26px">Put back as it was.</span>
+      <span style="font-size: 15px; color: #C9D6E0">Restored from the 11:03 snapshot.</span>
+      <div style="display: flex; gap: 10px"><button class="btn" type="button" onClick="{{ again }}">Start over</button></div>
+    </sc-if>
+  </div>
+
+  <div class="glass" style="position: absolute; right: 16px; top: 48px; width: 360px; border-radius: 24px; padding: 16px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 30px 80px -20px rgba(0,0,0,.7); z-index: 5">
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+      <sc-for list="{{ tiles }}" as="t" hint-placeholder-count="4">
+        <button class="tile" type="button" data-on="{{ t.on }}" onClick="{{ t.toggle }}" aria-pressed="{{ t.on }}">
+          <span style="font-weight: 600; font-size: 14px">{{ t.name }}</span>
+          <span style="opacity: 0.75">{{ t.detail }}</span>
+        </button>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 6px; background: rgba(255,255,255,.06); border-radius: 16px; padding: 14px">
+      <label for="bright" style="font-size: 13px">Brightness</label>
+      <input id="bright" type="range" min="0" max="100" value="70">
+      <label for="vol" style="font-size: 13px; margin-top: 6px">Sound</label>
+      <input id="vol" type="range" min="0" max="100" value="40">
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 10px; background: rgba(255,255,255,.06); border-radius: 16px; padding: 14px">
+      <span style="font-size: 13px; font-weight: 600">Where the AI may run</span>
+      <div style="display: flex; gap: 4px; background: rgba(0,0,0,.25); border-radius: 12px; padding: 4px">
+        <button class="seg" type="button" data-on="{{ onlyLocal }}" onClick="{{ setLocal }}">This device only</button>
+        <button class="seg" type="button" data-on="{{ hybrid }}" onClick="{{ setHybrid }}">Device + cloud</button>
+      </div>
+      <span style="font-size: 12px; color: #C9D6E0; line-height: 1.5">{{ aiNote }}</span>
+    </div>
+    <div style="display: flex; flex-direction: column; gap: 8px; background: rgba(255,255,255,.06); border-radius: 16px; padding: 14px; font-size: 13px">
+      <span style="font-weight: 600">What the AI does without asking</span>
+      <span style="display: flex; justify-content: space-between"><span>Volume, brightness, Wi-Fi</span><span style="color: #9FD3FF">Just does it</span></span>
+      <span style="display: flex; justify-content: space-between"><span>Deleting or installing</span><span style="color: #FFB59D">Asks first</span></span>
+      <span style="display: flex; justify-content: space-between"><span>Passwords and payments</span><span>Only you</span></span>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { step: 'ask', wifi: true, bt: true, focus: false, night: false, cloud: true };
+  }
+  renderVals() {
+    const s = this.state;
+    const tile = (key, name, onText, offText) => ({
+      name,
+      detail: s[key] ? onText : offText,
+      on: s[key] ? 'true' : 'false',
+      toggle: () => this.setState({ [key]: !s[key] })
+    });
+    return {
+      tiles: [
+        tile('wifi', 'Wi-Fi', 'Home-5G', 'Off'),
+        tile('bt', 'Bluetooth', 'Earbuds connected', 'Off'),
+        tile('focus', 'Focus', 'Notifications held', 'Off'),
+        tile('night', 'Night light', 'Warmer screen', 'Off')
+      ],
+      onlyLocal: s.cloud ? 'false' : 'true',
+      hybrid: s.cloud ? 'true' : 'false',
+      setLocal: () => this.setState({ cloud: false }),
+      setHybrid: () => this.setState({ cloud: true }),
+      aiNote: s.cloud
+        ? 'System jobs stay on this device. Slides, documents and new tools are made in the cloud.'
+        : 'Everything stays on this device and works offline. Making slides and tools is slower and simpler.',
+      isAsk: s.step === 'ask',
+      isDone: s.step === 'done',
+      isUndone: s.step === 'undone',
+      approve: () => this.setState({ step: 'done' }),
+      undo: () => this.setState({ step: 'undone' }),
+      again: () => this.setState({ step: 'ask' })
+    };
+  }
+}
+</script>
+</body>
+</html>

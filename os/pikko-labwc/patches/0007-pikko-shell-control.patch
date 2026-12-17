@@ -1,0 +1,412 @@
+Subject: pikko_shell_control_v1: snap, thirds, centre and other-output actions for a window
+
+Only clients without a security context (the trusted socket) can bind it: the
+global is named in the privileged list of server_global_filter. The window is
+the zwlr_foreign_toplevel_handle_v1 the shell already holds; the compositor
+finds its view through the handle's resource. A handle whose window has closed
+is ignored (logged at debug): a user closing a window while the shell acts on
+it must never cost the shell its connection. An object that is not a
+zwlr_foreign_toplevel_handle_v1 at all is the unknown_window protocol error.
+
+The protocol XML has one source, os/pikko-labwc/protocols/ in the Pikko tree;
+build.sh copies it to protocols/ with the window argument untyped, so the
+compositor needs no wlr-foreign-toplevel type table and tells a window handle
+from any other object itself (the client bindings are typed; the wire format
+is the same).
+
+An action that changes the window's place drops labwc's own memory of the
+layout, as an interactive move does; one that changes nothing (the next output
+when there is only one) leaves it. The thirds keep rc.gap at the edges and
+between them, as labwc's halves do.
+
+--- a/include/foreign-toplevel/foreign.h
++++ b/include/foreign-toplevel/foreign.h
+@@ -2,12 +2,21 @@
+ #ifndef LABWC_FOREIGN_TOPLEVEL_H
+ #define LABWC_FOREIGN_TOPLEVEL_H
+ 
++struct server;
+ struct view;
+ struct foreign_toplevel;
++struct wlr_foreign_toplevel_handle_v1;
+ 
+ struct foreign_toplevel *foreign_toplevel_create(struct view *view);
+ void foreign_toplevel_set_parent(struct foreign_toplevel *toplevel,
+ 	struct foreign_toplevel *parent);
+ void foreign_toplevel_destroy(struct foreign_toplevel *toplevel);
+ 
++/*
++ * Pikko: the view whose wlr-foreign-toplevel handle is `handle`, or NULL if
++ * no view has it (for example because the window has gone).
++ */
++struct view *foreign_toplevel_find_view(struct server *server,
++	struct wlr_foreign_toplevel_handle_v1 *handle);
++
+ #endif /* LABWC_FOREIGN_TOPLEVEL_H */
+--- a/include/protocols/pikko-shell-control.h
++++ b/include/protocols/pikko-shell-control.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_SHELL_CONTROL_H
++#define LABWC_PIKKO_SHELL_CONTROL_H
++
++struct server;
++
++/*
++ * pikko_shell_control_v1: window actions for Pikko's shell. The global is
++ * named in the sandbox filter of server_global_filter, so only clients
++ * without a security context (the trusted socket) can bind it.
++ */
++void pikko_shell_control_create(struct server *server);
++
++#endif /* LABWC_PIKKO_SHELL_CONTROL_H */
+--- a/protocols/meson.build
++++ b/protocols/meson.build
+@@ -27,6 +27,7 @@
+ 	wl_protocol_dir / 'staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml',
+ 	'cosmic-workspace-unstable-v1.xml',
+ 	'pikko-input-activity-v1.xml',
++	'pikko-shell-control-v1.xml',
+ 	'pikko-toplevel-info-v1.xml',
+ 	'wlr-layer-shell-unstable-v1.xml',
+ 	'wlr-input-inhibitor-unstable-v1.xml',
+--- a/src/foreign-toplevel/foreign.c
++++ b/src/foreign-toplevel/foreign.c
+@@ -4,6 +4,7 @@
+ #include "common/mem.h"
+ #include "foreign-toplevel/ext-foreign.h"
+ #include "foreign-toplevel/wlr-foreign.h"
++#include "labwc.h"
+ #include "view.h"
+ 
+ struct foreign_toplevel {
+@@ -42,3 +43,17 @@
+ 	ext_foreign_toplevel_finish(&toplevel->ext_toplevel);
+ 	free(toplevel);
+ }
++
++struct view *
++foreign_toplevel_find_view(struct server *server,
++		struct wlr_foreign_toplevel_handle_v1 *handle)
++{
++	struct view *view;
++	wl_list_for_each(view, &server->views, link) {
++		if (view->foreign_toplevel
++				&& view->foreign_toplevel->wlr_toplevel.handle == handle) {
++			return view;
++		}
++	}
++	return NULL;
++}
+--- a/src/protocols/meson.build
++++ b/src/protocols/meson.build
+@@ -1,5 +1,6 @@
+ labwc_sources += files(
+   'pikko-input-activity.c',
++  'pikko-shell-control.c',
+   'pikko-toplevel-info.c',
+   'transaction-addon.c',
+ )
+--- a/src/protocols/pikko-shell-control.c
++++ b/src/protocols/pikko-shell-control.c
+@@ -0,0 +1,274 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "protocols/pikko-shell-control.h"
++#include <assert.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wayland-server-core.h>
++#include <wlr/types/wlr_foreign_toplevel_management_v1.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/util/box.h>
++#include <wlr/util/log.h>
++#include "common/border.h"
++#include "common/macros.h"
++#include "config/rcxml.h"
++#include "foreign-toplevel/foreign.h"
++#include "labwc.h"
++#include "output.h"
++#include "ssd.h"
++#include "pikko-shell-control-v1-protocol.h"
++#include "view.h"
++
++#define PIKKO_SHELL_CONTROL_VERSION 1
++
++struct pikko_shell_control {
++	struct server *server;
++	struct wl_global *global;
++	struct wl_listener display_destroy;
++};
++
++/*
++ * Leave a tiled, maximized or minimised-by-snap state so that the window is a
++ * plain floating one again, then return its natural place. Fullscreen windows
++ * are left alone (the callers check).
++ */
++static void
++make_floating(struct view *view)
++{
++	if (view->maximized != VIEW_AXIS_NONE) {
++		view_maximize(view, VIEW_AXIS_NONE,
++			/*store_natural_geometry*/ false);
++	}
++	if (view_is_tiled(view)) {
++		view_set_untiled(view);
++		view_apply_natural_geometry(view);
++	}
++}
++
++/*
++ * Full-height third of the output's usable area: 0 left, 1 middle, 2 right.
++ * Like labwc's halves (view_get_edge_snap_box), rc.gap is kept at the edges
++ * of the usable area and between the thirds: half of it either side of a
++ * split point.
++ */
++static void
++place_third(struct view *view, int third)
++{
++	struct output *output = view->output;
++	if (!output_is_usable(output)) {
++		return;
++	}
++	view_set_shade(view, false);
++	if (view->maximized != VIEW_AXIS_NONE) {
++		view_maximize(view, VIEW_AXIS_NONE,
++			/*store_natural_geometry*/ false);
++	} else if (!view_is_tiled(view)) {
++		/* This floating place is the one a later un-snap returns to. */
++		view_store_natural_geometry(view);
++	}
++	view_set_untiled(view);
++	view_invalidate_last_layout_geometry(view);
++
++	struct wlr_box usable = output_usable_area_in_layout_coords(output);
++	int gap = rc.gap;
++	int x1 = third == 0 ? gap
++		: (2 * (usable.width * third / 3) + gap) / 2;
++	int x2 = third == 2 ? usable.width - gap
++		: (2 * (usable.width * (third + 1) / 3) - gap) / 2;
++	int y1 = gap;
++	int y2 = usable.height - gap;
++	struct border margin = ssd_get_margin(view->ssd);
++	view_move_resize(view, (struct wlr_box){
++		.x = usable.x + x1 + margin.left,
++		.y = usable.y + y1 + margin.top,
++		.width = MAX(1, x2 - x1 - margin.left - margin.right),
++		.height = MAX(1, y2 - y1 - margin.top - margin.bottom),
++	});
++}
++
++static void
++move_to_adjacent_output(struct view *view, enum lab_edge edge)
++{
++	/* NULL when there is no other output: then nothing happens. */
++	struct output *target = output_get_adjacent(view->output, edge,
++		/*wrap*/ true);
++	if (target && target != view->output) {
++		view_move_to_output(view, target);
++	}
++}
++
++/* What an action can change about a window's place. */
++struct place {
++	struct wlr_box pending;
++	struct output *output;
++	enum view_axis maximized;
++	enum lab_edge tiled;
++	struct region *tiled_region;
++};
++
++static struct place
++place_now(struct view *view)
++{
++	return (struct place){
++		.pending = view->pending,
++		.output = view->output,
++		.maximized = view->maximized,
++		.tiled = view->tiled,
++		.tiled_region = view->tiled_region,
++	};
++}
++
++static bool
++place_equal(const struct place *a, const struct place *b)
++{
++	return wlr_box_equal(&a->pending, &b->pending)
++		&& a->output == b->output
++		&& a->maximized == b->maximized
++		&& a->tiled == b->tiled
++		&& a->tiled_region == b->tiled_region;
++}
++
++static void
++run_action(struct view *view, uint32_t action)
++{
++	/* A fullscreen window has no place to change. */
++	if (view->fullscreen) {
++		return;
++	}
++	struct place before = place_now(view);
++	switch (action) {
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_SNAP_LEFT:
++		view_snap_to_edge(view, LAB_EDGE_LEFT, /*across_outputs*/ false,
++			/*combine*/ false, /*store_natural_geometry*/ true);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_SNAP_RIGHT:
++		view_snap_to_edge(view, LAB_EDGE_RIGHT, /*across_outputs*/ false,
++			/*combine*/ false, /*store_natural_geometry*/ true);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_THIRD_LEFT:
++		place_third(view, 0);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_THIRD_MIDDLE:
++		place_third(view, 1);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_THIRD_RIGHT:
++		place_third(view, 2);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_CENTRE:
++		make_floating(view);
++		view_center(view, NULL);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_NEXT_OUTPUT:
++		move_to_adjacent_output(view, LAB_EDGE_RIGHT);
++		break;
++	case PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_PREVIOUS_OUTPUT:
++		move_to_adjacent_output(view, LAB_EDGE_LEFT);
++		break;
++	default:
++		assert(false);
++	}
++	struct place after = place_now(view);
++	if (!place_equal(&before, &after)) {
++		/*
++		 * Like an interactive move, an action that moved the window
++		 * is a decision: labwc's own memory of the layout must not
++		 * pull it back when a monitor is plugged in again. An action
++		 * that changed nothing leaves that memory alone.
++		 */
++		view_invalidate_last_layout_geometry(view);
++	}
++}
++
++static void
++manager_destroy(struct wl_client *client, struct wl_resource *resource)
++{
++	wl_resource_destroy(resource);
++}
++
++static void
++manager_window_action(struct wl_client *client, struct wl_resource *resource,
++		struct wl_resource *toplevel, uint32_t action)
++{
++	struct pikko_shell_control *ctl = wl_resource_get_user_data(resource);
++
++	if (action < PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_SNAP_LEFT
++			|| action > PIKKO_SHELL_CONTROL_MANAGER_V1_ACTION_PREVIOUS_OUTPUT) {
++		wl_resource_post_error(resource,
++			PIKKO_SHELL_CONTROL_MANAGER_V1_ERROR_INVALID_ACTION,
++			"%u is not a window action", action);
++		return;
++	}
++
++	/* The object must be a window handle at all. */
++	if (!toplevel || strcmp(wl_resource_get_class(toplevel),
++			"zwlr_foreign_toplevel_handle_v1")) {
++		wl_resource_post_error(resource,
++			PIKKO_SHELL_CONTROL_MANAGER_V1_ERROR_UNKNOWN_WINDOW,
++			"the object is not a zwlr_foreign_toplevel_handle_v1");
++		return;
++	}
++
++	/*
++	 * A handle whose window has closed is not an error: the user may close
++	 * a window while the shell is acting on it, and that race must never
++	 * cost the shell its connection. wlroots clears the user data of a
++	 * handle's resources when its window goes away, so a closed window's
++	 * handle finds no view here.
++	 */
++	struct wlr_foreign_toplevel_handle_v1 *handle =
++		wl_resource_get_user_data(toplevel);
++	struct view *view = handle
++		? foreign_toplevel_find_view(ctl->server, handle) : NULL;
++	if (!view) {
++		wlr_log(WLR_DEBUG, "pikko_shell_control: action %u on a window "
++			"that has closed, ignored", action);
++		return;
++	}
++	run_action(view, action);
++}
++
++static const struct pikko_shell_control_manager_v1_interface manager_impl = {
++	.destroy = manager_destroy,
++	.window_action = manager_window_action,
++};
++
++static void
++handle_bind(struct wl_client *client, void *data, uint32_t version, uint32_t id)
++{
++	struct pikko_shell_control *ctl = data;
++	struct wl_resource *resource = wl_resource_create(client,
++		&pikko_shell_control_manager_v1_interface, version, id);
++	if (!resource) {
++		wl_client_post_no_memory(client);
++		return;
++	}
++	wl_resource_set_implementation(resource, &manager_impl, ctl, NULL);
++}
++
++static void
++handle_display_destroy(struct wl_listener *listener, void *data)
++{
++	struct pikko_shell_control *ctl =
++		wl_container_of(listener, ctl, display_destroy);
++	wl_list_remove(&ctl->display_destroy.link);
++	wl_global_destroy(ctl->global);
++	/* Client resources still point at ctl until they are destroyed. */
++}
++
++void
++pikko_shell_control_create(struct server *server)
++{
++	struct pikko_shell_control *ctl = calloc(1, sizeof(*ctl));
++	if (!ctl) {
++		exit(EXIT_FAILURE);
++	}
++	ctl->server = server;
++	ctl->global = wl_global_create(server->wl_display,
++		&pikko_shell_control_manager_v1_interface,
++		PIKKO_SHELL_CONTROL_VERSION, ctl, handle_bind);
++	if (!ctl->global) {
++		wlr_log(WLR_ERROR, "unable to create pikko_shell_control_manager_v1");
++		exit(EXIT_FAILURE);
++	}
++	ctl->display_destroy.notify = handle_display_destroy;
++	wl_display_add_destroy_listener(server->wl_display, &ctl->display_destroy);
++}
+--- a/src/server.c
++++ b/src/server.c
+@@ -60,6 +60,7 @@
+ #include "labwc.h"
+ #include "pikko-test-hooks.h"
+ #include "protocols/pikko-input-activity.h"
++#include "protocols/pikko-shell-control.h"
+ #include "protocols/pikko-toplevel-info.h"
+ #include "layers.h"
+ #include "magnifier.h"
+@@ -239,6 +240,7 @@
+ 		"ext_output_image_capture_source_manager_v1",
+ 		"pikko_toplevel_info_manager_v1",
+ 		"pikko_input_activity_manager_v1",
++		"pikko_shell_control_manager_v1",
+ 	};
+ 	for (size_t i = 0; i < ARRAY_SIZE(rejected); i++) {
+ 		if (!strcmp(iface->name, rejected[i])) {
+@@ -678,6 +680,7 @@
+ 	/* Pikko: only clients without a security context can bind it. */
+ 	pikko_toplevel_info_create(server);
+ 	pikko_input_activity_create(server);
++	pikko_shell_control_create(server);
+ #ifdef PIKKO_TEST_HOOKS
+ 	/* Test builds only: PIKKO_LABWC_TEST_SOCK opens the rig's command socket. */
+ 	pikko_test_hooks_create(server);

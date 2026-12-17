@@ -1,0 +1,403 @@
+Subject: window placement memory: windows come back to a re-plugged output
+
+For each window, while it is alive, labwc remembers the output a person (or an
+action) last put it on, named by make|model|serial (name for a virtual
+output), and for a plain floating window its place relative to that output. If
+a layout change then takes the window off that output because the output went
+away, and the same output comes back, wherever it now is in the layout, the
+window returns: a floating one to the remembered place, kept inside the
+output's usable area (the monitor may come back with a smaller mode); a
+snapped, maximized or region-tiled one to that output through
+view_move_to_output(), which applies its geometry there again. A window also
+keeps its place on an output that is moved in the layout.
+
+A window moved or resized by anything but a layout change in between (the
+user, or pikko_shell_control) forgets the way back and stays where it was put.
+Layout changes are told apart by the hold around desktop_arrange_all_views()
+and view_adjust_for_layout_change().
+
+--- a/include/pikko-placement.h
++++ b/include/pikko-placement.h
+@@ -0,0 +1,36 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_PLACEMENT_H
++#define LABWC_PIKKO_PLACEMENT_H
++
++struct server;
++struct view;
++struct wlr_box;
++
++/*
++ * Window placement memory. labwc remembers, for each window while it is
++ * alive, the output it was last put on (named by make|model|serial, or by
++ * name for a virtual one) and, for a plain floating window, its place
++ * relative to that output. When a layout change takes the window off that
++ * output because the output went away, and the same output comes back
++ * (wherever it now is in the layout), the window returns: a floating one to
++ * the remembered place, kept inside the output's usable area; a snapped,
++ * maximized or region-tiled one to that output, where labwc applies its
++ * geometry again. A window that anything but a layout change moved in
++ * between (a person, or pikko_shell_control) stays where it was put.
++ */
++
++/* A move or resize was requested (view_move_resize). Layout changes are not decisions. */
++void pikko_place_geometry_set(struct view *view, const struct wlr_box *geo);
++
++/* Layout changes in progress: geometry set between hold and release is the compositor's. */
++void pikko_place_hold(void);
++void pikko_place_release(void);
++
++/*
++ * Every view has been adjusted for a layout change (between hold and
++ * release): note windows the change took off a vanished output, and return
++ * the ones whose output has come back.
++ */
++void pikko_place_after_layout(struct server *server);
++
++#endif /* LABWC_PIKKO_PLACEMENT_H */
+--- a/src/desktop.c
++++ b/src/desktop.c
+@@ -14,6 +14,7 @@
+ #include "layers.h"
+ #include "node.h"
+ #include "output.h"
++#include "pikko-placement.h"
+ #include "ssd.h"
+ #include "view.h"
+ #include "workspaces.h"
+@@ -35,12 +36,16 @@
+ 	 * still unmapped. We do want to adjust the geometry of those
+ 	 * views.
+ 	 */
++	pikko_place_hold();
+ 	struct view *view;
+ 	wl_list_for_each(view, &server->views, link) {
+ 		if (!wlr_box_empty(&view->pending)) {
+ 			view_adjust_for_layout_change(view);
+ 		}
+ 	}
++	/* Pikko: windows taken off a vanished output, or going back to one. */
++	pikko_place_after_layout(server);
++	pikko_place_release();
+ }
+ 
+ static void
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -34,6 +34,8 @@
+   'xdg-popup.c',
+ )
+ 
++labwc_sources += files('pikko-placement.c')
++
+ if get_option('pikko_test_hooks')
+   labwc_sources += files('pikko-test-hooks.c')
+ endif
+--- a/src/pikko-placement.c
++++ b/src/pikko-placement.c
+@@ -0,0 +1,269 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include "pikko-placement.h"
++#include <stdbool.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wayland-server-core.h>
++#include <wlr/types/wlr_output.h>
++#include <wlr/types/wlr_output_layout.h>
++#include <wlr/util/box.h>
++#include "common/border.h"
++#include "common/macros.h"
++#include "common/mem.h"
++#include "labwc.h"
++#include "output.h"
++#include "ssd.h"
++#include "view.h"
++
++#define KEY_LEN 256
++
++/*
++ * A place on an output: the output's key, and for a plain floating window
++ * its client box relative to the output's origin. A snapped, maximized or
++ * region-tiled window keeps only the output: its geometry is the output's
++ * to give, so on the way back labwc applies it there again.
++ */
++struct spot {
++	bool valid;
++	bool floating;
++	char key[KEY_LEN];
++	struct wlr_box rel; /* floating only: relative to the output's origin */
++	int ox, oy; /* the output's origin in the layout when it was noted */
++};
++
++struct pikko_place {
++	struct wl_list link;
++	struct view *view;
++	struct wl_listener destroy;
++	struct spot home; /* where the window was last put, deliberately */
++	struct spot away; /* home, once its output went away; else invalid */
++};
++
++static struct wl_list places = { &places, &places };
++static int hold_depth;
++
++static void
++output_key(struct output *output, char *key)
++{
++	struct wlr_output *wo = output->wlr_output;
++	if (wo->make && *wo->make && wo->model && *wo->model
++			&& wo->serial && *wo->serial) {
++		snprintf(key, KEY_LEN, "%s|%s|%s", wo->make, wo->model, wo->serial);
++	} else {
++		snprintf(key, KEY_LEN, "%s", wo->name);
++	}
++}
++
++static struct output *
++find_output(struct server *server, const char *key)
++{
++	struct output *output;
++	wl_list_for_each(output, &server->outputs, link) {
++		if (!output_is_usable(output)) {
++			continue;
++		}
++		char k[KEY_LEN];
++		output_key(output, k);
++		if (!strcmp(k, key)) {
++			return output;
++		}
++	}
++	return NULL;
++}
++
++static bool
++output_origin(struct server *server, struct output *output, struct wlr_box *box)
++{
++	*box = (struct wlr_box){0};
++	wlr_output_layout_get_box(server->output_layout, output->wlr_output, box);
++	return !wlr_box_empty(box);
++}
++
++static void
++handle_view_destroy(struct wl_listener *listener, void *data)
++{
++	struct pikko_place *p = wl_container_of(listener, p, destroy);
++	wl_list_remove(&p->destroy.link);
++	wl_list_remove(&p->link);
++	free(p);
++}
++
++static struct pikko_place *
++place_of(struct view *view, bool create)
++{
++	struct pikko_place *p;
++	wl_list_for_each(p, &places, link) {
++		if (p->view == view) {
++			return p;
++		}
++	}
++	if (!create) {
++		return NULL;
++	}
++	p = znew(*p);
++	p->view = view;
++	p->destroy.notify = handle_view_destroy;
++	wl_signal_add(&view->events.destroy, &p->destroy);
++	wl_list_insert(&places, &p->link);
++	return p;
++}
++
++void
++pikko_place_hold(void)
++{
++	hold_depth++;
++}
++
++void
++pikko_place_release(void)
++{
++	if (hold_depth > 0) {
++		hold_depth--;
++	}
++}
++
++void
++pikko_place_geometry_set(struct view *view, const struct wlr_box *geo)
++{
++	if (hold_depth > 0) {
++		return;
++	}
++	struct pikko_place *p = place_of(view, /*create*/ true);
++
++	/* Anything but a layout change is a decision: the way back is gone. */
++	p->away.valid = false;
++	p->home.valid = false;
++	if (wlr_box_empty(geo)) {
++		return;
++	}
++
++	struct server *server = view->server;
++	bool floating = view_is_floating(view) && !view->fullscreen;
++	/*
++	 * A floating window belongs to the output under its middle (view->output
++	 * may not have caught up with the move yet); a snapped, maximized,
++	 * tiled or fullscreen one to the output labwc gave it.
++	 */
++	struct output *output = floating
++		? output_nearest_to(server, geo->x + geo->width / 2,
++			geo->y + geo->height / 2)
++		: view->output;
++	struct wlr_box origin;
++	if (!output_is_usable(output) || !output_origin(server, output, &origin)) {
++		return;
++	}
++	output_key(output, p->home.key);
++	p->home.floating = floating;
++	p->home.rel = *geo;
++	p->home.rel.x -= origin.x;
++	p->home.rel.y -= origin.y;
++	p->home.ox = origin.x;
++	p->home.oy = origin.y;
++	p->home.valid = true;
++}
++
++/*
++ * Keep the frame of a window whose client box is `geo` inside `area`
++ * (smaller if it does not fit), the way labwc keeps a floating window on
++ * screen: a monitor can come back with a smaller mode than it had.
++ */
++static void
++clamp_into(struct view *view, struct wlr_box *geo, const struct wlr_box *area)
++{
++	struct border m = ssd_get_margin(view->ssd);
++	int frame_w = m.left + m.right;
++	int frame_h = m.top + m.bottom;
++	geo->width = MAX(1, MIN(geo->width, area->width - frame_w));
++	geo->height = MAX(1, MIN(geo->height, area->height - frame_h));
++	int max_x = area->x + area->width - m.right - geo->width;
++	int max_y = area->y + area->height - m.bottom - geo->height;
++	geo->x = MAX(area->x + m.left, MIN(geo->x, max_x));
++	geo->y = MAX(area->y + m.top, MIN(geo->y, max_y));
++}
++
++/* Put a floating window at `spot` on `output`, whose layout box is `origin`. */
++static void
++put_at_spot(struct view *view, const struct spot *spot, struct output *output,
++		const struct wlr_box *origin)
++{
++	struct wlr_box geo = spot->rel;
++	geo.x += origin->x;
++	geo.y += origin->y;
++	struct wlr_box area = output_usable_area_in_layout_coords(output);
++	if (wlr_box_empty(&area)) {
++		area = *origin;
++	}
++	clamp_into(view, &geo, &area);
++	view_set_output(view, output);
++	/* labwc's own memory of the layout must not undo this. */
++	view_invalidate_last_layout_geometry(view);
++	view_move_resize(view, geo);
++}
++
++/*
++ * Send a snapped, maximized or region-tiled window back to `output`:
++ * view_move_to_output applies its tiled, maximized or region geometry there.
++ */
++static void
++send_back(struct view *view, struct output *output)
++{
++	if (view->output != output) {
++		view_move_to_output(view, output);
++	}
++}
++
++void
++pikko_place_after_layout(struct server *server)
++{
++	struct pikko_place *p;
++	wl_list_for_each(p, &places, link) {
++		struct view *view = p->view;
++		bool floating = view_is_floating(view) && !view->fullscreen;
++		struct wlr_box origin;
++		if (p->away.valid) {
++			struct output *back = find_output(server, p->away.key);
++			if (!back || !output_origin(server, back, &origin)) {
++				continue;
++			}
++			if (p->away.floating && floating) {
++				put_at_spot(view, &p->away, back, &origin);
++			} else if (!p->away.floating && !floating) {
++				send_back(view, back);
++			} else {
++				/* Not the kind of window it was: nothing to go back to. */
++				p->away.valid = false;
++				continue;
++			}
++			p->home = p->away;
++			p->home.ox = origin.x;
++			p->home.oy = origin.y;
++			p->away.valid = false;
++		} else if (p->home.valid) {
++			struct output *home = find_output(server, p->home.key);
++			if (!home) {
++				/*
++				 * The window's output is gone and the layout change
++				 * has moved the window elsewhere: remember where it
++				 * was.
++				 */
++				p->away = p->home;
++				p->home.valid = false;
++			} else if (output_origin(server, home, &origin)
++					&& (origin.x != p->home.ox || origin.y != p->home.oy)) {
++				/*
++				 * The output moved in the layout (a monitor put back
++				 * in a new slot, then arranged): the window goes with
++				 * it, to the same place on it.
++				 */
++				if (p->home.floating && floating) {
++					put_at_spot(view, &p->home, home, &origin);
++				} else if (!p->home.floating && !floating) {
++					send_back(view, home);
++				}
++				p->home.ox = origin.x;
++				p->home.oy = origin.y;
++			}
++		}
++	}
++}
+--- a/src/view.c
++++ b/src/view.c
+@@ -21,6 +21,7 @@
+ #include "labwc.h"
+ #include "menu/menu.h"
+ #include "output.h"
++#include "pikko-placement.h"
+ #include "placement.h"
+ #include "protocols/pikko-toplevel-info.h"
+ #include "regions.h"
+@@ -587,6 +588,7 @@
+ view_move_resize(struct view *view, struct wlr_box geo)
+ {
+ 	assert(view);
++	pikko_place_geometry_set(view, &geo);
+ 	if (view->impl->configure) {
+ 		view->impl->configure(view, geo);
+ 	}
+@@ -1781,6 +1783,9 @@
+ view_adjust_for_layout_change(struct view *view)
+ {
+ 	assert(view);
++
++	/* Pikko: what this moves is the layout's doing, not a decision. */
++	pikko_place_hold();
+ 
+ 	bool is_floating = view_is_floating(view);
+ 	bool use_natural = false;
+@@ -1843,6 +1848,7 @@
+ 	}
+ 
+ 	view_update_outputs(view);
++	pikko_place_release();
+ }
+ 
+ void

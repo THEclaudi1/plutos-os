@@ -1,0 +1,89 @@
+[
+ {
+  "label": "File",
+  "items": [
+   {
+    "id": "file.new_note",
+    "label": "New note",
+    "shortcut": "Ctrl+N",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "file.delete_note",
+    "label": "Delete note",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Edit",
+  "items": [
+   {
+    "id": "edit.undo",
+    "label": "Undo",
+    "shortcut": "Ctrl+Z",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.sep1",
+    "label": "",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": true
+   },
+   {
+    "id": "edit.cut",
+    "label": "Cut",
+    "shortcut": "Ctrl+X",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.copy",
+    "label": "Copy",
+    "shortcut": "Ctrl+C",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "edit.paste",
+    "label": "Paste",
+    "shortcut": "Ctrl+V",
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ },
+ {
+  "label": "Note",
+  "items": [
+   {
+    "id": "note.pin",
+    "label": "Pin",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   },
+   {
+    "id": "note.summarise",
+    "label": "Summarise",
+    "shortcut": null,
+    "enabled": true,
+    "checked": null,
+    "separator": false
+   }
+  ]
+ }
+]

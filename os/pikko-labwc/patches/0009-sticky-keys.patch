@@ -1,0 +1,228 @@
+Subject: sticky keys: <keyboard><stickyKeys>yes|no</stickyKeys>
+
+A modifier press-and-release latches the modifier until the next non-modifier
+key press; two modifiers held together release every latch (as GNOME's
+stickykeys-two-key-off does). Physical, virtual and wvkbd keyboards are treated
+the same: the latch is seat-wide and is added only to the modifiers a client is
+sent with that one key, so the keyboard's own xkb state never changes. Default
+is no. A reconfigure clears any latch. "+stickykeys" in `labwc --version`
+advertises the feature.
+---
+diff --git a/include/config/rcxml.h b/include/config/rcxml.h
+index 94eb6eb..b88fc8e 100644
+--- a/include/config/rcxml.h
++++ b/include/config/rcxml.h
+@@ -118,6 +118,7 @@ struct rcxml {
+ 	int repeat_delay;
+ 	enum lab_tristate kb_numlock_enable;
+ 	bool kb_layout_per_window;
++	bool kb_sticky_keys;
+ 	struct wl_list keybinds;   /* struct keybind.link */
+ 
+ 	/* mouse */
+diff --git a/include/input/keyboard.h b/include/input/keyboard.h
+index 6836d9b..d8dc5b3 100644
+--- a/include/input/keyboard.h
++++ b/include/input/keyboard.h
+@@ -36,6 +36,7 @@ void keyboard_set_numlock(struct wlr_keyboard *keyboard);
+ void keyboard_update_layout(struct seat *seat, xkb_layout_index_t layout);
+ void keyboard_cancel_keybind_repeat(struct keyboard *keyboard);
+ void keyboard_cancel_all_keybind_repeats(struct seat *seat);
++void keyboard_sticky_reset(void);
+ 
+ uint32_t keyboard_get_all_modifiers(struct seat *seat);
+ 
+diff --git a/src/config/rcxml.c b/src/config/rcxml.c
+index cc74422..1bbd775 100644
+--- a/src/config/rcxml.c
++++ b/src/config/rcxml.c
+@@ -1165,6 +1165,8 @@ entry(xmlNode *node, char *nodename, char *content)
+ 		set_bool(content, &value);
+ 		rc.kb_numlock_enable = value ? LAB_STATE_ENABLED
+ 			: LAB_STATE_DISABLED;
++	} else if (!strcasecmp(nodename, "stickyKeys.keyboard")) {
++		set_bool(content, &rc.kb_sticky_keys);
+ 	} else if (!strcasecmp(nodename, "layoutScope.keyboard")) {
+ 		/*
+ 		 * This can be changed to an enum later on
+@@ -1469,6 +1471,7 @@ rcxml_init(void)
+ 	rc.repeat_rate = 25;
+ 	rc.repeat_delay = 600;
+ 	rc.kb_numlock_enable = LAB_STATE_UNSPECIFIED;
++	rc.kb_sticky_keys = false;
+ 	rc.kb_layout_per_window = false;
+ 	rc.screen_edge_strength = 20;
+ 	rc.window_edge_strength = 20;
+diff --git a/src/input/keyboard.c b/src/input/keyboard.c
+index 60e603b..76dbe36 100644
+--- a/src/input/keyboard.c
++++ b/src/input/keyboard.c
+@@ -313,6 +313,111 @@ is_modifier(struct wlr_keyboard *wlr_keyboard, uint32_t evdev_keycode)
+ 	return false;
+ }
+ 
++/*
++ * Sticky keys (pikko patch P6). A modifier press-and-release latches the
++ * modifier until the next non-modifier key press; two modifiers held
++ * together release every latch (as GNOME's stickykeys-two-key-off does).
++ * The latch is seat-wide, so physical, virtual and wvkbd keyboards behave
++ * the same. It is only added to the modifiers a client is sent with that
++ * one key; the keyboard's own xkb state is never changed.
++ */
++static xkb_mod_mask_t sticky_latched;
++static int sticky_held;
++static bool sticky_chord;
++static bool sticky_used;
++
++void
++keyboard_sticky_reset(void)
++{
++	sticky_latched = 0;
++	sticky_held = 0;
++	sticky_chord = false;
++	sticky_used = false;
++}
++
++static xkb_mod_mask_t
++sticky_mod_mask(struct wlr_keyboard *wlr_keyboard, uint32_t evdev_keycode)
++{
++	const xkb_keysym_t *syms = NULL;
++	int nr_syms = xkb_state_key_get_syms(wlr_keyboard->xkb_state,
++		evdev_keycode + 8, &syms);
++	for (int i = 0; i < nr_syms; i++) {
++		const char *name = NULL;
++		switch (syms[i]) {
++		case XKB_KEY_Shift_L:   case XKB_KEY_Shift_R:
++			name = XKB_MOD_NAME_SHIFT;
++			break;
++		case XKB_KEY_Control_L: case XKB_KEY_Control_R:
++			name = XKB_MOD_NAME_CTRL;
++			break;
++		case XKB_KEY_Alt_L:     case XKB_KEY_Alt_R:
++			name = XKB_MOD_NAME_ALT;
++			break;
++		case XKB_KEY_Super_L:   case XKB_KEY_Super_R:
++			name = XKB_MOD_NAME_LOGO;
++			break;
++		case XKB_KEY_ISO_Level3_Shift:
++			name = "Mod5";
++			break;
++		default:
++			break;
++		}
++		if (!name || !wlr_keyboard->keymap) {
++			continue;
++		}
++		xkb_mod_index_t idx =
++			xkb_keymap_mod_get_index(wlr_keyboard->keymap, name);
++		if (idx != XKB_MOD_INVALID) {
++			return (xkb_mod_mask_t)1 << idx;
++		}
++	}
++	return 0;
++}
++
++/* Returns the latched modifiers to add to this one key event. */
++static xkb_mod_mask_t
++sticky_key_event(struct wlr_keyboard *wlr_keyboard,
++		struct wlr_keyboard_key_event *event)
++{
++	bool pressed = event->state == WL_KEYBOARD_KEY_STATE_PRESSED;
++	xkb_mod_mask_t mask = sticky_mod_mask(wlr_keyboard, event->keycode);
++
++	if (mask) {
++		if (pressed) {
++			sticky_held++;
++			if (sticky_held >= 2) {
++				sticky_chord = true;
++				sticky_latched = 0;
++			}
++		} else {
++			if (sticky_held > 0) {
++				sticky_held--;
++			}
++			if (!sticky_chord && !sticky_used) {
++				sticky_latched |= mask;
++			}
++			if (sticky_held == 0) {
++				sticky_chord = false;
++				sticky_used = false;
++			}
++		}
++		return 0;
++	}
++	if (is_modifier(wlr_keyboard, event->keycode)) {
++		return 0;
++	}
++	if (pressed && sticky_held > 0) {
++		/* a held modifier is being used as a chord: do not latch it */
++		sticky_used = true;
++	}
++	if (pressed && sticky_latched) {
++		xkb_mod_mask_t extra = sticky_latched;
++		sticky_latched = 0;
++		return extra;
++	}
++	return 0;
++}
++
+ static struct keyinfo
+ get_keyinfo(struct wlr_keyboard *wlr_keyboard, uint32_t evdev_keycode)
+ {
+@@ -628,6 +726,11 @@ handle_key(struct wl_listener *listener, void *data)
+ 	/* any new press/release cancels current keybind repeat */
+ 	keyboard_cancel_keybind_repeat(keyboard);
+ 
++	xkb_mod_mask_t sticky_extra = 0;
++	if (rc.kb_sticky_keys) {
++		sticky_extra = sticky_key_event(keyboard->wlr_keyboard, event);
++	}
++
+ 	enum lab_key_handled handled =
+ 		handle_compositor_keybindings(keyboard, event);
+ 
+@@ -647,8 +750,18 @@ handle_key(struct wl_listener *listener, void *data)
+ 		}
+ 	} else if (!input_method_keyboard_grab_forward_key(keyboard, event)) {
+ 		wlr_seat_set_keyboard(wlr_seat, keyboard->wlr_keyboard);
++		if (sticky_extra) {
++			struct wlr_keyboard_modifiers mods =
++				keyboard->wlr_keyboard->modifiers;
++			mods.depressed |= sticky_extra;
++			wlr_seat_keyboard_notify_modifiers(wlr_seat, &mods);
++		}
+ 		wlr_seat_keyboard_notify_key(wlr_seat, event->time_msec,
+ 			event->keycode, event->state);
++		if (sticky_extra) {
++			wlr_seat_keyboard_notify_modifiers(wlr_seat,
++				&keyboard->wlr_keyboard->modifiers);
++		}
+ 	}
+ }
+ 
+diff --git a/src/main.c b/src/main.c
+index 755a0a0..55a8595 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -56,7 +56,7 @@ static void
+ print_version(void)
+ {
+ 	#define FEATURE_ENABLED(feature) (HAVE_##feature ? "+" : "-")
+-	printf("labwc %s (%sxwayland %snls %srsvg %slibsfdo)\n",
++	printf("labwc %s (%sxwayland %snls %srsvg %slibsfdo +stickykeys)\n",
+ 		LABWC_VERSION,
+ 		FEATURE_ENABLED(XWAYLAND),
+ 		FEATURE_ENABLED(NLS),
+diff --git a/src/server.c b/src/server.c
+index a18ae96..e42f7fc 100644
+--- a/src/server.c
++++ b/src/server.c
+@@ -93,6 +93,8 @@ reload_config_and_theme(struct server *server)
+ 	scaled_buffer_invalidate_sharing();
+ 	rcxml_finish();
+ 	rcxml_read(rc.config_file);
++	/* A latched modifier never survives a reconfigure */
++	keyboard_sticky_reset();
+ 	theme_finish(server->theme);
+ 	theme_init(server->theme, server, rc.theme_name);
+ 

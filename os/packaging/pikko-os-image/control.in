@@ -1,0 +1,13 @@
+Package: pikko-os-image
+Version: @VERSION@
+Architecture: all
+Maintainer: Pikko OS <noreply@invalid.example>
+Section: admin
+Priority: optional
+Depends: base-files
+Recommends: systemd-zram-generator, systemd-oomd, unattended-upgrades
+Description: Plutos OS identity and settings for the Plutos OS image
+ Only for the Plutos OS image (never installed on a converted Ubuntu desktop):
+ /etc/os-release says Plutos OS (ID=pikko, ID_LIKE=ubuntu), Firefox comes from
+ Mozilla's apt repository instead of the snap, Plutos updates come from the signed
+ Plutos apt site, and memory is managed with zram and systemd-oomd.

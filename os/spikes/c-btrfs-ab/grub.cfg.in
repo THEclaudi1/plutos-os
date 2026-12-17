@@ -1,0 +1,42 @@
+# Pikko A/B roots (spike C). /boot is the ext4 partition; its grubenv holds the state:
+#   good_root   the last root that confirmed its own boot ("@" or the name of a snapshot in @roots)
+#   next_root   a root prepared by an update, to be tried (unset when nothing is pending)
+#   tries       how many times next_root has been started without a confirm (unset, 1, 2)
+#   fell_back   set when next_root used up its two tries; names the root that failed
+set timeout=0
+set pikko_max_tries=2
+search --no-floppy --fs-uuid --set=boot @BOOT_UUID@
+set root=$boot
+set envfile=($boot)/grub/grubenv
+load_env -f $envfile
+if [ -z "$good_root" ]; then
+  set good_root=@
+fi
+set boot_root=$good_root
+if [ -n "$next_root" ]; then
+  if [ -z "$tries" ]; then
+    set tries=1
+    set boot_root=$next_root
+    save_env -f $envfile tries
+  elif [ "$tries" = 1 ]; then
+    set tries=2
+    set boot_root=$next_root
+    save_env -f $envfile tries
+  else
+    set fell_back=$next_root
+    set next_root=
+    set tries=
+    save_env -f $envfile fell_back next_root tries
+  fi
+fi
+if [ "$boot_root" = "@" ]; then
+  set subvol="@"
+else
+  set subvol="@roots/$boot_root"
+fi
+set kdir=/roots/$boot_root
+menuentry "Pikko ($boot_root)" --id pikko {
+  echo "PIKKO GRUB boot_root=$boot_root tries=$tries fell_back=$fell_back"
+  linux $kdir/vmlinuz root=UUID=@ROOT_UUID@ rootflags=subvol=$subvol rw console=tty0 console=ttyS0,115200 panic=5 pikko.root=$boot_root
+  initrd $kdir/initrd.img
+}

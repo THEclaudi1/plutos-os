@@ -1,0 +1,142 @@
+{
+ "format_version": 1,
+ "title": "Invoice",
+ "page": "A4",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 1,
+   "runs": [
+    {
+     "text": "Invoice"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "Invoice number: [Number]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "Date: [Date]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "From: [Your name], [Your address]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "To: [Customer name], [Customer address]"
+    }
+   ]
+  },
+  {
+   "type": "table",
+   "header_rows": 1,
+   "rows": [
+    [
+     [
+      {
+       "text": "Description"
+      }
+     ],
+     [
+      {
+       "text": "Quantity"
+      }
+     ],
+     [
+      {
+       "text": "Price"
+      }
+     ],
+     [
+      {
+       "text": "Amount"
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "text": "[What you sold]"
+      }
+     ],
+     [
+      {
+       "text": "[Quantity]"
+      }
+     ],
+     [
+      {
+       "text": "[Price]"
+      }
+     ],
+     [
+      {
+       "text": "[Amount]"
+      }
+     ]
+    ],
+    [
+     [
+      {
+       "text": "[What you sold]"
+      }
+     ],
+     [
+      {
+       "text": "[Quantity]"
+      }
+     ],
+     [
+      {
+       "text": "[Price]"
+      }
+     ],
+     [
+      {
+       "text": "[Amount]"
+      }
+     ]
+    ]
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Right",
+   "runs": [
+    {
+     "text": "Total: [Total amount]"
+    }
+   ]
+  },
+  {
+   "type": "paragraph",
+   "align": "Left",
+   "runs": [
+    {
+     "text": "Pay by: [Date] to [Your bank or UPI details]"
+    }
+   ]
+  }
+ ]
+}

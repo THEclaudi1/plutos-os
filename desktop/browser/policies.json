@@ -1,0 +1,28 @@
+{
+  "policies": {
+    "ExtensionSettings": {
+      "theme@pikkoos.org": {
+        "installation_mode": "force_installed",
+        "install_url": "file:///usr/share/pikko/firefox/pikko-theme.xpi"
+      },
+      "browser@pikkoos.org": {
+        "installation_mode": "force_installed",
+        "install_url": "file:///usr/share/pikko/firefox/pikko-browser.xpi"
+      }
+    },
+    "EnableTrackingProtection": {
+      "Value": true,
+      "Locked": false,
+      "Cryptomining": true,
+      "Fingerprinting": true
+    },
+    "DisableTelemetry": true,
+    "DisableFirefoxStudies": true,
+    "UserMessaging": {
+      "WhatsNew": false,
+      "ExtensionRecommendations": false,
+      "FeatureRecommendations": false
+    },
+    "DontCheckDefaultBrowser": true
+  }
+}

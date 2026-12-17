@@ -1,0 +1,18 @@
+# <built path, relative to os/> <installed path> <mode>
+# "link" as the mode makes a symlink to the first column. A first column starting
+# with @ is filled in by build-debs.sh (and left out when it has no value).
+packaging/pikko-os-image/os-release usr/lib/os-release 644
+packaging/pikko-os-image/pikko.sources etc/apt/sources.list.d/pikko.sources 644
+@PIKKO_APT_KEYRING@ etc/apt/keyrings/pikko.gpg 644
+image/apt/mozilla.sources etc/apt/sources.list.d/mozilla.sources 644
+image/apt/packages.mozilla.org.asc usr/share/keyrings/packages.mozilla.org.asc 644
+image/apt/pikko-firefox-from-mozilla.pref etc/apt/preferences.d/pikko-firefox-from-mozilla 644
+image/apt/52pikko-firefox-from-mozilla etc/apt/apt.conf.d/52pikko-firefox-from-mozilla 644
+packaging/pikko-os-image/zram-generator.conf etc/systemd/zram-generator.conf 644
+packaging/pikko-os-image/oomd.conf usr/lib/systemd/oomd.conf.d/50-pikko.conf 644
+packaging/pikko-os-image/pikko-live-ready.service usr/lib/systemd/system/pikko-live-ready.service 644
+/usr/lib/systemd/system/pikko-live-ready.service usr/lib/systemd/system/multi-user.target.wants/pikko-live-ready.service link
+../brand/plutos-app-icon.svg usr/share/icons/hicolor/scalable/apps/pikko.svg 644
+packaging/pikko-os-image/README usr/share/doc/pikko-os-image/README 644
+../core/packaging/copyright usr/share/doc/pikko-os-image/copyright 644
+../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-os-image/THIRD-PARTY-NOTICES.txt 644

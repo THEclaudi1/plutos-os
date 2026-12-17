@@ -1,0 +1,128 @@
+{
+ "format_version": 1,
+ "title": "Pitch deck",
+ "theme": "Pikko",
+ "slides": [
+  {
+   "layout": "Title",
+   "title": [
+    {
+     "text": "[Your idea in a few words]"
+    }
+   ]
+  },
+  {
+   "layout": "TitleBody",
+   "title": [
+    {
+     "text": "The problem"
+    }
+   ],
+   "body": [
+    [
+     {
+      "text": "[Who has the problem?]"
+     }
+    ],
+    [
+     {
+      "text": "[Why does it matter?]"
+     }
+    ]
+   ]
+  },
+  {
+   "layout": "TitleBody",
+   "title": [
+    {
+     "text": "Our answer"
+    }
+   ],
+   "body": [
+    [
+     {
+      "text": "[What you offer]"
+     }
+    ],
+    [
+     {
+      "text": "[Why it is better]"
+     }
+    ]
+   ]
+  },
+  {
+   "layout": "TitleBody",
+   "title": [
+    {
+     "text": "How it works"
+    }
+   ],
+   "body": [
+    [
+     {
+      "text": "[Step one]"
+     }
+    ],
+    [
+     {
+      "text": "[Step two]"
+     }
+    ],
+    [
+     {
+      "text": "[Step three]"
+     }
+    ]
+   ]
+  },
+  {
+   "layout": "TitleBody",
+   "title": [
+    {
+     "text": "Who it is for"
+    }
+   ],
+   "body": [
+    [
+     {
+      "text": "[Your customers]"
+     }
+    ],
+    [
+     {
+      "text": "[How many of them there are]"
+     }
+    ]
+   ]
+  },
+  {
+   "layout": "TitleBody",
+   "title": [
+    {
+     "text": "What we need"
+    }
+   ],
+   "body": [
+    [
+     {
+      "text": "[Money, people or help you are asking for]"
+     }
+    ],
+    [
+     {
+      "text": "[What you will do with it]"
+     }
+    ]
+   ]
+  },
+  {
+   "layout": "Section",
+   "title": [
+    {
+     "text": "Thank you, [Your name]"
+    }
+   ]
+  }
+ ]
+}

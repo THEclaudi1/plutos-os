@@ -1,0 +1,136 @@
+/* The wallpaper picker: a panel centred on the surface (which covers its
+   screen's free area), over windows, so a solid ink tint (no blur). Each
+   screen has a row of four thumbnails; the one it shows is ringed in sky.
+   Everything else is a transparent click catcher. */
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+.catcher {
+  position: fixed;
+  inset: 0;
+  background: transparent;
+}
+
+.panel {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.7);
+}
+.panel:focus {
+  outline: none;
+}
+[data-hc] .panel {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+/* Centred by a `transform`, so it moves with `scale` and `translate`. */
+[data-motion="enter"] .panel {
+  animation: var(--anim-panel-in);
+}
+[data-motion="exit"] .panel {
+  animation: var(--anim-panel-out);
+}
+
+.panel-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.screen-title {
+  margin: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: #d9cdc0;
+}
+
+.choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 4px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  cursor: pointer;
+}
+.choice:hover .thumb {
+  filter: brightness(1.08);
+}
+.thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.13);
+}
+.choice[aria-pressed="true"] .thumb {
+  box-shadow: 0 0 0 3px var(--sky);
+}
+.choice[aria-pressed="true"] .choice-name {
+  color: var(--sky);
+}
+[data-hc] .choice[aria-pressed="true"] .choice-name {
+  color: var(--mist);
+  text-decoration: underline;
+}
+
+.notice {
+  margin: 0;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  color: var(--peach);
+}
+.notice:empty {
+  display: none;
+}

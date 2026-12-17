@@ -1,0 +1,139 @@
+/* Date & time, About and For developers share one small set of rows. */
+.small {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1rem 1.5rem 2rem;
+  overflow-y: auto;
+  max-width: 40rem;
+}
+.small h2 {
+  font-family: var(--font-ui);
+  font-weight: var(--fw-semibold);
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  margin: 0 0 0.5rem;
+}
+.small-note {
+  color: var(--grey);
+  font-size: var(--fs-footnote);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  margin: 0.25rem 0.75rem 0.5rem;
+  overflow-wrap: anywhere;
+}
+.small-error {
+  color: var(--peach);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.small-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.75rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.06);
+  margin-bottom: 0.25rem;
+}
+.small-name {
+  flex: 1;
+  min-width: 10rem;
+  unicode-bidi: isolate;
+}
+.small-value {
+  color: var(--grey);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.small-zones {
+  list-style: none;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+.small-zone {
+  width: 100%;
+  text-align: left;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 0.5rem;
+}
+.small-zone[aria-current="true"] {
+  font-weight: var(--fw-semibold);
+}
+.small-ask {
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  background: rgba(244, 230, 210, 0.1);
+  margin-bottom: 0.25rem;
+}
+.small-ask-h {
+  font-weight: var(--fw-semibold);
+  margin: 0 0 0.25rem;
+}
+.small-buttons {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.small-button {
+  min-height: 2.25rem;
+  padding: 0.25rem 0.75rem;
+}
+.small-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.small-item {
+  margin-bottom: 0.5rem;
+}
+.small-item .small-buttons {
+  margin: 0 0.75rem 0.25rem;
+  flex-wrap: wrap;
+}
+/* Low ink is also said in words ("(low)"); the colour only backs it up. */
+.small-low {
+  color: var(--peach);
+}
+/* Storage's bar: the meaning is also in words and in the meter's own text. */
+.storage-bar {
+  height: 0.75rem;
+  margin: 0.25rem 0.75rem 0.5rem;
+  border-radius: 0.375rem;
+  background: rgba(244, 230, 210, 0.12);
+  overflow: hidden;
+}
+.storage-fill {
+  height: 100%;
+  background: var(--grey);
+}
+.small select {
+  background: rgba(244, 230, 210, 0.1);
+  border: 1px solid var(--grey);
+  border-radius: 0.375rem;
+  color: var(--mist);
+  font: inherit;
+  padding: 0.375rem 0.5rem;
+  color-scheme: dark;
+}
+.small select option {
+  background: var(--ink);
+  color: var(--mist);
+}
+.small select:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}

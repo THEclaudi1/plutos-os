@@ -1,0 +1,27 @@
+[package]
+name = "pikko-polkit"
+description = "Plutos sign-in work: polkit (stub from the shared scaffolding; its task fills this in)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Linux only: the crate is empty elsewhere so the workspace still builds on macOS.
+# The agent is our own code over zbus: `zbus-polkit-agent` is GPL-3.0-or-later
+# (this workspace is Apache-2.0), reads its helper socket with blocking calls inside
+# a future, and has no caller check or queue (see the Task 5 commit message).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+secrecy.workspace = true
+async-trait.workspace = true
+async-io = "2"
+futures-util = { version = "0.3", features = ["io"] }
+futures-channel = "0.3"
+nix = { version = "0.30", default-features = false, features = ["user"] }
+rustix = { version = "1", features = ["process"] }
+tracing = "0.1"
+zeroize = "1"
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

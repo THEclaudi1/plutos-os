@@ -1,0 +1,15 @@
+#!/usr/bin/python3 -I
+"""Stand-in for PipeWire's pw-play in the rig: appends its arguments, one JSON
+list per line, to $RIG_OUT/pw-play.calls and plays nothing. Only the three
+alert files the host uses are accepted; anything else exits 2."""
+import json
+import os
+import sys
+
+out = os.environ.get("RIG_OUT", "/tmp/rig-out")
+args = sys.argv[1:]
+with open(os.path.join(out, "pw-play.calls"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+ok = {"/usr/share/sounds/freedesktop/stereo/" + n + ".oga" for n in ("message", "bell", "complete")}
+if len(args) != 1 or args[0] not in ok:
+    sys.exit(2)

@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Updates and power</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+button{font-family:Inter,sans-serif;color:#EAF0F5;cursor:pointer}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+.mb{background:none;border:0;font-size:13px;height:28px;padding:0 8px;border-radius:6px}
+.mb:hover{background:rgba(255,255,255,.1)}
+.btn{min-height:40px;padding:0 16px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);font-size:14px;font-weight:500}
+.btn:hover{background:rgba(255,255,255,.13)}
+.btn-p{background:#FF8A66;color:#1A0E09;border-color:#FF8A66;font-weight:600}
+.btn-p:hover{background:#FF9C7D}
+.nav{display:flex;align-items:center;gap:10px;height:44px;padding:0 12px;border-radius:10px;border:0;background:none;font-size:14px;text-align:left;width:100%}
+.nav:hover{background:rgba(255,255,255,.07)}
+.nav[data-on="true"]{background:rgba(255,255,255,.12)}
+.seg{flex:1;min-height:44px;border-radius:9px;border:0;background:none;font-size:14px;font-weight:500;padding:0 8px}
+.seg:hover{background:rgba(255,255,255,.07)}
+.seg[data-on="true"]{background:rgba(255,255,255,.16);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+.tog{width:56px;height:40px;background:none;border:0;position:relative;flex:none;padding:0}
+.tog::before{content:"";position:absolute;left:5px;top:7px;width:46px;height:26px;border-radius:999px;background:rgba(255,255,255,.2)}
+.tog::after{content:"";position:absolute;left:9px;top:11px;width:18px;height:18px;border-radius:50%;background:#EAF0F5;transition:transform .15s}
+.tog[data-on="true"]::before{background:#FF8A66}
+.tog[data-on="true"]::after{transform:translateX(20px);background:#1A0E09}
+.step{stepper:1;width:40px;height:40px;border-radius:10px;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);font-size:18px}
+.step:hover{background:rgba(255,255,255,.14)}
+.chev[data-on="true"]{transform:rotate(180deg)}
+.tile{width:48px;height:48px;border-radius:13px;display:flex;align-items:center;justify-content:center;border:0;padding:0}
+.card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);border-radius:14px}
+.ondev{display:inline-flex;align-items:center;gap:5px;background:rgba(159,211,255,.14);color:#9FD3FF;font-family:"IBM Plex Mono",monospace;font-size:11px;padding:3px 9px;border-radius:999px}
+.mono{font-family:"IBM Plex Mono",monospace}
+.h{font-family:Sora,sans-serif;font-weight:600}
+.dim[data-dis="true"]{opacity:.45;pointer-events:none}
+.scroll::-webkit-scrollbar{width:8px}
+.scroll::-webkit-scrollbar-thumb{background:rgba(255,255,255,.18);border-radius:8px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, sans-serif; color: #EAF0F5">
+<div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+<div aria-hidden="true" style="position: absolute; left: 980px; top: 470px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+<svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+
+<!-- Menu bar -->
+<div class="glass" style="position: absolute; left: 0; top: 0; width: 1440px; height: 36px; box-sizing: border-box; border-width: 0 0 1px 0; display: flex; align-items: center; padding: 0 14px; gap: 6px">
+<svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+<span class="h" style="font-size: 14px; margin: 0 8px 0 4px">Settings</span>
+<button class="mb">File</button><button class="mb">Edit</button><button class="mb">View</button>
+<span class="mono" style="position: absolute; left: 0; right: 0; text-align: center; font-size: 12px; pointer-events: none">Fri 27 Nov  11:20</span>
+<div style="margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 12px; color: #C9D6E0">
+<span style="display: flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 7px; height: 7px; border-radius: 50%; background: #9FD3FF"></span>AI on device</span>
+<span>Wi-Fi</span><span>81%</span>
+</div>
+</div>
+
+<!-- App window -->
+<div class="glass" style="position: absolute; left: 64px; top: 56px; width: 1312px; height: 740px; border-radius: 18px; box-shadow: 0 30px 80px rgba(0,0,0,.45); overflow: hidden; display: flex; flex-direction: column">
+<div style="height: 48px; flex: none; display: flex; align-items: center; padding: 0 12px 0 16px; gap: 12px; border-bottom: 1px solid rgba(255,255,255,.08)">
+<div aria-hidden="true" style="width: 28px; height: 28px; border-radius: 8px; background: #56616D; display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"></path></svg></div>
+<span class="h" style="font-size: 15px">Settings</span>
+<span style="color: #C9D6E0; font-size: 14px">›  Updates &amp; recovery</span>
+<button aria-label="Close Settings" class="btn" style="margin-left: auto; width: 40px; padding: 0; display: flex; align-items: center; justify-content: center; background: none; border-color: transparent"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; display: flex; position: relative">
+<!-- Sidebar -->
+<div style="width: 216px; flex: none; padding: 16px 12px; box-sizing: border-box; border-right: 1px solid rgba(255,255,255,.08); display: flex; flex-direction: column; gap: 4px">
+<button class="nav" data-on="{{ isUpdates }}" onClick="{{ goUpdates }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"></path><path d="M18 3v4h-4M6 21v-4h4"></path></svg>
+<span style="flex: 1">Updates</span>
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}"><span class="mono" style="background: #FF8A66; color: #1A0E09; border-radius: 999px; font-size: 11px; padding: 1px 7px; font-weight: 500">3</span></sc-if>
+</button>
+<button class="nav" data-on="{{ isPower }}" onClick="{{ goPower }}">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"></path><path d="M6.3 6.8a8 8 0 1 0 11.4 0"></path></svg>
+<span>Power &amp; restart</span>
+</button>
+<div style="margin-top: auto" class="card">
+<div style="padding: 12px 14px">
+<div class="mono" style="font-size: 11px; color: #C9D6E0">THIS COMPUTER</div>
+<div style="font-size: 13px; margin-top: 6px; line-height: 1.5">Pikko OS {{ versionLabel }}<br>Kernel 6.8<br><span style="color: #C9D6E0">Snapshot saved last night</span></div>
+</div>
+</div>
+</div>
+
+<!-- Content -->
+<div style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<!-- toolbar -->
+<form onSubmit="{{ onAsk }}" style="flex: none; display: flex; align-items: center; gap: 12px; padding: 12px 28px; border-bottom: 1px solid rgba(255,255,255,.08)">
+<div style="flex: 1; display: flex; align-items: center; gap: 10px; height: 40px; border-radius: 12px; background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); padding: 0 12px; box-sizing: border-box">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 7px; background: #FF8A66; display: flex; align-items: center; justify-content: center; flex: none"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#1A0E09" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg></span>
+<label for="askbox" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Ask Settings</label>
+<input id="askbox" type="text" value="{{ askText }}" onChange="{{ onAskText }}" placeholder="Ask Settings: install updates tonight, or undo last update" style="flex: 1; background: none; border: 0; color: #EAF0F5; font-size: 14px; font-family: Inter, sans-serif; outline-offset: 6px">
+</div>
+<button type="submit" class="btn">Ask</button>
+</form>
+<sc-if value="{{ hasAsk }}" hint-placeholder-val="{{ false }}">
+<div style="flex: none; margin: 12px 28px 0; padding: 12px 14px; border-radius: 12px; background: rgba(159,211,255,.08); border: 1px solid rgba(159,211,255,.2); display: flex; align-items: center; gap: 12px">
+<span class="ondev">on this device</span>
+<span style="flex: 1; font-size: 14px; line-height: 1.5">{{ askReply }}</span>
+<button class="btn" onClick="{{ closeAsk }}" aria-label="Dismiss answer" style="width: 40px; padding: 0">×</button>
+</div>
+</sc-if>
+
+<div class="scroll" style="flex: 1; min-height: 0; overflow-y: auto; padding: 20px 28px 20px">
+
+<!-- SECTION A -->
+<sc-if value="{{ isUpdates }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 18px">
+<!-- hero -->
+<div class="card" style="display: flex; align-items: center; gap: 20px; padding: 20px 24px">
+<div aria-hidden="true" style="width: 56px; height: 56px; border-radius: 16px; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; flex: none">
+<svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"></path></svg>
+</div>
+<div style="flex: 1; min-width: 0">
+<div class="h" style="font-size: 24px">{{ heroTitle }}</div>
+<div style="font-size: 15px; color: #C9D6E0; margin-top: 4px">{{ heroSub }}</div>
+</div>
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}">
+<button class="btn" onClick="{{ checkNow }}">Check again</button>
+<button class="btn btn-p" onClick="{{ installNow }}">Install now</button>
+</sc-if>
+<sc-if value="{{ notReady }}" hint-placeholder-val="{{ false }}">
+<button class="btn" onClick="{{ checkNow }}">Check for updates</button>
+</sc-if>
+</div>
+
+<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start">
+<!-- LEFT -->
+<div style="display: flex; flex-direction: column; gap: 18px">
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}">
+<div class="card" style="padding: 6px 0">
+<div style="padding: 12px 18px 6px; display: flex; align-items: center; gap: 10px"><span class="h" style="font-size: 16px">Ready to install</span><span class="mono" style="font-size: 12px; color: #C9D6E0; margin-left: auto">186 MB total</span></div>
+<sc-for list="{{ updates }}" as="u" hint-placeholder-count="3">
+<div style="border-top: 1px solid rgba(255,255,255,.08)">
+<div style="display: flex; align-items: center; gap: 12px; padding: 10px 18px; min-height: 56px">
+<div style="flex: 1; min-width: 0"><div style="font-size: 14.5px; font-weight: 500">{{ u.name }}</div><div class="mono" style="font-size: 12px; color: #C9D6E0; margin-top: 2px">{{ u.size }}</div></div>
+<button class="btn" onClick="{{ u.toggle }}" aria-expanded="{{ u.on }}" style="display: flex; align-items: center; gap: 6px; padding: 0 12px">What’s new<svg class="chev" data-on="{{ u.on }}" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"></path></svg></button>
+</div>
+<sc-if value="{{ u.on }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 0 18px 14px; font-size: 13.5px; line-height: 1.55; color: #C9D6E0">
+<div>{{ u.detail }}</div>
+<div style="margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.06); display: flex; gap: 10px; align-items: flex-start"><span class="ondev" style="flex: none">on this device</span><span style="color: #EAF0F5">{{ u.plain }}</span></div>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<!-- History -->
+<div class="card" style="padding: 6px 0">
+<div style="padding: 12px 18px 6px" class="h"><span style="font-size: 16px">Update history</span></div>
+<sc-for list="{{ history }}" as="h" hint-placeholder-count="3">
+<div style="border-top: 1px solid rgba(255,255,255,.08); padding: 12px 18px">
+<div style="display: flex; align-items: center; gap: 12px">
+<div style="flex: 1; min-width: 0"><div style="font-size: 14.5px; font-weight: 500">{{ h.name }}</div><div class="mono" style="font-size: 12px; color: #C9D6E0; margin-top: 2px">{{ h.meta }}</div></div>
+<sc-if value="{{ h.idle }}" hint-placeholder-val="{{ true }}"><button class="btn" onClick="{{ h.ask }}">Go back to before this update</button></sc-if>
+</div>
+<sc-if value="{{ h.confirm }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 12px; padding: 14px 16px; border-radius: 12px; background: rgba(255,138,102,.1); border: 1px solid rgba(255,138,102,.35)">
+<div style="font-size: 14.5px; font-weight: 600">Go back to before {{ h.short }}?</div>
+<div style="font-size: 13.5px; color: #C9D6E0; margin-top: 4px; line-height: 1.5">Your files and apps stay as they are. Only the system goes back. You will restart once.</div>
+<div style="display: flex; gap: 10px; margin-top: 12px"><button class="btn btn-p" onClick="{{ h.yes }}">Go back</button><button class="btn" onClick="{{ h.no }}">Keep as it is</button></div>
+</div>
+</sc-if>
+<sc-if value="{{ h.done }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 12px; padding: 12px 16px; border-radius: 12px; background: rgba(159,211,255,.1); border: 1px solid rgba(159,211,255,.3); display: flex; align-items: center; gap: 12px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="#9FD3FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M5 12l5 5 9-10"></path></svg>
+<span style="flex: 1; font-size: 14px; line-height: 1.5">Done. {{ h.short }} is set to be removed on the next start. Nothing else changes.</span>
+<button class="btn" onClick="{{ h.no }}" style="flex: none">OK</button>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+</div>
+
+<!-- RIGHT -->
+<div style="display: flex; flex-direction: column; gap: 18px">
+<div class="card" style="padding: 16px 18px">
+<div class="h" style="font-size: 16px">How should updates install?</div>
+<div role="group" aria-label="Update mode" style="display: flex; gap: 4px; padding: 4px; margin-top: 12px; border-radius: 12px; background: rgba(255,255,255,.06)">
+<button class="seg" data-on="{{ isAuto }}" onClick="{{ setAuto }}">Automatic <span class="mono" style="font-size: 10.5px; color: #FFB59D">recommended</span></button>
+<button class="seg" data-on="{{ isAsk }}" onClick="{{ setAsk }}">Tell me first</button>
+<button class="seg" data-on="{{ isManual }}" onClick="{{ setManual }}">Manual</button>
+</div>
+<div style="font-size: 13.5px; color: #C9D6E0; margin-top: 10px; line-height: 1.5">{{ modeText }}</div>
+<div class="dim" data-dis="{{ isManual }}" style="margin-top: 12px; border-top: 1px solid rgba(255,255,255,.08); padding-top: 8px">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; flex-wrap: wrap">
+<div style="flex: 1; min-width: 180px; font-size: 14.5px; font-weight: 500">Install overnight between 1 and 5 AM<div style="font-size: 12.5px; color: #C9D6E0; font-weight: 400">Only when you are not using the computer</div></div>
+<div style="display: flex; align-items: center; gap: 6px">
+<button class="step" aria-label="Start one hour earlier" onClick="{{ startDown }}">−</button>
+<span class="mono" style="min-width: 44px; text-align: center; font-size: 13px">{{ startLabel }}</span>
+<button class="step" aria-label="Start one hour later" onClick="{{ startUp }}">+</button>
+<span style="color: #C9D6E0; font-size: 13px; padding: 0 2px">to</span>
+<button class="step" aria-label="End one hour earlier" onClick="{{ endDown }}">−</button>
+<span class="mono" style="min-width: 44px; text-align: center; font-size: 13px">{{ endLabel }}</span>
+<button class="step" aria-label="End one hour later" onClick="{{ endUp }}">+</button>
+</div>
+</div>
+<sc-for list="{{ optToggles }}" as="t" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid rgba(255,255,255,.08)">
+<div style="flex: 1; font-size: 14.5px; font-weight: 500">{{ t.label }}</div>
+<button class="tog" role="switch" aria-label="{{ t.label }}" aria-checked="{{ t.on }}" data-on="{{ t.on }}" onClick="{{ t.flip }}"></button>
+</div>
+</sc-for>
+</div>
+</div>
+
+<!-- Safety -->
+<div class="card" style="padding: 16px 18px">
+<div style="display: flex; align-items: center; gap: 10px"><span class="h" style="font-size: 16px">Why updates are safe here</span></div>
+<div style="font-size: 13.5px; color: #C9D6E0; margin-top: 6px; line-height: 1.5">Updates never change the system you are using. If anything goes wrong, you are back where you were.</div>
+<div style="display: flex; align-items: stretch; gap: 6px; margin-top: 14px">
+<div style="flex: 1; padding: 10px; border-radius: 10px; background: rgba(255,255,255,.07)"><div class="mono" style="font-size: 11px; color: #9FD3FF">1</div><div style="font-size: 13px; margin-top: 4px; line-height: 1.4">Snapshot taken</div></div>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="16" style="flex: none; align-self: center" fill="none" stroke="#C9D6E0" stroke-width="1.8" stroke-linecap="round"><path d="M9 6l6 6-6 6"></path></svg>
+<div style="flex: 1; padding: 10px; border-radius: 10px; background: rgba(255,255,255,.07)"><div class="mono" style="font-size: 11px; color: #9FD3FF">2</div><div style="font-size: 13px; margin-top: 4px; line-height: 1.4">Update installed beside the running system</div></div>
+<svg aria-hidden="true" viewBox="0 0 24 24" width="16" style="flex: none; align-self: center" fill="none" stroke="#C9D6E0" stroke-width="1.8" stroke-linecap="round"><path d="M9 6l6 6-6 6"></path></svg>
+<div style="flex: 1; padding: 10px; border-radius: 10px; background: rgba(255,255,255,.07)"><div class="mono" style="font-size: 11px; color: #9FD3FF">3</div><div style="font-size: 13px; margin-top: 4px; line-height: 1.4">Switch on next start</div></div>
+</div>
+<div aria-hidden="true" style="display: flex; align-items: center; gap: 8px; margin: 8px 0 0 0; padding-left: 62%"><svg viewBox="0 0 24 24" width="18" fill="none" stroke="#FFB59D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 12l5 5 5-5"></path></svg><span class="mono" style="font-size: 11px; color: #FFB59D">start fails?</span></div>
+<div style="padding: 10px 12px; border-radius: 10px; background: rgba(255,138,102,.12); border: 1px solid rgba(255,138,102,.3); margin-top: 4px"><div class="mono" style="font-size: 11px; color: #FFB59D">4</div><div style="font-size: 13px; margin-top: 4px; line-height: 1.4">If the start fails, the computer goes back to the last good version automatically.</div></div>
+<div style="display: flex; gap: 8px; margin-top: 12px">
+<div style="flex: 1.3; padding: 8px 10px; border-radius: 8px; background: rgba(159,211,255,.14); font-size: 12px"><span class="mono" style="color: #9FD3FF">Running now</span><div style="color: #C9D6E0; margin-top: 2px">Version {{ versionLabel }}</div></div>
+<div style="flex: 1; padding: 8px 10px; border-radius: 8px; background: rgba(255,255,255,.07); border: 1px dashed rgba(255,255,255,.25); font-size: 12px"><span class="mono" style="color: #C9D6E0">Waiting beside it</span><div style="color: #C9D6E0; margin-top: 2px">The new version</div></div>
+</div>
+</div>
+
+<!-- Major upgrade -->
+<div class="card" style="padding: 16px 18px">
+<div style="display: flex; align-items: center; gap: 10px"><span class="h" style="font-size: 16px">Pikko OS 2.0 is available</span></div>
+<div style="font-size: 14px; color: #C9D6E0; margin-top: 8px; line-height: 1.55">{{ majorText }}</div>
+<sc-if value="{{ majorIdle }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; gap: 10px; margin-top: 14px"><button class="btn btn-p" onClick="{{ majorTonight }}">Upgrade tonight</button><button class="btn" onClick="{{ majorNo }}">Not now</button></div>
+</sc-if>
+<sc-if value="{{ majorSet }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 10px; margin-top: 14px"><button class="btn" onClick="{{ majorReset }}">Cancel the upgrade</button></div>
+</sc-if>
+<sc-if value="{{ majorDismissed }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 10px; margin-top: 14px"><button class="btn" onClick="{{ majorReset }}">Show me again</button></div>
+</sc-if>
+</div>
+</div>
+</div>
+</div>
+</sc-if>
+
+<!-- SECTION B -->
+<sc-if value="{{ isPower }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 18px; max-width: 820px">
+<div>
+<div class="h" style="font-size: 24px">Power &amp; restart</div>
+<div style="font-size: 14.5px; color: #C9D6E0; margin-top: 6px; line-height: 1.55">What happens when you shut down or restart. Nothing here ever forces a restart while you are working.</div>
+</div>
+<div class="card" style="padding: 6px 18px">
+<sc-for list="{{ powerToggles }}" as="t" hint-placeholder-count="3">
+<div style="display: flex; align-items: center; gap: 14px; min-height: 72px; border-bottom: 1px solid rgba(255,255,255,.08)">
+<div style="flex: 1"><div style="font-size: 15px; font-weight: 500">{{ t.label }}</div><div style="font-size: 13px; color: #C9D6E0; margin-top: 3px; line-height: 1.45">{{ t.note }}</div></div>
+<button class="tog" role="switch" aria-label="{{ t.label }}" aria-checked="{{ t.on }}" data-on="{{ t.on }}" onClick="{{ t.flip }}"></button>
+</div>
+</sc-for>
+<div style="display: flex; align-items: center; gap: 14px; min-height: 76px">
+<div style="flex: 1"><div style="font-size: 15px; font-weight: 500">Another system on this computer</div><div style="font-size: 13px; color: #C9D6E0; margin-top: 3px">Windows 11 is installed next to Pikko OS.</div></div>
+<button class="btn" onClick="{{ winAsk }}">Restart into Windows</button>
+</div>
+</div>
+<sc-if value="{{ winConfirm }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 16px 18px; border-radius: 14px; background: rgba(255,138,102,.1); border: 1px solid rgba(255,138,102,.35)">
+<div style="font-size: 16px; font-weight: 600">Restart into Windows 11 now?</div>
+<div style="font-size: 14px; color: #C9D6E0; margin-top: 4px">Pikko OS will be the default next time.</div>
+<div style="display: flex; gap: 10px; margin-top: 14px"><button class="btn btn-p" onClick="{{ winYes }}">Restart into Windows</button><button class="btn" onClick="{{ winNo }}">Stay here</button></div>
+</div>
+</sc-if>
+<sc-if value="{{ winDone }}" hint-placeholder-val="{{ false }}">
+<div style="padding: 14px 18px; border-radius: 14px; background: rgba(159,211,255,.1); border: 1px solid rgba(159,211,255,.3); display: flex; align-items: center; gap: 12px"><span style="flex: 1; font-size: 14px; line-height: 1.5">Okay. Your apps and windows are saved. Restarting into Windows 11 (example screen, nothing really restarts).</span><button class="btn" onClick="{{ winNo }}">OK</button></div>
+</sc-if>
+<div class="card" style="padding: 14px 18px; display: flex; gap: 12px; align-items: flex-start"><span class="ondev" style="flex: none">on this device</span><span style="font-size: 14px; line-height: 1.55">{{ powerSummary }}</span></div>
+</div>
+</sc-if>
+</div>
+
+<!-- Try row -->
+<div style="flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 28px; border-top: 1px solid rgba(255,255,255,.08); background: rgba(0,0,0,.14)">
+<span class="mono" style="font-size: 12px; color: #C9D6E0; margin-right: 4px">Try:</span>
+<button class="btn" onClick="{{ openShut }}">Shut down dialog</button>
+<button class="btn" onClick="{{ openCut }}">Power cut recovery</button>
+<button class="btn" onClick="{{ openFail }}">Update failed safely</button>
+<button class="btn" onClick="{{ openToast }}">Restart toast</button>
+<button class="btn" onClick="{{ resetUpdates }}" style="margin-left: auto">Reset updates</button>
+</div>
+</div>
+
+<!-- Overlay: power cut recovery (full window) -->
+<sc-if value="{{ isCut }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 5; background: #0C1822; display: flex; align-items: center; justify-content: center">
+<div style="width: 560px; text-align: center">
+<div aria-hidden="true" style="width: 64px; height: 64px; margin: 0 auto; border-radius: 20px; background: rgba(159,211,255,.14); display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#9FD3FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"></path></svg></div>
+<div class="h" style="font-size: 30px; margin-top: 20px">Your computer lost power.</div>
+<div style="font-size: 18px; color: #C9D6E0; margin-top: 8px">Everything is fine.</div>
+<div style="display: flex; gap: 10px; justify-content: center; margin-top: 22px">
+<span style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 13.5px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #4A6FC9"></span>Docs</span>
+<span style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 13.5px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #C79A55"></span>Notes</span>
+<span style="display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 13.5px"><span aria-hidden="true" style="width: 10px; height: 10px; border-radius: 3px; background: #3559A8"></span>Files</span>
+</div>
+<div class="card" style="margin-top: 22px; padding: 16px 20px; text-align: left">
+<div style="margin-bottom: 8px"><span class="ondev">on this device</span></div>
+<div style="font-size: 15.5px; line-height: 1.6">I reopened your 3 apps. Docs recovered your unsaved draft from 2 minutes before.</div>
+<div style="display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.06)"><div aria-hidden="true" style="width: 34px; height: 42px; border-radius: 5px; background: #F7F9FA"></div><div style="flex: 1"><div style="font-size: 14px; font-weight: 500">Bakery Diwali plan (recovered draft)</div><div class="mono" style="font-size: 12px; color: #C9D6E0">Saved 11:18 · example</div></div></div>
+</div>
+<sc-if value="{{ draftOpened }}" hint-placeholder-val="{{ false }}"><div style="margin-top: 14px; font-size: 14px; color: #9FD3FF">Draft opened in Docs. You can keep editing from where you stopped.</div></sc-if>
+<div style="display: flex; gap: 10px; justify-content: center; margin-top: 20px"><button class="btn btn-p" onClick="{{ openDraft }}">Open draft</button><button class="btn" onClick="{{ closeOverlay }}">Dismiss</button></div>
+</div>
+</div>
+</sc-if>
+
+<!-- Overlay: update failed safely -->
+<sc-if value="{{ isFail }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 5; background: rgba(5,10,16,.55); display: flex; align-items: center; justify-content: center">
+<div role="dialog" aria-label="Update failed safely" class="glass" style="width: 540px; border-radius: 16px; padding: 24px; box-shadow: 0 20px 60px rgba(0,0,0,.5)">
+<div style="display: flex; align-items: center; gap: 14px">
+<div aria-hidden="true" style="width: 44px; height: 44px; border-radius: 12px; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center; flex: none"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3L5 14h6l-1 7 8-11h-6z"></path></svg></div>
+<div class="h" style="font-size: 20px">Last night’s update didn’t finish</div>
+</div>
+<div style="margin-top: 14px"><span class="ondev">on this device</span></div>
+<div style="font-size: 15px; line-height: 1.6; margin-top: 8px">Last night’s update didn’t finish because the power went out. Your computer is still on the previous version and works normally. I’ll try again tonight.</div>
+<div style="display: flex; gap: 8px; margin-top: 14px"><div style="flex: 1; padding: 10px 12px; border-radius: 10px; background: rgba(159,211,255,.12); font-size: 13px"><span class="mono" style="color: #9FD3FF">Running</span><div style="margin-top: 2px">Version {{ versionLabel }}, working</div></div><div style="flex: 1; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.06); font-size: 13px"><span class="mono" style="color: #C9D6E0">Next try</span><div style="margin-top: 2px">Tonight at {{ startLabel }}</div></div></div>
+<sc-if value="{{ retryNote }}" hint-placeholder-val="{{ false }}"><div style="margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: rgba(159,211,255,.1); font-size: 14px; line-height: 1.5">{{ retryNote }}</div></sc-if>
+<div style="display: flex; gap: 10px; margin-top: 20px"><button class="btn btn-p" onClick="{{ retryNow }}">Try now (plug in charger)</button><button class="btn" onClick="{{ closeOverlay }}">Close</button></div>
+</div>
+</div>
+</sc-if>
+</div>
+
+<!-- Dock -->
+<div class="glass" style="position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%); height: 72px; border-radius: 24px; display: flex; align-items: center; gap: 12px; padding: 0 14px">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 16px 0 8px; border-radius: 14px; background: rgba(255,255,255,.08); color: #EAF0F5; text-decoration: none; font-size: 14px"><span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 10px; background: #FF8A66; display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#1A0E09" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg></span>Ask your computer anything</a>
+<div aria-hidden="true" style="width: 1px; height: 36px; background: rgba(255,255,255,.14)"></div>
+<button class="tile" aria-label="Files" style="background: #3559A8"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg></button>
+<button class="tile" aria-label="Browser" style="background: #2F6F86"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"></path></svg></button>
+<button class="tile" aria-label="Docs" style="background: #4A6FC9"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"></path><path d="M10 12h5M10 16h5"></path></svg></button>
+<button class="tile" aria-label="Notes" style="background: #C79A55"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"></path><path d="M9 9h6M9 13h4"></path></svg></button>
+<button class="tile" aria-label="Music" style="background: #7A5C9E"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"></path><circle cx="7" cy="18" r="2"></circle><circle cx="17" cy="16" r="2"></circle></svg></button>
+<div style="position: relative"><button class="tile" aria-label="Settings, open" style="background: #56616D"><svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"></path></svg></button><span aria-hidden="true" style="position: absolute; left: 50%; bottom: -8px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #FFFFFF"></span></div>
+</div>
+
+<!-- Overlay: restart toast (non-blocking) -->
+<sc-if value="{{ toast }}" hint-placeholder-val="{{ false }}">
+<div role="status" class="glass" style="position: absolute; right: 24px; bottom: 112px; width: 400px; border-radius: 14px; padding: 16px 18px; box-shadow: 0 16px 48px rgba(0,0,0,.45); z-index: 6">
+<div style="display: flex; align-items: flex-start; gap: 10px">
+<div style="flex: 1"><div style="font-size: 15px; font-weight: 600">Restart to finish updating</div><div style="font-size: 13px; color: #C9D6E0; margin-top: 3px">Nothing is forced. Pick what suits you.</div></div>
+<button class="btn" aria-label="Close notification" onClick="{{ closeToast }}" style="width: 40px; padding: 0; background: none; border-color: transparent"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<sc-if value="{{ toastIdle }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap"><button class="btn btn-p" onClick="{{ toastTonight }}" style="padding: 0 12px">Tonight at 1 AM</button><button class="btn" onClick="{{ toastNow }}" style="padding: 0 12px">Now</button><button class="btn" onClick="{{ toastLater }}" style="padding: 0 12px">Remind me</button></div>
+</sc-if>
+<sc-if value="{{ hasToastNote }}" hint-placeholder-val="{{ false }}"><div style="margin-top: 12px; font-size: 14px; line-height: 1.5; color: #9FD3FF">{{ toastNote }}</div></sc-if>
+</div>
+</sc-if>
+
+<!-- Overlay: shut down dialog -->
+<sc-if value="{{ isShut }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 10; background: rgba(4,9,14,.62); display: flex; align-items: center; justify-content: center">
+<div role="dialog" aria-label="Shut down" class="glass" style="width: 560px; border-radius: 20px; padding: 28px; box-shadow: 0 30px 90px rgba(0,0,0,.6)">
+<div style="display: flex; align-items: center; gap: 14px">
+<div aria-hidden="true" style="width: 48px; height: 48px; border-radius: 14px; background: rgba(255,255,255,.1); display: flex; align-items: center; justify-content: center"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v8"></path><path d="M6.3 6.8a8 8 0 1 0 11.4 0"></path></svg></div>
+<div class="h" style="font-size: 26px">Shut down?</div>
+</div>
+<sc-if value="{{ shutOpen }}" hint-placeholder-val="{{ true }}">
+<div style="font-size: 15px; color: #C9D6E0; margin-top: 16px">{{ attnLine }}</div>
+<sc-if value="{{ docsUnsaved }}" hint-placeholder-val="{{ true }}">
+<div class="card" style="margin-top: 12px; padding: 12px 14px; display: flex; align-items: center; gap: 12px">
+<div aria-hidden="true" style="width: 32px; height: 32px; border-radius: 9px; background: #4A6FC9; flex: none"></div>
+<div style="flex: 1; font-size: 14px; line-height: 1.45">Docs has unsaved changes in ‘Bakery Diwali plan’</div>
+<button class="btn" onClick="{{ saveDocs }}" style="padding: 0 12px">Save</button>
+<button class="btn" onClick="{{ dropDocs }}" style="padding: 0 12px">Don’t save</button>
+</div>
+</sc-if>
+<sc-if value="{{ docsDone }}" hint-placeholder-val="{{ false }}">
+<div class="card" style="margin-top: 12px; padding: 12px 14px; font-size: 14px; color: #9FD3FF">{{ docsDoneText }}</div>
+</sc-if>
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}">
+<div class="card" style="margin-top: 10px; padding: 12px 14px; display: flex; align-items: center; gap: 12px">
+<svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#EAF0F5" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"></path></svg>
+<div style="flex: 1; font-size: 14px">3 updates are ready · 186 MB</div>
+</div>
+</sc-if>
+<div style="display: flex; gap: 10px; margin-top: 22px; flex-wrap: wrap">
+<sc-if value="{{ ready }}" hint-placeholder-val="{{ true }}"><button class="btn btn-p" onClick="{{ shutUpdate }}">Update and shut down</button></sc-if>
+<button class="btn {{ shutClass }}" onClick="{{ shutPlain }}">Shut down</button>
+<button class="btn" onClick="{{ closeOverlay }}">Cancel</button>
+</div>
+<div style="margin-top: 14px"><button onClick="{{ shutRestart }}" style="background: none; border: 0; color: #9FD3FF; font-size: 14px; min-height: 40px; padding: 0; text-decoration: underline">Restart instead</button></div>
+</sc-if>
+<sc-if value="{{ shutNoteOn }}" hint-placeholder-val="{{ false }}">
+<div style="margin-top: 18px; font-size: 16px; line-height: 1.55">{{ shutNote }}</div>
+<div style="font-size: 13px; color: #C9D6E0; margin-top: 6px">This is a preview, so nothing really switches off.</div>
+<div style="margin-top: 18px"><button class="btn btn-p" onClick="{{ closeOverlay }}">Back to desktop</button></div>
+</sc-if>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+const UPDATES = [
+  { id: "sec", name: "Security fixes for the browser", size: "42 MB", detail: "Closes two holes that a bad website could use. Needs the browser to restart.", plain: "Websites cannot sneak past the safety walls any more. You will not notice any change." },
+  { id: "kern", name: "Kernel 6.x update", size: "118 MB", detail: "The core of the system. Better battery life on laptops and fixes for some Wi-Fi cards.", plain: "This is the engine room. Your Wi-Fi should drop less often and the battery lasts a little longer." },
+  { id: "os", name: "Pikko OS 1.2: new Notes features", size: "26 MB", detail: "Notes can now pin lists to the top and read your handwriting from photos.", plain: "Notes gets pinned lists and can turn a photo of a handwritten recipe into text, right on this computer." }
+];
+const HISTORY = [
+  { id: "h1", name: "Pikko OS 1.1.4", short: "1.1.4", meta: "Installed 12 Nov · security fixes, Wi-Fi improvements" },
+  { id: "h2", name: "Pikko OS 1.1.3", short: "1.1.3", meta: "Installed 29 Oct · Files search is faster" },
+  { id: "h3", name: "Firmware 2.8", short: "firmware 2.8", meta: "Installed 3 Oct · charger was plugged in" }
+];
+const POWER = [
+  { id: "reopen", label: "Reopen my apps and windows after restart", note: "Everything comes back where you left it, in the same place on the screen." },
+  { id: "warn", label: "Warn me about unsaved work before shutting down", note: "You will see a short list and can save or leave each item." },
+  { id: "idle", label: "Restart for updates only when I’m not using the computer", note: "If you are busy, the restart waits. It is never forced." }
+];
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = {
+      section: "updates", mode: "auto", open: {}, startH: 1, endH: 5,
+      hotspot: true, firmware: false, ready: true, checked: "10 minutes ago",
+      reopen: true, warn: true, idle: true,
+      winConfirm: false, winDone: false, rbId: "", rbStage: "",
+      major: "idle", overlay: "none", toast: false, toastNote: "",
+      docs: "unsaved", shutNote: "", draftOpened: false, retryNote: "",
+      askText: "", askReply: ""
+    };
+  }
+  renderVals() {
+    const s = this.state;
+    const set = (o) => this.setState(o);
+    const hr = (h) => h + " AM";
+    const startLabel = hr(s.startH);
+    const modeTexts = {
+      auto: "Updates download and install by themselves overnight. You see a short note in the morning.",
+      ask: "I download updates and tell you what is ready. Nothing installs until you say yes.",
+      manual: "Nothing happens by itself. Come here and press Install when you want."
+    };
+    let heroTitle = "Up to date";
+    let heroSub = "Checked " + s.checked;
+    if (s.ready) {
+      heroTitle = "3 updates ready";
+      if (s.mode === "auto") heroSub = "186 MB · will install tonight at " + s.startH + ":00 AM";
+      else if (s.mode === "ask") heroSub = "186 MB · waiting for your OK";
+      else heroSub = "186 MB · waiting for you to press Install";
+    }
+    const docsUnsaved = s.docs === "unsaved";
+    const attn = (docsUnsaved ? 1 : 0) + (s.ready ? 1 : 0);
+    let attnLine = "Nothing needs attention.";
+    if (attn === 2) attnLine = "2 things need attention:";
+    else if (attn === 1) attnLine = "1 thing needs attention:";
+    const shutOpen = s.overlay === "shut" && s.shutNote === "";
+    const majorText = s.major === "tonight"
+      ? "Okay. The upgrade is set for tonight at " + startLabel + ". A full snapshot is kept for 30 days so you can go back."
+      : s.major === "dismissed"
+        ? "No problem. I will not bring this up again for a week."
+        : "Pikko OS 2.0 is available. Takes about 25 minutes. A full snapshot is kept for 30 days so you can go back.";
+    const optToggles = [
+      { label: "Don’t download on mobile hotspot or metered Wi-Fi", on: String(s.hotspot), flip: () => set({ hotspot: !s.hotspot }) },
+      { label: "Firmware updates (needs charger)", on: String(s.firmware), flip: () => set({ firmware: !s.firmware }) }
+    ];
+    const powerToggles = POWER.map((p) => ({
+      label: p.label, note: p.note, on: String(s[p.id]), flip: () => set({ [p.id]: !s[p.id] })
+    }));
+    const onCount = powerToggles.filter((p) => p.on === "true").length;
+    const powerSummary = onCount === 3
+      ? "With these settings, restarting feels like pausing. Your apps return, you get a warning before anything is lost, and updates wait until you step away."
+      : "Some safety nets are off. " + (s.reopen ? "" : "Your apps will not reopen after restart. ") + (s.warn ? "" : "You will not be warned about unsaved work. ") + (s.idle ? "" : "Updates may restart the computer while you work.");
+    return {
+      isUpdates: String(s.section === "updates"), isPower: String(s.section === "power"),
+      goUpdates: () => set({ section: "updates" }), goPower: () => set({ section: "power" }),
+      ready: s.ready, notReady: !s.ready,
+      versionLabel: s.ready ? "1.1.4" : "1.2",
+      heroTitle, heroSub,
+      checkNow: () => set({ checked: "just now" }),
+      installNow: () => set({ ready: false, checked: "just now", toast: true, toastNote: "" }),
+      updates: UPDATES.map((u) => ({ ...u, on: String(!!s.open[u.id]), toggle: () => set({ open: { ...s.open, [u.id]: !s.open[u.id] } }) })),
+      history: HISTORY.map((h) => ({
+        ...h,
+        idle: s.rbId !== h.id,
+        confirm: s.rbId === h.id && s.rbStage === "confirm",
+        done: s.rbId === h.id && s.rbStage === "done",
+        ask: () => set({ rbId: h.id, rbStage: "confirm" }),
+        yes: () => set({ rbStage: "done" }),
+        no: () => set({ rbId: "", rbStage: "" })
+      })),
+      isAuto: String(s.mode === "auto"), isAsk: String(s.mode === "ask"), isManual: String(s.mode === "manual"),
+      setAuto: () => set({ mode: "auto" }), setAsk: () => set({ mode: "ask" }), setManual: () => set({ mode: "manual" }),
+      modeText: modeTexts[s.mode],
+      startLabel, endLabel: hr(s.endH),
+      startDown: () => set({ startH: Math.max(1, s.startH - 1) }),
+      startUp: () => set({ startH: Math.min(4, s.startH + 1), endH: Math.max(s.endH, Math.min(4, s.startH + 1) + 1) }),
+      endDown: () => set({ endH: Math.max(s.startH + 1, s.endH - 1) }),
+      endUp: () => set({ endH: Math.min(6, s.endH + 1) }),
+      optToggles,
+      majorText, majorIdle: s.major === "idle", majorSet: s.major === "tonight", majorDismissed: s.major === "dismissed",
+      majorTonight: () => set({ major: "tonight" }), majorNo: () => set({ major: "dismissed" }), majorReset: () => set({ major: "idle" }),
+      powerToggles, powerSummary,
+      winConfirm: s.winConfirm, winDone: s.winDone,
+      winAsk: () => set({ winConfirm: true, winDone: false }),
+      winYes: () => set({ winConfirm: false, winDone: true }),
+      winNo: () => set({ winConfirm: false, winDone: false }),
+      hasAsk: s.askReply !== "", askReply: s.askReply, askText: s.askText,
+      onAskText: (e) => set({ askText: e.target.value }),
+      onAsk: (e) => {
+        e.preventDefault();
+        const t = s.askText.trim();
+        if (t === "") return;
+        const low = t.toLowerCase();
+        let r = "Here is what I can do: updates are set to " + (s.mode === "manual" ? "wait for you" : "install overnight at " + startLabel) + ". Nothing needs your attention.";
+        if (low.indexOf("now") >= 0 || low.indexOf("install") >= 0) r = "Ready when you are. Press Install now at the top and I will do the rest.";
+        if (low.indexOf("undo") >= 0 || low.indexOf("back") >= 0) r = "You can go back to before any update in the history list. Your files stay as they are.";
+        set({ askReply: r, askText: "" });
+      },
+      closeAsk: () => set({ askReply: "" }),
+      openShut: () => set({ overlay: "shut", shutNote: "" }),
+      openCut: () => set({ overlay: "cut", draftOpened: false }),
+      openFail: () => set({ overlay: "fail", retryNote: "" }),
+      openToast: () => set({ toast: true, toastNote: "" }),
+      resetUpdates: () => set({ ready: true, docs: "unsaved", checked: "10 minutes ago", major: "idle", rbId: "", rbStage: "" }),
+      closeOverlay: () => set({ overlay: "none", shutNote: "" }),
+      isShut: s.overlay === "shut", isCut: s.overlay === "cut", isFail: s.overlay === "fail",
+      shutOpen, shutNoteOn: s.overlay === "shut" && s.shutNote !== "", shutNote: s.shutNote,
+      attnLine, docsUnsaved, docsDone: s.docs !== "unsaved" && s.overlay === "shut",
+      docsDoneText: s.docs === "saved" ? "Saved ‘Bakery Diwali plan’ in Docs." : "Left ‘Bakery Diwali plan’ unsaved. A recovery draft is still kept for 7 days.",
+      saveDocs: () => set({ docs: "saved" }), dropDocs: () => set({ docs: "dropped" }),
+      shutClass: s.ready ? "" : "btn-p",
+      shutUpdate: () => set({ ready: false, checked: "just now", shutNote: "Installing 3 updates, then shutting down. Your work is kept safe." }),
+      shutPlain: () => set({ shutNote: "Shutting down. Your 3 updates stay ready for next time." }),
+      shutRestart: () => set({ shutNote: "Restarting. I will reopen your apps and windows afterwards." }),
+      draftOpened: s.draftOpened,
+      openDraft: () => set({ draftOpened: true }),
+      retryNote: s.retryNote,
+      retryNow: () => set({ retryNote: "Charger found. Trying the update again now. I will tell you when it is done." }),
+      toast: s.toast, toastIdle: s.toastNote === "", hasToastNote: s.toastNote !== "", toastNote: s.toastNote,
+      closeToast: () => set({ toast: false, toastNote: "" }),
+      toastTonight: () => set({ toastNote: "Okay. I will restart tonight at " + startLabel + ", only if you are not using the computer." }),
+      toastNow: () => set({ toastNote: "Restarting now. I will reopen your apps afterwards." }),
+      toastLater: () => set({ toastNote: "I will remind you in 2 hours." })
+    };
+  }
+}
+</script>
+</body>
+</html>

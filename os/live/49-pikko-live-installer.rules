@@ -1,0 +1,8 @@
+// Live session only (put in /etc/polkit-1/rules.d by pikko-live-config.service, which runs
+// only on a live boot): the live user has no password, so the dock's Install entry may start
+// the installer without asking, as sudo already does (sudoers-live). Only this one action.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.pikkoos.installer" && subject.user == "pikko" && subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

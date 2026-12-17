@@ -1,0 +1,26 @@
+#!/usr/bin/python3 -I
+"""Stand-in for PipeWire's pw-record in the rig. Appends its arguments, one
+JSON list per line, to $RIG_OUT/pw-record.calls, then writes 8 kHz mono s16
+little-endian PCM (a quiet tone) to standard output, 100 ms at a time, until it
+is stopped. Anything but the exact argument list the host uses exits 2."""
+import json
+import os
+import struct
+import sys
+import time
+
+out = os.environ.get("RIG_OUT", "/tmp/rig-out")
+args = sys.argv[1:]
+with open(os.path.join(out, "pw-record.calls"), "a") as f:
+    f.write(json.dumps(args) + "\n")
+want = ["--raw", "--rate", "8000", "--channels", "1", "--format", "s16", "--target"]
+if len(args) != 10 or args[:8] != want or not args[8].isdigit() or args[9] != "-":
+    sys.exit(2)
+chunk = struct.pack("<800h", *[int(8000 * (1 if (i // 20) % 2 else -1)) for i in range(800)])
+try:
+    while True:
+        sys.stdout.buffer.write(chunk)
+        sys.stdout.buffer.flush()
+        time.sleep(0.1)
+except (BrokenPipeError, KeyboardInterrupt):
+    pass

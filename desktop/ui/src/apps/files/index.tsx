@@ -1,0 +1,1773 @@
+// The Files app (board: AppFiles): places, devices and the Bin on the left;
+// breadcrumbs, a filter, a sort menu and a grid or list in the middle; a
+// preview pane; and "Ask Files" with agentd's answer drawn as the dock draws
+// it. The page holds tokens only: every path stays in the host, and every name
+// the host or a folder gives is drawn as a text node, never as markup.
+//
+// Nothing here decides what is allowed. A drop, a paste, a rename and a delete
+// are requests; the host checks each one and says in words why it refused.
+// Delete forever exists only in the Bin and asks first.
+//
+// The agent reads Files by its keys (PAP): each row carries its file token in
+// its key (`files.item.<token>`), and the verbs take those tokens, never a
+// path: files.open, files.new_folder (in the folder shown), files.move_to_bin
+// and files.rename, each on one row shown now. Their undo is Plutos's file
+// snapshot (the folder shown is the page's document), not a token. Cards
+// (the assistant's own approvals, Delete forever, Empty Bin) are see-only: the
+// agent may read them, never answer them. So are Connect to a server and
+// Eject/Disconnect: joining or leaving a network server is the student's to do.
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import type { AgentCard } from "../../gen/AgentCard";
+import type { AppAgentReply } from "../../gen/apps/AppAgentReply";
+import type { BinEmptyAsk } from "../../gen/apps/BinEmptyAsk";
+import type { BinListReply } from "../../gen/apps/BinListReply";
+import type { Crumb } from "../../gen/apps/Crumb";
+import type { DriveView } from "../../gen/apps/DriveView";
+import type { Entry } from "../../gen/apps/Entry";
+import type { FileResultView } from "../../gen/apps/FileResultView";
+import type { FilesDone } from "../../gen/apps/FilesDone";
+import type { Listing } from "../../gen/apps/Listing";
+import type { MovedItem } from "../../gen/apps/MovedItem";
+import type { OpenReply } from "../../gen/apps/OpenReply";
+import type { PasteMode } from "../../gen/apps/PasteMode";
+import type { Place } from "../../gen/apps/Place";
+import type { Preview } from "../../gen/apps/Preview";
+import type { SmartFolder } from "../../gen/apps/SmartFolder";
+import type { Where } from "../../gen/Where";
+import { appCall, onAppMenu } from "../../lib/appbridge";
+import { registerVerb, type VerbResult } from "../../lib/pap/verbs";
+import { Button } from "../../lib/components/Button";
+import { LogoMark } from "../../lib/components/Logo";
+import { Card } from "../../lib/components/Card";
+import { Menu } from "../../lib/components/Menu";
+import { type AppApi, startApp } from "../_shell";
+import { documentsChanged, failed, refused, startPap } from "../_shell/pap";
+import "./files.css";
+
+/** The one type a drag carries: a marker, never a path or a name. */
+export const DRAG_MARK = "application/x-pikko-drag";
+/** How long a status line stays. */
+export const STATUS_MS = 10_000;
+
+const LINK_OUTSIDE_WORDS = "That link leads outside your files.";
+const NOT_HERE = "That isn't one of the items shown here now. Use a files.item key from this window.";
+
+/** Why `name` can't name a file or folder, or null when it can (the host
+ * checks again, and finds a free name for a new folder). */
+export function nameProblem(name: string): string | null {
+  if (name.trim() === "") return "A name needs some letters.";
+  if (name.includes("/")) return "A name can't have / in it.";
+  if (name === "." || name === "..") return "That name can't be used.";
+  if (/[\u0000-\u001f\u007f]/.test(name)) return "A name can't have control characters in it.";
+  if (new TextEncoder().encode(name).length > 255) return "That name is too long.";
+  return null;
+}
+
+const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function report(what: string, e: unknown): void {
+  console.log(`files: ${what} failed: ${words(e)}`);
+}
+
+// ---- small helpers ---------------------------------------------------------
+
+export function fmtSize(n: number): string {
+  if (n < 1000) return `${n} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n;
+  let u = -1;
+  do {
+    v /= 1000;
+    u += 1;
+  } while (v >= 1000 && u < units.length - 1);
+  return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[u]}`;
+}
+
+const two = (n: number): string => String(n).padStart(2, "0");
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The time today, the date otherwise (Unix seconds, the person's clock). */
+export function when(at: number): string {
+  const d = new Date(at * 1000);
+  const now = new Date();
+  const today = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return today ? `${two(d.getHours())}:${two(d.getMinutes())}` : `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+const KIND_WORDS: Record<Entry["kind"], string> = {
+  folder: "Folder",
+  pdf: "PDF",
+  document: "Document",
+  spreadsheet: "Spreadsheet",
+  presentation: "Presentation",
+  image: "Image",
+  archive: "Archive",
+  audio: "Audio",
+  video: "Video",
+  text: "Text",
+  other: "File",
+};
+
+/** A row the list draws: a folder entry, or an item in the Bin. */
+interface Row extends Entry {
+  /** A second line (the Bin: where it was, and when it goes). */
+  sub?: string;
+}
+
+type SortKey = "name" | "modified" | "size" | "kind";
+const SORTS: { key: SortKey; label: string }[] = [
+  { key: "name", label: "Name" },
+  { key: "modified", label: "Date modified" },
+  { key: "size", label: "Size" },
+  { key: "kind", label: "Kind" },
+];
+
+export function sortRows(rows: Row[], key: SortKey, descending: boolean): Row[] {
+  const by = (a: Row, b: Row): number => {
+    switch (key) {
+      case "modified":
+        return a.modified - b.modified;
+      case "size":
+        return a.size - b.size;
+      case "kind":
+        return a.kind.localeCompare(b.kind);
+      default:
+        return 0;
+    }
+  };
+  const byName = (a: Row, b: Row): number => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" });
+  const dir = descending ? -1 : 1;
+  return [...rows].sort((a, b) => {
+    // Folders first, always.
+    if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
+    if (key === "name") return dir * byName(a, b);
+    const d = by(a, b);
+    return d !== 0 ? dir * d : byName(a, b);
+  });
+}
+
+function Glyph({ kind }: { kind: Entry["kind"] }) {
+  const folder = kind === "folder";
+  return (
+    <svg class={`glyph k-${kind}`} width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      {folder ? (
+        <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+      ) : (
+        <path d="M6 3h8l4 4v14H6zM14 3v4h4" />
+      )}
+    </svg>
+  );
+}
+
+// ---- what the page is looking at --------------------------------------------
+
+type View =
+  | { kind: "folder"; token: string; placeId: string | null }
+  | { kind: "recent"; token: string; placeId: string | null }
+  | { kind: "smart"; which: SmartFolder }
+  | { kind: "search"; token: string }
+  | { kind: "bin" };
+
+/** What the card under the rows says. */
+type CardState =
+  | { kind: "pending" }
+  | { kind: "reply"; reply: AppAgentReply }
+  | { kind: "empty-bin"; ask: BinEmptyAsk }
+  | { kind: "forever"; tokens: string[]; message: string }
+  | { kind: "error"; message: string };
+
+interface Status {
+  text: string;
+  undo: boolean;
+}
+
+interface Launch {
+  place: string | null;
+  folder: string | null;
+  notice: string | null;
+}
+
+function launchOf(v: unknown): Launch {
+  const o = (v ?? {}) as Partial<Record<keyof Launch, unknown>>;
+  const s = (x: unknown): string | null => (typeof x === "string" ? x : null);
+  return { place: s(o.place), folder: s(o.folder), notice: s(o.notice) };
+}
+
+const forever = (n: number): string =>
+  n === 1
+    ? "Delete 1 item forever? Snapshots don't cover the bin, so this can't be undone."
+    : `Delete ${n} items forever? Snapshots don't cover the bin, so this can't be undone.`;
+
+const days = (n: number | null): string => (n === null ? "" : n <= 0 ? "goes today" : n === 1 ? "goes in 1 day" : `goes in ${n} days`);
+
+function Files({ app }: { app: AppApi }) {
+  const launch = useRef(launchOf(app.launch)).current;
+  const [places, setPlaces] = useState<Place[]>([]);
+  const [drives, setDrives] = useState<DriveView[]>([]);
+  const [binCount, setBinCount] = useState(0);
+  const [view, setView] = useState<View>({ kind: "folder", token: "", placeId: "home" });
+  const [crumbs, setCrumbs] = useState<Crumb[]>([]);
+  const [rows, setRows] = useState<Row[]>([]);
+  const [moved, setMoved] = useState<MovedItem[]>([]);
+  const [next, setNext] = useState<number | null>(null);
+  const [listToken, setListToken] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; descending: boolean }>({ key: "name", descending: false });
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [filter, setFilter] = useState("");
+  const [showHidden, setShowHidden] = useState(false);
+  const [showPreview, setShowPreview] = useState(true);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [renaming, setRenaming] = useState<{ token: string; value: string } | null>(null);
+  const [card, setCard] = useState<CardState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<Status | null>(null);
+  const [preview, setPreview] = useState<{ token: string; p: Preview } | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const [ask, setAsk] = useState("");
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const askRef = useRef<HTMLInputElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const sortBtn = useRef<HTMLButtonElement>(null);
+  const renameRef = useRef<HTMLInputElement>(null);
+  const loadSeq = useRef(0);
+  const previewSeq = useRef(0);
+  const statusTimer = useRef<number | undefined>(undefined);
+  const answering = useRef(false);
+  const dragging = useRef<string[]>([]);
+  const selectAfter = useRef<string | null>(null);
+  const latest = useRef({ view, rows: [] as Row[], selected, cursor, listToken, crumbs, renaming: null as string | null });
+
+  const shown: Row[] = (() => {
+    const f = filter.trim().toLowerCase();
+    const base = rows.filter((r) => (showHidden || !r.hidden) && (f === "" || r.name.toLowerCase().includes(f)));
+    return view.kind === "bin" ? base : sortRows(base, sort.key, sort.descending);
+  })();
+  latest.current = { view, rows: shown, selected, cursor, listToken, crumbs, renaming: renaming?.token ?? null };
+
+  const say = (text: string, undo = false) => {
+    window.clearTimeout(statusTimer.current);
+    setStatus({ text, undo });
+    statusTimer.current = window.setTimeout(() => setStatus(null), STATUS_MS);
+  };
+  const fail = (e: unknown) => say(words(e));
+  const renameDone = useRef(false);
+  const focusList = () => listRef.current?.focus();
+
+  // ---- loading ----------------------------------------------------------------
+
+  const loadDrives = async () => {
+    try {
+      setDrives((await appCall({ call: "files_drives" })) as DriveView[]);
+    } catch (e) {
+      report("files_drives", e);
+    }
+  };
+
+  const loadBin = async (show: boolean): Promise<void> => {
+    const seq = ++loadSeq.current;
+    try {
+      const l = (await appCall({ call: "files_bin_list" })) as BinListReply;
+      setBinCount(l.items.length);
+      if (!show || seq !== loadSeq.current) return;
+      setView({ kind: "bin" });
+      setCrumbs([{ label: "Bin", token: "" }]);
+      setListToken("");
+      setNext(null);
+      setMoved(l.moved);
+      setRows(
+        l.items.map((i) => ({
+          token: i.token,
+          name: i.name,
+          kind: "other",
+          size: 0,
+          modified: i.deleted_at ?? 0,
+          is_dir: false,
+          hidden: false,
+          link_outside: false,
+          sub: [i.original_dir, days(i.goes_in_days)].filter((x) => x !== "").join(" · "),
+        })),
+      );
+      setSelected([]);
+      setCursor(null);
+      setFilter("");
+      setLoading(false);
+      app.setTitle("Files: Bin");
+    } catch (e) {
+      if (show) {
+        setLoading(false);
+        fail(e);
+      }
+    }
+  };
+
+  const apply = (l: Listing, v: View, requested: string, append: boolean) => {
+    setView(v);
+    setCrumbs(l.crumbs);
+    const here = l.crumbs.length > 0 ? l.crumbs[l.crumbs.length - 1]!.token : requested;
+    setListToken(here);
+    setNext(l.next_offset);
+    setMoved([]);
+    setRows((old) => (append ? [...old, ...l.entries] : l.entries));
+    if (!append) {
+      const want = selectAfter.current;
+      selectAfter.current = null;
+      const hit = want === null ? undefined : l.entries.find((e) => e.name === want);
+      setSelected(hit ? [hit.token] : []);
+      setCursor(hit ? hit.token : null);
+      if (hit) {
+        setShowHidden((s) => s || hit.hidden);
+        window.setTimeout(() => document.getElementById(`row-${hit.token}`)?.scrollIntoView({ block: "nearest" }), 0);
+      }
+      setFilter("");
+    }
+    setLoading(false);
+    const last = l.crumbs[l.crumbs.length - 1];
+    app.setTitle(`Files: ${(last?.label ?? "Files").slice(0, 100)}`);
+    if (v.kind === "folder") app.saveState(JSON.stringify({ token: here }));
+  };
+
+  /** Shows the folder `token` names (or the folder a file's token is in,
+   * selecting the file by `select`). */
+  const nav = async (token: string, opts: { select?: string; placeId?: string | null; keepFocus?: boolean } = {}): Promise<boolean> => {
+    const seq = ++loadSeq.current;
+    selectAfter.current = opts.select ?? null;
+    try {
+      const l = (await appCall({ call: "files_list", args: { token, offset: 0 } })) as Listing;
+      if (seq !== loadSeq.current) return false;
+      const placeId =
+        opts.placeId !== undefined
+          ? opts.placeId
+          : (placesRef.current.find((p) => p.token === token)?.id ?? (l.crumbs.length === 1 && l.crumbs[0]?.label === "Home" ? "home" : null));
+      apply(l, placeId === "recent" ? { kind: "recent", token, placeId } : { kind: "folder", token, placeId }, token, false);
+      if (!opts.keepFocus) window.setTimeout(focusList, 0);
+      return true;
+    } catch (e) {
+      if (seq === loadSeq.current) {
+        setLoading(false);
+        fail(e);
+      }
+      return false;
+    }
+  };
+
+  const showSmart = async (which: SmartFolder) => {
+    const seq = ++loadSeq.current;
+    selectAfter.current = null;
+    try {
+      const l = (await appCall({ call: "files_smart", args: { which } })) as Listing;
+      if (seq === loadSeq.current) apply(l, { kind: "smart", which }, "", false);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const more = async () => {
+    if (next === null) return;
+    const seq = loadSeq.current;
+    try {
+      const l = (await appCall({ call: "files_list", args: { token: listToken, offset: next } })) as Listing;
+      if (seq === loadSeq.current) apply(l, latest.current.view, listToken, true);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const placesRef = useRef<Place[]>([]);
+  placesRef.current = places;
+
+  /** Draws the current place again (after a change). */
+  const reload = async () => {
+    const v = latest.current.view;
+    if (v.kind === "bin") await loadBin(true);
+    else {
+      if (v.kind === "smart") await showSmart(v.which);
+      else if (v.kind === "search") await nav(v.token, { keepFocus: true });
+      else await nav(v.kind === "recent" ? v.token : latest.current.listToken || v.token, { placeId: v.placeId, keepFocus: true });
+      void loadBin(false);
+    }
+  };
+
+  // ---- start ---------------------------------------------------------------------
+
+  useEffect(() => {
+    void (async () => {
+      let ps: Place[] = [];
+      try {
+        ps = (await appCall({ call: "files_places" })) as Place[];
+      } catch (e) {
+        report("files_places", e);
+        setLoading(false);
+        fail(e);
+        return;
+      }
+      placesRef.current = ps;
+      setPlaces(ps);
+      void loadDrives();
+      void loadBin(false);
+      if (launch.notice) say(launch.notice);
+      let restored: string | null = null;
+      try {
+        const s = JSON.parse(app.restored ?? "null") as { token?: unknown } | null;
+        restored = typeof s?.token === "string" ? s.token : null;
+      } catch {
+        restored = null;
+      }
+      const home = ps.find((p) => p.id === "home");
+      const recent = ps.find((p) => p.id === "recent");
+      if (restored !== null && (await nav(restored))) return;
+      if (launch.place === "bin") return void (await loadBin(true));
+      if (launch.place === "recent" && recent) return void (await nav(recent.token, { placeId: "recent" }));
+      if (launch.folder !== null && (await nav(launch.folder))) return;
+      if (home) await nav(home.token, { placeId: "home" });
+      else setLoading(false);
+    })();
+  }, []);
+
+  // ---- the card ------------------------------------------------------------------
+
+  useEffect(() => {
+    if (card !== null && card.kind !== "pending") headingRef.current?.focus();
+  }, [card]);
+
+  const closeCard = () => {
+    const c = card;
+    if (c?.kind === "reply" && c.reply.kind === "card" && c.reply.data.kind === "needs_approval" && !answering.current) {
+      // Closing is "Not now": nothing runs.
+      void appCall({ call: "agent_decline", args: { id: c.reply.data.id } }).catch((e: unknown) => report("agent_decline", e));
+    }
+    if (c !== null) {
+      setCard(null);
+      setBusy(false);
+      answering.current = false;
+      focusList();
+    }
+  };
+
+  const fromAgent = async (p: Promise<unknown>) => {
+    try {
+      const reply = (await p) as AppAgentReply;
+      setCard({ kind: "reply", reply });
+      answering.current = false;
+      setBusy(false);
+      void reload();
+    } catch (e) {
+      answering.current = false;
+      setBusy(false);
+      setCard({ kind: "error", message: words(e) });
+    }
+  };
+
+  const submitAsk = (e: Event) => {
+    e.preventDefault();
+    const text = ask.trim();
+    if (text === "" || card?.kind === "pending") return;
+    setAsk("");
+    setCard({ kind: "pending" });
+    void fromAgent(appCall({ call: "agent_ask", args: { text } }));
+  };
+
+  const approve = (id: string) => {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    void fromAgent(appCall({ call: "agent_approve", args: { id } }));
+  };
+  const notNow = (id: string) => {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    void appCall({ call: "agent_decline", args: { id } }).then(
+      () => {
+        answering.current = false;
+        setBusy(false);
+        setCard(null);
+        focusList();
+      },
+      (e: unknown) => {
+        answering.current = false;
+        setBusy(false);
+        setCard({ kind: "error", message: words(e) });
+      },
+    );
+  };
+  const undoChange = (changeId: string) => {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    void fromAgent(appCall({ call: "agent_undo", args: { change_id: changeId } }));
+  };
+
+  // ---- actions on the list -------------------------------------------------------------
+
+  const byToken = (t: string): Row | undefined => latest.current.rows.find((r) => r.token === t) ?? rows.find((r) => r.token === t);
+  const chosen = (): Row[] => latest.current.selected.map(byToken).filter((r): r is Row => r !== undefined);
+  /** The folder the list is showing, when it is one (paste and new folder go there). */
+  const here = (): string | null => {
+    const v = latest.current.view;
+    return v.kind === "folder" ? latest.current.listToken || v.token : null;
+  };
+
+  const done = (d: FilesDone) => {
+    say(d.message, d.undoable);
+    void reload();
+  };
+
+  const openRow = async (r: Row) => {
+    if (latest.current.view.kind === "bin") return;
+    if (r.link_outside) {
+      say(LINK_OUTSIDE_WORDS);
+      return;
+    }
+    if (r.is_dir) {
+      void nav(r.token);
+      return;
+    }
+    try {
+      const o = (await appCall({ call: "files_open", args: { token: r.token } })) as OpenReply;
+      if (o.kind === "folder") void nav(r.token);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const openResult = async (r: FileResultView) => {
+    try {
+      const o = (await appCall({ call: "files_open", args: { token: r.token } })) as OpenReply;
+      if (o.kind === "folder") void nav(r.token);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const goUp = () => {
+    const c = latest.current.crumbs;
+    const v = latest.current.view;
+    if (v.kind !== "folder" || c.length < 2) return;
+    void nav(c[c.length - 2]!.token);
+  };
+
+  const clipboard = async (mode: PasteMode) => {
+    const items = latest.current.selected;
+    if (items.length === 0 || latest.current.view.kind === "bin") return;
+    try {
+      await appCall({ call: "files_clipboard_set", args: { items, mode } });
+      say(mode === "copy" ? `Copied ${items.length === 1 ? "1 item" : `${items.length} items`}.` : `Cut ${items.length === 1 ? "1 item" : `${items.length} items`}.`);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const paste = async () => {
+    const dest = here();
+    if (dest === null) return;
+    try {
+      done((await appCall({ call: "files_paste", args: { dest } })) as FilesDone);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const undo = async () => {
+    try {
+      done((await appCall({ call: "files_undo" })) as FilesDone);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const trash = async () => {
+    const tokens = latest.current.selected;
+    if (tokens.length === 0) return;
+    if (latest.current.view.kind === "bin") {
+      setCard({ kind: "forever", tokens, message: forever(tokens.length) });
+      return;
+    }
+    try {
+      done((await appCall({ call: "files_trash", args: { tokens } })) as FilesDone);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const deleteForever = async (tokens: string[]) => {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    try {
+      const d = (await appCall({ call: "files_delete_forever", args: { tokens } })) as FilesDone;
+      setCard(null);
+      done(d);
+      focusList();
+    } catch (e) {
+      setCard({ kind: "error", message: words(e) });
+    }
+    answering.current = false;
+    setBusy(false);
+  };
+
+  const restore = async () => {
+    const rs = chosen();
+    if (rs.length === 0) return;
+    let last: FilesDone | null = null;
+    for (const r of rs) {
+      try {
+        last = (await appCall({ call: "files_bin_restore", args: { token: r.token } })) as FilesDone;
+      } catch (e) {
+        fail(e);
+      }
+    }
+    if (last) say(last.message);
+    void loadBin(true);
+  };
+
+  const emptyBin = async () => {
+    try {
+      const a = (await appCall({ call: "files_bin_empty_request" })) as BinEmptyAsk;
+      setCard({ kind: "empty-bin", ask: a });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const confirmEmpty = async () => {
+    if (answering.current) return;
+    answering.current = true;
+    setBusy(true);
+    try {
+      const d = (await appCall({ call: "files_bin_empty_confirm" })) as FilesDone;
+      setCard(null);
+      say(d.message);
+      void loadBin(true);
+      focusList();
+    } catch (e) {
+      setCard({ kind: "error", message: words(e) });
+    }
+    answering.current = false;
+    setBusy(false);
+  };
+
+  const putBack = (changeId: string) => {
+    setCard({ kind: "pending" });
+    void fromAgent(appCall({ call: "agent_undo", args: { change_id: changeId } }));
+  };
+
+  const newFolder = async () => {
+    const parent = here();
+    if (parent === null) return;
+    try {
+      const e = (await appCall({ call: "files_new_folder", args: { parent, name: "New folder" } })) as Entry;
+      setRows((r) => [...r, e]);
+      setSelected([e.token]);
+      setCursor(e.token);
+      renameDone.current = false;
+      setRenaming({ token: e.token, value: e.name });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const startRename = () => {
+    const r = chosen();
+    if (r.length !== 1 || latest.current.view.kind === "bin") return;
+    renameDone.current = false;
+    setRenaming({ token: r[0]!.token, value: r[0]!.name });
+  };
+
+  const finishRename = async (commit: boolean) => {
+    if (renameDone.current) return;
+    renameDone.current = true;
+    const r = renaming;
+    setRenaming(null);
+    focusList();
+    if (!commit || r === null) return;
+    const old = byToken(r.token);
+    if (old === undefined || r.value === old.name || r.value.trim() === "") return;
+    try {
+      const e = (await appCall({ call: "files_rename", args: { token: r.token, name: r.value } })) as Entry;
+      setRows((all) => all.map((x) => (x.token === r.token ? e : x)));
+      setSelected([e.token]);
+      setCursor(e.token);
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  useEffect(() => {
+    const el = renameRef.current;
+    if (!el || renaming === null) return;
+    el.focus();
+    const dot = renaming.value.lastIndexOf(".");
+    el.setSelectionRange(0, dot > 0 ? dot : renaming.value.length);
+  }, [renaming?.token]);
+
+  const runSearch = async () => {
+    const text = filter.trim();
+    const token = here();
+    if (text === "" || token === null) return;
+    const seq = ++loadSeq.current;
+    try {
+      const l = (await appCall({ call: "files_search", args: { token, text } })) as Listing;
+      if (seq !== loadSeq.current) return;
+      setView({ kind: "search", token });
+      setRows(l.entries);
+      setNext(null);
+      setSelected([]);
+      setCursor(null);
+      setCrumbs([{ label: `Results for "${text.slice(0, 40)}"`, token }]);
+      setFilter("");
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  // ---- selection and keys -----------------------------------------------------------------
+
+  const choose = (r: Row, how: "one" | "toggle" | "range") => {
+    const list = latest.current.rows;
+    if (how === "toggle") {
+      setSelected((s) => (s.includes(r.token) ? s.filter((t) => t !== r.token) : [...s, r.token]));
+    } else if (how === "range" && latest.current.cursor !== null) {
+      const a = list.findIndex((x) => x.token === latest.current.cursor);
+      const b = list.findIndex((x) => x.token === r.token);
+      if (a >= 0 && b >= 0) {
+        setSelected(list.slice(Math.min(a, b), Math.max(a, b) + 1).map((x) => x.token));
+        return;
+      }
+      setSelected([r.token]);
+    } else {
+      setSelected([r.token]);
+    }
+    setCursor(r.token);
+  };
+
+  const columns = (): number => {
+    if (layout === "list") return 1;
+    const items = listRef.current?.querySelectorAll<HTMLElement>('[role="option"]');
+    if (!items || items.length < 2) return 1;
+    const top = items[0]!.offsetTop;
+    let n = 0;
+    for (const it of items) {
+      if (it.offsetTop !== top) break;
+      n += 1;
+    }
+    return Math.max(1, n);
+  };
+
+  const move = (delta: number, extend: boolean) => {
+    const list = latest.current.rows;
+    if (list.length === 0) return;
+    const at = list.findIndex((r) => r.token === latest.current.cursor);
+    const to = at < 0 ? (delta > 0 ? 0 : list.length - 1) : Math.min(list.length - 1, Math.max(0, at + delta));
+    const r = list[to]!;
+    if (extend && at >= 0) {
+      setSelected(list.slice(Math.min(at, to), Math.max(at, to) + 1).map((x) => x.token));
+      setCursor(r.token);
+    } else {
+      setSelected([r.token]);
+      setCursor(r.token);
+    }
+    document.getElementById(`row-${r.token}`)?.scrollIntoView({ block: "nearest" });
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement;
+    const typing = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+    const ctrl = e.ctrlKey || e.metaKey;
+    if (e.key === "Escape") {
+      if (sortOpen) return;
+      if (card !== null) {
+        e.preventDefault();
+        closeCard();
+      } else if (renaming !== null) {
+        e.preventDefault();
+        void finishRename(false);
+      } else if (typing) {
+        if (t === filterRef.current && filter !== "") setFilter("");
+        else if (t === askRef.current) setAsk("");
+        focusList();
+      } else if (latest.current.view.kind === "search") {
+        void reload();
+      }
+      return;
+    }
+    if (ctrl && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      filterRef.current?.focus();
+      filterRef.current?.select();
+      return;
+    }
+    if (typing) return;
+    if (ctrl) {
+      switch (e.key.toLowerCase()) {
+        case "c":
+          e.preventDefault();
+          void clipboard("copy");
+          break;
+        case "x":
+          e.preventDefault();
+          void clipboard("move");
+          break;
+        case "v":
+          e.preventDefault();
+          void paste();
+          break;
+        case "z":
+          e.preventDefault();
+          void undo();
+          break;
+        case "a":
+          e.preventDefault();
+          setSelected(latest.current.rows.map((r) => r.token));
+          break;
+        case "h":
+          e.preventDefault();
+          setShowHidden((s) => !s);
+          break;
+      }
+      return;
+    }
+    if (t.closest("button, [role=menu]") !== null && t !== listRef.current) return;
+    switch (e.key) {
+      case "ArrowDown":
+        e.preventDefault();
+        move(columns(), e.shiftKey);
+        break;
+      case "ArrowUp":
+        e.preventDefault();
+        move(-columns(), e.shiftKey);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        move(layout === "grid" ? 1 : columns(), e.shiftKey);
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        move(layout === "grid" ? -1 : -columns(), e.shiftKey);
+        break;
+      case "Home":
+        e.preventDefault();
+        if (latest.current.rows[0]) choose(latest.current.rows[0], "one");
+        break;
+      case "End": {
+        e.preventDefault();
+        const l = latest.current.rows;
+        if (l.length > 0) choose(l[l.length - 1]!, "one");
+        break;
+      }
+      case "Enter": {
+        e.preventDefault();
+        const r = chosen();
+        if (r.length === 1) {
+          if (latest.current.view.kind === "bin") void restore();
+          else void openRow(r[0]!);
+        } else if (r.length > 1 && latest.current.view.kind === "bin") void restore();
+        break;
+      }
+      case "Backspace":
+        e.preventDefault();
+        goUp();
+        break;
+      case "F2":
+        e.preventDefault();
+        startRename();
+        break;
+      case "Delete":
+        e.preventDefault();
+        void trash();
+        break;
+    }
+  };
+
+  // The menu bar's items (New window and Close window are the host's own):
+  // each does what its key, button or place does.
+  const onMenu = (item: string) => {
+    const inBinNow = latest.current.view.kind === "bin";
+    const place = (id: string) => {
+      const p = placesRef.current.find((x) => x.id === id);
+      if (p) void nav(p.token, { placeId: p.id });
+    };
+    switch (item) {
+      case "file.new_folder":
+        if (!inBinNow) void newFolder();
+        break;
+      case "edit.cut":
+        void clipboard("move");
+        break;
+      case "edit.copy":
+        void clipboard("copy");
+        break;
+      case "edit.paste":
+        void paste();
+        break;
+      case "edit.rename":
+        startRename();
+        break;
+      case "edit.move_to_bin":
+        void trash();
+        break;
+      case "edit.select_all":
+        setSelected(latest.current.rows.map((r) => r.token));
+        break;
+      case "view.grid":
+        setLayout("grid");
+        break;
+      case "view.list":
+        setLayout("list");
+        break;
+      case "view.show_hidden":
+        setShowHidden((s) => !s);
+        break;
+      case "view.preview":
+        setShowPreview((s) => !s);
+        break;
+      case "go.home":
+        place("home");
+        break;
+      case "go.recent":
+        place("recent");
+        break;
+      case "go.bin":
+        void loadBin(true);
+        break;
+      case "go.up":
+        goUp();
+        break;
+    }
+  };
+  const menuRef = useRef(onMenu);
+  menuRef.current = onMenu;
+  useEffect(() => onAppMenu((item) => menuRef.current(item)), []);
+
+  // The page owns the keyboard (Esc, Ctrl+F and the rest work from any control).
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      onKeyDown(e);
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  });
+
+  // ---- preview ------------------------------------------------------------------------------
+
+  useEffect(() => {
+    const only = selected.length === 1 ? byToken(selected[0]!) : undefined;
+    const seq = ++previewSeq.current;
+    if (!only || only.is_dir || view.kind === "bin" || only.link_outside) {
+      setPreview(null);
+      return;
+    }
+    appCall({ call: "files_preview", args: { token: only.token } }).then(
+      (p) => {
+        if (seq === previewSeq.current) setPreview({ token: only.token, p: p as Preview });
+      },
+      () => {
+        if (seq === previewSeq.current) setPreview({ token: only.token, p: { kind: "none", reason: "No preview." } });
+      },
+    );
+  }, [selected.join("|"), view.kind]);
+
+  // ---- drag and drop ---------------------------------------------------------------------------
+
+  const hasMark = (e: DragEvent): boolean => Array.from(e.dataTransfer?.types ?? []).includes(DRAG_MARK);
+
+  const dragStart = (e: DragEvent, r: Row) => {
+    if (latest.current.view.kind === "bin") {
+      e.preventDefault();
+      return;
+    }
+    let items = latest.current.selected;
+    if (!items.includes(r.token)) {
+      items = [r.token];
+      setSelected(items);
+      setCursor(r.token);
+    }
+    dragging.current = items;
+    if (e.dataTransfer) {
+      // Only the marker: no name, path or URL ever goes into the drag.
+      e.dataTransfer.clearData();
+      e.dataTransfer.setData(DRAG_MARK, "1");
+      e.dataTransfer.effectAllowed = "copyMove";
+    }
+    void appCall({ call: "files_drag_start", args: { items, mode: "move" } }).catch(fail);
+  };
+
+  const dragEnd = () => {
+    dragging.current = [];
+    setDropOn(null);
+    void appCall({ call: "files_drag_end" }).catch((e: unknown) => report("files_drag_end", e));
+  };
+
+  /** Props that make an element a place to drop on. */
+  const target = (token: string, ok = true) => ({
+    onDragOver: (e: DragEvent) => {
+      if (!ok || !hasMark(e) || dragging.current.includes(token)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = e.ctrlKey ? "copy" : "move";
+      setDropOn(token);
+    },
+    onDragLeave: () => setDropOn((d) => (d === token ? null : d)),
+    onDrop: (e: DragEvent) => {
+      // A drop of anything else (a file from outside) does nothing.
+      e.preventDefault();
+      e.stopPropagation();
+      setDropOn(null);
+      if (!ok || !hasMark(e) || dragging.current.includes(token)) return;
+      void appCall({ call: "files_drop", args: { dest: token, copy: e.ctrlKey } }).then(
+        (d) => done(d as FilesDone),
+        fail,
+      );
+    },
+  });
+
+  useEffect(() => {
+    // Nothing dropped on the page itself may make the web view navigate.
+    const stop = (e: DragEvent) => e.preventDefault();
+    window.addEventListener("drop", stop);
+    return () => window.removeEventListener("drop", stop);
+  }, []);
+
+  // ---- drives ---------------------------------------------------------------------------------------
+
+  const openDrive = async (d: DriveView) => {
+    if (d.mounted) {
+      void nav(d.token, { placeId: null });
+      return;
+    }
+    try {
+      const m = (await appCall({ call: "files_mount", args: { token: d.token } })) as DriveView;
+      void loadDrives();
+      void nav(m.token, { placeId: null });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const eject = async (d: DriveView) => {
+    try {
+      const r = (await appCall({ call: "files_eject", args: { token: d.token } })) as FilesDone;
+      say(r.message);
+      void loadDrives();
+      const h = placesRef.current.find((p) => p.id === "home");
+      if (h) void nav(h.token, { placeId: "home" });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const connect = async () => {
+    const address = connecting?.trim() ?? "";
+    if (address === "") return;
+    try {
+      const m = (await appCall({ call: "files_connect", args: { address } })) as DriveView;
+      setConnecting(null);
+      void loadDrives();
+      void nav(m.token, { placeId: null });
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  // ---- the agent's verbs (PAP) --------------------------------------------------------------------
+
+  /** The row `token` names among those shown now (never in the Bin). */
+  const shownRow = (token: string): Row | undefined =>
+    latest.current.view.kind === "bin" ? undefined : latest.current.rows.find((r) => r.token === token);
+
+  /** `files.open`: a folder opens here, a file in its program. */
+  const openVerb = async (token: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    if (r.link_outside) return refused(LINK_OUTSIDE_WORDS);
+    if (r.is_dir) return (await nav(r.token, { keepFocus: true })) ? { status: "done" } : failed("That folder couldn't be opened.");
+    try {
+      const o = (await appCall({ call: "files_open", args: { token: r.token } })) as OpenReply;
+      if (o.kind === "folder") await nav(r.token, { keepFocus: true });
+      return { status: "done", message: `Opened ${r.name}.` };
+    } catch (e) {
+      fail(e);
+      return failed(words(e));
+    }
+  };
+
+  /** `files.new_folder`: a folder in the folder shown (as New folder, but
+   * named at once, with no rename field left open). */
+  const newFolderVerb = async (name: string): Promise<VerbResult> => {
+    const parent = here();
+    if (parent === null) return refused("Open a folder first: a new folder goes in the folder shown.");
+    const why = nameProblem(name);
+    if (why) return refused(why);
+    try {
+      const e = (await appCall({ call: "files_new_folder", args: { parent, name } })) as Entry;
+      // Shown at once if its folder still is; else the next listing has it.
+      if (here() === parent) setRows((rs) => (rs.some((x) => x.token === e.token) ? rs : [...rs, e]));
+      return { status: "done", message: `Made the folder ${e.name}.` };
+    } catch (e) {
+      return failed(words(e));
+    }
+  };
+
+  /** `files.move_to_bin`: one item to the Bin (Undo here, and Plutos's snapshot). */
+  const binVerb = async (token: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    if (latest.current.renaming === token) return refused("That item is being renamed right now.");
+    try {
+      const d = (await appCall({ call: "files_trash", args: { tokens: [token] } })) as FilesDone;
+      done(d);
+      return d.count === 1 ? { status: "done", message: d.message } : failed(d.message || "That couldn't be moved to the Bin.");
+    } catch (e) {
+      fail(e);
+      return failed(words(e));
+    }
+  };
+
+  /** `files.rename`: the row then has a new token (the old one is gone). */
+  const renameVerb = async (token: string, name: string): Promise<VerbResult> => {
+    const r = shownRow(token);
+    if (!r) return refused(NOT_HERE);
+    const why = nameProblem(name);
+    if (why) return refused(why);
+    if (latest.current.renaming === token) return refused("That item is being renamed right now.");
+    if (name === r.name) return { status: "done", message: `It is already called ${name}.` };
+    try {
+      const e = (await appCall({ call: "files_rename", args: { token, name } })) as Entry;
+      setRows((all) => all.map((x) => (x.token === token ? e : x)));
+      setSelected((sel) => sel.map((t) => (t === token ? e.token : t)));
+      setCursor((c) => (c === token ? e.token : c));
+      return { status: "done", message: `Renamed to ${e.name}.` };
+    } catch (err) {
+      return failed(words(err));
+    }
+  };
+
+  const verbs = useRef({ openVerb, newFolderVerb, binVerb, renameVerb });
+  verbs.current = { openVerb, newFolderVerb, binVerb, renameVerb };
+
+  useEffect(() => {
+    // The folder shown is what the page has open: Plutos snapshots it before
+    // a change the agent makes here.
+    startPap(() => {
+      const v = latest.current.view;
+      const t = v.kind === "folder" ? latest.current.listToken || v.token : "";
+      return t === "" ? [] : [t];
+    });
+    const file = { name: "file", kind: "file_token" } as const;
+    const name = { name: "name", kind: "string" } as const;
+    const off = [
+      // Opening a file starts a program, so it is a change (asked first), not a read.
+      registerVerb({ id: "files.open", label: "Open", params: [file], risk: "change", undo: "none" }, (p) => verbs.current.openVerb(p.file as string)),
+      registerVerb({ id: "files.new_folder", label: "New folder", params: [name], risk: "change", undo: "files" }, (p) =>
+        verbs.current.newFolderVerb(p.name as string),
+      ),
+      registerVerb({ id: "files.move_to_bin", label: "Move to the Bin", params: [file], risk: "delete", undo: "files" }, (p) =>
+        verbs.current.binVerb(p.file as string),
+      ),
+      registerVerb({ id: "files.rename", label: "Rename", params: [file, name], risk: "change", undo: "files" }, (p) =>
+        verbs.current.renameVerb(p.file as string, p.name as string),
+      ),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
+
+  // Another folder shown: the host gets it with a fresh snapshot.
+  const shownFolder = view.kind === "folder" ? listToken || view.token : "";
+  useEffect(() => documentsChanged(), [shownFolder]);
+
+  // ---- drawing -----------------------------------------------------------------------------------------
+
+  const inBin = view.kind === "bin";
+  const canPaste = here() !== null;
+  const dropPlaces = places.filter((p) => p.id !== "recent" && p.id !== "bin");
+  const current = view.kind === "folder" || view.kind === "recent" ? view.placeId : null;
+  const selectedRows = selected.map(byToken).filter((r): r is Row => r !== undefined);
+  const only = selectedRows.length === 1 ? selectedRows[0]! : null;
+
+  const renderCard = () => {
+    if (card === null) return null;
+    const close = (
+      <Button onClick={closeCard}>Close</Button>
+    );
+    switch (card.kind) {
+      case "pending":
+        return (
+          <Card kind="working" heading="Thinking…" headingRef={headingRef}>
+            <span class="pulse" aria-hidden="true">
+              <LogoMark size={20} thinking />
+            </span>
+          </Card>
+        );
+      case "error":
+        return (
+          <Card kind="error" heading={card.message} headingRef={headingRef} actions={close} />
+        );
+      case "empty-bin":
+        return (
+          <Card
+            kind="empty-bin"
+            place="device"
+            heading={card.ask.message}
+            headingRef={headingRef}
+            actions={
+              <>
+                {card.ask.count > 0 && (
+                  <Button primary busy={busy} onClick={() => void confirmEmpty()}>
+                    {card.ask.confirm}
+                  </Button>
+                )}
+                <Button onClick={closeCard}>{card.ask.cancel}</Button>
+              </>
+            }
+          />
+        );
+      case "forever":
+        return (
+          <Card
+            kind="forever"
+            place="device"
+            heading={card.message}
+            headingRef={headingRef}
+            actions={
+              <>
+                <Button primary busy={busy} onClick={() => void deleteForever(card.tokens)}>
+                  Delete forever
+                </Button>
+                <Button onClick={closeCard}>Keep them</Button>
+              </>
+            }
+          />
+        );
+      case "reply":
+        return card.reply.kind === "files" ? (
+          <Card
+            kind="files"
+            place={card.reply.data.place}
+            heading={card.reply.data.message}
+            headingRef={headingRef}
+            actions={close}
+          >
+            {card.reply.data.results.length > 0 && (
+              <ul class="results" aria-label="Results">
+                {card.reply.data.results.map((r) => (
+                  <li key={r.token}>
+                    <button
+                      type="button"
+                      class="result"
+                      onClick={() => void nav(r.token, { select: r.name })}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void openResult(r);
+                        }
+                      }}
+                    >
+                      <span class="r-name" title={r.name}>{r.name}</span>
+                      <span class="r-folder" title={r.folder}>{r.folder}</span>
+                      <span class="r-size">{r.size === null ? "" : fmtSize(r.size)}</span>
+                      <span class="r-date">{r.modified === null ? "" : when(r.modified)}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {card.reply.data.hidden > 0 && (
+              <p class="hidden-note" data-part="hidden">
+                {card.reply.data.hidden === 1
+                  ? "1 result is outside your files and is hidden."
+                  : `${card.reply.data.hidden} results are outside your files and are hidden.`}
+              </p>
+            )}
+          </Card>
+        ) : (
+          agentCard(card.reply.data)
+        );
+    }
+  };
+
+  const agentCard = (c: AgentCard) => {
+    const frame = (kind: string, heading: string, place: Where | null, body: ComponentChildren, actions: ComponentChildren) => (
+      <Card kind={kind} place={place} heading={heading} headingRef={headingRef} actions={actions}>
+        {body}
+      </Card>
+    );
+    const close = <Button onClick={closeCard}>Close</Button>;
+    switch (c.kind) {
+      case "working":
+        return (
+          <Card kind="working" place={c.place} heading={c.place === "cloud" ? "Working in the cloud…" : c.place === "device" ? "Working on this device…" : "Thinking…"} headingRef={headingRef}>
+            <span class="pulse" aria-hidden="true">
+              <LogoMark size={20} thinking />
+            </span>
+          </Card>
+        );
+      case "done":
+        return frame(
+          "done",
+          c.message,
+          c.place,
+          null,
+          <>
+            {c.change_id !== null && (
+              <Button busy={busy} onClick={() => undoChange(c.change_id!)}>
+                Undo
+              </Button>
+            )}
+            {close}
+          </>,
+        );
+      case "needs_approval":
+        return frame(
+          "needs_approval",
+          c.summary,
+          c.place,
+          <>
+            {c.details.length > 0 && (
+              <ul class="details" aria-label="What it will do" tabIndex={0}>
+                {c.details.map((d, i) => (
+                  <li key={i} dir="auto">
+                    {d}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {c.not_run.length > 0 && (
+              <div class="not-run">
+                <p class="label">Not run yet</p>
+                <ul aria-label="Not run yet" tabIndex={0}>
+                  {c.not_run.map((d, i) => (
+                    <li key={i} dir="auto">
+                      {d}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </>,
+          <>
+            <Button primary busy={busy} onClick={() => approve(c.id)}>
+              {c.approve_label}
+            </Button>
+            <Button busy={busy} onClick={() => notNow(c.id)}>
+              Not now
+            </Button>
+          </>,
+        );
+      case "refused":
+        return frame("refused", c.message, null, null, close);
+      case "error":
+        return frame("error", c.message, null, null, close);
+      case "assistant_off":
+        return frame("assistant_off", c.safe_mode ? `Plutos's assistant is off in safe mode: ${c.safe_mode}` : "Plutos's assistant is off.", null, null, close);
+      case "assistant_too_old":
+        return frame("assistant_too_old", "Update Plutos's assistant to use this.", null, null, close);
+    }
+  };
+
+  const renderRow = (r: Row) => {
+    const isSel = selected.includes(r.token);
+    const editing = renaming?.token === r.token;
+    const label = [r.name, r.is_dir ? "folder" : KIND_WORDS[r.kind], r.link_outside ? "link leads outside your files" : ""].filter((x) => x !== "").join(", ");
+    const dropProps = r.is_dir && !r.link_outside && !inBin ? target(r.token) : {};
+    return (
+      <div
+        key={r.token}
+        id={`row-${r.token}`}
+        data-pap-key={inBin ? `files.bin_item.${r.token}` : `files.item.${r.token}`}
+        role="option"
+        aria-selected={isSel ? "true" : "false"}
+        aria-label={editing ? undefined : label}
+        class={`item${isSel ? " sel" : ""}${r.token === cursor ? " cur" : ""}${dropOn === r.token ? " drop" : ""}${r.hidden ? " dim" : ""}`}
+        draggable={!inBin && !editing}
+        onClick={(e) => choose(r, e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : "one")}
+        onDblClick={() => void openRow(r)}
+        onDragStart={(e) => dragStart(e, r)}
+        onDragEnd={dragEnd}
+        {...dropProps}
+      >
+        <Glyph kind={r.kind} />
+        {editing && renaming ? (
+          <input
+            class="rename"
+            ref={renameRef}
+            aria-label="New name"
+            value={renaming.value}
+            onInput={(e) => setRenaming({ token: r.token, value: (e.target as HTMLInputElement).value })}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void finishRename(true);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                void finishRename(false);
+              }
+            }}
+            onBlur={() => void finishRename(true)}
+          />
+        ) : (
+          <span class="name" title={r.name}>
+            {r.name}
+          </span>
+        )}
+        {r.link_outside && (
+          <span class="mark" title={LINK_OUTSIDE_WORDS} role="img" aria-label="Link leads outside your files">
+            ↗
+          </span>
+        )}
+        {r.sub !== undefined ? <span class="sub">{r.sub}</span> : null}
+        {layout === "list" && !r.is_dir && !inBin ? <span class="col size">{fmtSize(r.size)}</span> : null}
+        {layout === "list" && !inBin ? <span class="col kind">{r.is_dir ? "Folder" : KIND_WORDS[r.kind]}</span> : null}
+        {layout === "list" && r.modified > 0 ? <span class="col date">{when(r.modified)}</span> : null}
+      </div>
+    );
+  };
+
+  const sortItems = [
+    ...SORTS.map((s) => ({
+      label: sort.key === s.key ? `${s.label} ✓` : s.label,
+      onSelect: () => {
+        setSort((o) => ({ key: s.key, descending: o.key === s.key ? o.descending : false }));
+        setSortOpen(false);
+        sortBtn.current?.focus();
+      },
+    })),
+    {
+      label: sort.descending ? "Largest or newest first ✓" : "Smallest or oldest first ✓",
+      onSelect: () => {
+        setSort((o) => ({ ...o, descending: !o.descending }));
+        setSortOpen(false);
+        sortBtn.current?.focus();
+      },
+    },
+    {
+      label: showHidden ? "Hide hidden files" : "Show hidden files",
+      onSelect: () => {
+        setShowHidden((s) => !s);
+        setSortOpen(false);
+        sortBtn.current?.focus();
+      },
+    },
+  ];
+
+  const smart: { which: SmartFolder; label: string }[] = [
+    { which: "recent", label: "Recent" },
+    { which: "pictures", label: "Pictures" },
+    { which: "documents", label: "Documents" },
+    { which: "large_files", label: "Large files" },
+  ];
+
+  return (
+    <main class="files" aria-label="Files">
+      <nav class="side" aria-label="Places">
+        <ul class="places">
+          {places
+            .filter((p) => p.id !== "bin")
+            .map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  class={`place${dropOn === p.token ? " drop" : ""}`}
+                  data-pap-key={`files.place.${p.id}`}
+                  aria-current={current === p.id && !inBin ? "true" : undefined}
+                  onClick={() => void nav(p.token, { placeId: p.id })}
+                  {...(dropPlaces.includes(p) ? target(p.token) : {})}
+                >
+                  {p.label}
+                </button>
+              </li>
+            ))}
+        </ul>
+        <h2 class="side-head">Devices</h2>
+        <ul class="places" aria-label="Devices">
+          {drives.map((d) => (
+            <li key={d.token} class="drive">
+              <button
+                type="button"
+                class={`place${dropOn === d.token ? " drop" : ""}`}
+                data-pap-key={`files.drive.${d.token}`}
+                title={d.label}
+                onClick={() => void openDrive(d)}
+                {...(d.mounted ? target(d.token) : {})}
+              >
+                <span class="place-name">{d.label}</span>
+              </button>
+              {(d.removable || d.network) && d.mounted && (
+                <button
+                  type="button"
+                  class="eject"
+                  data-pap-key={`files.eject.${d.token}`}
+                  data-pap-see-only=""
+                  aria-label={d.network ? `Disconnect ${d.label}` : `Eject ${d.label}`} onClick={() => void eject(d)}>
+                  ⏏
+                </button>
+              )}
+            </li>
+          ))}
+          {drives.length === 0 && <li class="none">No drives</li>}
+        </ul>
+        {connecting === null ? (
+          <button type="button" class="place quiet-place" data-pap-key="files.connect" data-pap-see-only="" onClick={() => setConnecting("")}>
+            Connect to a server…
+          </button>
+        ) : (
+          <form
+            class="connect"
+            data-pap-key="files.connect_form"
+            data-pap-see-only=""
+            onSubmit={(e) => {
+              e.preventDefault();
+              void connect();
+            }}
+          >
+            <input
+              aria-label="Server address"
+              placeholder="smb://server/share"
+              value={connecting}
+              onInput={(e) => setConnecting((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setConnecting(null);
+                }
+              }}
+              ref={(el) => el?.focus()}
+            />
+            <button type="submit" class="btn">
+              Connect
+            </button>
+          </form>
+        )}
+        <div class="bin-slot">
+          <button
+            type="button"
+            class="place"
+            aria-current={inBin ? "true" : undefined}
+            aria-label={`Bin, ${binCount === 1 ? "1 item" : `${binCount} items`}`}
+            data-pap-key="files.bin"
+            onClick={() => void loadBin(true)}
+          >
+            <span class="place-name">Bin</span>
+            <span class="count" aria-hidden="true">{binCount}</span>
+          </button>
+        </div>
+      </nav>
+
+      <section class="main">
+        <header class="toolbar">
+          <nav class="crumbs" aria-label="Where you are">
+            {crumbs.map((c, i) => {
+              const last = i === crumbs.length - 1;
+              const dropProps = !last && view.kind === "folder" ? target(c.token) : {};
+              return (
+                <span key={`${i}-${c.token}`} class="crumb-wrap">
+                  {i > 0 && <span class="sep" aria-hidden="true">›</span>}
+                  <button
+                    type="button"
+                    class={`crumb${dropOn === c.token ? " drop" : ""}`}
+                    data-pap-key={`files.crumb.${i}`}
+                    aria-current={last ? "page" : undefined}
+                    title={c.label}
+                    onClick={() => !last && view.kind === "folder" && void nav(c.token)}
+                    {...dropProps}
+                  >
+                    {c.label}
+                  </button>
+                </span>
+              );
+            })}
+          </nav>
+          <input
+            ref={filterRef}
+            class="filter"
+            type="search"
+            aria-label="Filter this folder"
+            data-pap-key="files.filter"
+            placeholder="Filter"
+            value={filter}
+            onInput={(e) => setFilter((e.target as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void runSearch();
+              }
+            }}
+          />
+          <div class="menu-wrap">
+            <button
+              type="button"
+              class="tool"
+              ref={sortBtn}
+              data-pap-key="files.sort"
+              aria-haspopup="menu"
+              aria-expanded={sortOpen ? "true" : "false"}
+              aria-controls={sortOpen ? "sort-menu" : undefined}
+              onClick={() => setSortOpen((o) => !o)}
+            >
+              Sort
+            </button>
+            {sortOpen && (
+              <Menu
+                id="sort-menu"
+                label="Sort"
+                items={sortItems}
+                start="first"
+                onClose={() => {
+                  setSortOpen(false);
+                  sortBtn.current?.focus();
+                }}
+              />
+            )}
+          </div>
+          <div class="toggle" role="group" aria-label="Layout">
+            <button type="button" class="tool" data-pap-key="files.layout.grid" aria-pressed={layout === "grid" ? "true" : "false"} onClick={() => setLayout("grid")}>
+              Grid
+            </button>
+            <button type="button" class="tool" data-pap-key="files.layout.list" aria-pressed={layout === "list" ? "true" : "false"} onClick={() => setLayout("list")}>
+              List
+            </button>
+          </div>
+          {inBin ? (
+            <>
+              <button type="button" class="tool" data-pap-key="files.restore" disabled={selected.length === 0} onClick={() => void restore()}>
+                Put back
+              </button>
+              <button type="button" class="tool" data-pap-key="files.empty_bin" onClick={() => void emptyBin()}>
+                Empty Bin
+              </button>
+            </>
+          ) : (
+            <button type="button" class="tool" data-pap-key="files.new_folder" disabled={!canPaste} onClick={() => void newFolder()}>
+              New folder
+            </button>
+          )}
+        </header>
+
+        {!inBin && (
+          <div class="smart" role="group" aria-label="Quick folders">
+            {smart.map((s) => (
+              <button
+                key={s.which}
+                type="button"
+                class="chip"
+                data-pap-key={`files.smart.${s.which}`}
+                aria-pressed={view.kind === "smart" && view.which === s.which ? "true" : "false"}
+                onClick={() => void showSmart(s.which)}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div class={showPreview ? "body" : "body no-preview"}>
+          <div class="listwrap">
+            <div
+              ref={listRef}
+              class={`list ${layout}`}
+              data-pap-key="files.list"
+              role="listbox"
+              aria-label={inBin ? "Bin" : "Files"}
+              aria-multiselectable="true"
+              aria-activedescendant={cursor !== null ? `row-${cursor}` : undefined}
+              tabIndex={0}
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setSelected([]);
+              }}
+            >
+              {shown.map(renderRow)}
+              {!loading && shown.length === 0 && (
+                <p class="empty">
+                  {filter !== "" ? "Nothing here matches the filter." : inBin ? "The Bin is empty." : view.kind === "search" ? "Nothing found." : "This folder is empty."}
+                </p>
+              )}
+              {next !== null && (
+                <button type="button" class="tool more" data-pap-key="files.more" onClick={() => void more()}>
+                  Show more
+                </button>
+              )}
+            </div>
+            {inBin && moved.length > 0 && (
+              <section class="moved" aria-label="Moved by Plutos">
+                <h2>Moved by Plutos</h2>
+                <p class="soft">Undo works for 7 days.</p>
+                <ul>
+                  {moved.map((m) => (
+                    <li key={m.change_id}>
+                      <span class="m-sum" title={m.summary}>{m.summary}</span>
+                      <span class="m-at">{m.at}</span>
+                      <Button onClick={() => putBack(m.change_id)}>Put back</Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+
+          {showPreview && (
+          <aside class="preview" aria-label="Preview">
+            {only === null ? (
+              <p class="soft">{selectedRows.length > 1 ? `${selectedRows.length} items selected` : "Select a file to see it here."}</p>
+            ) : (
+              <>
+                <h2 class="p-name" title={only.name}>{only.name}</h2>
+                <p class="soft">
+                  {only.is_dir ? "Folder" : `${KIND_WORDS[only.kind]}${only.size > 0 ? ` · ${fmtSize(only.size)}` : ""}`}
+                  {only.modified > 0 ? ` · ${when(only.modified)}` : ""}
+                </p>
+                {only.link_outside && <p class="soft">{LINK_OUTSIDE_WORDS}</p>}
+                {preview?.token === only.token && preview.p.kind === "text" && <pre class="p-text">{preview.p.head}</pre>}
+                {preview?.token === only.token && preview.p.kind === "image" && <img class="p-img" src={preview.p.thumb} alt="" />}
+                {preview?.token === only.token && preview.p.kind === "none" && <p class="soft">{preview.p.reason}</p>}
+              </>
+            )}
+          </aside>
+          )}
+        </div>
+
+        {status !== null && (
+          <div class="toast" role="status" aria-label="Files">
+            <span>{status.text}</span>
+            {status.undo && (
+              <button type="button" class="tool" data-pap-key="files.undo" onClick={() => void undo()}>
+                Undo
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* The assistant's cards ask the student: the agent may read them, never answer. */}
+        {card !== null && (
+          <div class="cardwrap" data-pap-key="files.card" data-pap-see-only="">
+            {renderCard()}
+          </div>
+        )}
+
+        <form class="askbar" onSubmit={submitAsk}>
+          <input
+            ref={askRef}
+            class="ask"
+            aria-label="Ask Files"
+            data-pap-key="files.ask"
+            placeholder="Ask Files, like “find my tax papers”"
+            maxLength={500}
+            value={ask}
+            onInput={(e) => setAsk((e.target as HTMLInputElement).value)}
+          />
+          <button type="submit" class="btn go">
+            Ask
+          </button>
+        </form>
+      </section>
+    </main>
+  );
+}
+
+startApp((app) => <Files app={app} />);

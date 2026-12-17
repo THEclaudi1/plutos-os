@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Terminal
+Comment=Type commands to your computer
+Exec=pikko-terminal
+Icon=org.pikkoos.Terminal
+Terminal=false
+Categories=System;TerminalEmulator;
+X-Pikko-Builtin=true
+Keywords=shell;prompt;command;console;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Terminal
+DBusActivatable=false

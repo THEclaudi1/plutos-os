@@ -1,0 +1,2134 @@
+//! Test and diagnostic client for the pikko_* protocols (Linux only).
+//!
+//!   probe toplevels          one JSON line per window update, until killed
+//!   probe activity           {"last":{"time_ms":N,"now_ms":N}} once, then one
+//!                            {"hardware_input":{"kind":K,"time_ms":N}} line
+//!                            per hardware input event, until killed
+//!   probe last               the `last` line only, then exit
+//!   probe vptr-move X Y [W H]  a virtual pointer moves once to X,Y (absolute,
+//!                            in a W x H extent, default 1440x900), then exits
+//!   probe vptr-hold [clean MS]  a virtual pointer presses button 272 (left),
+//!                            prints `held` and sleeps; with `clean MS` it
+//!                            destroys the pointer after MS ms instead of
+//!                            sleeping, prints `destroyed` and exits
+//!   probe vkbd-hold KEYCODE [clean MS]  the same with a virtual keyboard
+//!                            holding the evdev key KEYCODE (30 is `a`)
+//!   probe shell-action APP_ID ACTION  runs pikko_shell_control window action
+//!                            ACTION (1..8) on the window with that app id,
+//!                            prints `ok`, or `protocol_error code=N
+//!                            interface=I` if the compositor refused it
+//!   probe shell-action-stale APP_ID ACTION  the same with a handle whose
+//!                            window has closed: prints `ready` once it holds
+//!                            the handle, waits for the window to close, then
+//!                            sends the action; `ok` means the compositor
+//!                            ignored it and the connection is still alive
+//!   probe shell-action-not-window APP_ID ACTION  the same, but the object sent
+//!                            as the window is the zwlr_foreign_toplevel_manager_v1
+//!                            (a live object that is not a window handle)
+//!   probe globals            the interface name of every global, one per line
+//!   probe sandbox-socket PATH  listens on PATH as a security-context socket
+//!                            (an app's restricted socket), prints `ready`
+//!                            and sleeps; used to look at what apps may bind
+//!   probe pap-provider APP_ID [RING]  a plutos_agent_v1 provider: maps a
+//!                            200x150 window with that app id, makes its
+//!                            scene, says hello and hands over a ring that
+//!                            holds one frame ("hello from APP_ID" after the
+//!                            header). RING is `good` (default) or a broken
+//!                            one: `unsealed`, `growable`, `shrinkable`,
+//!                            `write-sealed`, `size-lie`, `odd-size`,
+//!                            `pipe-wake`, `semaphore-wake` (an eventfd made
+//!                            with EFD_SEMAPHORE), or `no-role` (a good ring on a
+//!                            surface without the xdg_toplevel role). Prints
+//!                            JSON lines ({"mapped":true}, {"observed":{...}})
+//!                            or `protocol_error code=N interface=I`, and
+//!                            reads commands from stdin: `seq N` (scene
+//!                            commit), `surface-commit`, `seq-commit-seq A B`
+//!                            (commit A, surface commit, commit B, in one
+//!                            flush), `unmap`, `remap`; each is answered by
+//!                            a JSON line
+//!   probe pap-tree-provider APP_ID TITLE SAYS  a provider as an app's toolkit
+//!                            is one: a window titled TITLE whose tree (its
+//!                            root says it is SAYS) has a button keyed
+//!                            `notes.new`, a field keyed `body`, a status
+//!                            named `ready` and 40 rows. It writes a snapshot
+//!                            when it is observed, then diffs; after a
+//!                            dropped frame, a snapshot again. Stdin commands:
+//!                            `rename NAME` (the status), `rename-held NAME`
+//!                            (the same without the surface commit that shows
+//!                            it), `show` (that commit), `flood BYTES` (that
+//!                            many bytes of diffs as fast as they go;
+//!                            {"flooded":{"bytes":N,"dropped":D,
+//!                            "snapshots":S}}), `names` ({"names":[...]}, its
+//!                            tree now, in order), `mute` (presses are
+//!                            printed, not done or answered). A press (action 1) renames
+//!                            the status `pressed N` and is answered done;
+//!                            prints {"pressed":{"node":ID,"request":ID}}
+//!   probe pap-flood N [hold]  makes N toplevel surfaces, each with a scene
+//!                            and the same ring (one memfd and eventfd for
+//!                            all, as a hostile app would); prints
+//!                            {"rings":N}, or `protocol_error ...` then
+//!                            {"accepted":K}; with `hold` it then sleeps
+//!   probe pap-consumer       a plutos_agent_v1 consumer: one JSON line per
+//!                            event (scene_added opens the ring with
+//!                            pap-schema's RingConsumer and prints its first
+//!                            frame), and stdin commands `features LIST`,
+//!                            `subscribe`, `unsubscribe`, `invoke HEX` (the
+//!                            bytes to every scene it holds), `invoke-n N
+//!                            HEX` (N of them at once), `invoke-sync-n N` (N
+//!                            at once, each its own number as 4 bytes and
+//!                            followed by a wl_display.sync, whose answer
+//!                            prints {"synced":I}), `invoke-bytes N` (N
+//!                            bytes of 0x5a), each answered by
+//!                            {"done":"<command>"}; scene_rights and
+//!                            invoke_refused are printed too
+//!   probe pap-admin          a plutos_agent_v1 admin (the shell's side):
+//!                            prints {"bound":true}, then takes stdin
+//!                            commands `set APP_ID RIGHTS FLAGS` and
+//!                            `clear APP_ID`, each answered by
+//!                            {"done":"<command>"}
+//!   probe pap-layer NAMESPACE [again|early-again]  a layer-shell surface in
+//!                            that namespace with a scene (made after the
+//!                            role; with early-again, before it) and a good
+//!                            ring; prints {"mapped":true} or
+//!                            `protocol_error ...`; with again or
+//!                            early-again it then asks for a second scene on
+//!                            the surface ({"again":"accepted"} or
+//!                            `protocol_error ...`); then holds the surface
+//!                            until killed
+//!   probe pap-lock           locks the session (ext-session-lock) with one
+//!                            lock surface that has a scene (made before the
+//!                            role, its ring set after) and a good ring;
+//!                            prints {"locked":true} or `protocol_error ...`,
+//!                            then unlocks on the stdin command `unlock`
+//!                            ({"unlocked":true})
+//!
+//! Connects to $WAYLAND_DISPLAY (an absolute path works), so on the trusted
+//! socket it sees the pikko_* globals and the virtual-input managers.
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    println!("Linux only");
+}
+
+#[cfg(target_os = "linux")]
+fn main() {
+    linux::run();
+}
+
+/// A binding of pikko_shell_control_manager_v1 whose window argument is the
+/// wrong kind of object on purpose (see probe-not-a-window.xml).
+#[cfg(target_os = "linux")]
+#[allow(dead_code, non_camel_case_types, unused_imports, clippy::all)]
+mod not_a_window {
+    pub mod client {
+        use wayland_client;
+        use wayland_client::protocol::*;
+        use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
+
+        pub mod __interfaces {
+            use wayland_client::backend as wayland_backend;
+            use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
+            wayland_scanner::generate_interfaces!("examples/probe-not-a-window.xml");
+        }
+        use self::__interfaces::*;
+
+        wayland_scanner::generate_client_code!("examples/probe-not-a-window.xml");
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use pikko_wl_protocols::toplevel_info::client::pikko_toplevel_info_manager_v1::{
+        self, PikkoToplevelInfoManagerV1,
+    };
+    use pikko_wl_protocols::toplevel_info::client::pikko_toplevel_info_v1::{
+        self, PikkoToplevelInfoV1,
+    };
+    use pikko_wl_protocols::input_activity::client::pikko_input_activity_manager_v1::{
+        self, PikkoInputActivityManagerV1,
+    };
+    use pikko_wl_protocols::input_activity::client::pikko_input_activity_v1::{
+        self, PikkoInputActivityV1,
+    };
+    use pikko_wl_protocols::shell_control::client::pikko_shell_control_manager_v1::{
+        self, PikkoShellControlManagerV1,
+    };
+    use std::collections::HashMap;
+    use std::io::Write;
+    use std::os::fd::AsFd;
+    use std::time::{Duration, Instant};
+    use wayland_client::backend::WaylandError;
+    use wayland_client::DispatchError;
+    use wayland_protocols::wp::security_context::v1::client::wp_security_context_manager_v1::{
+        self, WpSecurityContextManagerV1,
+    };
+    use wayland_protocols::wp::security_context::v1::client::wp_security_context_v1::{
+        self, WpSecurityContextV1,
+    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_handle_v1::{
+        self, ZwlrForeignToplevelHandleV1,
+    };
+    use wayland_protocols_wlr::foreign_toplevel::v1::client::zwlr_foreign_toplevel_manager_v1::{
+        self, ZwlrForeignToplevelManagerV1,
+    };
+    use wayland_client::globals::GlobalListContents;
+    use wayland_client::protocol::wl_pointer::ButtonState;
+    use wayland_client::protocol::wl_seat::{self, WlSeat};
+    use wayland_client::protocol::wl_registry;
+    use wayland_client::{Connection, Dispatch, EventQueue, QueueHandle, event_created_child};
+    use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::{
+        self, ZwpVirtualKeyboardManagerV1,
+    };
+    use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::{
+        self, ZwpVirtualKeyboardV1,
+    };
+    use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_manager_v1::{
+        self, ZwlrVirtualPointerManagerV1,
+    };
+    use wayland_protocols_wlr::virtual_pointer::v1::client::zwlr_virtual_pointer_v1::{
+        self, ZwlrVirtualPointerV1,
+    };
+
+    #[derive(Default, Clone)]
+    struct Win {
+        id: u32,
+        app_id: String,
+        title: String,
+        output: String,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        pid: u32,
+        stacking: u32,
+        state: u32,
+    }
+
+    /// A wlr-foreign-toplevel window handle as the shell-action commands see it.
+    struct Handle {
+        proxy: ZwlrForeignToplevelHandleV1,
+        app_id: String,
+        closed: bool,
+    }
+
+    struct State {
+        wins: HashMap<u32, Win>, // keyed by the protocol object's id
+        handles: Vec<Handle>,
+    }
+
+    fn esc(s: &str) -> String {
+        let mut out = String::from("\"");
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+        out
+    }
+
+    fn emit(line: &str) {
+        let mut out = std::io::stdout().lock();
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    }
+
+    impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+        fn event(
+            _: &mut Self,
+            _: &wl_registry::WlRegistry,
+            _: wl_registry::Event,
+            _: &GlobalListContents,
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<PikkoToplevelInfoManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &PikkoToplevelInfoManagerV1,
+            event: pikko_toplevel_info_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let pikko_toplevel_info_manager_v1::Event::Finished = event {
+                emit("{\"finished\":true}");
+            }
+        }
+
+        event_created_child!(State, PikkoToplevelInfoManagerV1, [
+            pikko_toplevel_info_manager_v1::EVT_TOPLEVEL_OPCODE => (PikkoToplevelInfoV1, ()),
+        ]);
+    }
+
+    impl Dispatch<PikkoToplevelInfoV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            obj: &PikkoToplevelInfoV1,
+            event: pikko_toplevel_info_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            use pikko_toplevel_info_v1::Event as E;
+            use wayland_client::Proxy;
+            let key = obj.id().protocol_id();
+            let w = state.wins.entry(key).or_default();
+            match event {
+                E::Id { id } => w.id = id,
+                E::AppId { app_id } => w.app_id = app_id,
+                E::Title { title } => w.title = title,
+                E::Geometry {
+                    output,
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    w.output = output;
+                    w.x = x;
+                    w.y = y;
+                    w.width = width;
+                    w.height = height;
+                }
+                E::Pid { pid } => w.pid = pid,
+                E::Stacking { stacking } => w.stacking = stacking,
+                E::State { state: s } => w.state = s,
+                E::Done => emit(&format!(
+                    "{{\"id\":{},\"app_id\":{},\"title\":{},\"output\":{},\"x\":{},\"y\":{},\"width\":{},\"height\":{},\"pid\":{},\"stacking\":{},\"state\":{}}}",
+                    w.id,
+                    esc(&w.app_id),
+                    esc(&w.title),
+                    esc(&w.output),
+                    w.x,
+                    w.y,
+                    w.width,
+                    w.height,
+                    w.pid,
+                    w.stacking,
+                    w.state
+                )),
+                E::Closed => {
+                    emit(&format!("{{\"id\":{},\"closed\":true}}", w.id));
+                    state.wins.remove(&key);
+                    obj.destroy();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            _: &ZwlrForeignToplevelManagerV1,
+            event: zwlr_foreign_toplevel_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            if let zwlr_foreign_toplevel_manager_v1::Event::Toplevel { toplevel } = event {
+                state.handles.push(Handle {
+                    proxy: toplevel,
+                    app_id: String::new(),
+                    closed: false,
+                });
+            }
+        }
+
+        event_created_child!(State, ZwlrForeignToplevelManagerV1, [
+            zwlr_foreign_toplevel_manager_v1::EVT_TOPLEVEL_OPCODE => (ZwlrForeignToplevelHandleV1, ()),
+        ]);
+    }
+
+    impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for State {
+        fn event(
+            state: &mut Self,
+            obj: &ZwlrForeignToplevelHandleV1,
+            event: zwlr_foreign_toplevel_handle_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            use zwlr_foreign_toplevel_handle_v1::Event as E;
+            let Some(h) = state.handles.iter_mut().find(|h| &h.proxy == obj) else {
+                return;
+            };
+            match event {
+                E::AppId { app_id } => h.app_id = app_id,
+                E::Closed => h.closed = true,
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<PikkoShellControlManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &PikkoShellControlManagerV1,
+            _: pikko_shell_control_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl
+        Dispatch<
+            crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1,
+            (),
+        > for State
+    {
+        fn event(
+            _: &mut Self,
+            _: &crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1,
+            _: crate::not_a_window::client::pikko_shell_control_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<WpSecurityContextManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &WpSecurityContextManagerV1,
+            _: wp_security_context_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<WpSecurityContextV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &WpSecurityContextV1,
+            _: wp_security_context_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    fn join_ms(hi: u32, lo: u32) -> u64 {
+        (u64::from(hi) << 32) | u64::from(lo)
+    }
+
+    impl Dispatch<PikkoInputActivityManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &PikkoInputActivityManagerV1,
+            _: pikko_input_activity_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<PikkoInputActivityV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &PikkoInputActivityV1,
+            event: pikko_input_activity_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+            match event {
+                pikko_input_activity_v1::Event::Last {
+                    time_hi,
+                    time_lo,
+                    now_hi,
+                    now_lo,
+                } => emit(&format!(
+                    "{{\"last\":{{\"time_ms\":{},\"now_ms\":{}}}}}",
+                    join_ms(time_hi, time_lo),
+                    join_ms(now_hi, now_lo)
+                )),
+                pikko_input_activity_v1::Event::HardwareInput {
+                    kind,
+                    time_hi,
+                    time_lo,
+                } => emit(&format!(
+                    "{{\"hardware_input\":{{\"kind\":{},\"time_ms\":{}}}}}",
+                    kind,
+                    join_ms(time_hi, time_lo)
+                )),
+                _ => {}
+            }
+        }
+    }
+
+    impl Dispatch<WlSeat, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &WlSeat,
+            _: wl_seat::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrVirtualPointerManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrVirtualPointerManagerV1,
+            _: zwlr_virtual_pointer_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwlrVirtualPointerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwlrVirtualPointerV1,
+            _: zwlr_virtual_pointer_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwpVirtualKeyboardManagerV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwpVirtualKeyboardManagerV1,
+            _: zwp_virtual_keyboard_manager_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    impl Dispatch<ZwpVirtualKeyboardV1, ()> for State {
+        fn event(
+            _: &mut Self,
+            _: &ZwpVirtualKeyboardV1,
+            _: zwp_virtual_keyboard_v1::Event,
+            _: &(),
+            _: &Connection,
+            _: &QueueHandle<Self>,
+        ) {
+        }
+    }
+
+    fn connect() -> Result<
+        (
+            wayland_client::globals::GlobalList,
+            EventQueue<State>,
+            State,
+        ),
+        String,
+    > {
+        let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+        let (globals, queue) = wayland_client::globals::registry_queue_init::<State>(&conn)
+            .map_err(|e| format!("registry: {e}"))?;
+        Ok((
+            globals,
+            queue,
+            State {
+                wins: HashMap::new(),
+                handles: Vec::new(),
+            },
+        ))
+    }
+
+    fn activity(stream: bool) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let manager: PikkoInputActivityManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer pikko_input_activity_manager_v1 (is the trusted socket in WAYLAND_DISPLAY, and is this pikko-labwc?)".to_string())?;
+        let act = manager.get_activity(&qh, ());
+        act.get_last();
+        // The roundtrip returns after the `last` answer was printed.
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        if !stream {
+            return Ok(());
+        }
+        loop {
+            queue
+                .blocking_dispatch(&mut state)
+                .map_err(|e| format!("dispatch: {e}"))?;
+        }
+    }
+
+    fn now_ms() -> u32 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u32)
+            .unwrap_or(0)
+    }
+
+    fn virtual_pointer(
+        globals: &wayland_client::globals::GlobalList,
+        qh: &QueueHandle<State>,
+    ) -> Result<ZwlrVirtualPointerV1, String> {
+        let manager: ZwlrVirtualPointerManagerV1 = globals
+            .bind(qh, 1..=2, ())
+            .map_err(|_| "this compositor does not offer zwlr_virtual_pointer_manager_v1 (trusted socket only)".to_string())?;
+        Ok(manager.create_virtual_pointer(None, qh, ()))
+    }
+
+    fn vptr_move(x: u32, y: u32, w: u32, h: u32) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let ptr = virtual_pointer(&globals, &qh)?;
+        ptr.motion_absolute(now_ms(), x, y, w, h);
+        ptr.frame();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        ptr.destroy();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        Ok(())
+    }
+
+    /// `clean` is the milliseconds to hold before destroying the object and
+    /// exiting normally; None sleeps until killed.
+    fn hold_then(clean: Option<u64>) {
+        match clean {
+            Some(ms) => std::thread::sleep(Duration::from_millis(ms)),
+            None => loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            },
+        }
+    }
+
+    fn vptr_hold(clean: Option<u64>) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let ptr = virtual_pointer(&globals, &qh)?;
+        ptr.button(now_ms(), 272, ButtonState::Pressed);
+        ptr.frame();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("held");
+        hold_then(clean);
+        ptr.destroy();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("destroyed");
+        Ok(())
+    }
+
+    /// The keymap the virtual keyboard sends: the system's us layout.
+    const KEYMAP: &str = "xkb_keymap {\n\
+        xkb_keycodes { include \"evdev+aliases(qwerty)\" };\n\
+        xkb_types { include \"complete\" };\n\
+        xkb_compat { include \"complete\" };\n\
+        xkb_symbols { include \"pc+us\" };\n\
+        };\n\0";
+
+    fn vkbd_hold(keycode: u32, clean: Option<u64>) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let seat: WlSeat = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "no wl_seat".to_string())?;
+        let manager: ZwpVirtualKeyboardManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer zwp_virtual_keyboard_manager_v1 (trusted socket only)".to_string())?;
+        let kbd = manager.create_virtual_keyboard(&seat, &qh, ());
+        let path = std::env::temp_dir().join(format!("probe-keymap-{}", std::process::id()));
+        std::fs::write(&path, KEYMAP).map_err(|e| format!("keymap file: {e}"))?;
+        let file = std::fs::File::open(&path).map_err(|e| format!("keymap file: {e}"))?;
+        let _ = std::fs::remove_file(&path);
+        kbd.keymap(1, file.as_fd(), KEYMAP.len() as u32);
+        kbd.key(now_ms(), keycode, 1);
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("held");
+        hold_then(clean);
+        kbd.destroy();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("destroyed");
+        Ok(())
+    }
+
+    fn num(arg: Option<&String>, what: &str) -> Result<u32, String> {
+        arg.and_then(|a| a.parse().ok())
+            .ok_or_else(|| format!("{what} wants a whole number"))
+    }
+
+    /// Optional trailing `clean MS`.
+    fn clean_arg(rest: &[String]) -> Result<Option<u64>, String> {
+        match rest {
+            [] => Ok(None),
+            [w, ms] if w == "clean" => ms
+                .parse()
+                .map(Some)
+                .map_err(|_| "clean wants milliseconds".to_string()),
+            _ => Err("expected `clean MS` or nothing".to_string()),
+        }
+    }
+
+    fn toplevels() -> Result<(), String> {
+        let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+        let (globals, mut queue) = wayland_client::globals::registry_queue_init::<State>(&conn)
+            .map_err(|e| format!("registry: {e}"))?;
+        let qh = queue.handle();
+        let manager: PikkoToplevelInfoManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer pikko_toplevel_info_manager_v1 (is the trusted socket in WAYLAND_DISPLAY, and is this pikko-labwc?)".to_string())?;
+        manager.subscribe();
+        let mut state = State {
+            wins: HashMap::new(),
+            handles: Vec::new(),
+        };
+        loop {
+            queue
+                .blocking_dispatch(&mut state)
+                .map_err(|e| format!("dispatch: {e}"))?;
+        }
+    }
+
+    /// The handle of the window with `app`, once the compositor lists it.
+    fn find_handle(
+        queue: &mut EventQueue<State>,
+        state: &mut State,
+        app: &str,
+    ) -> Result<ZwlrForeignToplevelHandleV1, String> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            queue
+                .roundtrip(state)
+                .map_err(|e| format!("roundtrip: {e}"))?;
+            if let Some(h) = state.handles.iter().find(|h| h.app_id == app && !h.closed) {
+                return Ok(h.proxy.clone());
+            }
+            if Instant::now() > deadline {
+                return Err(format!("no window with app id {app}"));
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// What `shell_action` sends as the window.
+    #[derive(PartialEq)]
+    enum Target {
+        Live,
+        Closed,
+        NotAWindow,
+    }
+
+    /// Sends window_action and reports the compositor's answer on stdout.
+    fn shell_action(app: &str, action: u32, target: Target) -> Result<(), String> {
+        use wayland_client::{Proxy, WEnum};
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let list: ZwlrForeignToplevelManagerV1 = globals
+            .bind(&qh, 1..=3, ())
+            .map_err(|_| "this compositor does not offer zwlr_foreign_toplevel_manager_v1 (trusted socket only)".to_string())?;
+        let ctl: PikkoShellControlManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer pikko_shell_control_manager_v1 (is the trusted socket in WAYLAND_DISPLAY, and is this pikko-labwc?)".to_string())?;
+        let handle = find_handle(&mut queue, &mut state, app)?;
+        if target == Target::Closed {
+            emit("ready");
+            // Keep the handle; wait until its window has closed.
+            loop {
+                queue
+                    .roundtrip(&mut state)
+                    .map_err(|e| format!("roundtrip: {e}"))?;
+                if state.handles.iter().any(|h| h.proxy == handle && h.closed) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        }
+        if target == Target::NotAWindow {
+            // The typed request only takes a window handle: a second binding
+            // of the same global sends the foreign-toplevel manager instead.
+            let wrong: crate::not_a_window::client::pikko_shell_control_manager_v1::PikkoShellControlManagerV1 =
+                globals
+                    .bind(&qh, 1..=1, ())
+                    .map_err(|_| "cannot bind pikko_shell_control_manager_v1 twice".to_string())?;
+            wrong.window_action(&list, action);
+        } else {
+            // Any number, also one that is not an action (the error test).
+            ctl.send_request(pikko_shell_control_manager_v1::Request::WindowAction {
+                toplevel: handle.clone(),
+                action: WEnum::from(action),
+            })
+            .map_err(|e| format!("send: {e}"))?;
+        }
+        // Two roundtrips: the second shows the connection is still alive.
+        match queue
+            .roundtrip(&mut state)
+            .and_then(|_| queue.roundtrip(&mut state))
+        {
+            Ok(_) => emit("ok"),
+            Err(DispatchError::Backend(WaylandError::Protocol(p))) => emit(&format!(
+                "protocol_error code={} interface={}",
+                p.code, p.object_interface
+            )),
+            Err(e) => return Err(format!("roundtrip: {e}")),
+        }
+        Ok(())
+    }
+
+    fn globals_list() -> Result<(), String> {
+        let (globals, _queue, _state) = connect()?;
+        globals.contents().with_list(|list| {
+            for g in list {
+                emit(&g.interface);
+            }
+        });
+        Ok(())
+    }
+
+    /// Listens on `path` as a security-context socket and sleeps. Clients on
+    /// it are what an ordinary app is: the compositor hides the private
+    /// globals from them.
+    fn sandbox_socket(path: &str) -> Result<(), String> {
+        let (globals, mut queue, mut state) = connect()?;
+        let qh = queue.handle();
+        let manager: WpSecurityContextManagerV1 = globals
+            .bind(&qh, 1..=1, ())
+            .map_err(|_| "this compositor does not offer wp_security_context_manager_v1 (trusted socket only)".to_string())?;
+        let _ = std::fs::remove_file(path);
+        let listener = std::os::unix::net::UnixListener::bind(path)
+            .map_err(|e| format!("cannot listen on {path}: {e}"))?;
+        // The compositor stops serving the socket when our end of this pair closes.
+        let (ours, theirs) =
+            std::os::unix::net::UnixStream::pair().map_err(|e| format!("socketpair: {e}"))?;
+        let ctx = manager.create_listener(listener.as_fd(), theirs.as_fd(), &qh, ());
+        ctx.set_sandbox_engine("org.pikkoos.probe".to_string());
+        ctx.commit();
+        queue
+            .roundtrip(&mut state)
+            .map_err(|e| format!("roundtrip: {e}"))?;
+        emit("ready");
+        let _keep = (listener, ours, theirs);
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
+
+    /// `pap-provider` and `pap-consumer`: both sides of plutos_agent_v1.
+    mod pap {
+        use super::{emit, esc};
+        use pap_schema::ring::{RingConsumer, RingProducer, WriteOutcome};
+        use pap_schema::{
+            Body, DEFAULT_RING_BYTES, HEADER_LEN, StringTable, encode_frame, encode_parts, pb,
+        };
+        use pap_tree::{Mirror, Node, NodeValue, RectI, Role, States, diff};
+        use pikko_wl_protocols::plutos_agent::client::plutos_agent_admin_v1::PlutosAgentAdminV1;
+        use pikko_wl_protocols::plutos_agent::client::plutos_agent_consumer_v1::{
+            self, PlutosAgentConsumerV1,
+        };
+        use pikko_wl_protocols::plutos_agent::client::plutos_agent_provider_v1::PlutosAgentProviderV1;
+        use pikko_wl_protocols::plutos_agent::client::plutos_agent_scene_handle_v1::PlutosAgentSceneHandleV1;
+        use pikko_wl_protocols::plutos_agent::client::plutos_agent_scene_v1::{
+            self, PlutosAgentSceneV1,
+        };
+        use prost::Message;
+        use std::fs::File;
+        use std::io::{BufRead, Write};
+        use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+        use std::sync::mpsc;
+        use std::time::Duration;
+        use wayland_client::backend::WaylandError;
+        use wayland_client::globals::{GlobalListContents, registry_queue_init};
+        use wayland_client::protocol::wl_buffer::WlBuffer;
+        use wayland_client::protocol::wl_callback::{self, WlCallback};
+        use wayland_client::protocol::wl_compositor::WlCompositor;
+        use wayland_client::protocol::wl_output::WlOutput;
+        use wayland_client::protocol::wl_registry;
+        use wayland_client::protocol::wl_shm::{self, WlShm};
+        use wayland_client::protocol::wl_shm_pool::WlShmPool;
+        use wayland_client::protocol::wl_surface::WlSurface;
+        use wayland_client::{
+            Connection, Dispatch, DispatchError, EventQueue, Proxy, QueueHandle, delegate_noop,
+            event_created_child,
+        };
+        use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_manager_v1::ExtSessionLockManagerV1;
+        use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_surface_v1::{
+            self, ExtSessionLockSurfaceV1,
+        };
+        use wayland_protocols::ext::session_lock::v1::client::ext_session_lock_v1::{
+            self, ExtSessionLockV1,
+        };
+        use wayland_protocols::xdg::shell::client::xdg_surface::{self, XdgSurface};
+        use wayland_protocols::xdg::shell::client::xdg_toplevel::XdgToplevel;
+        use wayland_protocols::xdg::shell::client::xdg_wm_base::{self, XdgWmBase};
+        use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::{
+            self, ZwlrLayerShellV1,
+        };
+        use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+            self, ZwlrLayerSurfaceV1,
+        };
+
+        const WIDTH: i32 = 200;
+        const HEIGHT: i32 = 150;
+
+        #[derive(Default)]
+        struct Pap {
+            /// The newest xdg_surface (or layer or lock surface) configure
+            /// serial not yet acked.
+            configure: Option<u32>,
+            /// The size a lock surface was configured to.
+            lock_size: (u32, u32),
+            /// The session lock: locked, or refused (finished).
+            locked: bool,
+            lock_finished: bool,
+            /// The consumer's scene handles.
+            handles: Vec<PlutosAgentSceneHandleV1>,
+            /// `pap-tree-provider`: the newest `observed` not yet acted on,
+            /// and the invokes that came.
+            observed: Option<bool>,
+            keep_invokes: bool,
+            invokes: Vec<Vec<u8>>,
+        }
+
+        /// The answer to the sync sent right after invoke number `i`.
+        impl Dispatch<WlCallback, u32> for Pap {
+            fn event(
+                _: &mut Self,
+                _: &WlCallback,
+                _: wl_callback::Event,
+                i: &u32,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                emit(&format!("{{\"synced\":{i}}}"));
+            }
+        }
+
+        impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Pap {
+            fn event(
+                _: &mut Self,
+                _: &wl_registry::WlRegistry,
+                _: wl_registry::Event,
+                _: &GlobalListContents,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+            }
+        }
+
+        delegate_noop!(Pap: ignore WlCompositor);
+        delegate_noop!(Pap: ignore WlSurface);
+        delegate_noop!(Pap: ignore WlShm);
+        delegate_noop!(Pap: ignore WlShmPool);
+        delegate_noop!(Pap: ignore WlBuffer);
+        delegate_noop!(Pap: ignore XdgToplevel);
+        delegate_noop!(Pap: ignore PlutosAgentProviderV1);
+        delegate_noop!(Pap: ignore PlutosAgentSceneHandleV1);
+        delegate_noop!(Pap: PlutosAgentAdminV1);
+        delegate_noop!(Pap: ignore WlOutput);
+        delegate_noop!(Pap: ZwlrLayerShellV1);
+        delegate_noop!(Pap: ExtSessionLockManagerV1);
+
+        impl Dispatch<ZwlrLayerSurfaceV1, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &ZwlrLayerSurfaceV1,
+                event: zwlr_layer_surface_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let zwlr_layer_surface_v1::Event::Configure { serial, .. } = event {
+                    state.configure = Some(serial);
+                }
+            }
+        }
+
+        impl Dispatch<ExtSessionLockV1, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &ExtSessionLockV1,
+                event: ext_session_lock_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                match event {
+                    ext_session_lock_v1::Event::Locked => state.locked = true,
+                    ext_session_lock_v1::Event::Finished => state.lock_finished = true,
+                    _ => {}
+                }
+            }
+        }
+
+        impl Dispatch<ExtSessionLockSurfaceV1, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &ExtSessionLockSurfaceV1,
+                event: ext_session_lock_surface_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let ext_session_lock_surface_v1::Event::Configure {
+                    serial,
+                    width,
+                    height,
+                } = event
+                {
+                    state.configure = Some(serial);
+                    state.lock_size = (width, height);
+                }
+            }
+        }
+
+        impl Dispatch<XdgWmBase, ()> for Pap {
+            fn event(
+                _: &mut Self,
+                wm: &XdgWmBase,
+                event: xdg_wm_base::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_wm_base::Event::Ping { serial } = event {
+                    wm.pong(serial);
+                }
+            }
+        }
+
+        impl Dispatch<XdgSurface, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &XdgSurface,
+                event: xdg_surface::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                if let xdg_surface::Event::Configure { serial } = event {
+                    state.configure = Some(serial);
+                }
+            }
+        }
+
+        impl Dispatch<PlutosAgentSceneV1, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &PlutosAgentSceneV1,
+                event: plutos_agent_scene_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                use plutos_agent_scene_v1::Event as E;
+                match event {
+                    // Every argument the event has is printed: the test
+                    // checks that nothing names the consumer.
+                    E::Observed { on, features } => {
+                        emit(&format!(
+                            "{{\"observed\":{{\"on\":{on},\"features\":{}}}}}",
+                            esc(&features)
+                        ));
+                        state.observed = Some(on != 0);
+                    }
+                    E::Invoke { payload } => {
+                        emit(&format!(
+                            "{{\"invoke\":{{\"bytes\":{},\"hex\":\"{}\"}}}}",
+                            payload.len(),
+                            hex(&payload)
+                        ));
+                        if state.keep_invokes {
+                            state.invokes.push(payload);
+                        }
+                    }
+                    E::TeachAnchor {
+                        request,
+                        node_hi,
+                        node_lo,
+                    } => emit(&format!(
+                        "{{\"teach_anchor\":{{\"request\":{request},\"node\":{}}}}}",
+                        join(node_hi, node_lo)
+                    )),
+                    _ => {}
+                }
+            }
+        }
+
+        impl Dispatch<PlutosAgentConsumerV1, ()> for Pap {
+            fn event(
+                state: &mut Self,
+                _: &PlutosAgentConsumerV1,
+                event: plutos_agent_consumer_v1::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                use plutos_agent_consumer_v1::Event as E;
+                match event {
+                    E::SceneAdded {
+                        scene_handle,
+                        window_id,
+                        app_id,
+                        rights,
+                        ring,
+                        wake,
+                        size,
+                    } => {
+                        // The ring must open with Task 19's own checks, and
+                        // carry the frame the provider wrote.
+                        let (opened, frame) =
+                            match RingConsumer::open_sized(ring, wake, size as usize) {
+                                Ok(mut c) => {
+                                    let frames = c.read();
+                                    let first = frames
+                                        .first()
+                                        .map(|f| {
+                                            String::from_utf8_lossy(&f[HEADER_LEN.min(f.len())..])
+                                                .into_owned()
+                                        })
+                                        .unwrap_or_default();
+                                    ("ok".to_string(), first)
+                                }
+                                Err(e) => (e.to_string(), String::new()),
+                            };
+                        emit(&format!(
+                            "{{\"scene_added\":{{\"handle\":{},\"window_id\":{window_id},\"app_id\":{},\"rights\":{rights},\"size\":{size},\"ring\":{},\"frame\":{}}}}}",
+                            scene_handle.id().protocol_id(),
+                            esc(&app_id),
+                            esc(&opened),
+                            esc(&frame)
+                        ));
+                        state.handles.push(scene_handle);
+                    }
+                    E::SceneCommitted {
+                        scene_handle,
+                        seq_hi,
+                        seq_lo,
+                    } => emit(&format!(
+                        "{{\"scene_committed\":{{\"handle\":{},\"seq\":{}}}}}",
+                        scene_handle.id().protocol_id(),
+                        join(seq_hi, seq_lo)
+                    )),
+                    E::SceneRemoved { scene_handle } => {
+                        emit(&format!(
+                            "{{\"scene_removed\":{{\"handle\":{}}}}}",
+                            scene_handle.id().protocol_id()
+                        ));
+                        state.handles.retain(|h| h != &scene_handle);
+                        scene_handle.destroy();
+                    }
+                    E::SceneRights {
+                        scene_handle,
+                        rights,
+                    } => emit(&format!(
+                        "{{\"scene_rights\":{{\"handle\":{},\"rights\":{rights}}}}}",
+                        scene_handle.id().protocol_id()
+                    )),
+                    E::InvokeRefused {
+                        scene_handle,
+                        reason,
+                    } => emit(&format!(
+                        "{{\"invoke_refused\":{{\"handle\":{},\"reason\":{}}}}}",
+                        scene_handle.id().protocol_id(),
+                        u32::from(reason)
+                    )),
+                    _ => {}
+                }
+            }
+
+            event_created_child!(Pap, PlutosAgentConsumerV1, [
+                plutos_agent_consumer_v1::EVT_SCENE_ADDED_OPCODE => (PlutosAgentSceneHandleV1, ()),
+            ]);
+        }
+
+        fn join(hi: u32, lo: u32) -> u64 {
+            (u64::from(hi) << 32) | u64::from(lo)
+        }
+
+        fn hex(bytes: &[u8]) -> String {
+            bytes.iter().map(|b| format!("{b:02x}")).collect()
+        }
+
+        fn unhex(s: &str) -> Result<Vec<u8>, String> {
+            if !s.len().is_multiple_of(2) {
+                return Err(format!("odd hex {s}"));
+            }
+            (0..s.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|_| format!("bad hex {s}")))
+                .collect()
+        }
+
+        /// Lines from stdin, one command each. At end of input the channel
+        /// stays empty and the probe keeps running.
+        fn commands() -> mpsc::Receiver<String> {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                for line in std::io::stdin().lock().lines() {
+                    let Ok(line) = line else { break };
+                    if tx.send(line.trim().to_string()).is_err() {
+                        break;
+                    }
+                }
+            });
+            rx
+        }
+
+        /// One roundtrip. A protocol error is printed and ends the probe
+        /// normally (Ok(false)): the tests look for that line.
+        fn roundtrip(queue: &mut EventQueue<Pap>, state: &mut Pap) -> Result<bool, String> {
+            match queue.roundtrip(state) {
+                Ok(_) => Ok(true),
+                Err(DispatchError::Backend(WaylandError::Protocol(p))) => {
+                    emit(&format!(
+                        "protocol_error code={} interface={}",
+                        p.code, p.object_interface
+                    ));
+                    Ok(false)
+                }
+                Err(e) => Err(format!("roundtrip: {e}")),
+            }
+        }
+
+        fn memfd(name: &std::ffi::CStr, flags: libc::c_uint) -> Result<File, String> {
+            // SAFETY: `name` is NUL-terminated; the result is checked and
+            // owned exactly once.
+            let fd = unsafe { libc::memfd_create(name.as_ptr(), flags | libc::MFD_CLOEXEC) };
+            if fd < 0 {
+                return Err(format!("memfd_create: {}", std::io::Error::last_os_error()));
+            }
+            // SAFETY: a fresh descriptor nothing else owns.
+            Ok(File::from(unsafe { OwnedFd::from_raw_fd(fd) }))
+        }
+
+        /// A sealable memfd of `size` bytes with exactly `seals` added.
+        fn sealed_memfd(size: u64, seals: libc::c_int) -> Result<OwnedFd, String> {
+            let f = memfd(c"probe-ring", libc::MFD_ALLOW_SEALING)?;
+            f.set_len(size).map_err(|e| format!("set_len: {e}"))?;
+            // SAFETY: plain fcntl on a descriptor we own.
+            if seals != 0
+                && unsafe {
+                    libc::fcntl(
+                        std::os::fd::AsRawFd::as_raw_fd(&f),
+                        libc::F_ADD_SEALS,
+                        seals,
+                    )
+                } != 0
+            {
+                return Err(format!("F_ADD_SEALS: {}", std::io::Error::last_os_error()));
+            }
+            Ok(f.into())
+        }
+
+        fn eventfd() -> Result<OwnedFd, String> {
+            // SAFETY: no pointers; the result is checked and owned once.
+            let fd = unsafe { libc::eventfd(0, libc::EFD_CLOEXEC | libc::EFD_NONBLOCK) };
+            if fd < 0 {
+                return Err(format!("eventfd: {}", std::io::Error::last_os_error()));
+            }
+            // SAFETY: a fresh descriptor nothing else owns.
+            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        }
+
+        /// The ring `kind` names: (producer if it is a real one, memfd, wake,
+        /// the size to declare).
+        fn make_ring(
+            kind: &str,
+            app: &str,
+        ) -> Result<(Option<RingProducer>, OwnedFd, OwnedFd, u32), String> {
+            let size = DEFAULT_RING_BYTES as u64;
+            let all = libc::F_SEAL_SEAL | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK;
+            let ring = match kind {
+                "good" | "size-lie" | "pipe-wake" | "semaphore-wake" | "no-role" => {
+                    let (mut p, memfd, wake) = RingProducer::create(DEFAULT_RING_BYTES)
+                        .map_err(|e| format!("ring: {e}"))?;
+                    let mut frame = vec![0u8; HEADER_LEN];
+                    frame.extend_from_slice(format!("hello from {app}").as_bytes());
+                    if !matches!(p.write(&frame), WriteOutcome::Written) {
+                        return Err("the first frame did not fit the ring".to_string());
+                    }
+                    let (wake, declared) = match kind {
+                        "size-lie" => (wake, size / 2),
+                        "pipe-wake" => {
+                            let mut fds = [0; 2];
+                            // SAFETY: `fds` is a valid two-int array.
+                            if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+                                return Err(format!("pipe2: {}", std::io::Error::last_os_error()));
+                            }
+                            // SAFETY: fresh descriptors owned once each.
+                            let (r, _w) = unsafe {
+                                (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1]))
+                            };
+                            (r, size)
+                        }
+                        "semaphore-wake" => {
+                            // SAFETY: no pointers; the result is checked
+                            // and owned once.
+                            let fd = unsafe {
+                                libc::eventfd(
+                                    0,
+                                    libc::EFD_CLOEXEC | libc::EFD_NONBLOCK | libc::EFD_SEMAPHORE,
+                                )
+                            };
+                            if fd < 0 {
+                                return Err(format!(
+                                    "eventfd: {}",
+                                    std::io::Error::last_os_error()
+                                ));
+                            }
+                            // SAFETY: a fresh descriptor nothing else owns.
+                            (unsafe { OwnedFd::from_raw_fd(fd) }, size)
+                        }
+                        _ => (wake, size),
+                    };
+                    return Ok((Some(p), memfd, wake, declared as u32));
+                }
+                "unsealed" => sealed_memfd(size, 0)?,
+                "growable" => sealed_memfd(size, libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK)?,
+                "shrinkable" => sealed_memfd(size, libc::F_SEAL_SEAL | libc::F_SEAL_GROW)?,
+                "write-sealed" => sealed_memfd(size, all | libc::F_SEAL_WRITE)?,
+                "odd-size" => {
+                    let odd = size - 4096;
+                    return Ok((None, sealed_memfd(odd, all)?, eventfd()?, odd as u32));
+                }
+                other => return Err(format!("unknown ring kind {other}")),
+            };
+            Ok((None, ring, eventfd()?, size as u32))
+        }
+
+        /// A WIDTH x HEIGHT opaque ARGB buffer.
+        fn buffer(shm: &WlShm, qh: &QueueHandle<Pap>) -> Result<WlBuffer, String> {
+            buffer_sized(shm, qh, WIDTH, HEIGHT)
+        }
+
+        /// An opaque ARGB buffer of `width` x `height`.
+        fn buffer_sized(
+            shm: &WlShm,
+            qh: &QueueHandle<Pap>,
+            width: i32,
+            height: i32,
+        ) -> Result<WlBuffer, String> {
+            let stride = width * 4;
+            let len = (stride * height) as usize;
+            let mut f = memfd(c"probe-buffer", 0)?;
+            let px: Vec<u8> = [0x40u8, 0x80, 0x20, 0xFF].repeat(len / 4);
+            f.write_all(&px).map_err(|e| format!("buffer: {e}"))?;
+            let pool = shm.create_pool(f.as_fd(), len as i32, qh, ());
+            let buf =
+                pool.create_buffer(0, width, height, stride, wl_shm::Format::Argb8888, qh, ());
+            pool.destroy();
+            Ok(buf)
+        }
+
+        /// Roundtrips until a configure arrives; false on a protocol error.
+        fn await_configure(
+            queue: &mut EventQueue<Pap>,
+            state: &mut Pap,
+        ) -> Result<Option<u32>, String> {
+            loop {
+                if !roundtrip(queue, state)? {
+                    return Ok(None);
+                }
+                if let Some(serial) = state.configure.take() {
+                    return Ok(Some(serial));
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// Roundtrips until killed or a protocol error.
+        fn hold(queue: &mut EventQueue<Pap>, state: &mut Pap) -> Result<(), String> {
+            loop {
+                if !roundtrip(queue, state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+
+        /// A layer-shell surface in `namespace`, with a scene made after the
+        /// role and a good ring.
+        pub fn layer(namespace: &str, mode: &str) -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let compositor: WlCompositor = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no wl_compositor".to_string())?;
+            let shm: WlShm = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no wl_shm".to_string())?;
+            let shell: ZwlrLayerShellV1 = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no zwlr_layer_shell_v1".to_string())?;
+            let provider: PlutosAgentProviderV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_provider_v1".to_string()
+            })?;
+            let surface = compositor.create_surface(&qh, ());
+            let early = (mode == "early-again").then(|| provider.get_scene(&surface, &qh, ()));
+            let layer = shell.get_layer_surface(
+                &surface,
+                None,
+                zwlr_layer_shell_v1::Layer::Top,
+                namespace.to_string(),
+                &qh,
+                (),
+            );
+            layer.set_size(WIDTH as u32, HEIGHT as u32);
+            let scene = early.unwrap_or_else(|| provider.get_scene(&surface, &qh, ()));
+            let (_producer, ring, wake, size) = make_ring("good", namespace)?;
+            scene.set_ring(ring.as_fd(), wake.as_fd(), size);
+            surface.commit();
+            let Some(serial) = await_configure(&mut queue, &mut state)? else {
+                return Ok(());
+            };
+            layer.ack_configure(serial);
+            let buf = buffer(&shm, &qh)?;
+            surface.attach(Some(&buf), 0, 0);
+            surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+            surface.commit();
+            if !roundtrip(&mut queue, &mut state)? {
+                return Ok(());
+            }
+            emit("{\"mapped\":true}");
+            if mode == "again" || mode == "early-again" {
+                let _again = provider.get_scene(&surface, &qh, ());
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                emit("{\"again\":\"accepted\"}");
+            }
+            hold(&mut queue, &mut state)
+        }
+
+        /// Locks the session with one lock surface whose scene was made
+        /// before the role and given its ring after it.
+        pub fn lock() -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let compositor: WlCompositor = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no wl_compositor".to_string())?;
+            let shm: WlShm = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no wl_shm".to_string())?;
+            let output: WlOutput = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no wl_output".to_string())?;
+            let manager: ExtSessionLockManagerV1 = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no ext_session_lock_manager_v1".to_string())?;
+            let provider: PlutosAgentProviderV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_provider_v1".to_string()
+            })?;
+            let lock = manager.lock(&qh, ());
+            let surface = compositor.create_surface(&qh, ());
+            let scene = provider.get_scene(&surface, &qh, ());
+            let lock_surface = lock.get_lock_surface(&surface, &output, &qh, ());
+            let (_producer, ring, wake, size) = make_ring("good", "lock")?;
+            scene.set_ring(ring.as_fd(), wake.as_fd(), size);
+            let Some(serial) = await_configure(&mut queue, &mut state)? else {
+                return Ok(());
+            };
+            lock_surface.ack_configure(serial);
+            let (w, h) = state.lock_size;
+            let buf = buffer_sized(&shm, &qh, w as i32, h as i32)?;
+            surface.attach(Some(&buf), 0, 0);
+            surface.damage_buffer(0, 0, w as i32, h as i32);
+            surface.commit();
+            while !state.locked {
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                if state.lock_finished {
+                    emit("{\"lock_finished\":true}");
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            emit("{\"locked\":true}");
+            let rx = commands();
+            loop {
+                if let Ok(cmd) = rx.try_recv() {
+                    if cmd == "unlock" {
+                        lock.unlock_and_destroy();
+                        if !roundtrip(&mut queue, &mut state)? {
+                            return Ok(());
+                        }
+                        emit("{\"unlocked\":true}");
+                        return Ok(());
+                    }
+                    emit(&format!("{{\"unknown\":{}}}", esc(&cmd)));
+                }
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// The shell's side: sets rights from stdin commands.
+        pub fn admin() -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let admin: PlutosAgentAdminV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_admin_v1 (the shell only)".to_string()
+            })?;
+            if !roundtrip(&mut queue, &mut state)? {
+                return Ok(());
+            }
+            emit("{\"bound\":true}");
+            let rx = commands();
+            loop {
+                while let Ok(cmd) = rx.try_recv() {
+                    let words: Vec<&str> = cmd.split_whitespace().collect();
+                    let verb = match words.as_slice() {
+                        ["set", app, rights, flags] => {
+                            let rights =
+                                rights.parse().map_err(|_| format!("bad rights {rights}"))?;
+                            let flags = flags.parse().map_err(|_| format!("bad flags {flags}"))?;
+                            admin.set_rights(app.to_string(), rights, flags);
+                            "set"
+                        }
+                        ["clear", app] => {
+                            admin.clear(app.to_string());
+                            "clear"
+                        }
+                        _ => {
+                            emit(&format!("{{\"unknown\":{}}}", esc(&cmd)));
+                            continue;
+                        }
+                    };
+                    if !roundtrip(&mut queue, &mut state)? {
+                        return Ok(());
+                    }
+                    emit(&format!("{{\"done\":{}}}", esc(verb)));
+                }
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        pub fn provider(app: &str, kind: &str) -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let compositor: WlCompositor = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no wl_compositor".to_string())?;
+            let shm: WlShm = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no wl_shm".to_string())?;
+            let wm: XdgWmBase = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no xdg_wm_base".to_string())?;
+            let provider: PlutosAgentProviderV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_provider_v1".to_string()
+            })?;
+
+            let surface = compositor.create_surface(&qh, ());
+            let xdg = wm.get_xdg_surface(&surface, &qh, ());
+            let top = xdg.get_toplevel(&qh, ());
+            top.set_app_id(app.to_string());
+            top.set_title("PapProbe".to_string());
+            // `no-role`: the scene is on a surface that is no window.
+            let bare = compositor.create_surface(&qh, ());
+            let scene =
+                provider.get_scene(if kind == "no-role" { &bare } else { &surface }, &qh, ());
+            scene.hello("text_delta,snapshot_parts".to_string());
+            // The producer stays alive so the memfd's frame stays there.
+            let (_producer, ring, wake, size) = make_ring(kind, app)?;
+            scene.set_ring(ring.as_fd(), wake.as_fd(), size);
+            surface.commit();
+
+            // The first configure, then the buffer: the window maps.
+            loop {
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                if let Some(serial) = state.configure.take() {
+                    xdg.ack_configure(serial);
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let buf = buffer(&shm, &qh)?;
+            surface.attach(Some(&buf), 0, 0);
+            surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+            surface.commit();
+            if !roundtrip(&mut queue, &mut state)? {
+                return Ok(());
+            }
+            emit("{\"mapped\":true}");
+
+            let rx = commands();
+            loop {
+                while let Ok(cmd) = rx.try_recv() {
+                    let mut words = cmd.split_whitespace();
+                    let reply = match (words.next(), words.next()) {
+                        (Some("seq"), Some(n)) => {
+                            let n: u64 = n.parse().map_err(|_| format!("bad seq {n}"))?;
+                            scene.commit((n >> 32) as u32, n as u32);
+                            format!("{{\"seq_sent\":{n}}}")
+                        }
+                        (Some("surface-commit"), None) => {
+                            surface.commit();
+                            "{\"surface_committed\":true}".to_string()
+                        }
+                        (Some("seq-commit-seq"), Some(a)) => {
+                            let a: u64 = a.parse().map_err(|_| format!("bad seq {a}"))?;
+                            let b: u64 = words
+                                .next()
+                                .and_then(|b| b.parse().ok())
+                                .ok_or("seq-commit-seq wants two seqs")?;
+                            // One flush: the second commit request reaches
+                            // the compositor before it has answered anything.
+                            scene.commit((a >> 32) as u32, a as u32);
+                            surface.commit();
+                            scene.commit((b >> 32) as u32, b as u32);
+                            format!("{{\"seq_commit_seq\":[{a},{b}]}}")
+                        }
+                        (Some("unmap"), None) => {
+                            surface.attach(None, 0, 0);
+                            surface.commit();
+                            "{\"unmapped\":true}".to_string()
+                        }
+                        (Some("remap"), None) => {
+                            // As at the start: an empty commit, the
+                            // configure, then the buffer.
+                            state.configure = None;
+                            surface.commit();
+                            loop {
+                                if !roundtrip(&mut queue, &mut state)? {
+                                    return Ok(());
+                                }
+                                if let Some(serial) = state.configure.take() {
+                                    xdg.ack_configure(serial);
+                                    break;
+                                }
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                            surface.attach(Some(&buf), 0, 0);
+                            surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+                            surface.commit();
+                            "{\"mapped\":true}".to_string()
+                        }
+                        _ => format!("{{\"unknown\":{}}}", esc(&cmd)),
+                    };
+                    if !roundtrip(&mut queue, &mut state)? {
+                        return Ok(());
+                    }
+                    emit(&reply);
+                }
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+
+        /// A toolkit's side of a ring: its tree, its string table and its
+        /// seqs, and whether a frame was dropped since the last snapshot.
+        struct TreeApp {
+            ring: RingProducer,
+            tree: Mirror,
+            strings: StringTable,
+            seq: u64,
+            on: bool,
+            behind: bool,
+            bytes: usize,
+            dropped: u32,
+            snapshots: u32,
+        }
+
+        const STATUS: u64 = 4;
+        const ROWS: u64 = 40;
+
+        impl TreeApp {
+            fn new(ring: RingProducer, says: &str) -> TreeApp {
+                let at = |y| {
+                    Some(RectI {
+                        x: 10,
+                        y,
+                        w: 100,
+                        h: 20,
+                    })
+                };
+                let mut nodes = vec![
+                    Node {
+                        name: says.into(),
+                        bounds: Some(RectI {
+                            x: 0,
+                            y: 0,
+                            w: WIDTH,
+                            h: HEIGHT,
+                        }),
+                        children: (2..=STATUS + ROWS).collect(),
+                        ..Node::new(1, Role::Window)
+                    },
+                    Node {
+                        name: "New note".into(),
+                        key: Some("notes.new".into()),
+                        states: States::ENABLED,
+                        bounds: at(10),
+                        actions: vec![1],
+                        ..Node::new(2, Role::Button)
+                    },
+                    Node {
+                        name: "Body".into(),
+                        key: Some("body".into()),
+                        value: Some(NodeValue::Text(format!("the text of {says}"))),
+                        bounds: at(40),
+                        ..Node::new(3, Role::MultilineTextInput)
+                    },
+                    Node {
+                        name: "ready".into(),
+                        key: Some("status".into()),
+                        bounds: at(70),
+                        ..Node::new(STATUS, Role::Label)
+                    },
+                ];
+                nodes.extend((1..=ROWS).map(|i| Node {
+                    name: format!("row {i}"),
+                    ..Node::new(STATUS + i, Role::ListItem)
+                }));
+                TreeApp {
+                    ring,
+                    tree: Mirror::from_tree(0, 1, nodes, None),
+                    strings: StringTable::default(),
+                    seq: 0,
+                    on: false,
+                    behind: true,
+                    bytes: 0,
+                    dropped: 0,
+                    snapshots: 0,
+                }
+            }
+
+            /// The tree with each node's name as `name` gives it.
+            fn renamed(&self, name: impl Fn(&Node) -> Option<String>) -> Mirror {
+                let nodes = self
+                    .tree
+                    .iter()
+                    .map(|n| Node {
+                        name: name(n).unwrap_or_else(|| n.name.clone()),
+                        ..n.clone()
+                    })
+                    .collect();
+                Mirror::from_tree(0, 1, nodes, None)
+            }
+
+            fn status(&mut self, name: &str) {
+                let next = self.renamed(|n| (n.id == STATUS).then(|| name.to_string()));
+                self.change(next);
+            }
+
+            /// The tree is `next` now: a diff, if one can be sent.
+            fn change(&mut self, next: Mirror) {
+                if self.on && !self.behind {
+                    let d = diff(&self.tree, &next, &mut self.strings);
+                    self.frame(&Body::Diff(d));
+                }
+                self.tree = next;
+            }
+
+            fn frame(&mut self, body: &Body) {
+                let f = encode_frame(self.seq + 1, self.seq, body);
+                self.bytes += f.len();
+                match self.ring.write(&f) {
+                    WriteOutcome::Written => self.seq += 1,
+                    _ => {
+                        self.dropped += 1;
+                        self.behind = true;
+                    }
+                }
+            }
+
+            /// A whole snapshot, each part tried until the consumer has made
+            /// room (for at most 10 s).
+            fn snapshot(&mut self) -> Result<(), String> {
+                let until = std::time::Instant::now() + Duration::from_secs(10);
+                let parts = self.tree.to_snapshot(&mut self.strings);
+                for f in encode_parts(self.seq + 1, &parts) {
+                    while !matches!(self.ring.write_part(&f), WriteOutcome::Written) {
+                        if std::time::Instant::now() >= until {
+                            return Err("nobody reads the ring".to_string());
+                        }
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    self.seq += 1;
+                }
+                self.snapshots += 1;
+                self.behind = false;
+                Ok(())
+            }
+        }
+
+        /// A window like an app's, with the tree of a `TreeApp` in its
+        /// scene's ring.
+        pub fn tree_provider(app: &str, title: &str, says: &str) -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap {
+                keep_invokes: true,
+                ..Pap::default()
+            };
+            let no = |what: &str| format!("no {what}");
+            let compositor: WlCompositor = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| no("wl_compositor"))?;
+            let shm: WlShm = globals.bind(&qh, 1..=1, ()).map_err(|_| no("wl_shm"))?;
+            let wm: XdgWmBase = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| no("xdg_wm_base"))?;
+            let provider: PlutosAgentProviderV1 = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| no("plutos_agent_provider_v1"))?;
+            let surface = compositor.create_surface(&qh, ());
+            let xdg = wm.get_xdg_surface(&surface, &qh, ());
+            let top = xdg.get_toplevel(&qh, ());
+            top.set_app_id(app.to_string());
+            top.set_title(title.to_string());
+            let scene = provider.get_scene(&surface, &qh, ());
+            scene.hello("text_delta,snapshot_parts".to_string());
+            let (ring, memfd, wake) =
+                RingProducer::create(DEFAULT_RING_BYTES).map_err(|e| format!("ring: {e}"))?;
+            scene.set_ring(memfd.as_fd(), wake.as_fd(), DEFAULT_RING_BYTES as u32);
+            surface.commit();
+            let Some(serial) = await_configure(&mut queue, &mut state)? else {
+                return Ok(());
+            };
+            xdg.ack_configure(serial);
+            let buf = buffer(&shm, &qh)?;
+            surface.attach(Some(&buf), 0, 0);
+            surface.damage_buffer(0, 0, WIDTH, HEIGHT);
+            surface.commit();
+            if !roundtrip(&mut queue, &mut state)? {
+                return Ok(());
+            }
+            emit("{\"mapped\":true}");
+
+            let mut t = TreeApp::new(ring, says);
+            let mut presses = 0;
+            let mut mute = false;
+            let rx = commands();
+            let commit = |t: &TreeApp| scene.commit((t.seq >> 32) as u32, t.seq as u32);
+            loop {
+                if let Some(on) = state.observed.take() {
+                    t.on = on;
+                    // Observed again: the whole tree again.
+                    t.behind = true;
+                }
+                if let Some(serial) = state.configure.take() {
+                    xdg.ack_configure(serial);
+                }
+                let mut show = false;
+                for payload in std::mem::take(&mut state.invokes) {
+                    let Ok(inv) = pb::Invoke::decode(payload.as_slice()) else {
+                        continue;
+                    };
+                    emit(&format!(
+                        "{{\"pressed\":{{\"node\":{},\"request\":{}}}}}",
+                        inv.node.unwrap_or(0),
+                        inv.request_id
+                    ));
+                    if mute {
+                        continue;
+                    }
+                    presses += 1;
+                    t.status(&format!("pressed {presses}"));
+                    t.frame(&Body::InvokeResult(pb::InvokeResult {
+                        request_id: inv.request_id,
+                        status: pb::InvokeStatus::Done as i32,
+                        result_seq: t.seq,
+                        ..Default::default()
+                    }));
+                    show = true;
+                }
+                while let Ok(cmd) = rx.try_recv() {
+                    let (verb, rest) = cmd.split_once(' ').unwrap_or((cmd.as_str(), ""));
+                    match verb {
+                        "rename" => {
+                            t.status(rest);
+                            show = true;
+                        }
+                        "rename-held" => {
+                            t.status(rest);
+                            commit(&t);
+                        }
+                        "show" => show = true,
+                        "mute" => mute = true,
+                        "flood" => {
+                            let want: usize = rest.parse().map_err(|_| "flood BYTES")?;
+                            (t.bytes, t.dropped, t.snapshots) = (0, 0, 0);
+                            let (mut sent, mut round) = (0, 0u64);
+                            while sent < want {
+                                round += 1;
+                                let before = t.bytes;
+                                let next = t.renamed(|n| {
+                                    (n.id > STATUS).then(|| {
+                                        format!("row {} {round:08} {}", n.id, "x".repeat(60))
+                                    })
+                                });
+                                t.change(next);
+                                // What a dropped frame would have been counts
+                                // too: the app did that much.
+                                sent += (t.bytes - before).max(4000);
+                                if t.behind && round.is_multiple_of(64) {
+                                    t.snapshot()?;
+                                }
+                                if round.is_multiple_of(16) {
+                                    commit(&t);
+                                    surface.commit();
+                                    if !roundtrip(&mut queue, &mut state)? {
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                            if t.behind {
+                                t.snapshot()?;
+                            }
+                            show = true;
+                            emit(&format!(
+                                "{{\"flooded\":{{\"bytes\":{sent},\"dropped\":{},\"snapshots\":{}}}}}",
+                                t.dropped, t.snapshots
+                            ));
+                        }
+                        "names" => {
+                            let names: Vec<String> =
+                                t.tree.iter().skip(1).map(|n| esc(&n.name)).collect();
+                            emit(&format!("{{\"names\":[{}]}}", names.join(",")));
+                        }
+                        _ => {
+                            emit(&format!("{{\"unknown\":{}}}", esc(&cmd)));
+                            continue;
+                        }
+                    }
+                    emit(&format!("{{\"done\":{}}}", esc(verb)));
+                }
+                if t.on && t.behind {
+                    t.snapshot()?;
+                    show = true;
+                }
+                if show {
+                    commit(&t);
+                    surface.commit();
+                }
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        pub fn flood(n: u32, hold: bool) -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let compositor: WlCompositor = globals
+                .bind(&qh, 1..=4, ())
+                .map_err(|_| "no wl_compositor".to_string())?;
+            let wm: XdgWmBase = globals
+                .bind(&qh, 1..=1, ())
+                .map_err(|_| "no xdg_wm_base".to_string())?;
+            let provider: PlutosAgentProviderV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_provider_v1".to_string()
+            })?;
+            let (_producer, ring, wake) =
+                RingProducer::create(DEFAULT_RING_BYTES).map_err(|e| format!("ring: {e}"))?;
+            let mut keep = Vec::new();
+            for i in 0..n {
+                let surface = compositor.create_surface(&qh, ());
+                let xdg = wm.get_xdg_surface(&surface, &qh, ());
+                let top = xdg.get_toplevel(&qh, ());
+                let scene = provider.get_scene(&surface, &qh, ());
+                scene.set_ring(ring.as_fd(), wake.as_fd(), DEFAULT_RING_BYTES as u32);
+                if !roundtrip(&mut queue, &mut state)? {
+                    emit(&format!("{{\"accepted\":{i}}}"));
+                    return Ok(());
+                }
+                keep.push((surface, xdg, top, scene));
+            }
+            emit(&format!("{{\"rings\":{n}}}"));
+            if !hold {
+                return Ok(());
+            }
+            loop {
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        }
+
+        pub fn consumer() -> Result<(), String> {
+            let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect: {e}"))?;
+            let (globals, mut queue) =
+                registry_queue_init::<Pap>(&conn).map_err(|e| format!("registry: {e}"))?;
+            let qh = queue.handle();
+            let mut state = Pap::default();
+            let consumer: PlutosAgentConsumerV1 = globals.bind(&qh, 1..=1, ()).map_err(|_| {
+                "this compositor does not offer plutos_agent_consumer_v1 (trusted socket only)"
+                    .to_string()
+            })?;
+            if !roundtrip(&mut queue, &mut state)? {
+                return Ok(());
+            }
+            emit("{\"bound\":true}");
+            let rx = commands();
+            loop {
+                while let Ok(cmd) = rx.try_recv() {
+                    let (verb, rest) = cmd.split_once(' ').unwrap_or((cmd.as_str(), ""));
+                    match verb {
+                        "features" => consumer.set_features(rest.to_string()),
+                        "subscribe" => state.handles.iter().for_each(|h| consumer.subscribe(h)),
+                        "unsubscribe" => state.handles.iter().for_each(|h| consumer.unsubscribe(h)),
+                        "invoke" => {
+                            let bytes = unhex(rest)?;
+                            state
+                                .handles
+                                .iter()
+                                .for_each(|h| consumer.invoke(h, bytes.clone()));
+                        }
+                        "invoke-n" => {
+                            let (n, hex) = rest.split_once(' ').ok_or("invoke-n N HEX")?;
+                            let n: usize = n.parse().map_err(|_| "invoke-n N HEX")?;
+                            let bytes = unhex(hex)?;
+                            for h in &state.handles {
+                                for _ in 0..n {
+                                    consumer.invoke(h, bytes.clone());
+                                }
+                            }
+                        }
+                        "invoke-sync-n" => {
+                            let n: u32 = rest.parse().map_err(|_| "invoke-sync-n N")?;
+                            for h in &state.handles {
+                                for i in 0..n {
+                                    consumer.invoke(h, i.to_le_bytes().to_vec());
+                                    conn.display().sync(&qh, i);
+                                }
+                            }
+                        }
+                        "invoke-bytes" => {
+                            let n: usize = rest.parse().map_err(|_| "invoke-bytes N")?;
+                            state
+                                .handles
+                                .iter()
+                                .for_each(|h| consumer.invoke(h, vec![0x5a; n]));
+                        }
+                        _ => {
+                            emit(&format!("{{\"unknown\":{}}}", esc(&cmd)));
+                            continue;
+                        }
+                    }
+                    if !roundtrip(&mut queue, &mut state)? {
+                        return Ok(());
+                    }
+                    emit(&format!("{{\"done\":{}}}", esc(verb)));
+                }
+                if !roundtrip(&mut queue, &mut state)? {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    }
+
+    pub fn run() {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let result = match args.first().map(String::as_str) {
+            Some("toplevels") => toplevels(),
+            Some("activity") => activity(true),
+            Some("last") => activity(false),
+            Some("vptr-move") => (|| {
+                let x = num(args.get(1), "X")?;
+                let y = num(args.get(2), "Y")?;
+                let w = if args.len() > 3 { num(args.get(3), "W")? } else { 1440 };
+                let h = if args.len() > 4 { num(args.get(4), "H")? } else { 900 };
+                vptr_move(x, y, w, h)
+            })(),
+            Some("vptr-hold") => clean_arg(&args[1..]).and_then(vptr_hold),
+            Some("vkbd-hold") => (|| {
+                let code = num(args.get(1), "KEYCODE")?;
+                vkbd_hold(code, clean_arg(&args[2.min(args.len())..])?)
+            })(),
+            Some("shell-action") | Some("shell-action-stale") | Some("shell-action-not-window") => (|| {
+                let app = args.get(1).ok_or("APP_ID is missing")?;
+                let action = num(args.get(2), "ACTION")?;
+                let target = match args[0].as_str() {
+                    "shell-action-stale" => Target::Closed,
+                    "shell-action-not-window" => Target::NotAWindow,
+                    _ => Target::Live,
+                };
+                shell_action(app, action, target)
+            })(),
+            Some("globals") => globals_list(),
+            Some("sandbox-socket") => args
+                .get(1)
+                .ok_or_else(|| "PATH is missing".to_string())
+                .and_then(|p| sandbox_socket(p)),
+            Some("pap-provider") => args
+                .get(1)
+                .ok_or_else(|| "APP_ID is missing".to_string())
+                .and_then(|a| pap::provider(a, args.get(2).map_or("good", String::as_str))),
+            Some("pap-tree-provider") => match args.as_slice() {
+                [_, app, title, says] => pap::tree_provider(app, title, says),
+                _ => Err("pap-tree-provider needs APP_ID TITLE SAYS".to_string()),
+            },
+            Some("pap-consumer") => pap::consumer(),
+            Some("pap-admin") => pap::admin(),
+            Some("pap-layer") => args
+                .get(1)
+                .ok_or_else(|| "NAMESPACE is missing".to_string())
+                .and_then(|n| pap::layer(n, args.get(2).map_or("", String::as_str))),
+            Some("pap-lock") => pap::lock(),
+            Some("pap-flood") => num(args.get(1), "N")
+                .and_then(|n| pap::flood(n, args.get(2).is_some_and(|a| a == "hold"))),
+            _ => Err("usage: probe toplevels | activity | last | vptr-move X Y [W H] | vptr-hold [clean MS] | vkbd-hold KEYCODE [clean MS] | shell-action APP_ID ACTION | shell-action-stale APP_ID ACTION | shell-action-not-window APP_ID ACTION | globals | sandbox-socket PATH | pap-provider APP_ID [RING] | pap-tree-provider APP_ID TITLE SAYS | pap-consumer | pap-admin | pap-layer NAMESPACE [again|early-again] | pap-lock | pap-flood N [hold]".to_string()),
+        };
+        if let Err(e) = result {
+            eprintln!("probe: {e}");
+            std::process::exit(1);
+        }
+    }
+}

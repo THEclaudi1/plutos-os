@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Plutos's own document types (shared-mime-info). Installed to
+     /usr/share/mime/packages/pikko-mime.xml; update-mime-database runs from the
+     package's trigger. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-pikko-doc">
+    <comment>Plutos document</comment>
+    <glob pattern="*.pikkodoc"/>
+    <icon name="x-office-document"/>
+  </mime-type>
+  <mime-type type="application/x-pikko-sheet">
+    <comment>Plutos spreadsheet</comment>
+    <glob pattern="*.pikkosheet"/>
+    <icon name="x-office-spreadsheet"/>
+  </mime-type>
+  <mime-type type="application/x-pikko-slides">
+    <comment>Plutos presentation</comment>
+    <glob pattern="*.pikkoslides"/>
+    <icon name="x-office-presentation"/>
+  </mime-type>
+</mime-info>

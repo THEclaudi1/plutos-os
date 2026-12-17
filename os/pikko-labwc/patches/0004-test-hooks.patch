@@ -1,0 +1,284 @@
+Subject: test-only hook: inject hardware input events and read held-input state
+
+Built only with -Dpikko_test_hooks=true (default false), and listens only when
+PIKKO_LABWC_TEST_SOCK is set. Lines `hw key`, `hw motion`, `hw button` run the
+same pikko_activity_note() call the libinput handlers use; `state` answers
+{"last_hw_ms":N,"vbuttons_down":N,"vkeys_down":N}. The shipped build contains
+none of this code.
+
+--- a/include/pikko-test-hooks.h
++++ b/include/pikko-test-hooks.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#ifndef LABWC_PIKKO_TEST_HOOKS_H
++#define LABWC_PIKKO_TEST_HOOKS_H
++
++struct server;
++
++/*
++ * Test builds only (meson -Dpikko_test_hooks=true). When the environment
++ * names a socket path, labwc listens there for the rig's test commands:
++ *   hw key | hw motion | hw button   run the same pikko_activity_note() call
++ *                                    the libinput handlers use
++ *   state                            one JSON line with last_hw_ms,
++ *                                    vbuttons_down and vkeys_down
++ */
++void pikko_test_hooks_create(struct server *server);
++
++#endif /* LABWC_PIKKO_TEST_HOOKS_H */
+--- a/meson.build
++++ b/meson.build
+@@ -19,6 +19,10 @@
+ 
+ cc = meson.get_compiler('c')
+ 
++if get_option('pikko_test_hooks')
++  add_project_arguments('-DPIKKO_TEST_HOOKS=1', language: 'c')
++endif
++
+ add_project_arguments(cc.get_supported_arguments([
+   '-Wundef',
+   '-Wlogical-op',
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -6,3 +6,4 @@
+ option('static_analyzer', type: 'feature', value: 'disabled', description: 'Run gcc static analyzer')
+ option('test', type: 'feature', value: 'disabled', description: 'Run tests')
+ option('sections', type: 'feature', value: 'disabled', description: 'Show unused functions')
++option('pikko_test_hooks', type: 'boolean', value: false, description: 'Pikko: test-only socket that injects hardware-input events (never for shipped builds)')
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -34,6 +34,10 @@
+   'xdg-popup.c',
+ )
+ 
++if get_option('pikko_test_hooks')
++  labwc_sources += files('pikko-test-hooks.c')
++endif
++
+ if have_xwayland
+   labwc_sources += files(
+     'xwayland.c',
+--- a/src/pikko-test-hooks.c
++++ b/src/pikko-test-hooks.c
+@@ -0,0 +1,199 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * Compiled only with -Dpikko_test_hooks=true. The shipped build has none of
++ * this code and none of these strings.
++ */
++#define _GNU_SOURCE
++#include "pikko-test-hooks.h"
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <wayland-server-core.h>
++#include <wlr/types/wlr_seat.h>
++#include <wlr/util/log.h>
++#include "common/mem.h"
++#include "input/key-state.h"
++#include "labwc.h"
++#include "protocols/pikko-input-activity.h"
++
++struct hook_server {
++	struct server *server;
++	int fd;
++	char *path;
++	struct wl_event_source *source;
++	struct wl_listener display_destroy;
++};
++
++struct hook_client {
++	struct hook_server *hs;
++	int fd;
++	struct wl_event_source *source;
++	size_t len;
++	char buf[256];
++};
++
++static void
++reply(int fd, const char *text)
++{
++	size_t len = strlen(text);
++	while (len > 0) {
++		ssize_t n = write(fd, text, len);
++		if (n < 0 && errno == EINTR) {
++			continue;
++		}
++		if (n <= 0) {
++			return;
++		}
++		text += n;
++		len -= (size_t)n;
++	}
++}
++
++static void
++run_command(struct hook_client *c, const char *line)
++{
++	struct server *server = c->hs->server;
++	if (!strcmp(line, "hw key")) {
++		pikko_activity_note(PIKKO_ACTIVITY_KEY);
++	} else if (!strcmp(line, "hw motion")) {
++		pikko_activity_note(PIKKO_ACTIVITY_MOTION);
++	} else if (!strcmp(line, "hw button")) {
++		pikko_activity_note(PIKKO_ACTIVITY_BUTTON);
++	} else if (!strcmp(line, "state")) {
++		/*
++		 * Pointer buttons the seat believes are down, and keys the
++		 * compositor forwarded to clients and has not seen released.
++		 */
++		key_state_pressed_sent_keycodes();
++		char out[128];
++		snprintf(out, sizeof(out),
++			"{\"last_hw_ms\":%llu,\"vbuttons_down\":%zu,\"vkeys_down\":%d}\n",
++			(unsigned long long)pikko_activity_last_ms(),
++			server->seat.seat->pointer_state.button_count,
++			key_state_nr_pressed_sent_keycodes());
++		reply(c->fd, out);
++	} else {
++		reply(c->fd, "{\"error\":\"unknown command\"}\n");
++	}
++}
++
++static void
++client_close(struct hook_client *c)
++{
++	wl_event_source_remove(c->source);
++	close(c->fd);
++	free(c);
++}
++
++static int
++handle_client(int fd, uint32_t mask, void *data)
++{
++	struct hook_client *c = data;
++	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
++		/* Commands already sent are still readable below. */
++		mask |= WL_EVENT_READABLE;
++	}
++	if (!(mask & WL_EVENT_READABLE)) {
++		return 0;
++	}
++	ssize_t n = read(fd, c->buf + c->len, sizeof(c->buf) - 1 - c->len);
++	if (n < 0 && (errno == EAGAIN || errno == EINTR)) {
++		return 0;
++	}
++	if (n <= 0) {
++		client_close(c);
++		return 0;
++	}
++	c->len += (size_t)n;
++	c->buf[c->len] = '\0';
++	char *start = c->buf;
++	char *nl;
++	while ((nl = strchr(start, '\n'))) {
++		*nl = '\0';
++		if (nl > start && nl[-1] == '\r') {
++			nl[-1] = '\0';
++		}
++		run_command(c, start);
++		start = nl + 1;
++	}
++	c->len = strlen(start);
++	memmove(c->buf, start, c->len + 1);
++	if (c->len == sizeof(c->buf) - 1) {
++		/* A line this long is not a command. */
++		client_close(c);
++	}
++	return 0;
++}
++
++static int
++handle_accept(int fd, uint32_t mask, void *data)
++{
++	struct hook_server *hs = data;
++	int cfd = accept4(fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
++	if (cfd < 0) {
++		return 0;
++	}
++	struct hook_client *c = znew(*c);
++	c->hs = hs;
++	c->fd = cfd;
++	c->source = wl_event_loop_add_fd(hs->server->wl_event_loop, cfd,
++		WL_EVENT_READABLE, handle_client, c);
++	if (!c->source) {
++		close(cfd);
++		free(c);
++	}
++	return 0;
++}
++
++static void
++handle_display_destroy(struct wl_listener *listener, void *data)
++{
++	struct hook_server *hs = wl_container_of(listener, hs, display_destroy);
++	wl_list_remove(&hs->display_destroy.link);
++	wl_event_source_remove(hs->source);
++	close(hs->fd);
++	unlink(hs->path);
++}
++
++void
++pikko_test_hooks_create(struct server *server)
++{
++	const char *path = getenv("PIKKO_LABWC_TEST_SOCK");
++	if (!path || !*path) {
++		return;
++	}
++	struct sockaddr_un addr = { .sun_family = AF_UNIX };
++	if (strlen(path) >= sizeof(addr.sun_path)) {
++		wlr_log(WLR_ERROR, "PIKKO_LABWC_TEST_SOCK: path too long");
++		exit(EXIT_FAILURE);
++	}
++	strcpy(addr.sun_path, path);
++	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++	if (fd < 0) {
++		wlr_log_errno(WLR_ERROR, "PIKKO_LABWC_TEST_SOCK: socket");
++		exit(EXIT_FAILURE);
++	}
++	unlink(path);
++	mode_t old = umask(0177);
++	int rc = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
++	umask(old);
++	if (rc < 0 || listen(fd, 4) < 0) {
++		wlr_log_errno(WLR_ERROR, "PIKKO_LABWC_TEST_SOCK %s: cannot listen", path);
++		exit(EXIT_FAILURE);
++	}
++	struct hook_server *hs = znew(*hs);
++	hs->server = server;
++	hs->fd = fd;
++	hs->path = xstrdup(path);
++	hs->source = wl_event_loop_add_fd(server->wl_event_loop, fd,
++		WL_EVENT_READABLE, handle_accept, hs);
++	hs->display_destroy.notify = handle_display_destroy;
++	wl_display_add_destroy_listener(server->wl_display, &hs->display_destroy);
++	wlr_log(WLR_INFO, "test hook socket at %s", path);
++}
+--- a/src/server.c
++++ b/src/server.c
+@@ -58,6 +58,7 @@
+ #include "idle.h"
+ #include "input/keyboard.h"
+ #include "labwc.h"
++#include "pikko-test-hooks.h"
+ #include "protocols/pikko-input-activity.h"
+ #include "protocols/pikko-toplevel-info.h"
+ #include "layers.h"
+@@ -677,6 +678,10 @@
+ 	/* Pikko: only clients without a security context can bind it. */
+ 	pikko_toplevel_info_create(server);
+ 	pikko_input_activity_create(server);
++#ifdef PIKKO_TEST_HOOKS
++	/* Test builds only: PIKKO_LABWC_TEST_SOCK opens the rig's command socket. */
++	pikko_test_hooks_create(server);
++#endif
+ 
+ 	server->relative_pointer_manager = wlr_relative_pointer_manager_v1_create(
+ 		server->wl_display);

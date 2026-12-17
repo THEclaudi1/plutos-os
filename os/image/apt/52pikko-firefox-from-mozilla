@@ -1,0 +1,7 @@
+// Installed by pikko-os-image: unattended-upgrades also installs Firefox
+// updates from Mozilla's apt repository. Origin and Codename are copied from
+// https://packages.mozilla.org/apt/dists/mozilla/Release (checked by
+// os/docker/image-tests/t_identity.sh).
+Unattended-Upgrade::Origins-Pattern {
+	"origin=namespaces/moz-fx-productdelivery-pr-38b5/repositories/mozilla,codename=mozilla";
+};

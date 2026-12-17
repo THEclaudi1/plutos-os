@@ -1,0 +1,46 @@
+#!/bin/sh
+# Waits for a real sign that this start works, then exits 0; exits 1 if none comes in time.
+# Installed as /usr/libexec/pikko/pikko-boot-ok-wait, run by pikko-boot-ok.service before
+# `pikko-snapup confirm`. "greetd is active" is not enough (greetd stays up while its greeter
+# crashes and is started again), so one of these must hold:
+#   - a person has signed in: a logind session of class "user" is active; or
+#   - the sign-in screen is stable: greetd has run for 60 s with no restart, and one of its
+#     child processes (the greeter, or the worker of a session) has itself lived 60 s.
+# A greeter that crash-loops never has a 60-second child, so it never confirms.
+# PIKKO_BOOT_OK_MAX (seconds, default 240) bounds the wait: the boot guard timer, 5 minutes
+# after power-on, decides what to do with a start that never confirms.
+set -u
+need=60
+max=${PIKKO_BOOT_OK_MAX:-240}
+
+user_session() {
+  loginctl list-sessions --no-legend 2>/dev/null | while read -r id _; do
+    [ -n "$id" ] || continue
+    c=$(loginctl show-session "$id" -p Class --value 2>/dev/null)
+    s=$(loginctl show-session "$id" -p State --value 2>/dev/null)
+    if [ "$c" = user ] && { [ "$s" = active ] || [ "$s" = online ]; }; then echo yes; break; fi
+  done | grep -q yes
+}
+
+stable_greeter() {
+  [ "$(systemctl show -p ActiveState --value greetd.service 2>/dev/null)" = active ] || return 1
+  [ "$(systemctl show -p NRestarts --value greetd.service 2>/dev/null)" = 0 ] || return 1
+  main=$(systemctl show -p MainPID --value greetd.service 2>/dev/null)
+  [ -n "$main" ] && [ "$main" != 0 ] || return 1
+  up=$(ps -o etimes= -p "$main" 2>/dev/null | tr -d ' ')
+  [ -n "$up" ] && [ "$up" -ge "$need" ] || return 1
+  for c in $(pgrep -P "$main" 2>/dev/null); do
+    t=$(ps -o etimes= -p "$c" 2>/dev/null | tr -d ' ')
+    [ -n "$t" ] && [ "$t" -ge "$need" ] && return 0
+  done
+  return 1
+}
+
+waited=0
+while [ "$waited" -le "$max" ]; do
+  if user_session || stable_greeter; then exit 0; fi
+  sleep 5
+  waited=$((waited + 5))
+done
+echo "pikko-boot-ok-wait: no sign-in screen or session stayed up for ${need}s; not confirming this start" >&2
+exit 1

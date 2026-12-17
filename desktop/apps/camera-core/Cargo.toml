@@ -1,0 +1,32 @@
+[package]
+name = "pikko-camera-core"
+description = "Plutos Camera: document scan geometry and PDF assembly (GTK-free)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+imageproc = { version = "0.25", default-features = false }
+thiserror = "2"
+gstreamer = { version = "0.25", optional = true }
+gstreamer-app = { version = "0.25", optional = true }
+gtk4 = { workspace = true, optional = true }
+ashpd = { version = "0.14.3", optional = true, features = ["camera"] }
+async-channel = { version = "2.5", optional = true }
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+
+[features]
+# `capture`: GStreamer pipelines (preview, JPEG, WebM) and the camera portal.
+# Needs the GStreamer and GTK development packages, so macOS skips it; the rig
+# builds it.
+capture = [
+    "dep:gstreamer", "dep:gstreamer-app", "dep:gtk4", "dep:ashpd",
+    "dep:async-channel", "dep:async-trait", "dep:chrono",
+]
+
+[dev-dependencies]
+tempfile = "3"

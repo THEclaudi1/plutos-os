@@ -1,0 +1,11 @@
+# Packages `apt-get -y remove` is given when the person accepts "Remove the old Ubuntu
+# desktop" (offered 30 days after converting). One name per line. Everything else that
+# apt takes along is only reachable through these; the simulation in
+# os/docker/convert-tests/t_removal.sh must never list pikko-*, gnome-keyring, firefox,
+# libreoffice-*, gsettings-desktop-schemas, nautilus or gnome-text-editor.
+gdm3
+gnome-shell
+ubuntu-session
+gnome-session-bin
+gnome-session-common
+gnome-shell-ubuntu-extensions

@@ -1,0 +1,55 @@
+# Plutos OS GRUB theme.
+# Tokens: ink #16141A background; mist #F4E6D2 unselected; coral #C98E62 bar
+# with ink text for the selected entry. Inter for the menu and countdown
+# (the menu has no title, so no heading face is built in).
+title-text: ""
+desktop-image: "background.png"
+desktop-image-scale-method: "stretch"
+desktop-color: "#16141A"
+terminal-font: "Inter Regular 16"
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+
+# The mark, top centre.
++ image {
+    left = 50%-48
+    top = 8%
+    width = 96
+    height = 96
+    file = "logo.png"
+}
+
++ boot_menu {
+    left = 30%
+    top = 35%
+    width = 40%
+    height = 40%
+    item_font = "Inter Regular 16"
+    selected_item_font = "Inter Regular 16"
+    item_color = "#F4E6D2"
+    selected_item_color = "#16141A"
+    icon_width = 32
+    icon_height = 32
+    item_icon_space = 14
+    item_height = 36
+    item_padding = 12
+    item_spacing = 8
+    selected_item_pixmap_style = "select_*.png"
+    scrollbar = false
+}
+
+# Countdown (the boot_menu timeout), Inter.
++ label {
+    id = "__timeout__"
+    left = 30%
+    top = 85%
+    width = 40%
+    height = 24
+    align = "center"
+    font = "Inter Regular 16"
+    color = "#F4E6D2"
+    text = "Starting in %d seconds"
+}

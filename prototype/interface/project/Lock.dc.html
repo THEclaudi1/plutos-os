@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pikko OS lock screen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.55);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.14)}
+button:focus-visible,input:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+</style>
+</helmet>
+<div style="width: 1440px; height: 900px; position: relative; overflow: hidden; font-family: Inter, system-ui, sans-serif; color: #F4F7FA; background: #0B1E2B">
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0B1E2B 0%, #1C4253 42%, #B67B6A 76%, #E9B98F 100%)"></div>
+  <div aria-hidden="true" style="position: absolute; left: 980px; top: 520px; width: 200px; height: 200px; border-radius: 50%; background: #FFE2BE; opacity: 0.7"></div>
+  <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#365562"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#1F3D49"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#102631"></path></svg>
+
+  <div style="position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding-top: 96px; gap: 8px">
+    <span style="font-size: 18px; font-weight: 500; letter-spacing: 0.02em">Friday, 27 November</span>
+    <span style="font-family: Sora, sans-serif; font-weight: 300; font-size: 168px; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums">7:02</span>
+
+    <div class="glass" style="margin-top: 36px; width: 520px; border-radius: 22px; padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+      <span style="font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #CFDCE6">While you slept</span>
+      <div style="display: flex; gap: 12px; align-items: flex-start">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #9FD3FF; margin-top: 7px; flex: none"></span>
+        <span style="font-size: 15px">3 updates installed. Nothing needs a restart.</span>
+      </div>
+      <div style="display: flex; gap: 12px; align-items: flex-start">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #FF8A66; margin-top: 7px; flex: none"></span>
+        <span style="font-size: 15px">Your bakery slides are 3 of 5 done. Want to finish them after breakfast?</span>
+      </div>
+      <div style="display: flex; gap: 12px; align-items: flex-start">
+        <span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 50%; background: #CFDCE6; margin-top: 7px; flex: none"></span>
+        <span style="font-size: 15px">Rain from 4 pm. School pickup is at 3:30.</span>
+      </div>
+    </div>
+  </div>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 40px; display: flex; flex-direction: column; align-items: center; gap: 16px">
+    <form class="glass" style="display: flex; align-items: center; gap: 10px; width: 440px; border-radius: 18px; padding: 6px 6px 6px 16px">
+      <label for="lockAsk" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">Ask without unlocking</label>
+      <input id="lockAsk" type="text" placeholder="Ask without unlocking: “set an alarm for 3:15”" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: #F4F7FA; font: 400 15px Inter, sans-serif; min-height: 40px">
+      <button type="button" aria-label="Speak instead" style="width: 40px; height: 40px; border-radius: 12px; border: 0; background: rgba(255,255,255,.1); color: #F4F7FA; display: inline-flex; align-items: center; justify-content: center; cursor: pointer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+    </form>
+    <span style="font-size: 13px; color: #E6EEF3">Locked: only alarms, timers, weather and music work here. Look at the camera to unlock.</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,187 @@
+//! Settings' AI & privacy page: the replies of the `Ai*` calls and the few
+//! types they carry. Nothing here holds a key, a prompt or an answer: the key
+//! row only says whether one is saved, and the cloud log holds the time, the
+//! model's name and the cost of each call.
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+/// How much freedom the assistant has for one kind of action. `UserOnly`
+/// actions are shown but never changed from the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiTier {
+    JustDoesIt,
+    AsksFirst,
+    Off,
+    UserOnly,
+}
+
+/// The three tiers the page offers. There is no "always allow" and no way to
+/// move an action to `UserOnly`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiTierChoice {
+    JustDoesIt,
+    AsksFirst,
+    Off,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiTone {
+    Brief,
+    Chatty,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiFormality {
+    Friendly,
+    Formal,
+}
+
+/// Whether a note may be sent to the cloud when Summarise is pressed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiNotesCloud {
+    /// Not chosen yet: Summarise asks first and sends nothing until answered.
+    Ask,
+    Allow,
+    Never,
+}
+
+/// One saved choice to change. The spending limit is in whole dollars; the
+/// cloud folders have their own calls (a folder is only ever picked in the
+/// host's own chooser).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiPrefChoice {
+    CloudModel(String),
+    SpendCapUsd(u32),
+    Tone(AiTone),
+    Formality(AiFormality),
+    AssistantName(String),
+    WindowSort(bool),
+    ShowMeHow(bool),
+    NotesCloud(AiNotesCloud),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiStatusView {
+    pub device_only: bool,
+    /// Whether a cloud key is saved. Never the key.
+    pub cloud_configured: bool,
+    /// Whether the on-device model is there (`local_model` in agentd's
+    /// feature list).
+    pub local_model: bool,
+    /// Why the assistant is in safe mode, when it is.
+    pub safe_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiPrefsView {
+    pub cloud_model: String,
+    pub tone: AiTone,
+    pub formality: AiFormality,
+    pub assistant_name: String,
+    pub window_sort: bool,
+    pub show_me_how: bool,
+    /// May a note be sent to the cloud for a summary?
+    pub notes_cloud: AiNotesCloud,
+    /// The folders the assistant may send to the cloud, as saved.
+    pub cloud_folders: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiSpendView {
+    /// This month's cloud spend, in whole cents.
+    pub month_cents: u32,
+    /// The monthly limit, in whole dollars.
+    pub cap_usd: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiTierView {
+    pub action: String,
+    pub tier: AiTier,
+}
+
+/// The reply to `AiOverview`: everything the page shows, in one answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiOverviewReply {
+    pub status: AiStatusView,
+    pub prefs: AiPrefsView,
+    pub spend: AiSpendView,
+    pub tiers: Vec<AiTierView>,
+}
+
+/// The reply to `AiSetKey`: only whether it was saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiKeyReply {
+    pub saved: bool,
+}
+
+/// One cloud call in the log. Never the prompt or the answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiCloudLogItem {
+    /// Seconds since the Unix epoch.
+    #[ts(type = "number")]
+    pub at_unix: i64,
+    pub model: String,
+    pub cost_cents: u32,
+}
+
+/// The reply to `AiPrivacyDashboard`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiPrivacyReply {
+    pub cloud_log: Vec<AiCloudLogItem>,
+    /// Names of the apps using the camera right now.
+    pub camera_in_use: Vec<String>,
+    /// Names of the apps recording sound right now.
+    pub mic_in_use: Vec<String>,
+}
+
+/// An installed app the person may add to the never-show list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiAppChoice {
+    pub id: String,
+    pub name: String,
+}
+
+/// The reply to `AiNeverShowList` and `AiNeverShowSet`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct AiNeverShowReply {
+    /// The built-in apps, by name: always hidden, never removable.
+    pub defaults: Vec<String>,
+    /// The apps the person added.
+    pub mine: Vec<AiAppChoice>,
+    /// The installed apps that can be added.
+    pub installed: Vec<AiAppChoice>,
+}
+
+/// What agentd told the page. One event per agentd event; the page lists the
+/// overview again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum AiEvent {
+    DeviceOnly { on: bool },
+    Changed,
+}

@@ -1,0 +1,17 @@
+# TEMPORARY (live preview): build-iso.sh --preview installs packages.list without
+# pikko-os, plus these. pikko-os is left out because milestone 1's real packages
+# carry their own versions (pikko 0.3.0-1, pikko-desktop 0.1.0-1), and pikko-os
+# depends on one version for all (R6).
+pikko
+pikko-desktop
+pikko-convert
+pikko-branding # the real one from the sign-in track when the debs include it, else Task 1's stub
+# pikko-desktop's Recommends (installs use --no-install-recommends)
+upower
+foot
+# so the session runs in a virtual machine and on plain hardware: the session bus,
+# Mesa's drivers (software rendering when there is no GPU driver), icons and the cursor
+dbus-user-session
+libgl1-mesa-dri
+libegl-mesa0
+adwaita-icon-theme

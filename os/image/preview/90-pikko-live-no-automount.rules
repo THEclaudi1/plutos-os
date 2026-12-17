@@ -1,0 +1,15 @@
+# TEMPORARY (live preview): Task 19 Part A replaces this with
+# os/live/udev/90-pikko-live-no-automount.rules and its test (t_live_untouched.sh).
+# Live session only (the preview image never runs installed): the computer's own
+# disks are never offered for mounting, and nothing activates swap on them. Only
+# USB disks (the stick itself, a stick the user plugs in) and optical drives stay
+# visible to udisks.
+SUBSYSTEM!="block", GOTO="pikko_live_end"
+KERNEL=="loop*|ram*|zram*|sr*", GOTO="pikko_live_end"
+ENV{ID_BUS}=="usb", GOTO="pikko_live_end"
+ENV{UDISKS_IGNORE}="1"
+ENV{UDISKS_AUTO}="0"
+ENV{UDISKS_SYSTEM}="1"
+# A swap partition on an internal disk never becomes ready for systemd's swap units.
+ENV{ID_FS_TYPE}=="swap", ENV{SYSTEMD_READY}="0"
+LABEL="pikko_live_end"

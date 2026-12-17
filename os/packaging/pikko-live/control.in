@@ -1,0 +1,12 @@
+Package: pikko-live
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Pikko OS <noreply@invalid.example>
+Section: admin
+Priority: optional
+Depends: calamares, qt6-wayland, qml6-module-qtquick-layouts, qml6-module-qtquick-controls, qml6-module-qtcore, pikko-system (= @VERSION@), pciutils, avahi-utils, libinput-tools, ntfs-3g, cryptsetup, btrfs-progs, dosfstools, e2fsprogs, efibootmgr, smartmontools, fwupd, ubuntu-drivers-common, squashfs-tools, @SHLIBS@
+Description: Plutos OS live session, installer and hardware check
+ Only for the Plutos OS image: the hardware check (pikko-hwcheck), the installer's
+ command line (pikko-install), its Calamares settings and branding, and the
+ live-session files.
+ Installing it changes nothing about the running desktop.

@@ -1,0 +1,48 @@
+[package]
+name = "pikko-lock"
+description = "Plutos's lock screen: session-lock windows, PAM unlock and the locked hint."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: org.pikkoos.LockTest1, the fake monitor FIFO
+# and PIKKO_LOCK_PAM_SERVICE.
+test-hooks = ["pikko-web-host/test-hooks"]
+
+[dependencies]
+pikko-auth = { path = "../auth" }
+pikko-bridge = { path = "../bridge" }
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-login = { path = "../login" }
+pikko-shell-core = { path = "../shell-core" }
+pikko-signin-core = { path = "../signin-core" }
+pikko-web-host = { path = "../web-host" }
+async-channel = "2"
+chrono.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gio = "~0.22"
+gtk4.workspace = true
+gtk4-session-lock.workspace = true
+rustix = { version = "1", features = ["process"] }
+secrecy.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "time"] }
+webkit6.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+uuid = "~1.29"
+
+# Packaged inside pikko-greeter (desktop/greeter/Cargo.toml [package.metadata.deb]).
+
+[lib]
+name = "pikko_lock"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-lock"
+path = "src/main.rs"

@@ -1,0 +1,6 @@
+{"blockdevices":[
+ {"name":"loop0","type":"loop","size":"60M","rm":false,"rota":false},
+ {"name":"sda","type":"disk","size":"14.9G","rm":true,"rota":false},
+ {"name":"nvme0n1","type":"disk","size":"476.9G","rm":false,"rota":false,
+  "children":[{"name":"nvme0n1p1","type":"part","size":"260M","rm":false,"rota":false}]}
+]}

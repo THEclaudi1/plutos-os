@@ -1,0 +1,38 @@
+.testpage {
+  position: fixed;
+  inset: 0;
+  background: var(--peach);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.testpage.ready {
+  background: var(--ink);
+  color: var(--mist);
+}
+.testpage.failed {
+  background: var(--coral);
+}
+.testpage-label {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+}
+.testpage-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+/* The slot probe's decoy sits away from where the native entry goes. */
+.testpage-decoy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 120px;
+}

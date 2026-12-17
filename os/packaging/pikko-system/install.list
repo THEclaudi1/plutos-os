@@ -1,0 +1,50 @@
+# <built path, relative to os/> <installed path> <mode>
+# Every later task that adds a program, unit or data file for pikko-system appends
+# its line here (plan Task 48).
+packaging/pikko-system/README usr/share/doc/pikko-system/README 644
+../core/packaging/copyright usr/share/doc/pikko-system/copyright 644
+../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-system/THIRD-PARTY-NOTICES.txt 644
+target/release/pikko-bootctl usr/bin/pikko-bootctl 755
+packaging/pikko-os/org.pikkoos.bootctl.policy usr/share/polkit-1/actions/org.pikkoos.bootctl.policy 644
+# Settings' update channel and "Update now" run `pkexec /usr/bin/pikko updates ...`.
+packaging/pikko-os/org.pikkoos.updates.policy usr/share/polkit-1/actions/org.pikkoos.updates.policy 644
+target/release/pikko-recovery usr/bin/pikko-recovery 755
+recovery/data/pikko-recovery.target usr/lib/systemd/system/pikko-recovery.target 644
+recovery/data/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.service 644
+/usr/lib/systemd/system/pikko-recovery.service usr/lib/systemd/system/pikko-recovery.target.wants/pikko-recovery.service link
+# Updates (SP6): prepare in a snapshot, try once, fall back (the GRUB side is os/install/src/boot/grub.rs).
+target/release/pikko-snapup usr/bin/pikko-snapup 755
+target/release/pikko-snapup-tonight usr/libexec/pikko-snapup-tonight 755
+snapup/data/org.pikkoos.snapup.policy usr/share/polkit-1/actions/org.pikkoos.snapup.policy 644
+snapup/data/pikko-watchdog.conf usr/lib/systemd/system.conf.d/pikko-watchdog.conf 644
+snapup/data/pikko-snapup.service usr/lib/systemd/system/pikko-snapup.service 644
+snapup/data/pikko-snapup.timer usr/lib/systemd/system/pikko-snapup.timer 644
+snapup/data/pikko-snapup-restart.service usr/lib/systemd/system/pikko-snapup-restart.service 644
+snapup/data/pikko-snapup-restart.timer usr/lib/systemd/system/pikko-snapup-restart.timer 644
+snapup/data/pikko-boot-guard.service usr/lib/systemd/system/pikko-boot-guard.service 644
+snapup/data/pikko-boot-guard.timer usr/lib/systemd/system/pikko-boot-guard.timer 644
+snapup/data/pikko-boot-ok.service usr/lib/systemd/system/pikko-boot-ok.service 644
+snapup/data/pikko-clean-shutdown.service usr/lib/systemd/system/pikko-clean-shutdown.service 644
+snapup/data/pikko-boot-note.service usr/lib/systemd/user/pikko-boot-note.service 644
+/usr/lib/systemd/system/pikko-snapup.timer usr/lib/systemd/system/timers.target.wants/pikko-snapup.timer link
+/usr/lib/systemd/system/pikko-snapup-restart.timer usr/lib/systemd/system/timers.target.wants/pikko-snapup-restart.timer link
+/usr/lib/systemd/system/pikko-boot-guard.timer usr/lib/systemd/system/timers.target.wants/pikko-boot-guard.timer link
+/usr/lib/systemd/system/pikko-boot-ok.service usr/lib/systemd/system/graphical.target.wants/pikko-boot-ok.service link
+/usr/lib/systemd/system/pikko-clean-shutdown.service usr/lib/systemd/system/sysinit.target.wants/pikko-clean-shutdown.service link
+/usr/lib/systemd/user/pikko-boot-note.service usr/lib/systemd/user/pikko-session.target.wants/pikko-boot-note.service link
+# First-boot import (the shell runs it from /usr/libexec/pikko/pikko-import) and the USB maker.
+target/release/pikko-import usr/libexec/pikko/pikko-import 755
+target/release/pikko-usb usr/bin/pikko-usb 755
+# Keep /boot/roots/<running root> current when apt installs or removes a kernel.
+snapup/data/pikko-roots-kernel-hook etc/kernel/postinst.d/zz-pikko-roots 755
+snapup/data/pikko-roots-kernel-hook etc/kernel/postrm.d/zz-pikko-roots 755
+# A real health signal before an update is confirmed (replaces "greetd is active after 20 s").
+snapup/data/pikko-boot-ok-wait usr/libexec/pikko/pikko-boot-ok-wait 755
+# Emergency and rescue mode: an unconfirmed try falls back instead of waiting at a shell.
+snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/emergency.service.d/pikko-fallback.conf 644
+snapup/data/pikko-emergency-fallback.conf usr/lib/systemd/system/rescue.service.d/pikko-fallback.conf 644
+# A watchdog device for RuntimeWatchdogSec (pikko-watchdog.conf) on machines without a hardware one.
+snapup/data/pikko-softdog.conf usr/lib/modules-load.d/pikko-softdog.conf 644
+# Unbounded, the heading and clock face (OFL; Ubuntu has no package for it).
+../desktop/fonts/unbounded/Unbounded-VF.ttf usr/share/fonts/truetype/unbounded/Unbounded-VF.ttf 644
+../desktop/fonts/unbounded/OFL.txt usr/share/doc/pikko-system/Unbounded-OFL.txt 644

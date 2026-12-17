@@ -1,0 +1,19 @@
+[Unit]
+Description=Tell the boot loader this start worked, so an update becomes the version to return to
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
+Documentation=file:///usr/share/doc/pikko-os/README
+After=greetd.service
+Requires=greetd.service
+
+[Service]
+Type=oneshot
+# Confirms only on a real health signal (a person signed in, or the sign-in screen's own
+# process stayed up 60 s with no restart); see pikko-boot-ok-wait. greetd being "active" is not
+# one: it stays active while its greeter crash-loops.
+ExecStartPre=/usr/libexec/pikko/pikko-boot-ok-wait
+ExecStart=/usr/bin/pikko-snapup confirm
+TimeoutStartSec=270
+
+[Install]
+WantedBy=graphical.target

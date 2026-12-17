@@ -1,0 +1,38 @@
+# <built path, relative to os/> <installed path> <mode>
+# Every later task that adds a program, unit or data file for pikko-live appends
+# its line here (plan Task 48).
+target/release/pikko-hwcheck usr/bin/pikko-hwcheck 755
+# Task 30A: the installer's command line, called by the Calamares launcher and job.
+target/release/pikko-install usr/bin/pikko-install 755
+packaging/pikko-live/README usr/share/doc/pikko-live/README 644
+../core/packaging/copyright usr/share/doc/pikko-live/copyright 644
+../core/packaging/THIRD-PARTY-NOTICES.txt usr/share/doc/pikko-live/THIRD-PARTY-NOTICES.txt 644
+# Task 19 Part A: the live medium rules (the computer's own disks are never touched).
+live/udev/90-pikko-live-no-automount.rules usr/lib/udev/rules.d/90-pikko-live-no-automount.rules 644
+live/pikko-live-no-swap.conf usr/share/pikko-live/pikko-live-no-swap.conf 644
+live/initramfs/pikko-live-no-swap usr/share/initramfs-tools/hooks/pikko-live-no-swap 755
+# Task 19 Part B: the live session (sign-in straight into Plutos, the Try-mode note, the installer in the dock).
+live/pikko-live-note/target/release/pikko-live-note usr/libexec/pikko/pikko-live-note 755
+live/greetd-live.toml usr/share/pikko-live/greetd-live.toml 644
+live/pikko-live-config.service usr/lib/systemd/system/pikko-live-config.service 644
+/usr/lib/systemd/system/pikko-live-config.service usr/lib/systemd/system/multi-user.target.wants/pikko-live-config.service link
+live/sudoers-live usr/share/pikko-live/sudoers-live 440
+live/dconf/profile-user usr/share/pikko-live/dconf/profile-user 644
+live/dconf/pikko.d/00-live usr/share/pikko-live/dconf/pikko.d/00-live 644
+live/pikko-install.desktop usr/share/applications/pikko-install.desktop 644
+live/systemd/pikko-live-note.service usr/lib/systemd/user/pikko-live-note.service 644
+/usr/lib/systemd/user/pikko-live-note.service usr/lib/systemd/user/pikko-session.target.wants/pikko-live-note.service link
+live/systemd/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-live-hwcheck.service 644
+/usr/lib/systemd/user/pikko-live-hwcheck.service usr/lib/systemd/user/pikko-session.target.wants/pikko-live-hwcheck.service link
+# Task 21: the hardware check screen's launcher (the screen itself is pikko-app's hwcheck bundle, from pikko-apps).
+live/pikko-hwcheck.desktop usr/share/applications/pikko-hwcheck.desktop 644
+# The installer launcher (the dock entry runs it through pkexec), its polkit action, the live-only
+# rule that lets the live user run it without a password, and the assembled Calamares tree
+# (os/calamares/assemble.sh output, built by build-debs.sh; the launcher copies config/ to /run).
+calamares/pikko-installer usr/libexec/pikko/pikko-installer 755
+live/org.pikkoos.installer.policy usr/share/polkit-1/actions/org.pikkoos.installer.policy 644
+live/49-pikko-live-installer.rules usr/share/pikko-live/49-pikko-live-installer.rules 644
+calamares/run-calamares usr/share/pikko-live/calamares/run-calamares 755
+calamares/modules/pikko-preflight/prep.py usr/share/pikko-live/calamares/modules/pikko-preflight/prep.py 755
+calamares/copy usr/share/pikko-live/calamares/copy tree
+target/calamares-config usr/share/pikko-live/calamares/config tree

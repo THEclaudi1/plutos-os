@@ -1,0 +1,88 @@
+//! Icons: a store listing names a file in the helper's local cache; the page
+//! gets `pikko://app/store/icon/<token>`, served from memory after the file
+//! has been checked to be a PNG or JPEG. Anything else shows the generic icon.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+
+/// What an icon shows when the listing has none or its file is not a picture.
+pub const GENERIC_URL: &str = "pikko://app/store/generic.svg";
+pub const GENERIC_SVG: &str = concat!(
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">",
+    "<rect width=\"64\" height=\"64\" rx=\"14\" fill=\"#F4E6D2\"/>",
+    "<rect x=\"16\" y=\"16\" width=\"14\" height=\"14\" rx=\"4\" fill=\"#8CCBEA\"/>",
+    "<rect x=\"34\" y=\"16\" width=\"14\" height=\"14\" rx=\"4\" fill=\"#C98E62\"/>",
+    "<rect x=\"16\" y=\"34\" width=\"14\" height=\"14\" rx=\"4\" fill=\"#F4E6D2\"/>",
+    "<rect x=\"34\" y=\"34\" width=\"14\" height=\"14\" rx=\"4\" fill=\"#16141A\"/></svg>",
+);
+
+const MAX_ICON_BYTES: u64 = 1024 * 1024;
+const MAX_TOKENS: usize = 400;
+const PREFIX: &str = "store/icon/";
+
+/// The picture type of a file's first bytes, or `None` when it is neither a
+/// PNG nor a JPEG.
+pub fn sniff(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("image/png")
+    } else if head.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
+/// Reads an icon file: a regular file of at most 1 MB that is a PNG or JPEG.
+pub fn read_icon(path: &Path) -> Option<(Vec<u8>, &'static str)> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_ICON_BYTES {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    fs::File::open(path)
+        .ok()?
+        .take(MAX_ICON_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let mime = sniff(&bytes)?;
+    Some((bytes, mime))
+}
+
+#[derive(Default)]
+pub struct Icons {
+    by_token: HashMap<String, PathBuf>,
+    order: VecDeque<String>,
+}
+
+impl Icons {
+    /// The URL to show for `path`: a fresh token when the file is a real
+    /// picture, the generic icon otherwise.
+    pub fn url_for(&mut self, path: Option<&Path>) -> String {
+        let Some(path) = path.filter(|p| p.is_absolute()) else {
+            return GENERIC_URL.to_owned();
+        };
+        if read_icon(path).is_none() {
+            return GENERIC_URL.to_owned();
+        }
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        self.by_token.insert(token.clone(), path.to_owned());
+        self.order.push_back(token.clone());
+        while self.order.len() > MAX_TOKENS {
+            if let Some(old) = self.order.pop_front() {
+                self.by_token.remove(&old);
+            }
+        }
+        format!("pikko://app/{PREFIX}{token}")
+    }
+
+    /// The bytes for `store/icon/<token>`; checked again on every read.
+    pub fn bytes(&self, key: &str) -> Option<(Vec<u8>, &'static str)> {
+        let token = key.strip_prefix(PREFIX)?;
+        if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        read_icon(self.by_token.get(token)?)
+    }
+}

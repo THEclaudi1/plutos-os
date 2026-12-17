@@ -1,0 +1,170 @@
+/* The hardware check. Colours and type from lib/tokens.css. */
+.hw-screen {
+  flex: 1 1 0;
+  min-height: 0;
+  /* The page's scroll area: the wheel, touchpad and keys (arrows, Page Up/Down,
+     Space, Home/End) all scroll it. It takes focus (tabindex 0), and a thin
+     scroll bar is drawn here although base.css hides them elsewhere. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(234, 240, 245, 0.4) transparent;
+  padding: 32px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 960px;
+  margin: 0 auto;
+  width: 100%;
+  line-height: 1.5;
+}
+.hw-screen::-webkit-scrollbar {
+  display: block;
+  width: 10px;
+}
+.hw-screen::-webkit-scrollbar-thumb {
+  background: rgba(234, 240, 245, 0.4);
+  border-radius: 5px;
+}
+.hw-screen:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: -4px;
+}
+.hw-screen > * {
+  flex-shrink: 0;
+}
+.hw-screen p {
+  margin: 0;
+}
+.hw-h {
+  font-family: var(--font-heading);
+  font-size: 1.75rem;
+  margin: 0;
+  color: var(--mist);
+}
+.hw-h:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 4px;
+}
+.hw-lead {
+  font-size: 1.125rem;
+}
+.hw-status:empty {
+  display: none;
+}
+.hw-problem {
+  color: var(--peach);
+}
+.hw-good {
+  color: var(--sky);
+}
+.hw-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.hw-row {
+  display: grid;
+  grid-template-columns: 11rem 11rem 1fr;
+  gap: 4px 16px;
+  align-items: baseline;
+  background: rgba(234, 240, 245, 0.06);
+  border-radius: 12px;
+  padding: 10px 16px;
+}
+.hw-part {
+  font-weight: 600;
+}
+.hw-verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+.hw-mark {
+  display: inline-block;
+  width: 1.5em;
+  height: 1.5em;
+  line-height: 1.5em;
+  text-align: center;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  font-size: 0.8em;
+}
+/* Three looks that differ by mark and outline as well as colour. */
+.hw-works {
+  color: var(--sky);
+}
+.hw-fix {
+  color: var(--peach);
+}
+.hw-fix .hw-mark {
+  border-style: dashed;
+}
+.hw-wont {
+  color: var(--coral);
+}
+.hw-wont .hw-mark {
+  background: currentColor;
+  color: var(--ink);
+}
+.hw-words {
+  color: var(--mist);
+}
+.hw-ask {
+  background: rgba(234, 240, 245, 0.08);
+  border: 1px solid rgba(234, 240, 245, 0.4);
+  border-radius: 12px;
+  padding: 16px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hw-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.hw-note {
+  color: var(--grey);
+  margin-top: auto;
+}
+.btn {
+  font: inherit;
+  padding: 10px 20px;
+  border-radius: 10px;
+  border: 1px solid rgba(234, 240, 245, 0.4);
+  background: transparent;
+  color: var(--mist);
+  cursor: pointer;
+}
+.btn:hover {
+  background: rgba(234, 240, 245, 0.1);
+}
+.btn:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: 2px;
+}
+.btn.go {
+  background: var(--coral);
+  border-color: var(--coral);
+  color: var(--ink);
+  font-weight: 600;
+}
+.btn.go:hover {
+  filter: brightness(1.08);
+}
+.btn[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 720px) {
+  .hw-row {
+    grid-template-columns: 1fr;
+  }
+}

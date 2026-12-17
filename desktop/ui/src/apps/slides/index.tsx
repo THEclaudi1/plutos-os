@@ -1,0 +1,642 @@
+// Slides (board: "Slides: themes, slides from a document"). The deck is
+// Pikko's own format; the page holds the editor and the show, and the host
+// (pikko-office's SlidesModule) opens, validates and writes files. Files are
+// host tokens, never paths. A deck goes up to be saved in chunks (the bridge
+// takes 64 KB a message). Nothing leaves the device unless the person presses
+// "From a document": then the host sends that one request, and a cloud one
+// asks first on the dock. While presenting, the host holds notifications.
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import type { Where } from "../../gen/Where";
+import { appCall, onHostEvent } from "../../lib/appbridge";
+import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
+import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
+import { type AppApi, startApp } from "../_shell";
+import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
+import { OnlyOfficeButton } from "../office/OnlyOffice";
+import { documentsChanged, done, failed, Loads, refused, startPap, UndoTokens } from "../_shell/pap";
+import { word } from "../office/words";
+import { Editor } from "./Editor";
+import { Present } from "./Present";
+import { Presenter } from "./Presenter";
+import "./slides.css";
+import { blankSlide, type Deck, MAX_SLIDES, type Slide, THEME_LABEL, THEMES, type Theme, words } from "./types";
+
+const MAX_UNDO = 100;
+const TOO_BIG = "This deck is too big to save. The limit is 5 MB of text, so remove some slides or split it into two decks.";
+
+type Notice = { text: string; bad: boolean } | null;
+type Choice = "save" | "discard" | "cancel";
+type Showing = null | { mode: "show" | "presenter"; index: number };
+
+interface OpenReply {
+  /** Names the deck the host now holds; every call that writes one says which it is for. */
+  doc?: number;
+  body_url?: string;
+  name?: string;
+  saved?: boolean;
+  handoff?: string;
+  message?: string;
+}
+
+declare global {
+  interface Window {
+    __pikkoSlidesBody?: unknown;
+  }
+}
+
+function report(what: string, e: unknown): void {
+  console.log(`slides: ${what} failed: ${words(e)}`);
+}
+
+/** Reads a body the host serves as a script (the page's policy forbids fetch). */
+function loadBody(url: string): Promise<Deck> {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const done = () => {
+      script.remove();
+      delete window.__pikkoSlidesBody;
+    };
+    script.onload = () => {
+      const body = window.__pikkoSlidesBody as Deck | undefined;
+      done();
+      if (body && Array.isArray(body.slides) && body.slides.length > 0) resolve(body);
+      else reject(new Error("That deck couldn't be read."));
+    };
+    script.onerror = () => {
+      done();
+      reject(new Error("That deck isn't available any more."));
+    };
+    script.src = url;
+    document.head.appendChild(script);
+  });
+}
+
+/** Sends the deck `doc` names up in chunks and makes the closing call. */
+async function upload(doc: number, deck: Deck): Promise<{ name?: string }> {
+  const text = JSON.stringify(deck);
+  const total = byteLength(text);
+  if (total > MAX_BODY_BYTES) throw new Error(TOO_BIG);
+  const begun = (await appCall({ call: "slides_save_begin", args: { doc, total } })) as { upload: number };
+  const chunks = splitChunks(text);
+  for (let seq = 0; seq < chunks.length; seq++) {
+    await appCall({ call: "slides_save_chunk", args: { doc, upload: begun.upload, seq, text: chunks[seq] ?? "" } });
+  }
+  return (await appCall({ call: "slides_save_end", args: { doc, upload: begun.upload } })) as { name?: string };
+}
+
+function Slides({ app }: { app: AppApi }) {
+  const [deck, setDeck] = useState<Deck | null>(null);
+  const [index, setIndex] = useState(0);
+  const [name, setName] = useState("Untitled");
+  const [dirty, setDirty] = useState(false);
+  const [hasFile, setHasFile] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [busy, setBusy] = useState(false);
+  /** Another deck is on its way here: the one still shown can't be changed. */
+  const [opening, setOpening] = useState(false);
+  const [showing, setShowing] = useState<Showing>(null);
+  const [confirm, setConfirm] = useState<((c: Choice) => void) | null>(null);
+  const [make, setMake] = useState<string | null>(null);
+  const undo = useRef<Deck[]>([]);
+  const redo = useRef<Deck[]>([]);
+  /** Slides added for the agent, kept for `slides.undo`. */
+  const tokens = useRef(new UndoTokens<Slide>("slides")).current;
+  /** The token of the deck shown, when it was opened by one (the agent's
+   * snapshot names it); a new or saved-as deck has none. */
+  const fileToken = useRef<string | null>(null);
+  const setFileToken = (t: string | null) => {
+    if (fileToken.current === t) return;
+    fileToken.current = t;
+    documentsChanged();
+  };
+  // `doc` names the deck shown, `held` the last one the host said it holds,
+  // and `opening` counts the bodies on their way here.
+  const cur = useRef({ doc: 0, held: 0, opening: 0, deck: null as Deck | null, index: 0, dirty: false, hasFile: false, showing: null as Showing, saving: false, shown: 0 });
+  cur.current.deck = deck;
+  cur.current.index = index;
+  cur.current.dirty = dirty;
+  cur.current.hasFile = hasFile;
+  cur.current.showing = showing;
+
+  /** The deck is `d` from now on (handlers see it before the next render);
+   * `unsaved` says whether its file lacks it. */
+  const put = (d: Deck | null, unsaved: boolean) => {
+    cur.current.deck = d;
+    cur.current.dirty = unsaved;
+    setDeck(d);
+    setDirty(unsaved);
+  };
+
+  useEffect(() => {
+    app.setTitle(`${name}${dirty ? " (not saved)" : ""} - Slides`);
+  }, [name, dirty]);
+
+  const change = useCallback((next: Deck, select?: number) => {
+    const before = cur.current.deck;
+    if (before) {
+      undo.current.push(before);
+      if (undo.current.length > MAX_UNDO) undo.current.shift();
+    }
+    redo.current = [];
+    put(next, true);
+    if (select !== undefined) setIndex(select);
+    else setIndex((i) => Math.min(i, next.slides.length - 1));
+  }, []);
+
+  const stepHistory = (from: Deck[], to: Deck[]) => {
+    const d = from.pop();
+    const now = cur.current.deck;
+    if (!d || !now) return;
+    to.push(now);
+    put(d, true);
+    setIndex((i) => Math.min(i, d.slides.length - 1));
+  };
+
+  /** The files being opened here; the agent's verbs wait for them. */
+  const loads = useRef(new Loads(() => cur.current.shown)).current;
+  /** Asks the host for another deck with `body` and shows it (see `show`). */
+  const load = (body: Parameters<typeof appCall>[0]): Promise<boolean> => loads.run(async () => show((await appCall(body)) as OpenReply));
+
+  const show = async (r: OpenReply): Promise<boolean> => {
+    if (r.handoff) {
+      setNotice({ text: r.message ?? "Open that in OnlyOffice.", bad: false });
+      return false;
+    }
+    if (!r.body_url) return false;
+    // What is still on screen is not the host's any more: nothing changed in it
+    // now could be kept, so nothing can be changed.
+    const doc = r.doc ?? 0;
+    cur.current.held = Math.max(cur.current.held, doc);
+    setOpening(++cur.current.opening > 0);
+    let body: Deck | null = null;
+    let wrong: unknown = null;
+    try {
+      body = await loadBody(r.body_url);
+    } catch (e) {
+      wrong = e;
+    }
+    setOpening(--cur.current.opening > 0);
+    // One opened after it is on its way, or shown already.
+    if (doc < cur.current.held) return false;
+    undo.current = [];
+    redo.current = [];
+    tokens.clear();
+    cur.current.shown++;
+    cur.current.doc = body ? doc : 0;
+    put(body, false);
+    if (!body) {
+      // The last deck goes from the screen too: its window's file is another's
+      // now, so it could never be saved.
+      cur.current.hasFile = false;
+      setHasFile(false);
+      setName("No deck");
+      setFileToken(null);
+      throw wrong;
+    }
+    setIndex(0);
+    setName(r.name ?? "Untitled");
+    setHasFile(!!r.saved);
+    setNotice(null);
+    return true;
+  };
+
+  /** Saves the deck; Save As first when it has no file. Resolves true when it is on disk. */
+  const save = async (): Promise<boolean> => {
+    // One at a time: an older deck must not land on a newer one.
+    if (!cur.current.deck || cur.current.saving) return false;
+    cur.current.saving = true;
+    setBusy(true);
+    try {
+      if (!cur.current.hasFile) {
+        const r = (await appCall({ call: "slides_save_as", args: { doc: cur.current.doc } })) as { name?: string; cancelled?: boolean };
+        if (r.cancelled) return false;
+        // Another file now, whose token this page was never given.
+        setFileToken(null);
+      }
+      // As it is now: it may have changed while the dialog was open.
+      const { deck: sent, shown, doc } = cur.current;
+      if (!sent) return false;
+      const r = await upload(doc, sent);
+      // Another deck is shown by now: the name and file are the last one's.
+      if (cur.current.shown !== shown) return true;
+      setName((r.name ?? name).replace(/\.pikkoslides$/, ""));
+      cur.current.hasFile = true;
+      setHasFile(true);
+      // Changed while the save ran: still unsaved.
+      if (cur.current.deck === sent) {
+        cur.current.dirty = false;
+        setDirty(false);
+      }
+      setNotice({ text: "Saved.", bad: false });
+      return true;
+    } catch (e) {
+      report("save", e);
+      setNotice({ text: words(e), bad: true });
+      return false;
+    } finally {
+      cur.current.saving = false;
+      setBusy(false);
+    }
+  };
+
+  /** Before anything that would replace the deck: keep, drop or cancel. */
+  const guard = (): Promise<boolean> => {
+    if (!cur.current.dirty) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      setConfirm(() => async (c: Choice) => {
+        setConfirm(null);
+        if (c === "cancel") resolve(false);
+        else if (c === "discard") resolve(true);
+        // Changed again while it was saved: asked again.
+        else resolve((await save()) && (await guard()));
+      });
+    });
+  };
+
+  const openToken = async (token: string) => {
+    try {
+      if (await load({ call: "slides_open", args: { token } })) setFileToken(token);
+    } catch (e) {
+      report("slides_open", e);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const newDeck = async () => {
+    if (!(await guard())) return;
+    try {
+      if (await load({ call: "slides_new" })) setFileToken(null);
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const openDeck = async () => {
+    if (!(await guard())) return;
+    try {
+      const r = (await appCall({ call: "slides_pick_open" })) as { token?: string; cancelled?: boolean };
+      if (r.token) await openToken(r.token);
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const doExport = async (format: "pptx" | "pdf") => {
+    const { doc } = cur.current;
+    if (!cur.current.hasFile || cur.current.dirty) {
+      if (!(await save())) return;
+    }
+    setBusy(true);
+    try {
+      const r = (await appCall({ call: "slides_export", args: { doc, format } })) as { name?: string };
+      setNotice({ text: `Made ${r.name ?? "a copy"} beside your deck.`, bad: false });
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addPicture = async () => {
+    try {
+      const r = (await appCall({ call: "slides_add_image" })) as { asset?: string; cancelled?: boolean };
+      const d = cur.current.deck;
+      if (r.asset && d) {
+        const slides = d.slides.map((s, i) => (i === index ? { ...s, image: r.asset ?? null } : s));
+        change({ ...d, slides });
+      }
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  // ---- from a document -------------------------------------------------------
+
+  const openMade = async (token: string, place: Where | null) => {
+    if (!(await guard())) {
+      setMake(null);
+      return;
+    }
+    try {
+      if (await load({ call: "slides_open", args: { token } })) {
+        setFileToken(token);
+        setNotice({
+          text: place === "cloud" ? "Made in the cloud, as you agreed." : "Made on this device. Fill in the highlighted parts.",
+          bad: false,
+        });
+      }
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    }
+    setMake(null);
+  };
+
+  const fromDocument = async () => {
+    try {
+      const picked = (await appCall({ call: "slides_pick_document" })) as { token?: string; cancelled?: boolean };
+      if (!picked.token) return;
+      setMake("Making your deck...");
+      const r = (await appCall({ call: "slides_from_document", args: { token: picked.token } })) as {
+        state: string;
+        token?: string;
+        message?: string;
+        where?: Where | null;
+      };
+      if (r.state === "done" && r.token) await openMade(r.token, r.where ?? null);
+      else setMake(r.message ?? "Waiting for your OK in the dock");
+    } catch (e) {
+      report("slides_from_document", e);
+      setMake(null);
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  // ---- the agent's verbs (PAP) -----------------------------------------------
+
+  /** `slides.add_slide`: a blank slide after the one shown, as Add slide. */
+  const addSlide = (): VerbResult => {
+    const d = cur.current.deck;
+    if (!d) return refused("The deck isn't open yet.");
+    if (cur.current.showing) return refused("The deck is being presented.");
+    if (d.slides.length >= MAX_SLIDES) return refused(`A deck holds at most ${MAX_SLIDES} slides.`);
+    const at = Math.min(cur.current.index, d.slides.length - 1) + 1;
+    const slide = blankSlide();
+    const slides = [...d.slides];
+    slides.splice(at, 0, slide);
+    change({ ...d, slides }, at);
+    return done(tokens.issue(slide));
+  };
+
+  /** `slides.undo`: takes the slide back out, while it is still the blank
+   * slide that was added (an edit makes a new slide object). */
+  const undoChange = (token: string): VerbResult => {
+    const slide = tokens.take(token);
+    if (!slide) return refused("That change can't be undone here any more.");
+    const d = cur.current.deck;
+    if (!d) return refused("The deck isn't open yet.");
+    if (cur.current.showing) {
+      tokens.keep(token, slide);
+      return refused("The deck is being presented.");
+    }
+    const at = d.slides.indexOf(slide);
+    if (at < 0 || d.slides.length <= 1) return refused("That slide changed since, so I left it.");
+    const slides = d.slides.filter((s) => s !== slide);
+    change({ ...d, slides }, Math.min(cur.current.index, slides.length - 1));
+    return done();
+  };
+
+  /** `slides.export_pdf`: as Export PDF, but never asks where to save (an
+   * unsaved new deck is refused) and says how it went. */
+  const exportPdf = async (): Promise<VerbResult> => {
+    // Without its token Plutos can't keep a copy of the file to undo with.
+    if (!cur.current.hasFile || fileToken.current === null) {
+      return refused("I can only export a deck that was opened from a file, so it can be undone. Export it with the Export PDF button.");
+    }
+    const { doc } = cur.current;
+    if (cur.current.dirty && !(await save())) return failed("The deck couldn't be saved, so it wasn't exported.");
+    setBusy(true);
+    try {
+      const r = (await appCall({ call: "slides_export", args: { doc, format: "pdf" } })) as { name?: string };
+      setNotice({ text: `Made ${r.name ?? "a copy"} beside your deck.`, bad: false });
+      return done();
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+      return failed(words(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const latest = useRef({ addSlide, undoChange, exportPdf });
+  latest.current = { addSlide, undoChange, exportPdf };
+
+  useEffect(() => {
+    startPap(() => (fileToken.current ? [fileToken.current] : []));
+    const off = [
+      registerVerb({ id: "slides.add_slide", label: word("verbSlidesAddSlide"), params: [], risk: "change", undo: "app" }, () =>
+        loads.verb(() => latest.current.addSlide()),
+      ),
+      registerVerb(
+        { id: "slides.export_pdf", label: word("verbSlidesExportPdf"), params: [], risk: "change", undo: "files" },
+        () => loads.verb(() => latest.current.exportPdf()),
+      ),
+      registerUndoVerb("slides", word("verbUndo"), (token) => loads.verb(() => latest.current.undoChange(token))),
+    ];
+    return () => off.forEach((f) => f());
+    // Once: the verbs read the latest state through refs.
+  }, []);
+
+  // ---- presenting ------------------------------------------------------------
+
+  const present = async (from: number) => {
+    const d = cur.current.deck;
+    if (!d) return;
+    try {
+      // The show reads the deck on screen, saved or not; the host only needs
+      // to know a show has started so it can hold notifications.
+      const r = (await appCall({ call: "slides_present", args: { from } })) as { mode?: "show" | "presenter" };
+      setShowing({ mode: r.mode === "presenter" ? "presenter" : "show", index: from });
+    } catch (e) {
+      setNotice({ text: words(e), bad: true });
+    }
+  };
+
+  const endShow = useCallback(() => {
+    setShowing(null);
+    appCall({ call: "slides_end_present" }).catch((e: unknown) => report("slides_end_present", e));
+  }, []);
+
+  const goTo = useCallback((i: number) => setShowing((s) => (s ? { ...s, index: i } : s)), []);
+
+  useEffect(
+    () =>
+      onHostEvent((e) => {
+        const ev = e as {
+          event?: string;
+          data?: { ok?: boolean; token?: string; message?: string; where?: Where | null; mode?: "show" | "presenter" };
+        };
+        if (ev.event === "made" && ev.data) {
+          if (ev.data.ok && ev.data.token) void openMade(ev.data.token, ev.data.where ?? null);
+          else {
+            setMake(null);
+            setNotice({ text: ev.data.message ?? "Something went wrong, so nothing was made.", bad: true });
+          }
+        }
+        // A screen was plugged in or unplugged while presenting.
+        if (ev.event === "present_mode" && ev.data?.mode) {
+          const mode = ev.data.mode;
+          setShowing((s) => (s ? { ...s, mode } : s));
+        }
+      }),
+    [],
+  );
+
+  // A show never outlives its page: the shell's hold on notifications ends with it.
+  useEffect(() => {
+    const onHide = () => {
+      if (cur.current.showing) appCall({ call: "slides_end_present" }).catch(() => undefined);
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => window.removeEventListener("pagehide", onHide);
+  }, []);
+
+  // ---- start -----------------------------------------------------------------
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
+        const token = launch?.open?.[0];
+        if (token) await openToken(token);
+        else if (launch?.template) await load({ call: "slides_new_from_template", args: { template: launch.template } });
+          else await load({ call: "slides_new" });
+      } catch (e) {
+        setNotice({ text: words(e), bad: true });
+      }
+    })();
+  }, []);
+
+  // Ctrl+S, Ctrl+Z, Ctrl+Shift+Z in the editor (not while a show is up).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (cur.current.showing || !(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      const inField = e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement;
+      if (k === "s") {
+        e.preventDefault();
+        void save();
+      } else if (k === "z" && !inField) {
+        e.preventDefault();
+        if (e.shiftKey) stepHistory(redo.current, undo.current);
+        else stepHistory(undo.current, redo.current);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Nothing to show yet, or what was opened couldn't be.
+  if (!deck && !notice) return <div class="slides" aria-busy="true" />;
+  if (!deck) {
+    return (
+      <div class="slides">
+        <div class="slides-toolbar" role="toolbar" aria-label="Deck">
+          <span class="name">{name}</span>
+          <button type="button" class="slides-key" onClick={() => void newDeck()}>
+            New
+          </button>
+          <button type="button" class="slides-key" onClick={() => void openDeck()}>
+            Open
+          </button>
+        </div>
+        <div class="notice" role="alert" data-bad="true">
+          {notice?.text} Open a deck, or make a new one.
+        </div>
+      </div>
+    );
+  }
+
+  if (showing) {
+    return showing.mode === "presenter" ? (
+      <Presenter deck={deck} index={showing.index} go={goTo} end={endShow} />
+    ) : (
+      <Present deck={deck} index={showing.index} go={goTo} end={endShow} />
+    );
+  }
+
+  return (
+    <div class="slides">
+      <div class="slides-toolbar" role="toolbar" aria-label="Deck">
+        <span class="name">
+          {name}
+          {dirty ? " (not saved)" : ""}
+        </span>
+        <button type="button" class="slides-key" onClick={() => void newDeck()}>
+          New
+        </button>
+        <button type="button" class="slides-key" onClick={() => void openDeck()}>
+          Open
+        </button>
+        <button type="button" class="slides-key" data-pap-key="save" onClick={() => void save()} disabled={busy}>
+          {word("save")}
+        </button>
+        <label>
+          <span class="visually-hidden">Theme</span>
+          <select
+            aria-label="Theme"
+            value={deck.theme}
+            disabled={opening}
+            onChange={(e) => change({ ...deck, theme: e.currentTarget.value as Theme })}
+          >
+            {THEMES.map((t) => (
+              <option key={t} value={t}>
+                {THEME_LABEL[t]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" class="slides-key" onClick={() => void fromDocument()} disabled={make !== null}>
+          From a document
+        </button>
+        <button type="button" class="slides-key" data-pap-key="export" onClick={() => void doExport("pptx")} disabled={busy}>
+          {word("exportPowerPoint")}
+        </button>
+        <button type="button" class="slides-key" data-pap-key="export.pdf" onClick={() => void doExport("pdf")} disabled={busy}>
+          {word("exportPdf")}
+        </button>
+        <OnlyOfficeButton
+          run={(step) => appCall({ call: "slides_edit_in_only_office", args: { step } })}
+          beforeOpen={async () => {
+            // The copy is made from the saved file, so save first.
+            if (!cur.current.hasFile || cur.current.dirty) {
+              if (!(await save())) return false;
+            }
+            return true;
+          }}
+          buttonClass="slides-key"
+          disabled={busy}
+          onNotice={(text, bad) => setNotice({ text, bad })}
+          words={words}
+        />
+        <button type="button" class="slides-key" onClick={() => void present(index)}>
+          Present from here
+        </button>
+        <button type="button" class="slides-go" onClick={() => void present(0)}>
+          Present
+        </button>
+      </div>
+      {make && (
+        <div class="notice" role="status">
+          {make}
+        </div>
+      )}
+      {notice && (
+        <div class="notice" role="status" data-bad={notice.bad ? "true" : "false"}>
+          {notice.text}
+          <button type="button" class="slides-key" onClick={() => setNotice(null)}>
+            OK
+          </button>
+        </div>
+      )}
+      {confirm && (
+        <div class="notice" role="alertdialog" aria-label="Unsaved changes">
+          This deck has changes that aren't saved.
+          <button type="button" class="slides-go" onClick={() => confirm("save")}>
+            Save
+          </button>
+          <button type="button" class="slides-key" onClick={() => confirm("discard")}>
+            Don't save
+          </button>
+          <button type="button" class="slides-key" onClick={() => confirm("cancel")}>
+            Cancel
+          </button>
+        </div>
+      )}
+      <div class="editor-holder" inert={opening}>
+        <Editor deck={deck} index={index} change={change} select={setIndex} addPicture={() => void addPicture()} />
+      </div>
+    </div>
+  );
+}
+
+startApp((app) => <Slides app={app} />);

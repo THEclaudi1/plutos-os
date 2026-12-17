@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="pikko_input_activity_v1">
+  <copyright>
+    Copyright 2026 Plutos OS contributors.
+    Licensed under the GNU General Public License, version 2 only, as labwc is.
+  </copyright>
+
+  <description summary="when did a person last touch the keyboard, mouse or screen">
+    Plutos's computer control must stop the moment the person takes over, and
+    must not mistake its own synthetic input for the person. This protocol
+    reports input from physical devices only: events from devices created
+    through the virtual-pointer and virtual-keyboard protocols are never
+    counted. It is advertised only to clients on the trusted socket; clients
+    with a security context never see it.
+
+    Times are CLOCK_MONOTONIC milliseconds as a 64-bit value split into a
+    high and a low 32-bit half. 0 means never.
+  </description>
+
+  <interface name="pikko_input_activity_manager_v1" version="1">
+    <description summary="creates activity objects"/>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the manager">
+        Destroys the manager. Activity objects already created stay valid.
+      </description>
+    </request>
+
+    <request name="get_activity">
+      <description summary="start watching hardware input">
+        Creates an activity object. From now on it receives hardware_input
+        events.
+      </description>
+      <arg name="id" type="new_id" interface="pikko_input_activity_v1"/>
+    </request>
+  </interface>
+
+  <interface name="pikko_input_activity_v1" version="1">
+    <description summary="hardware input, as it happens and as the last time">
+    </description>
+
+    <request name="destroy" type="destructor">
+      <description summary="destroy the activity object"/>
+    </request>
+
+    <request name="get_last">
+      <description summary="ask for the time of the last hardware input">
+        The compositor answers with one last event.
+      </description>
+    </request>
+
+    <event name="last">
+      <description summary="time of the last hardware input">
+        time is when the last hardware input happened and now is the
+        compositor's clock at the moment of the answer, so the client can
+        compute an age without sharing a clock. A time of 0 means there has
+        been no hardware input since the compositor started.
+      </description>
+      <arg name="time_hi" type="uint"/>
+      <arg name="time_lo" type="uint"/>
+      <arg name="now_hi" type="uint"/>
+      <arg name="now_lo" type="uint"/>
+    </event>
+
+    <event name="hardware_input">
+      <description summary="a person used a physical device">
+        kind is 1 key, 2 pointer motion, 3 button, 4 scroll, 5 touch. Sent
+        at most once per 10 ms; events inside that window are folded into
+        the one already sent.
+      </description>
+      <arg name="kind" type="uint"/>
+      <arg name="time_hi" type="uint"/>
+      <arg name="time_lo" type="uint"/>
+    </event>
+  </interface>
+</protocol>

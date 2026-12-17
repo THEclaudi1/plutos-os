@@ -1,0 +1,5 @@
+# The Viewer's PDF.js (pdfjs-dist, desktop/ui/build.mjs) brings its JPEG 2000
+# decoder as WebAssembly (viewer/pdf/wasm/openjpeg.wasm), served from inside
+# pikko-app to the viewer's page and run in the web sandbox. It is not linked
+# native code, so the system's libopenjp2 can't stand in for it.
+pikko-apps: embedded-library openjpeg [usr/bin/pikko-app]

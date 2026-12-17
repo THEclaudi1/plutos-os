@@ -1,0 +1,20 @@
+[package]
+name = "pikko-keyring-prompter"
+description = "Plutos sign-in work: owns gnome-keyring's prompter names on the session bus and hands each request to the shell's own card."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Linux only (libgcr-base-3): the crate is empty elsewhere so the workspace
+# still builds on macOS. No Rust crate binds gcr 3, so the few C items used
+# are declared by hand in src/ffi.rs and the GcrPrompt interface is
+# implemented with glib's subclass support (no C shim).
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "~0.22"
+gio = "~0.22"
+secrecy.workspace = true
+async-trait.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+zeroize = "1"

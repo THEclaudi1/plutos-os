@@ -1,0 +1,1 @@
+{"SYSLOG_IDENTIFIER":"systemd-oomd","_COMM":"systemd-oomd","PRIORITY":"4","__REALTIME_TIMESTAMP":"1764500123000000","MESSAGE":"Killed /user.slice/user-1000.slice/user@1000.service/app.slice/app-pikko-org.gimp.GIMP-a1b2c3.scope due to memory used (7900000000) / total (8000000000) and swap used (4000000000) / total (4000000000) being more than 90.00%"}

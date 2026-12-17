@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Made app
+Comment=The window every app Plutos made for you runs in
+Exec=pikko-app made "<id>"
+Icon=pikko-made-app
+Terminal=false
+# A template: each made app has its own launcher (written when it is made)
+# that names its id. This one is never listed.
+NoDisplay=true
+StartupNotify=true
+StartupWMClass=org.pikkoos.MadeApp
+DBusActivatable=false

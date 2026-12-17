@@ -1,0 +1,20 @@
+# The live session's greetd configuration (plan Task 19 Part B). pikko-live-config.service
+# bind-mounts this file over greetd's config on live boots only (boot=casper); an installed
+# system keeps greetd's own configuration, untouched.
+[terminal]
+# Ubuntu's greetd.service takes tty7 (Conflicts=getty@tty7.service).
+vt = 7
+switch = true
+
+# After logging out of the live session: straight back into it. The live user has no password,
+# so a sign-in page here would only ask for nothing (as Ubuntu's live session does).
+[default_session]
+command = "/usr/bin/pikko-session"
+user = "pikko"
+
+# First start: sign the live user straight into the Pikko session, with the constant argv of
+# the session program (the same one the greeter starts). casper makes the live user "pikko"
+# (uid 1000) from the flavour in /.disk/info (spike A, RESULT.md).
+[initial_session]
+command = "/usr/bin/pikko-session"
+user = "pikko"

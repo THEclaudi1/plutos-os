@@ -1,0 +1,15 @@
+[package]
+name = "pikko-win-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "pikko_win_core"
+path = "src/lib.rs"
+
+# Checks, a fixed table of guided actions and the make-room rules. Nothing
+# here touches a network, and no text from outside reaches a command.
+[dependencies]
+serde = { version = "1", features = ["derive"] }

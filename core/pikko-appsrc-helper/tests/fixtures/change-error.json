@@ -1,0 +1,18 @@
+{
+  "type": "sync",
+  "status-code": 200,
+  "status": "OK",
+  "result": {
+    "id": "42",
+    "kind": "install-snap",
+    "summary": "Install \"vlc\" snap",
+    "status": "Error",
+    "tasks": [
+      {"id": "1", "kind": "download-snap", "summary": "Download snap \"vlc\" (4472) from channel \"stable\"", "status": "Error", "log": ["2026-12-01T10:00:05Z ERROR cannot download snap: Get \"https://api.snapcraft.io/api/v1/snaps/download\": dial tcp: lookup api.snapcraft.io: Temporary failure in name resolution"], "progress": {"label": "", "done": 0, "total": 277643264}}
+    ],
+    "ready": true,
+    "err": "cannot perform the following tasks:\n- Download snap \"vlc\" (4472) from channel \"stable\" (Get \"https://api.snapcraft.io/api/v1/snaps/download\": dial tcp: lookup api.snapcraft.io: Temporary failure in name resolution)",
+    "spawn-time": "2026-12-01T10:00:00.000000000Z",
+    "ready-time": "2026-12-01T10:00:05.000000000Z"
+  }
+}

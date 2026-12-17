@@ -1,0 +1,138 @@
+# The Plutos OS image package set (plan Task 17). One name per line; text after
+# "#" is a comment. build-iso.sh installs these on top of Task 3's rootfs recipe
+# (mmdebstrap minbase + ubuntu-minimal), with --no-install-recommends.
+# Not here, on purpose: GNOME, an indexer (localsearch, tracker-miner-fs), an
+# on-device AI model, snapd (not installed and not blocked: SP7 installs it on
+# the first Snap install).
+pikko-os
+pikko-os-image
+pikko-system
+pikko-live
+dconf-cli # pikko-live-config.service compiles the live dconf default
+pkexec # pikko-install.desktop starts the installer through polkit
+casper
+linux-generic # Task 3 KERNEL: generic, not the HWE meta
+shim-signed
+grub-efi-amd64-signed
+grub-pc-bin
+plymouth
+greetd
+calamares
+qt6-wayland # Calamares' window on Wayland: the xdg-shell plugin is in this package (without it Qt says "No shell integration named xdg-shell found")
+qml6-module-qtquick-layouts # the installer's own pages (os/calamares/modules/*.qml) import QtQuick.Layouts,
+qml6-module-qtquick-controls # QtQuick.Controls.Basic (pulls in -templates)
+qml6-module-qtcore # and QtCore; without them every page says "Notes Loading failed." (seen in QEMU)
+snapper
+btrfs-progs
+squashfs-tools # the copy stage reads the image with unsquashfs (Task 31 first run: it was missing)
+ntfs-3g
+cryptsetup
+cryptsetup-initramfs # without it an encrypted install's initrd cannot open the root (--no-install-recommends skips it)
+# The installer's own commands (a scan of os/install/src and os/calamares; one name each, so a
+# trimmed base can never drop them): sfdisk, blkid, lsblk, findmnt, mount, blockdev, partx
+# (util-linux); mkfs.ext4 (e2fsprogs); update-initramfs (initramfs-tools); locale-gen (locales);
+# grub-install and grub-editenv (grub-efi-amd64-bin, grub-common); the launcher and the
+# Calamares job (python3). Already here: mkfs.vfat (dosfstools), mkfs.btrfs and btrfs
+# (btrfs-progs), cryptsetup, efibootmgr, unsquashfs (squashfs-tools), snapper, smartctl,
+# lspci, ntfs-3g.probe and ntfsresize (ntfs-3g).
+util-linux
+e2fsprogs
+initramfs-tools
+locales
+grub-common
+grub-efi-amd64-bin
+python3
+efibootmgr
+mokutil
+smartmontools
+fwupd
+network-manager
+systemd-oomd
+systemd-zram-generator
+flatpak
+ubuntu-drivers-common
+unattended-upgrades
+pciutils
+avahi-utils
+libinput-tools
+firefox # from Mozilla's apt repository (apt/mozilla.sources, pinned by apt/pikko-firefox-from-mozilla.pref)
+
+# ---- hardware parity with Ubuntu Desktop ------------------------------------------
+# The image is installed with --no-install-recommends, which silently dropped the
+# hardware packages that Ubuntu pulls in as Recommends (network-manager -> wpasupplicant,
+# linux-firmware -> firmware-sof-signed, libasound2-data -> alsa-ucm-conf, ...). This
+# block is the audit against ubuntu-desktop's Depends/Recommends and its seeds
+# (desktop-common, ship-live) on 26.04, hardware only: no GNOME or Ubuntu UI packages.
+# Estimated cost: about 68 MB of .debs (about 70 MB of squashfs), +40 MB initrd worst case.
+# Deliberately not here: hplip and the printer-driver-* packs, brltty, speech-dispatcher,
+# memtest86+, mdadm and lvm2 (they would auto-assemble the host's disks in the live session),
+# libpam-fprintd, cups-browsed, sane/colord, the Broadcom STA dkms, nvidia (ubuntu-drivers installs it).
+# Wi-Fi, mobile broadband, Ethernet sharing
+wpasupplicant # network-manager only Recommends it: without it no Wi-Fi network can be joined
+systemd-resolved # systemd only Recommends it, and build-iso.sh links /etc/resolv.conf to its stub: without it no name resolves (connected, but no internet)
+libnss-resolve # names through resolved for programs that skip /etc/resolv.conf
+network-manager-config-connectivity-ubuntu # the connectivity check: tells "no internet" and café/hotel sign-in pages apart from "online"
+iw
+rfkill
+modemmanager # 3G/4G/5G modems (libmm-glib0, libqmi and libmbim were already here)
+usb-modeswitch # turns USB modems from "disk" mode into modems
+ppp # PPPoE DSL and mobile broadband dial-up
+dnsmasq-base # NetworkManager "share to other computers" and Wi-Fi hotspots
+libnss-mdns # .local names: network printers, AirPlay, other computers
+usbmuxd # iPhone USB tethering (libimobiledevice was already here)
+# Bluetooth
+bluez
+# Sound (pipewire-audio = pipewire-alsa + pipewire-pulse + Bluetooth codecs + wireplumber)
+pipewire-audio # pipewire-pulse is what Firefox and most apps talk to: there is no sound server for them without it
+alsa-ucm-conf # the profiles wireplumber needs for most laptop codecs (SOF, HDA with several jacks)
+alsa-topology-conf
+alsa-utils # alsactl: restores the mixer levels at boot
+alsa-base
+rtkit # realtime audio threads
+firmware-sof-signed # Intel Sound Open Firmware: linux-firmware only Recommends it; DMIC and speakers of most 2020+ Intel laptops
+# Cameras
+libspa-0.2-libcamera # MIPI/IPU cameras through pipewire; USB (UVC) cameras already work through v4l2
+# Graphics
+mesa-vulkan-drivers # Vulkan for Intel (anv), AMD (radv), NVIDIA (nvk) and software (lavapipe); the biggest item here (107 MB installed)
+# Power, thermal, sensors, hybrid graphics
+thermald # Intel thermal throttling; linux-image-generic Recommends it
+power-profiles-daemon # the shell's power-profile control talks to it
+iio-sensor-proxy # accelerometer, ambient light, lid orientation
+switcheroo-control # hybrid graphics: which GPU an app should use
+systemd-hwe-hwdb # newer hwdb entries (keyboards, trackpads, sensors) for the HWE kernels
+# Firmware updates and Thunderbolt
+bolt # Thunderbolt/USB4 device authorization; fwupd Recommends it
+fwupd-signed # fwupd on Secure Boot machines
+secureboot-db
+# Fingerprint readers (enrolment only: libpam-fprintd is left out until the lock screen and greeter are tested with it)
+fprintd
+# Smart cards
+pcscd
+libccid
+# Printers: IPP everywhere (driverless), USB IPP, and the PPD printer database; no vendor packs
+cups
+cups-filters
+cups-pk-helper
+ipp-usb
+openprinting-ppds
+foomatic-db-compressed-ppds
+# Disks and other
+dosfstools # mkfs.fat: the EFI system partition and FAT USB sticks (udisks2 and the installer need it)
+exfatprogs # exFAT USB sticks and SD cards
+hdparm
+inputattach # serial mice and tablets
+spice-vdagent # clipboard and resolution in QEMU/UTM/GNOME Boxes guests
+
+# Input methods (fcitx5 for GTK and WebKit apps; m17n tables for Indic and Arabic-script languages, Hangul).
+# Pinyin (libime language model) and Mozc add ~30 MB to the ISO; they install on demand instead.
+fcitx5
+fcitx5-frontend-gtk3
+fcitx5-frontend-gtk4
+fcitx5-m17n
+m17n-db
+fcitx5-hangul
+# Chinese, Japanese and Korean text (Noto Sans and Serif CJK, one file per style covering all
+# four scripts; about 60 MB). Without it every CJK character, Hangul typing's included, is a box.
+fonts-noto-cjk
+# notify-send, used by the first-boot driver install to tell the person the result.
+libnotify-bin

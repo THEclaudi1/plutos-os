@@ -1,0 +1,82 @@
+/* The OSD: one pill, centred in its small surface above the dock. A solid
+   ink tint over windows (no blur); the level in IBM Plex Mono. */
+
+body {
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+.osd {
+  width: 280px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  box-shadow: 0 16px 40px -14px rgba(0, 0, 0, 0.75);
+}
+[data-hc] .osd {
+  background: var(--ink);
+  border-color: var(--mist);
+}
+
+.osd-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.osd-label {
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+}
+.osd-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+/* The fill is as wide as the bar and slides in from the left (the bar clips
+   it): a `translate` is a compositor move, a width would lay out each frame. */
+.osd-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 3px;
+  background: var(--mist);
+  transition: translate var(--dur-fast) var(--ease-standard);
+}
+[data-reduce-motion] .osd-fill {
+  transition: none;
+}
+.osd[data-kind="muted"] .osd-fill {
+  background: rgba(244, 230, 210, 0.4);
+}
+.osd-value {
+  flex: none;
+  min-width: 40px;
+  text-align: right;
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  font-variant-numeric: tabular-nums;
+}

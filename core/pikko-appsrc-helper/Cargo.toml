@@ -1,0 +1,41 @@
+[package]
+name = "pikko-appsrc-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Short-lived helper that reads, plans, installs and removes apps from Ubuntu, the Snap Store and Flathub"
+
+[[bin]]
+name = "pikko-appsrc-helper"
+path = "src/main.rs"
+
+[features]
+default = []
+# Test-only: a file:// fixture repo, no dependency pulls. Never built into a package.
+test-hooks = []
+
+[dependencies]
+pikko-appsrc = { path = "../pikko-appsrc" }
+serde = "~1.0"
+serde_json = "~1.0"
+# PackageKit on the system bus. Same runtime choice as pikko-agent, so a workspace-wide
+# build unifies cleanly; the helper drives it from one small current-thread runtime.
+zbus = { version = "~6.5", default-features = false, features = ["tokio", "proxy", "p2p"] }
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "io-util"] }
+futures-util = { version = "0.3", default-features = false }
+# DEP-11 AppStream (the only catalogue Ubuntu ships), read one document at a time.
+serde_yaml_ng = "=0.10.0"
+flate2 = "1"
+# The Snap Store's public find endpoint and icon images (https only; same client and
+# features as pikko-agent, locked at 0.13.5), and the icon cache file names (same as pikko-doc).
+reqwest = { version = "~0.13", default-features = false, features = ["rustls"] }
+sha2 = "~0.11"
+
+# Only this binary links libflatpak, and only on Linux (macOS runs the protocol tests).
+[target.'cfg(target_os = "linux")'.dependencies]
+libflatpak = "0.7"
+
+[dev-dependencies]
+zbus = { version = "~6.5", default-features = false, features = ["tokio", "proxy", "p2p", "service"] }
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "net", "time", "io-util", "macros", "sync"] }

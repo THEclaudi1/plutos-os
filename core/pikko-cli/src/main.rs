@@ -1,0 +1,588 @@
+//! `pikko`: a command-line client for the Pikko assistant.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use clap::{Parser, Subcommand};
+use pikko_agent::Tier;
+use pikko_agent::computer::consent::{GsettingsAccess, ScreenAccess};
+use pikko_agent::ipc::{Request, Response, Where};
+use pikko_agent::paths::{SocketPathError, default_socket};
+use pikko_agent::text::strip_control;
+use uuid::Uuid;
+
+mod models_cli;
+mod updates_cmd;
+
+#[derive(Parser)]
+#[command(
+    name = "pikko",
+    about = "Ask your computer to do things in plain words"
+)]
+struct Cli {
+    /// Where the assistant is listening (normally found automatically).
+    #[arg(long, global = true, env = "PIKKO_SOCKET")]
+    socket: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Ask for something, for example: pikko ask "brightness up"
+    Ask {
+        #[arg(required = true, num_args = 1..)]
+        text: Vec<String>,
+    },
+    /// Say yes to something that is waiting for your OK.
+    Approve { id: Uuid },
+    /// Say no to something that is waiting for your OK.
+    Decline { id: Uuid },
+    /// Put back the last change.
+    Undo,
+    /// Show what has been done.
+    History,
+    /// Permanently empty the area where cleaned-up files wait (asks first).
+    EmptyStaging,
+    /// Turn "This device only" on or off: on means nothing goes to the cloud.
+    DeviceOnly { state: OnOff },
+    /// Show or change what the assistant may do on its own.
+    Tiers {
+        #[command(subcommand)]
+        action: Option<TierCmd>,
+    },
+    /// Show whether Pikko updates itself, or turn that on or off.
+    Updates {
+        #[command(subcommand)]
+        action: Option<UpdatesCmd>,
+    },
+    /// Look at the screen and say what is there.
+    Look {
+        /// Only this window.
+        #[arg(long)]
+        window: Option<String>,
+    },
+    /// Ask Pikko to do something on the screen, for example: pikko do "open the calculator"
+    Do {
+        /// Allow this even while the screen is shared or a call is on.
+        #[arg(long)]
+        even_while_sharing: bool,
+        #[arg(required = true, num_args = 1..)]
+        goal: Vec<String>,
+    },
+    /// Stop what Pikko is doing on the screen.
+    Stop,
+    /// Show what is waiting for your answer.
+    Pending {
+        /// Print only the ids, one per line.
+        #[arg(long)]
+        ids: bool,
+    },
+    /// Let Pikko see and use the screen, or stop it. Without a word: show which.
+    ScreenAccess { state: Option<ScreenState> },
+    /// See what the assistant sees on the screen.
+    Pap {
+        #[command(subcommand)]
+        action: PapCmd,
+    },
+    /// Show or choose the model that reads your screen.
+    Models {
+        #[command(subcommand)]
+        action: Option<ModelsCmd>,
+    },
+}
+
+#[derive(Subcommand)]
+enum PapCmd {
+    /// Print the screen as the assistant reads it, as JSON. Passwords and
+    /// private windows are left out. Nothing leaves this computer.
+    Dump {
+        /// Only the window with this title.
+        #[arg(long)]
+        window: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// For example: pikko models set cloud_vision_model <id>
+    Set { key: String, id: String },
+}
+
+#[derive(Subcommand)]
+enum UpdatesCmd {
+    /// Show whether automatic updates are on, this version and the last check.
+    Status,
+    /// Let Pikko install its own updates (the default).
+    On,
+    /// Stop automatic updates. On Ubuntu this needs: sudo pikko updates off
+    Off,
+    /// Show or change the update channel (Ubuntu): stable, or testing for builds to try
+    /// before a release. Changing it needs: sudo pikko updates channel testing
+    Channel {
+        /// Leave out to show the channel.
+        name: Option<ChannelName>,
+    },
+    /// Update Pikko right now and say what happened (Ubuntu). Needs: sudo pikko updates now
+    Now,
+}
+
+#[derive(Clone, clap::ValueEnum)]
+enum ChannelName {
+    Stable,
+    Testing,
+}
+
+#[derive(Clone, clap::ValueEnum)]
+enum ScreenState {
+    On,
+    Off,
+    Status,
+}
+
+#[derive(Clone, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum TierCmd {
+    /// Confirm your settings after I found them damaged.
+    Ok,
+    /// For example: pikko tiers set display.brightness asks first
+    Set {
+        action: String,
+        #[arg(required = true, num_args = 1..)]
+        tier: Vec<String>,
+    },
+}
+
+fn parse_tier(s: &str) -> Option<Tier> {
+    let words = s.replace(['-', '_'], " ");
+    [Tier::JustDoesIt, Tier::AsksFirst, Tier::Off]
+        .into_iter()
+        .find(|&tier| tier_words(tier).eq_ignore_ascii_case(&words))
+}
+
+fn tier_words(t: Tier) -> &'static str {
+    match t {
+        Tier::JustDoesIt => "just does it",
+        Tier::AsksFirst => "asks first",
+        Tier::Off => "off",
+        Tier::UserOnly => "only you can do this",
+    }
+}
+
+fn ago(unix: u64) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    ago_at(unix, now)
+}
+
+fn ago_at(unix: u64, now: u64) -> String {
+    let secs = now.saturating_sub(unix);
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        3600..=86_399 => format!("{} h ago", secs / 3600),
+        86_400..=172_799 => "1 day ago".into(),
+        _ => format!("{} days ago", secs / 86_400),
+    }
+}
+
+fn send(socket: &PathBuf, req: &Request) -> Result<Response, String> {
+    let unreachable = || "I couldn't reach the assistant. Is it running?".to_string();
+    let mut stream = UnixStream::connect(socket).map_err(|_| unreachable())?;
+    let mut line = serde_json::to_string(req).map_err(|e| e.to_string())?;
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|_| unreachable())?;
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .map_err(|_| unreachable())?;
+    serde_json::from_str(&reply).map_err(|_| "I got an answer I couldn't understand.".to_string())
+}
+
+/// What an agentd from before `pap_dump` answers to it, and what is said.
+const OLD_AGENTD_WORDS: &str = "I didn't understand that request.";
+const NEEDS_UPDATE: &str =
+    "This version of Plutos can't show that yet. Update Plutos and try again.";
+
+/// An older agentd's "didn't understand" to `pap dump` is a plain line.
+fn dump_reply(resp: Response) -> Response {
+    match resp {
+        Response::Error { message } if message == OLD_AGENTD_WORDS => Response::Error {
+            message: NEEDS_UPDATE.into(),
+        },
+        other => other,
+    }
+}
+
+/// Prints a response and returns the exit code: 0 fine, 1 error, 2 refused.
+fn show(resp: Response) -> u8 {
+    let line = |s: &str| strip_control(s, false);
+    let block = |s: &str| strip_control(s, true);
+    match resp {
+        Response::Done { message, .. } => {
+            println!("{}", block(&message));
+            0
+        }
+        Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            not_run,
+            ..
+        } => {
+            println!("{}", line(&summary));
+            for d in details.iter().take(8) {
+                println!("  {}", line(d));
+            }
+            if details.len() > 8 {
+                println!("  ...and {} more", details.len() - 8);
+            }
+            if !not_run.is_empty() {
+                println!("Not run yet: {}", line(&not_run.join(", ")));
+            }
+            println!("Approval id: {id}");
+            println!("To go ahead, run: pikko approve {id}");
+            0
+        }
+        Response::Refused { message, .. } => {
+            println!("{}", block(&message));
+            2
+        }
+        Response::History(items) => {
+            if items.is_empty() {
+                println!("Nothing has been done yet.");
+            }
+            for i in items {
+                let undo = if i.undoable { " (can be put back)" } else { "" };
+                println!("{}: {}{undo}", ago(i.at_unix), line(&i.summary));
+            }
+            0
+        }
+        Response::Tiers(items) => {
+            for i in items {
+                println!("{:<24} {}", line(&i.action), tier_words(i.tier));
+            }
+            0
+        }
+        Response::Error { message } => {
+            eprintln!("{}", block(&message));
+            1
+        }
+        Response::Looked { description, .. } => {
+            println!("{}", block(&description));
+            0
+        }
+        Response::Pending(items) => {
+            if items.is_empty() {
+                println!("Nothing is waiting for an answer.");
+            }
+            for q in items {
+                println!("{}", line(&q.summary));
+                for d in q.details.iter().take(8) {
+                    println!("  {}", line(d));
+                }
+                println!("To go ahead, run: pikko approve {}", q.id);
+            }
+            0
+        }
+        Response::Session(v) => {
+            println!("{}", block(&v.text));
+            0
+        }
+        Response::PapDump { json } => {
+            println!("{json}");
+            0
+        }
+        // Replies this command never asks for.
+        Response::Working { .. }
+        | Response::Status(_)
+        | Response::CloudUse { .. }
+        | Response::DeviceOnly { .. }
+        | Response::MadeApps(_)
+        | Response::Changed { .. }
+        | Response::ApprovalSettled { .. }
+        | Response::Jobs(_)
+        | Response::ReviewState(_)
+        | Response::AllStopped { .. }
+        | Response::JobEvent { .. }
+        | Response::Progress { .. }
+        | Response::Question { .. }
+        | Response::QuestionClosed { .. }
+        | Response::Snapshot { .. }
+        | Response::Suggestion { .. }
+        | Response::FileResults { .. }
+        | Response::Prefs(_)
+        | Response::Spend(_)
+        | Response::WindowGroups(_) => {
+            eprintln!("I got an answer I wasn't expecting.");
+            1
+        }
+    }
+}
+
+/// `pikko look`: the description, then where it was read. 3 when it needs an OK.
+fn show_look(resp: Response) -> u8 {
+    match resp {
+        Response::Looked { description, place } => {
+            println!("{}", strip_control(&description, true));
+            match place {
+                Some(Where::Cloud) => println!("(looked using the cloud)"),
+                Some(Where::Device) => println!("(looked on this device)"),
+                None => {}
+            }
+            0
+        }
+        Response::NeedsApproval {
+            id,
+            summary,
+            details,
+            ..
+        } => {
+            println!("{}", strip_control(&summary, false));
+            for d in details.iter().take(8) {
+                println!("  {}", strip_control(d, false));
+            }
+            println!("Run: pikko approve {id}");
+            3
+        }
+        other => show(other),
+    }
+}
+
+/// `pikko pending`: `<id>  <summary>`, details indented below.
+fn show_pending(resp: Response, ids_only: bool) -> u8 {
+    match resp {
+        Response::Pending(items) => {
+            if items.is_empty() {
+                if !ids_only {
+                    println!("Nothing is waiting for you.");
+                }
+                return 0;
+            }
+            for q in items {
+                if ids_only {
+                    println!("{}", q.id);
+                    continue;
+                }
+                println!("{}  {}", q.id, strip_control(&q.summary, false));
+                for d in q.details.iter().take(8) {
+                    println!("  {}", strip_control(d, false));
+                }
+            }
+            0
+        }
+        other => show(other),
+    }
+}
+
+/// The screen-access switch is a setting on this computer, not the daemon's.
+fn screen_access(state: Option<ScreenState>) -> u8 {
+    let access = GsettingsAccess::system();
+    match state.unwrap_or(ScreenState::Status) {
+        ScreenState::Status => {}
+        s => {
+            if access.set(matches!(s, ScreenState::On)).is_err() {
+                eprintln!("I couldn't change that setting.");
+                return 1;
+            }
+        }
+    }
+    println!(
+        "Screen access is {}.",
+        if access.allowed() { "on" } else { "off" }
+    );
+    0
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    if let Cmd::ScreenAccess { state } = cli.command {
+        return ExitCode::from(screen_access(state));
+    }
+    // Update settings are local files; the daemon isn't needed.
+    if let Cmd::Updates { action } = &cli.command {
+        let on = match action {
+            None | Some(UpdatesCmd::Status) => None,
+            Some(UpdatesCmd::On) => Some(true),
+            Some(UpdatesCmd::Off) => Some(false),
+            Some(UpdatesCmd::Channel { name }) => {
+                return ExitCode::from(updates_cmd::channel(name.as_ref().map(|n| match n {
+                    ChannelName::Stable => pikko_agent::updates::Channel::Stable,
+                    ChannelName::Testing => pikko_agent::updates::Channel::Testing,
+                })));
+            }
+            Some(UpdatesCmd::Now) => return ExitCode::from(updates_cmd::now()),
+        };
+        return ExitCode::from(updates_cmd::run(on));
+    }
+    // Model choices are a local file too.
+    if let Cmd::Models { action } = &cli.command {
+        return ExitCode::from(match action {
+            None => models_cli::show(),
+            Some(ModelsCmd::Set { key, id }) => models_cli::set(key, id),
+        });
+    }
+    let socket = match cli.socket.map(Ok).unwrap_or_else(default_socket) {
+        Ok(s) => s,
+        Err(SocketPathError::NotFound) => {
+            eprintln!("I couldn't find where the assistant listens. Use --socket to tell me.");
+            return ExitCode::from(1);
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mut ids_only = false;
+    let mut is_look = false;
+    let req = match cli.command {
+        Cmd::ScreenAccess { .. } => unreachable!("handled above"),
+        Cmd::Look { window } => {
+            is_look = true;
+            Request::Look { window }
+        }
+        Cmd::Do {
+            even_while_sharing,
+            goal,
+        } => {
+            // The approval is shown the same way as for `look`: exit 3.
+            is_look = true;
+            Request::Do {
+                goal: goal.join(" "),
+                allow_while_shared: even_while_sharing,
+            }
+        }
+        Cmd::Pap {
+            action: PapCmd::Dump { window },
+        } => Request::PapDump { window },
+        Cmd::Stop => Request::Stop,
+        Cmd::Pending { ids } => {
+            ids_only = ids;
+            Request::Pending
+        }
+        Cmd::Ask { text } => Request::Ask {
+            text: text.join(" "),
+            stream: false,
+            accept: vec![],
+        },
+        Cmd::Approve { id } => Request::Approve { id },
+        Cmd::Decline { id } => Request::Decline { id },
+        Cmd::Undo => Request::Undo { change_id: None },
+        Cmd::EmptyStaging => Request::EmptyStaging,
+        Cmd::DeviceOnly { state } => Request::SetDeviceOnly {
+            on: matches!(state, OnOff::On),
+        },
+        Cmd::History => Request::History,
+        Cmd::Tiers { action: None } => Request::Tiers,
+        Cmd::Tiers {
+            action: Some(TierCmd::Ok),
+        } => Request::ClearSafeMode,
+        Cmd::Updates { .. } | Cmd::Models { .. } => unreachable!("handled above"),
+        Cmd::Tiers {
+            action: Some(TierCmd::Set { action, tier }),
+        } => {
+            let Some(tier) = parse_tier(&tier.join(" ")) else {
+                eprintln!("Pick one of: just_does_it, asks_first, off.");
+                return ExitCode::from(1);
+            };
+            Request::SetTier { action, tier }
+        }
+    };
+    match send(&socket, &req) {
+        Ok(resp) if is_look => ExitCode::from(show_look(resp)),
+        Ok(resp) if matches!(req, Request::PapDump { .. }) => {
+            ExitCode::from(show(dump_reply(resp)))
+        }
+        Ok(resp) if matches!(req, Request::Pending) => ExitCode::from(show_pending(resp, ids_only)),
+        Ok(resp) => ExitCode::from(show(resp)),
+        Err(msg) => {
+            eprintln!("{}", strip_control(&msg, true));
+            ExitCode::from(1)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NEEDS_UPDATE, Response, Tier, ago_at, dump_reply, parse_tier, tier_words};
+
+    #[test]
+    fn an_older_assistant_is_told_to_update_for_the_dump() {
+        let old = Response::Error {
+            message: "I didn't understand that request.".into(),
+        };
+        assert_eq!(
+            dump_reply(old),
+            Response::Error {
+                message: NEEDS_UPDATE.into()
+            }
+        );
+        let other = Response::Error {
+            message: "Something else.".into(),
+        };
+        assert_eq!(dump_reply(other.clone()), other);
+    }
+
+    #[test]
+    fn settable_tiers_accept_their_displayed_words_and_aliases() {
+        for tier in [Tier::JustDoesIt, Tier::AsksFirst, Tier::Off] {
+            assert_eq!(parse_tier(tier_words(tier)), Some(tier));
+        }
+        for (input, tier) in [
+            ("Just DOES it", Tier::JustDoesIt),
+            ("just_does_it", Tier::JustDoesIt),
+            ("just-does-it", Tier::JustDoesIt),
+            ("ASKS FIRST", Tier::AsksFirst),
+            ("asks_first", Tier::AsksFirst),
+            ("asks-first", Tier::AsksFirst),
+            ("Off", Tier::Off),
+        ] {
+            assert_eq!(parse_tier(input), Some(tier), "{input}");
+        }
+    }
+
+    #[test]
+    fn user_only_and_unknown_tiers_are_not_choices() {
+        for input in ["user_only", "user-only", tier_words(Tier::UserOnly), "ask"] {
+            assert_eq!(parse_tier(input), None, "{input}");
+        }
+    }
+
+    #[test]
+    fn history_age_formats_at_unit_boundaries() {
+        let now = 1_000_000;
+        for (seconds, expected) in [
+            (0, "just now"),
+            (59, "just now"),
+            (60, "1 min ago"),
+            (3599, "59 min ago"),
+            (3600, "1 h ago"),
+            (86_399, "23 h ago"),
+            (86_400, "1 day ago"),
+            (172_799, "1 day ago"),
+            (172_800, "2 days ago"),
+        ] {
+            assert_eq!(
+                ago_at(now - seconds, now),
+                expected,
+                "age in seconds: {seconds}"
+            );
+        }
+    }
+
+    #[test]
+    fn future_history_time_is_just_now() {
+        assert_eq!(ago_at(1_000_001, 1_000_000), "just now");
+    }
+}

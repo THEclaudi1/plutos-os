@@ -1,0 +1,122 @@
+{
+  "results": [
+    {
+      "name": "vlc",
+      "revision": {
+        "channel": "stable",
+        "confinement": "strict",
+        "download": {
+          "size": 277643264
+        },
+        "revision": 4472,
+        "type": "app",
+        "version": "3.0.24-rc1"
+      },
+      "snap": {
+        "categories": [
+          {
+            "featured": true,
+            "name": "photo-and-video"
+          }
+        ],
+        "media": [
+          {
+            "height": 256,
+            "type": "icon",
+            "url": "https://dashboard.snapcraft.io/site_media/appmedia/2016/07/vlc.png",
+            "width": 256
+          }
+        ],
+        "publisher": {
+          "display-name": "VideoLAN",
+          "id": "yBzXLuxwoWh5b2tgI8gxjziVNEHLm64z",
+          "username": "videolan",
+          "validation": "verified"
+        },
+        "summary": "The ultimate media player",
+        "title": "VLC"
+      },
+      "snap-id": "RT9mcUhVsRYrDLG8qnvGiy26NKvv6Qkd"
+    },
+    {
+      "name": "mjpg-streamer",
+      "revision": {
+        "channel": "stable",
+        "confinement": "strict",
+        "download": {
+          "size": 3563520
+        },
+        "revision": 42,
+        "type": "app",
+        "version": "2.0"
+      },
+      "snap": {
+        "categories": [
+          {
+            "featured": false,
+            "name": "photo-and-video"
+          }
+        ],
+        "media": [
+          {
+            "height": 256,
+            "type": "icon",
+            "url": "https://dashboard.snapcraft.io/site_media/appmedia/2018/01/webcam.png",
+            "width": 256
+          }
+        ],
+        "publisher": {
+          "display-name": "Oliver Grawert",
+          "id": "QfOqF7d2M1Pk2O0SbEKqTdB9Ry2aI0BP",
+          "username": "ogra",
+          "validation": "starred"
+        },
+        "summary": "UVC webcam streaming tool",
+        "title": "mjpg-streamer"
+      },
+      "snap-id": "XPY44rghkhHKYcQ7zxe7Pif5ODuelmwb"
+    },
+    {
+      "name": "orion-desktop",
+      "revision": {
+        "channel": "stable",
+        "confinement": "strict",
+        "download": {
+          "size": 86339584
+        },
+        "revision": 113,
+        "type": "app",
+        "version": "4.2.1"
+      },
+      "snap": {
+        "categories": [
+          {
+            "featured": false,
+            "name": "entertainment"
+          },
+          {
+            "featured": false,
+            "name": "utilities"
+          }
+        ],
+        "media": [
+          {
+            "height": 256,
+            "type": "icon",
+            "url": "https://dashboard.snapcraft.io/site_media/appmedia/2020/06/icon-256.png",
+            "width": 256
+          }
+        ],
+        "publisher": {
+          "display-name": "keshavbhatt",
+          "id": "ccpcJpODSdWMi621YDqnMi9Q8UO6hb8L",
+          "username": "keshavnrj",
+          "validation": "starred"
+        },
+        "summary": "Complete torrent client and streamer for Linux Desktop",
+        "title": "Orion - Torrent Client & Streamer"
+      },
+      "snap-id": "mxJjEy7qHbIIUwLKrkjqbuLDSG1GcR5Y"
+    }
+  ]
+}

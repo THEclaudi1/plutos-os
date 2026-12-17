@@ -1,0 +1,7 @@
+[Unit]
+Description=Pikko recovery
+Documentation=file:///usr/share/doc/pikko-system/README
+Requires=basic.target
+After=basic.target
+Conflicts=rescue.target rescue.service emergency.target emergency.service graphical.target multi-user.target
+AllowIsolate=yes

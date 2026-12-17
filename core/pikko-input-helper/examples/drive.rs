@@ -1,0 +1,583 @@
+//! Test driver: starts the helper the way agentd does (a child with a socket
+//! pair, through `RemoteHelper`), sends each request in order, prints each
+//! response as one JSON line, then closes the pair.
+//!
+//!   cargo run -p pikko-input-helper --example drive -- [--fake-guard FILE] REQUEST_JSON...
+//!   cargo run -p pikko-input-helper --example drive -- [--fake-guard FILE] pap-dump [SCOPE [WAIT_MS]]
+//!
+//! A REQUEST_JSON of the form `{"PapInvoke": {"app_id": ID, "verb": VERB,
+//! "params": {...}, "timeout_ms": MS, "key": KEY, "in": KEY2}}` (`params`,
+//! `timeout_ms`, `key` and `in` may be left out) is one named action (Task
+//! 17): the helper is started, its tree read until the app's window (and the
+//! node keyed KEY, under the node keyed KEY2 if one is named, or the window's
+//! verb VERB) is there, for at most 5 s, then the action is invoked on that
+//! node (on the window without a key) and its answer printed as one JSON line
+//! (`{"kind":"pap_invoked","value":...}`).
+//!
+//! `{"PapClick": {"app_id": ID, "key": KEY, "in": KEY2}}` finds the node the
+//! same way and clicks it by position, as the text loop does (a `Perform` of
+//! a click on its ref, with the seq of the tree it was found in). The node's
+//! states and bounds go to stderr.
+//!
+//! `{"PapUndo": {"app_id": ID, "namespace": NS, "tab": TAB,
+//! "token": TOKEN}}` (`tab`, the key of the tab it was made in, may be left
+//! out) takes back a change as agentd does when the student presses Undo:
+//! through its computer service, with the same helper. It prints `{"kind":"app_undo","value":
+//! "done"}`, or `{"kind":"error","value":WORDS}`.
+//!
+//! `pap-dump` sends one `PapRead` (a snapshot; SCOPE is `focused`, `all`,
+//! the default, or `app:<app id>`) and prints each frame of the answer as
+//! one line of `pap_schema::frame_to_json`, its string refs resolved
+//! through the snapshot's own strings. With WAIT_MS the helper is
+//! started first (a `PapConfig`) and the read waits that long (so apps can
+//! reach the helper's PAP socket meanwhile, `t_pap_interim.sh`).
+//!
+//! Among the requests, with the same helper all along (`t_pap_consumer.sh`):
+//! `pap-tree` reads the whole desktop as a session does (from the tree it
+//! had, which the helper keeps) and prints it as `{"kind":"tree","value":
+//! {"seq":N,"frames":N,"lasting":BOOL,"windows":[{"name":NAME,"hidden":BOOL,
+//! "nodes":[{"name":NAME,"value":TEXT,"key":KEY}]}]}}`; `wait:FILE` waits
+//! until FILE exists (for at most 60 s).
+//!
+//! Needs the helper binary built (`cargo build -p pikko-input-helper`), found
+//! beside this example's folder, or at `$PIKKO_INPUT_HELPER`.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use pikko_agent::computer::consent::ScreenAccess;
+use pikko_agent::computer::helper_protocol::handle;
+use pikko_agent::computer::pap::undo::{AppUndo, ScreenToken};
+use pikko_agent::computer::pap::{PapInvoke, PapRead, PapScope, PapUpdate};
+use pikko_agent::computer::service::{ComputerService, HelperFactory, VisionSource};
+use pikko_agent::computer::{
+    Button, ChildLauncher, ComputerAction, ElementId, InputHelper, RemoteHelper, Request,
+    SystemClock, Target,
+};
+use pikko_agent::events::EventHub;
+use pikko_agent::lock::NeverLocked;
+use pikko_agent::model::{VisionRoute, VisionSetupError};
+
+fn helper_binary() -> Result<PathBuf, String> {
+    if let Some(p) = std::env::var_os("PIKKO_INPUT_HELPER") {
+        return Ok(p.into());
+    }
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    // target/<profile>/examples/drive -> target/<profile>/pikko-input-helper
+    let beside = me
+        .parent()
+        .and_then(|d| d.parent())
+        .map(|d| d.join("pikko-input-helper"));
+    match beside {
+        Some(p) if p.exists() => Ok(p),
+        _ => Err("Build the helper first: cargo build -p pikko-input-helper".into()),
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> std::process::ExitCode {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut helper_args = vec!["--fd".to_string(), "3".to_string()];
+    if args.first().map(String::as_str) == Some("--fake-guard") {
+        if args.len() < 2 {
+            eprintln!("--fake-guard needs a file");
+            return std::process::ExitCode::from(2);
+        }
+        helper_args.push(args.remove(0));
+        helper_args.push(args.remove(0));
+    }
+    let pap_dump = args.first().map(String::as_str) == Some("pap-dump");
+    let wait = match args.get(2).filter(|_| pap_dump).map(|w| w.parse::<u64>()) {
+        Some(Ok(ms)) => Some(ms),
+        None => None,
+        Some(Err(_)) => {
+            eprintln!("pap-dump's wait is a number of ms");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let dump = match args.first().map(String::as_str) {
+        Some("pap-dump") => match scope(args.get(1).map(String::as_str)) {
+            Some(s) if args.len() <= 3 => Some(s),
+            _ => {
+                eprintln!("pap-dump takes one scope: focused, all or app:<app id>");
+                return std::process::ExitCode::from(2);
+            }
+        },
+        _ => None,
+    };
+    let mut requests = Vec::new();
+    for text in args.iter().filter(|_| dump.is_none()) {
+        if text == "pap-tree" {
+            requests.push(Req::Tree);
+            continue;
+        }
+        if let Some(file) = text.strip_prefix("wait:") {
+            requests.push(Req::Wait(file.into()));
+            continue;
+        }
+        if let Some(undo) = undo_request(text) {
+            let Some(u) = undo else {
+                eprintln!("Not an undo: {text}");
+                return std::process::ExitCode::from(2);
+            };
+            requests.push(Req::Undo(u));
+            continue;
+        }
+        if let Some(named) = named_action(text) {
+            match named {
+                Ok(n) => {
+                    requests.push(Req::Named(n));
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("Not a named action: {text} ({e})");
+                    return std::process::ExitCode::from(2);
+                }
+            }
+        }
+        match serde_json::from_str::<Request>(text) {
+            Ok(r) => requests.push(Req::Plain(r)),
+            Err(e) => {
+                eprintln!("Not a request: {text} ({e})");
+                return std::process::ExitCode::from(2);
+            }
+        }
+    }
+    let program = match helper_binary() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let remote = Arc::new(RemoteHelper::new(Box::new(
+        // As agentd: the frames on fd 4, on Linux.
+        ChildLauncher::new(program)
+            .with_args(helper_args)
+            .with_pap_fd(cfg!(target_os = "linux")),
+    )));
+    if let Some(scope) = dump {
+        if let Some(ms) = wait {
+            if let Err(e) = remote.pap_config(Default::default()).await {
+                eprintln!("The helper didn't start: {e}");
+                return std::process::ExitCode::from(1);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+        }
+        let read = PapRead {
+            keep: true,
+            since: None,
+            scope,
+            shape: pap_tree::Shape::default(),
+        };
+        return match remote.pap_read(read).await {
+            Ok(update) => print_frames(&update),
+            Err(e) => {
+                eprintln!("The helper couldn't read the trees: {e}");
+                std::process::ExitCode::from(1)
+            }
+        };
+    }
+    let mut seen = pap_tree::Mirror::new();
+    for request in requests {
+        let request = match request {
+            Req::Plain(r) => r,
+            Req::Wait(file) => {
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+                while !file.exists() {
+                    if std::time::Instant::now() >= until {
+                        eprintln!("{} never came", file.display());
+                        return std::process::ExitCode::from(1);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                continue;
+            }
+            Req::Tree => match read_tree(&remote, &mut seen).await {
+                Ok(line) => {
+                    println!("{line}");
+                    continue;
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    return std::process::ExitCode::from(1);
+                }
+            },
+            Req::Undo(u) => {
+                println!("{}", u.ask(&remote).await);
+                continue;
+            }
+            Req::Named(n) => match n.request(&remote).await {
+                Ok(request) => request,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return std::process::ExitCode::from(1);
+                }
+            },
+        };
+        let response = handle(&*remote, request).await;
+        match serde_json::to_string(&response) {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                eprintln!("Couldn't print an answer: {e}");
+                return std::process::ExitCode::from(1);
+            }
+        }
+    }
+    // Dropping the helper closes the pair; the child exits.
+    drop(remote);
+    std::process::ExitCode::SUCCESS
+}
+
+enum Req {
+    Plain(Request),
+    Named(Named),
+    Undo(Undo),
+    Tree,
+    Wait(PathBuf),
+}
+
+/// One read into `seen`, as a session's, and the tree it left.
+async fn read_tree(
+    remote: &RemoteHelper,
+    seen: &mut pap_tree::Mirror,
+) -> Result<serde_json::Value, String> {
+    let read = PapRead {
+        keep: true,
+        since: (!seen.is_empty()).then(|| seen.seq()),
+        scope: PapScope::All,
+        shape: pap_tree::Shape::default(),
+    };
+    let update = remote
+        .pap_read(read)
+        .await
+        .map_err(|e| format!("The helper couldn't read the trees: {e}"))?;
+    apply(seen, &update)?;
+    let m = &*seen;
+    let windows: Vec<_> = m
+        .root()
+        .map(|r| r.children.as_slice())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|id| m.node(*id))
+        .map(|w| {
+            let mut nodes = Vec::new();
+            let mut stack: Vec<u64> = w.children.iter().rev().copied().collect();
+            while let Some(n) = stack.pop().and_then(|id| m.node(id)) {
+                nodes.push(serde_json::json!({
+                    "name": n.name, "value": n.value_text(), "key": n.key,
+                }));
+                stack.extend(n.children.iter().rev());
+            }
+            serde_json::json!({
+                "name": w.name,
+                "hidden": w.states.contains(pap_tree::States::HIDDEN),
+                "nodes": nodes,
+            })
+        })
+        .collect();
+    Ok(serde_json::json!({
+        "kind": "tree",
+        "value": {
+            "seq": m.seq(),
+            "frames": update.frames.len(),
+            "lasting": update.lasting,
+            "windows": windows,
+        },
+    }))
+}
+
+/// One undo of an app's change, as the history asks for it.
+struct Undo {
+    app_id: String,
+    namespace: String,
+    tab: Option<String>,
+    token: String,
+}
+
+/// `{"PapUndo": {...}}`, if `text` is one; `Some(None)` when it isn't whole.
+fn undo_request(text: &str) -> Option<Option<Undo>> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let o = v.get("PapUndo")?;
+    let str_of = |k: &str| o.get(k).and_then(|v| v.as_str()).map(str::to_string);
+    Some((|| {
+        Some(Undo {
+            app_id: str_of("app_id")?,
+            namespace: str_of("namespace")?,
+            tab: str_of("tab"),
+            token: str_of("token")?,
+        })
+    })())
+}
+
+impl Undo {
+    /// What agentd's computer service makes of it, on this helper.
+    async fn ask(&self, remote: &Arc<RemoteHelper>) -> serde_json::Value {
+        let service = ComputerService::new(
+            Arc::new(Allowed),
+            Arc::new(NeverLocked),
+            Arc::new(EventHub::new()),
+            Arc::new(NoVision),
+            Arc::new(Same(remote.clone())),
+            Arc::new(SystemClock),
+            std::time::Duration::from_secs(30),
+        );
+        let to = ScreenToken {
+            app: self.app_id.clone(),
+            namespace: self.namespace.clone(),
+            window_key: format!("window.{}", self.app_id),
+            tab: self.tab.clone(),
+            token: self.token.clone().into_bytes(),
+        };
+        match service.undo(&to).await {
+            Ok(()) => serde_json::json!({"kind": "app_undo", "value": "done"}),
+            Err(e) => serde_json::json!({"kind": "error", "value": e.to_string()}),
+        }
+    }
+}
+
+struct Allowed;
+impl ScreenAccess for Allowed {
+    fn allowed(&self) -> bool {
+        true
+    }
+    fn set(&self, _on: bool) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+struct NoVision;
+#[async_trait::async_trait]
+impl VisionSource for NoVision {
+    fn device_only(&self) -> bool {
+        true
+    }
+    async fn cloud_route(&self) -> Result<VisionRoute, VisionSetupError> {
+        Err(VisionSetupError("none here".into()))
+    }
+}
+
+/// The helper already started.
+struct Same(Arc<RemoteHelper>);
+impl HelperFactory for Same {
+    fn start(&self) -> Result<Arc<dyn InputHelper>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// One named action, as `t_pap_office.sh` writes it.
+struct Named {
+    /// Clicked by position, not invoked.
+    click: bool,
+    app_id: String,
+    verb: String,
+    params: serde_json::Value,
+    timeout_ms: u32,
+    key: Option<String>,
+    /// The key of a node around the one keyed `key`.
+    within: Option<String>,
+}
+
+/// `{"PapInvoke": {...}}` or `{"PapClick": {...}}`, if `text` is one (see the
+/// module docs).
+fn named_action(text: &str) -> Option<Result<Named, String>> {
+    use serde_json::Value;
+    let v: Value = serde_json::from_str(text).ok()?;
+    let v = v.as_object()?;
+    let click = v.contains_key("PapClick");
+    let o = v.get(if click { "PapClick" } else { "PapInvoke" })?;
+    let str_of = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+    Some((|| {
+        Ok(Named {
+            click,
+            app_id: str_of("app_id").ok_or("it needs an app_id")?,
+            verb: match str_of("verb") {
+                Some(v) => v,
+                None if click => "click".into(),
+                None => return Err("it needs a verb".into()),
+            },
+            params: o.get("params").cloned().unwrap_or(Value::Null),
+            timeout_ms: match o.get("timeout_ms") {
+                None => 2000,
+                Some(t) => t
+                    .as_u64()
+                    .and_then(|t| u32::try_from(t).ok())
+                    .ok_or("timeout_ms is a number of ms")?,
+            },
+            key: str_of("key"),
+            within: str_of("in"),
+        })
+    })())
+}
+
+impl Named {
+    /// The request, on the node it names in the helper's tree now: read
+    /// again every 200 ms, for at most 5 s, until it is there (an app
+    /// reaches a new helper's PAP socket a moment after it starts).
+    async fn request(self, remote: &RemoteHelper) -> Result<Request, String> {
+        remote
+            .pap_config(Default::default())
+            .await
+            .map_err(|e| format!("The helper didn't start: {e}"))?;
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let read = PapRead {
+                keep: true,
+                since: None,
+                scope: PapScope::All,
+                shape: pap_tree::Shape::default(),
+            };
+            let update = remote
+                .pap_read(read)
+                .await
+                .map_err(|e| format!("The helper couldn't read the trees: {e}"))?;
+            let m = mirror_of(&update)?;
+            let node = self.node_in(&m);
+            if let Some(n) = node.filter(|_| self.click).and_then(|id| m.node(id)) {
+                eprintln!("{} is {:?} at {:?}", n.name, n.states, n.bounds);
+                return Ok(Request::Perform {
+                    action: ComputerAction::Click {
+                        target: Target::Element(ElementId(format!("#{}", n.id))),
+                        button: Button::Left,
+                        count: 1,
+                    },
+                    pap_seq: Some(m.seq()),
+                });
+            }
+            if let Some(node) = node {
+                // Judged as agentd judges it: the same node, verb and risk.
+                let act = ComputerAction::Act {
+                    node: format!("#{node}"),
+                    action: self.verb.clone(),
+                    params: self.params.clone(),
+                };
+                let refs = pap_tree::Refs::new(&m);
+                let never_show = pikko_agent::computer::NeverShow::default();
+                let plan = pikko_agent::computer::rules::plan_pap(&act, &m, &refs, &never_show)
+                    .map_err(|v| format!("Not done: {v:?}"))?;
+                let invoke = PapInvoke {
+                    node: plan.node,
+                    action: plan.verb,
+                    params: plan.params,
+                    change_id: uuid::Uuid::new_v4(),
+                    pap_seq: m.seq(),
+                    risk: plan.risk,
+                    wait_for: None,
+                    timeout_ms: self.timeout_ms,
+                };
+                return Ok(Request::PapInvoke { invoke });
+            }
+            if std::time::Instant::now() >= until {
+                return Err(format!(
+                    "No {} window with {} in the tree",
+                    self.app_id,
+                    self.key.as_deref().unwrap_or(&self.verb)
+                ));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+    }
+
+    /// The node keyed `key` in the app's window (under the node keyed
+    /// `within`, if one is named), or the window when it offers `verb`.
+    fn node_in(&self, m: &pap_tree::Mirror) -> Option<u64> {
+        let window_key = format!("window.{}", self.app_id);
+        let window = m.iter().find(|n| n.key.as_deref() == Some(&window_key))?;
+        match &self.key {
+            Some(k) => {
+                // Under that window only.
+                let top = match &self.within {
+                    Some(w) => under(m, window, w)?,
+                    None => window,
+                };
+                under(m, top, k).map(|n| n.id)
+            }
+            None => window
+                .actions
+                .iter()
+                .filter_map(|i| m.action(*i))
+                .any(|a| a.id == self.verb)
+                .then_some(window.id),
+        }
+    }
+}
+
+/// The node keyed `key` under `top`.
+fn under<'a>(
+    m: &'a pap_tree::Mirror,
+    top: &pap_tree::Node,
+    key: &str,
+) -> Option<&'a pap_tree::Node> {
+    let mut stack = top.children.clone();
+    let mut seen = std::collections::HashSet::new();
+    while let Some(id) = stack.pop() {
+        let Some(n) = m.node(id).filter(|_| seen.insert(id)) else {
+            continue;
+        };
+        if n.key.as_deref() == Some(key) {
+            return Some(n);
+        }
+        stack.extend(n.children.iter().copied());
+    }
+    None
+}
+
+/// One answer's tree.
+fn mirror_of(update: &PapUpdate) -> Result<pap_tree::Mirror, String> {
+    let mut m = pap_tree::Mirror::new();
+    apply(&mut m, update)?;
+    Ok(m)
+}
+
+/// One answer's frames, onto `m` (as `PapUpdate::apply_to`, saying what is
+/// wrong).
+fn apply(m: &mut pap_tree::Mirror, update: &PapUpdate) -> Result<(), String> {
+    if !update.lasting {
+        m.clear_strings();
+    }
+    for bytes in &update.frames {
+        let f = pap_schema::decode_frame(bytes, usize::MAX)
+            .map_err(|e| format!("The helper sent a frame I can't read: {e}"))?;
+        m.apply(&f)
+            .map_err(|e| format!("The helper sent a tree I can't read: {e:?}"))?;
+    }
+    Ok(())
+}
+
+fn scope(arg: Option<&str>) -> Option<PapScope> {
+    match arg {
+        None | Some("all") => Some(PapScope::All),
+        Some("focused") => Some(PapScope::Focused),
+        Some(a) => a
+            .strip_prefix("app:")
+            .filter(|id| !id.is_empty())
+            .map(|id| PapScope::App(id.to_string())),
+    }
+}
+
+/// Each frame as one JSON line. The answer is a whole snapshot: its table
+/// starts empty (on fd 4 too) and each frame's new strings are added as it is read.
+fn print_frames(update: &PapUpdate) -> std::process::ExitCode {
+    use pap_schema::{Body, StringTable, decode_frame, frame_to_json};
+    let mut strings = StringTable::default();
+    for bytes in &update.frames {
+        let frame = match decode_frame(bytes, usize::MAX) {
+            Ok(f) => f,
+            Err(e) => {
+                eprintln!("The helper sent a frame I can't read: {e}");
+                return std::process::ExitCode::from(1);
+            }
+        };
+        let new = match &frame.body {
+            Body::Snapshot(s) => s.new_strings.as_slice(),
+            Body::Diff(d) => d.new_strings.as_slice(),
+            _ => &[],
+        };
+        if let Err(e) = strings.extend(new) {
+            eprintln!("The helper sent strings I can't read: {e}");
+            return std::process::ExitCode::from(1);
+        }
+        println!("{}", frame_to_json(&frame, &strings));
+    }
+    std::process::ExitCode::SUCCESS
+}

@@ -1,0 +1,114 @@
+// The Calculator's entry line: pure text handling, nothing is worked out here.
+// The page assembles what the person typed (operators as ×, ÷ and −, a number
+// stops at 15 digits, one point to a number) and shows it grouped the way the
+// host said; the host's engine (pikko_apps_core::calc) does every sum.
+
+export type Grouping = "western" | "indian";
+
+/** A number takes at most this many digits (the board's cap). */
+export const MAX_DIGITS = 15;
+
+const OPS = "+−×÷^";
+const isDigit = (c: string | undefined): boolean => c !== undefined && c >= "0" && c <= "9";
+const isOp = (c: string | undefined): boolean => c !== undefined && OPS.includes(c);
+
+/** The keypad's and the keyboard's operator characters, as the engine reads them. */
+export const KEYBOARD_TOKENS: Record<string, string> = {
+  "+": "+",
+  "-": "−",
+  "*": "×",
+  "/": "÷",
+  "^": "^",
+  "(": "(",
+  ")": ")",
+  "%": "%",
+  "!": "!",
+  ".": ".",
+  ",": ".",
+};
+
+/** `1234567` as "1,234,567" or "12,34,567". Same rule as the engine's `group`. */
+export function groupInt(int: string, g: Grouping): string {
+  let out = "";
+  for (let i = 0; i < int.length; i++) {
+    const rem = int.length - i;
+    const sep = g === "western" ? rem % 3 === 0 : rem === 3 || (rem > 3 && (rem - 3) % 2 === 0);
+    if (i > 0 && sep) out += ",";
+    out += int[i];
+  }
+  return out;
+}
+
+/** The whole-number part of every number in `expr`, grouped; nothing else changes. */
+export function groupExpr(expr: string, g: Grouping): string {
+  return expr.replace(/(\d+)(\.\d*)?/g, (_m, int: string, frac: string | undefined) => groupInt(int, g) + (frac ?? ""));
+}
+
+/** The number being typed at the end of `expr` ("" when it ends in anything else). */
+export function trailingNumber(expr: string): string {
+  return /[0-9.]*$/.exec(expr)?.[0] ?? "";
+}
+
+function openBrackets(expr: string): number {
+  let n = 0;
+  for (const c of expr) {
+    if (c === "(") n++;
+    else if (c === ")") n--;
+  }
+  return n;
+}
+
+export function isOperator(token: string): boolean {
+  return token.length === 1 && isOp(token);
+}
+
+/** Does `token` carry on from an answer (instead of starting a new sum)? */
+export function continuesAnswer(token: string): boolean {
+  return isOperator(token) || token === "%" || token === "!";
+}
+
+/** `expr` with `token` added, or `expr` itself when the token can't go there. */
+export function append(expr: string, token: string): string {
+  const last = expr.at(-1);
+  if (isDigit(token)) {
+    const n = trailingNumber(expr);
+    return n.replace(/\D/g, "").length >= MAX_DIGITS ? expr : expr + token;
+  }
+  if (token === ".") {
+    const n = trailingNumber(expr);
+    if (n.includes(".")) return expr;
+    return n === "" ? `${expr}0.` : `${expr}.`;
+  }
+  if (isOperator(token)) {
+    if (expr === "") return token === "−" ? token : expr;
+    if (last === "(") return token === "−" ? expr + token : expr;
+    if (isOp(last)) {
+      if (expr.length === 1) return expr;
+      return expr.slice(0, -1) + token;
+    }
+    return expr + token;
+  }
+  if (token === "%" || token === "!") {
+    return isDigit(last) || last === ")" || last === "%" || last === "π" || last === "e" ? expr + token : expr;
+  }
+  if (token === ")") {
+    return openBrackets(expr) > 0 && last !== "(" && !isOp(last) ? expr + token : expr;
+  }
+  // "(", π, e and the functions ("sin(", "sqrt(" …).
+  return expr + token;
+}
+
+const FUNCTION_END = /(?:asin|acos|atan|sin|cos|tan|ln|log|exp|sqrt)\($/;
+
+/** `expr` without its last key: a whole function name counts as one. */
+export function backspace(expr: string): string {
+  const fn = FUNCTION_END.exec(expr);
+  if (fn) return expr.slice(0, fn.index);
+  return Array.from(expr).slice(0, -1).join("");
+}
+
+/** An answer as text to carry on from: its commas dropped. `null` when it is
+ * not a plain number (an exponent), so the sum starts again. */
+export function plainAnswer(text: string): string | null {
+  return /^-?[\d,]+(\.\d+)?$/.test(text) ? text.replaceAll(",", "") : null;
+}

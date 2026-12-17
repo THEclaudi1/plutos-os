@@ -1,0 +1,19 @@
+[package]
+name = "pikko-hwcheck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "pikko_hwcheck"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pikko-hwcheck"
+path = "src/main.rs"
+
+# No network crate belongs here: results never leave the computer.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

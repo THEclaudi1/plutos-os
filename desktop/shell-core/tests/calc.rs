@@ -1,0 +1,95 @@
+//! The command bar's calculator: arithmetic, percentages, units, days until
+//! a date and times in other places. Anything else is not a calculation
+//! (`None`), so it never shows a Calculator result. No currency until
+//! agentd publishes rates (ruling).
+
+use chrono::{DateTime, Local, TimeZone};
+use pikko_shell_core::calc::evaluate;
+
+/// 30 November 2026, midday here.
+fn now() -> DateTime<Local> {
+    Local.with_ymd_and_hms(2026, 11, 30, 12, 0, 0).unwrap()
+}
+
+fn calc(input: &str) -> Option<String> {
+    evaluate(input, now())
+}
+
+#[test]
+fn arithmetic_follows_precedence() {
+    assert_eq!(calc("2+3*4").as_deref(), Some("14"));
+    assert_eq!(calc("(2 + 3) * 4").as_deref(), Some("20"));
+    assert_eq!(calc("10 / 4").as_deref(), Some("2.5"));
+    assert_eq!(calc("2^10").as_deref(), Some("1024"));
+    assert_eq!(calc("-3 + 5").as_deref(), Some("2"));
+    assert_eq!(calc("7 × 6").as_deref(), Some("42"));
+    assert_eq!(calc("1/3").as_deref(), Some("0.3333333333"));
+}
+
+#[test]
+fn percentages() {
+    assert_eq!(calc("15% of 2400").as_deref(), Some("360"));
+    assert_eq!(calc("12.5 % of 80").as_deref(), Some("10"));
+    assert_eq!(calc("50%*8").as_deref(), Some("4"));
+}
+
+#[test]
+fn units_convert_with_two_decimals() {
+    assert_eq!(calc("5 km in miles").as_deref(), Some("3.11 miles"));
+    assert_eq!(calc("100 f in c").as_deref(), Some("37.78 °C"));
+    assert_eq!(calc("0 c to f").as_deref(), Some("32 °F"));
+    assert_eq!(calc("1 mile in km").as_deref(), Some("1.61 km"));
+    assert_eq!(calc("2 kg in lb").as_deref(), Some("4.41 lb"));
+    assert_eq!(calc("1500 mb in gb").as_deref(), Some("1.5 GB"));
+    assert_eq!(calc("1 gib in mib").as_deref(), Some("1024 MiB"));
+    assert_eq!(calc("1 foot in inches").as_deref(), Some("12 inches"));
+    assert_eq!(calc("12 inches in feet").as_deref(), Some("1 foot"));
+    // Different kinds of unit don't convert.
+    assert_eq!(calc("5 km in kg"), None);
+}
+
+#[test]
+fn days_until_a_date() {
+    assert_eq!(calc("days until 14 Jan").as_deref(), Some("45 days"));
+    assert_eq!(calc("days until Jan 14").as_deref(), Some("45 days"));
+    assert_eq!(calc("days until 1 Dec").as_deref(), Some("1 day"));
+    assert_eq!(
+        calc("days until 25 December 2027").as_deref(),
+        Some("390 days")
+    );
+    assert_eq!(calc("days until 2026-12-25").as_deref(), Some("25 days"));
+    assert_eq!(calc("days until 30 Nov").as_deref(), Some("Today"));
+    assert_eq!(calc("days until 31 Feb"), None);
+}
+
+#[test]
+fn a_time_in_another_place() {
+    assert_eq!(calc("10 am IST in London").as_deref(), Some("4:30 am GMT"));
+    assert_eq!(
+        calc("10:30 pm london in tokyo").as_deref(),
+        Some("7:30 am JST tomorrow")
+    );
+    assert_eq!(
+        calc("9am new york in chennai").as_deref(),
+        Some("7:30 pm IST")
+    );
+    assert_eq!(calc("10 am IST in Atlantis"), None);
+}
+
+#[test]
+fn anything_else_is_not_a_calculation() {
+    for input in [
+        "rm -rf /",
+        "",
+        "Test",
+        "firefox",
+        "5",
+        "2 +",
+        "1/0",
+        "5 usd in inr",
+        "$(reboot)",
+        "9999999999^9999",
+    ] {
+        assert_eq!(calc(input), None, "{input:?}");
+    }
+}

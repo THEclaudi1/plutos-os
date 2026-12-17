@@ -1,0 +1,141 @@
+[package]
+name = "pikko-app-host"
+description = "pikko-app: the host that runs Plutos's built-in web apps (Calculator, Notes, Files, Viewer, Settings, Make Plutos your desktop, Hardware check), one process and one web process each."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+default = []
+# Test rig only, never packaged: the org.pikkoos.AppTest1 D-Bus interface
+# (State, CallAs) and the test app page (PIKKO_APP_TEST_PAGE=testapp).
+test-hooks = ["pikko-web-host/test-hooks", "pikko-store/test-hooks", "pikko-settings/test-hooks"]
+
+[[bin]]
+name = "pikko-app"
+path = "src/main.rs"
+
+[[bin]]
+name = "pikko-drafts"
+path = "src/bin/pikko-drafts.rs"
+
+[dependencies]
+pikko-app-bridge = { path = "../app-bridge" }
+pikko-apps-common = { path = "../apps/common", features = ["gtk"] }
+pikko-appmenu = { path = "../appmenu" }
+pikko-apps-core = { path = "../apps-core" }
+pikko-convert = { path = "../../os/convert" }
+pikko-hwcheck = { path = "../../os/hwcheck" }
+pikko-appsrc = { path = "../../core/pikko-appsrc" }
+pikko-genapp = { path = "../../core/pikko-genapp" }
+pikko-madeapp = { path = "../apps/madeapp" }
+pikko-music = { path = "../apps/music" }
+pikko-music-core = { path = "../apps/music-core" }
+pikko-office = { path = "../apps/office" }
+pikko-photos = { path = "../apps/photos" }
+pikko-photos-core = { path = "../apps/photos-core" }
+pikko-store = { path = "../apps/store" }
+pikko-ipc = { path = "../../core/pikko-ipc" }
+pikko-os-core = { path = "../../os/core" }
+pikko-settings = { path = "../apps/settings" }
+pikko-shell-core = { path = "../shell-core" }
+pikko-web-host = { path = "../web-host" }
+async-channel = "2"
+async-trait.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+gio.workspace = true
+gtk4.workspace = true
+pam-client.workspace = true
+serde = "1"
+serde_json = "1"
+tokio = { workspace = true, features = ["rt-multi-thread", "net", "io-util", "time", "sync"] }
+uuid = { version = "~1.29", features = ["v4"] }
+webkit6.workspace = true
+zbus.workspace = true
+
+[dev-dependencies]
+pikko-bridge = { path = "../bridge" }
+tempfile = "3"
+
+# The pikko-apps package (cargo-deb ~2.12): the app host and every built-in
+# app (Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, Docs, Sheets,
+# Slides, Photos, Music, made apps; plus the separate pikko-camera window), for amd64 and arm64. Built from the
+# shipped crates only: `cargo build --release --locked -p pikko-app-host -p
+# pikko-terminal -p pikko-camera-core` (never the test-hooks feature; the last
+# is for pikko-scan, pikko-camera is the Camera window), then `cargo deb -p pikko-app-host --no-build`. See
+# desktop/docker/apps-package.Dockerfile. No maintainer scripts: installing,
+# upgrading or removing it never touches a home folder or restarts a running
+# app, and purge removes the package's own files only.
+[package.metadata.deb]
+name = "pikko-apps"
+maintainer = "Arunachalam Kalimuthu <arunabimanyu7@gmail.com>"
+copyright = "2026 Pikko OS contributors"
+license-file = ["../../core/packaging/copyright", "0"]
+changelog = "../packaging/changelog-apps"
+extended-description = """\
+Plutos's built-in apps: Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, \
+Docs, Sheets, Slides, Photos, Music, Camera and made apps. They \
+run as one small process each and release their web view when hidden."""
+section = "x11"
+priority = "optional"
+depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, gvfs-fuse, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0, pikko (>= 0.1.0), flatpak, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-gtk4, libheif1, libheif-plugin-libde265, libheif-plugin-aomdec, libsqlite3-0, fonts-liberation, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-noto-core, fonts-lohit-taml, xdg-desktop-portal"
+assets = [
+  ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-apps/THIRD-PARTY-NOTICES.txt", "644"],
+  ["target/release/pikko-app", "usr/bin/", "755"],
+  ["target/release/pikko-terminal", "usr/bin/", "755"],
+  # The Camera is its own native window (GTK preview + web controls), not a pikko-app page.
+  ["target/release/pikko-camera", "usr/bin/", "755"],
+  # pikko-scan is a desktop-workspace binary (pikko-camera-core), so it ships
+  # here: the core package cannot carry a binary from the other workspace.
+  ["target/release/pikko-scan", "usr/libexec/pikko/", "755"],
+  ["target/release/pikko-drafts", "usr/bin/", "755"],
+  ["../session/data/units/pikko-drafts.service", "usr/lib/systemd/user/", "644"],
+  ["../session/data/units/pikko-session.target.d/pikko-drafts.conf", "usr/lib/systemd/user/pikko-session.target.d/", "644"],
+  ["../apps/data/org.pikkoos.Camera.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Notes.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Settings.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Terminal.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Viewer.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.AppStore.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Office.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Docs.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Sheets.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Slides.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Photos.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.Music.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/org.pikkoos.MadeApp.desktop", "usr/share/applications/", "644"],
+  ["../apps/data/pikko-mime.xml", "usr/share/mime/packages/", "644"],
+  ["../apps/data/pikko-mimeapps.list", "usr/share/applications/", "644"],
+  ["../apps/office/data/templates/revision-timetable.pikkosheet", "usr/share/pikko/templates/", "644"],
+  ["../apps/office/data/templates/lab-report.pikkodoc", "usr/share/pikko/templates/", "644"],
+  ["../apps/office/data/templates/essay.pikkodoc", "usr/share/pikko/templates/", "644"],
+  ["../apps/office/data/templates/budget.pikkosheet", "usr/share/pikko/templates/", "644"],
+  ["../apps/office/data/templates/class-presentation.pikkoslides", "usr/share/pikko/templates/", "644"],
+  ["../apps/photos-core/data/places.bin", "usr/share/pikko/places/", "644"],
+  ["../apps/photos-core/data/NOTICE", "usr/share/pikko/places/", "644"],
+  ["../apps/webapps/data/pikko-web-letter.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../apps/madeapp/data/pikko-made-app.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  # The built-in apps' icons, the same drawings the dock and the Apps grid show
+  # (desktop/ui/src/lib/appicons); each .desktop entry names its own.
+  ["../ui/src/lib/appicons/org.pikkoos.AppStore.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Calculator.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Camera.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Files.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Music.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Notes.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Office.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Photos.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Settings.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Terminal.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../ui/src/lib/appicons/org.pikkoos.Viewer.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+  ["../apps/data/pikko-apps.lintian-overrides", "usr/share/lintian/overrides/pikko-apps", "644"],
+  ["../apps/data/terminal/bashrc", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshrc", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/zdotdir/.zshenv", "usr/share/pikko/terminal/zdotdir/", "644"],
+  ["../apps/data/terminal/integration.bash", "usr/share/pikko/terminal/", "644"],
+  ["../apps/data/terminal/integration.zsh", "usr/share/pikko/terminal/", "644"],
+]

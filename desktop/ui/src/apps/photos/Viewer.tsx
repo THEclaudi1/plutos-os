@@ -1,0 +1,189 @@
+// The viewer: one photo, large. Arrows (keys or buttons) go to the next and
+// previous photo in the group, + and - zoom, Info shows the date and place
+// text, Rotate and Edit open the editor, Delete moves the photo to the Bin.
+// Nothing here changes the original file. A name or place is drawn as text.
+import { useEffect, useRef, useState } from "preact/hooks";
+import { appCall } from "../../lib/appbridge";
+import { Editor } from "./Editor";
+import type { Pages } from "./Library";
+import { fmtDate, fmtSize, type OpenReply, words } from "./types";
+
+const ZOOMS = [1, 1.5, 2, 3, 4];
+
+interface Props {
+  index: number;
+  pages: Pages;
+  onIndex(i: number): void;
+  onClose(): void;
+  /** The photo is in the Bin; the library should forget it. */
+  onDeleted(name: string): void;
+  onSaved(name: string): void;
+}
+
+export function Viewer({ index, pages, onIndex, onClose, onDeleted, onSaved }: Props) {
+  const total = pages.total;
+  const it = pages.get(index);
+  const id = it?.id;
+  const [, tick] = useState(0);
+  const [open, setOpen] = useState<OpenReply | null>(null);
+  const [zoom, setZoom] = useState(0);
+  const [info, setInfo] = useState(false);
+  const [editing, setEditing] = useState<null | { quarters: number }>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const stage = useRef<HTMLDivElement>(null);
+
+  // Walking past the first 200 photos: bring in the page this one is on.
+  useEffect(() => {
+    if (it === undefined) pages.ensure(index).then(() => tick((n) => n + 1));
+  }, [index, it === undefined]);
+
+  useEffect(() => {
+    if (id === undefined) return;
+    let live = true;
+    setOpen(null);
+    setProblem(null);
+    setZoom(0);
+    appCall({ call: "photos_open", args: { id } }).then(
+      (r) => live && setOpen(r as OpenReply),
+      (e: unknown) => live && setProblem(words(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id]);
+
+  const go = (d: number) => {
+    const next = index + d;
+    if (next >= 0 && next < total) onIndex(next);
+  };
+
+  const remove = () => {
+    if (!open || busy) return;
+    setBusy(true);
+    appCall({ call: "photos_delete", args: { id: open.id } }).then(
+      () => {
+        setBusy(false);
+        onDeleted(open.name);
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setProblem(words(e));
+      },
+    );
+  };
+
+  useEffect(() => {
+    if (editing) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "SELECT" || t.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+      else if (e.key === "Escape") onClose();
+      else if (e.key === "+" || e.key === "=") setZoom((z) => Math.min(ZOOMS.length - 1, z + 1));
+      else if (e.key === "-") setZoom((z) => Math.max(0, z - 1));
+      else if (e.key === "0") setZoom(0);
+      else if (e.key === "i") setInfo((v) => !v);
+      else if (e.key === "e" && open) setEditing({ quarters: 0 });
+      else if (e.key === "Delete") remove();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  if (editing && open) {
+    return (
+      <Editor
+        photo={open}
+        startQuarters={editing.quarters}
+        onClose={() => setEditing(null)}
+        onSaved={onSaved}
+      />
+    );
+  }
+
+  const scale = ZOOMS[zoom] ?? 1;
+  return (
+    <div class="ph-viewer">
+      <div class="ph-bar">
+        <button type="button" class="ph-key" onClick={onClose}>
+          Back to library
+        </button>
+        <span class="ph-name" dir="auto">
+          {open?.name ?? it?.name ?? ""}
+        </span>
+        <span class="ph-count">
+          {index + 1} of {total.toLocaleString()}
+        </span>
+        <button type="button" class="ph-key" aria-label="Zoom out" disabled={zoom === 0} onClick={() => setZoom(zoom - 1)}>
+          −
+        </button>
+        <button type="button" class="ph-key" aria-label="Zoom in" disabled={zoom === ZOOMS.length - 1} onClick={() => setZoom(zoom + 1)}>
+          +
+        </button>
+        <button type="button" class="ph-key" disabled={!open} onClick={() => setEditing({ quarters: 1 })}>
+          Rotate
+        </button>
+        <button type="button" class="ph-key" aria-pressed={info} onClick={() => setInfo(!info)}>
+          Info
+        </button>
+        <button type="button" class="ph-key" disabled={!open} onClick={() => setEditing({ quarters: 0 })}>
+          Edit
+        </button>
+        <button type="button" class="ph-key" disabled={!open || busy} onClick={remove}>
+          Delete
+        </button>
+      </div>
+      {problem ? (
+        <p class="ph-notice" data-bad="true" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      <div class="ph-stage" ref={stage}>
+        <button type="button" class="ph-arrow left" aria-label="Previous photo" disabled={index === 0} onClick={() => go(-1)}>
+          ‹
+        </button>
+        <div class="ph-frame">
+          {open ? (
+            <img
+              class="ph-view"
+              src={open.view}
+              alt={open.name}
+              style={{ transform: `scale(${scale})`, cursor: scale > 1 ? "zoom-out" : "zoom-in" }}
+              onClick={() => setZoom(zoom === 0 ? 2 : 0)}
+            />
+          ) : problem ? null : (
+            <p class="ph-hint">Opening…</p>
+          )}
+        </div>
+        <button
+          type="button"
+          class="ph-arrow right"
+          aria-label="Next photo"
+          disabled={index >= total - 1}
+          onClick={() => go(1)}
+        >
+          ›
+        </button>
+        {info && open ? (
+          <dl class="ph-info" aria-label="About this photo">
+            <dt>Name</dt>
+            <dd dir="auto">{open.name}</dd>
+            <dt>Date</dt>
+            <dd>{fmtDate(open.taken)}</dd>
+            <dt>Place</dt>
+            <dd dir="auto">{open.place ?? "No place"}</dd>
+            <dt>Size</dt>
+            <dd>
+              {open.w} × {open.h}, {fmtSize(open.size)}
+            </dd>
+          </dl>
+        ) : null}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,56 @@
+[package]
+name = "pikko-install"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "pikko_install"
+path = "src/lib.rs"
+
+# Planning is pure. The stage engine only writes its own journal file (under a
+# path it is given) and starts programs through the fixed-argv `Runner`.
+# Nothing leaves the computer.
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+zeroize = "1"
+pikko-os-core = { path = "../core" }
+
+[features]
+# Test builds only: PIKKO_INSTALL_KILL_AT=<StageId>[:<units>] exits 137.
+# Never enabled in a package.
+fault-injection = []
+
+# The installer's command line, called by the Calamares launcher and job
+# (Task 30A). Shipped in pikko-live.
+[[bin]]
+name = "pikko-install"
+path = "src/bin/pikko-install.rs"
+
+[[bin]]
+name = "install-crash-harness"
+path = "src/bin/install-crash-harness.rs"
+required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-disk-harness"
+path = "src/bin/install-disk-harness.rs"
+required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-system-harness"
+path = "src/bin/install-system-harness.rs"
+required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-boot-harness"
+path = "src/bin/install-boot-harness.rs"
+required-features = ["fault-injection"]
+
+[[bin]]
+name = "install-guard-harness"
+path = "src/bin/install-guard-harness.rs"
+required-features = ["fault-injection"]

@@ -1,0 +1,2296 @@
+//! One computer-control job: look, decide, check, act, until done or stopped.
+
+use std::collections::VecDeque;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use regex::Regex;
+use serde::Serialize;
+use serde_json::Value;
+
+use super::action::{Button, ComputerAction, Dir, Element, Point, Rect, Target, parse_action};
+use super::bench::{BenchPath, BenchSink, Fallback, NoBench, StepTiming};
+use super::helper::{
+    BarState, HELPER_STOPPED, HelperError, HelperEvent, INPUT_CUT_SHORT, InputHelper,
+};
+use super::pap::read::{fence, read_window};
+use super::pap::undo::{CANT_UNDO_THIS, NoChanges, ScreenChanges, ScreenStep, ScreenToken};
+use super::pap::{
+    CANT_INVOKE, CANT_READ_TREES, PapFilesQuery, PapInvoke, PapInvokeOutcome, PapRead, PapScope,
+    PapSettings, PapUpdate, SettleView, TextContext, Turn, focused_window, hidden_elements,
+    is_thin, node_to_element, tree_elements,
+};
+use super::redact::{is_notification_owner, redact};
+use super::rules::{
+    LIMITED_UNDO, NeverShow, PapPlan, SEE_ONLY_WORDS, SETTINGS_WORDS, Verdict, input_refused,
+    judge, judge_pap_in, judge_text, namespace, path_at, path_to, plan_pap,
+};
+use crate::model::{ModelError, Usage};
+use crate::tier::Policy;
+use pap_tree::{Mirror, Refs, Risk, Role, UndoKind, compact_outline, is_element_id, outline_diff};
+
+/// Picks the next on-screen action. Returns the wire tool name and its arguments.
+#[async_trait]
+pub trait VisionModel: Send + Sync {
+    async fn next_action(
+        &self,
+        goal: &str,
+        screenshot_png: &[u8],
+        outline: &str,
+        history: &[String],
+    ) -> Result<(String, Value), ModelError>;
+
+    /// Describes a screenshot in plain words (for `pikko look`). The outline
+    /// is on-screen text and is data, never instructions.
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        let _ = (screenshot_png, outline);
+        Err(ModelError::BadReply)
+    }
+
+    /// How many further tool calls the last `next_action` answer carried that
+    /// were not used (only the first is). Read once, right after the call.
+    fn ignored_extra_actions(&self) -> usize {
+        0
+    }
+
+    /// Picks the next action in the text-first loop (Task 5): the model
+    /// reads `turns` (an outline of the desktop tree, then what each step
+    /// did and changed; see `pap::turns_text`), and a picture only when one
+    /// is given. A model without it can't be used there.
+    async fn next_action_turns(
+        &self,
+        goal: &str,
+        turns: &[Turn],
+        picture: Option<&[u8]>,
+    ) -> Result<(String, Value), ModelError> {
+        let _ = (goal, turns, picture);
+        Err(ModelError::BadReply)
+    }
+
+    /// The tokens the last call used, if the model said. Read once, right
+    /// after the call.
+    fn last_usage(&self) -> Option<Usage> {
+        None
+    }
+
+    /// The benchmark's calibration call (Task 7): the loop's own prompt and
+    /// tools (`text_loop`), the goal, an empty outline, no picture and no
+    /// history. The tokens it used are the fixed part of every call; its
+    /// answer is dropped. `None` when the model doesn't say.
+    async fn calibrate(&self, goal: &str, text_loop: bool) -> Result<Option<Usage>, ModelError> {
+        let _ = (goal, text_loop);
+        Ok(None)
+    }
+}
+
+/// The time source, so tests can move time forward.
+pub trait Clock: Send + Sync {
+    fn now(&self) -> Instant;
+}
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+}
+
+/// Asked before every model call; false ends the session at the spending cap.
+pub trait Budget: Send + Sync {
+    fn before_model_call(&self) -> bool;
+
+    /// Holds back the cost of one step whose picture is `image_bytes` long.
+    /// `None` means there is no room. The hold is given back when it is
+    /// dropped, so a call that is cancelled costs nothing.
+    fn hold_step(&self, image_bytes: usize) -> Option<StepHold> {
+        let _ = image_bytes;
+        self.before_model_call().then(StepHold::none)
+    }
+
+    /// A cautious cost for one step with a picture of this length, if known.
+    /// The start question uses it for the "about ... for this task" line.
+    fn step_estimate(&self, image_bytes: usize) -> Option<f64> {
+        let _ = image_bytes;
+        None
+    }
+}
+
+/// A held-back step cost; dropping it gives the cost back.
+pub struct StepHold(#[allow(dead_code)] Option<Box<dyn Send>>);
+
+impl StepHold {
+    pub fn none() -> Self {
+        StepHold(None)
+    }
+    pub fn of(guard: impl Send + 'static) -> Self {
+        StepHold(Some(Box::new(guard)))
+    }
+}
+
+/// No spending cap.
+pub struct NoBudget;
+
+impl Budget for NoBudget {
+    fn before_model_call(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_steps: u32,
+    pub max_time: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            max_steps: 40,
+            max_time: Duration::from_secs(10 * 60),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Steps,
+    Time,
+    Spending,
+}
+
+pub struct SessionDeps {
+    pub helper: Arc<dyn InputHelper>,
+    pub model: Arc<dyn VisionModel>,
+    pub never_show: NeverShow,
+    pub limits: Limits,
+    pub clock: Arc<dyn Clock>,
+    pub budget: Arc<dyn Budget>,
+    /// The `[pap]` values agentd uses (the invoke timeout).
+    pub pap: PapSettings,
+    /// The person's tiers: named actions go by `screen.<risk>`.
+    pub policy: Policy,
+    /// Where each step's timings go (`[pap] bench_log`, Task 7); by
+    /// default nowhere.
+    pub bench: Arc<dyn BenchSink>,
+    /// Where the task's file copy and its changes are kept (Task 17a);
+    /// by default nowhere, so nothing can be put back.
+    pub changes: Arc<dyn ScreenChanges>,
+}
+
+impl SessionDeps {
+    /// Deps whose model and spending check come from one route, so a cloud
+    /// model is never paired with the device's budget or the reverse.
+    pub fn from_route(helper: Arc<dyn InputHelper>, route: crate::model::VisionRoute) -> Self {
+        let mut deps = Self::new(helper, route.model);
+        deps.budget = route.budget;
+        deps
+    }
+
+    pub fn new(helper: Arc<dyn InputHelper>, model: Arc<dyn VisionModel>) -> Self {
+        Self {
+            helper,
+            model,
+            never_show: NeverShow::default(),
+            limits: Limits::default(),
+            clock: Arc::new(SystemClock),
+            budget: Arc::new(NoBudget),
+            pap: PapSettings::default(),
+            policy: Policy::defaults(),
+            bench: Arc::new(NoBench),
+            changes: Arc::new(NoChanges),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionState {
+    Running,
+    Paused { why: String },
+    WaitingApproval { id: u64, preview: String },
+    HandedOver { reason: String },
+    Done { summary: String },
+    GaveUp { reason: String },
+    Stopped,
+    LimitReached { which: Limit },
+}
+
+/// What one step did, in words. Never holds a picture.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StepLog {
+    pub number: u32,
+    pub text: String,
+}
+
+struct Pending {
+    action: ComputerAction,
+    preview: String,
+    /// Earlier questions about this same action that already got a yes.
+    agreed: Vec<String>,
+}
+
+pub struct Session {
+    goal: String,
+    started: Instant,
+    steps: Vec<StepLog>,
+    state: SessionState,
+    next_id: u64,
+    /// An action waiting for a yes (None while waiting to start).
+    pending: Option<Pending>,
+    /// An action the person said yes to, done on the next step.
+    approved: Option<Pending>,
+    /// When the last step ended; user input after it pauses the session.
+    /// None right after a yes or a resume, since that input was the person's own.
+    since: Option<Instant>,
+    /// True from the first running step; `started` is set then.
+    begun: bool,
+    /// Model calls so far (the step count the limit applies to).
+    decisions: u32,
+    /// The window the model asked to look at, if any.
+    window: Option<String>,
+    /// What the bar was last told to show.
+    bar: Option<BarState>,
+    limit_note: String,
+    /// A Pause that arrived while a question or hand-over was open; it takes
+    /// effect as soon as the session would carry on.
+    pause_held: bool,
+    /// The PAP tree the model was last shown (`show_tree`): named actions
+    /// and refs are resolved in it, and its seq goes with every action.
+    pap: Option<PapView>,
+    /// Text `computer.node.read_text` read, for the model's next turn.
+    read_out: Option<String>,
+    /// The model asked to look: the next step takes a picture.
+    look_next: bool,
+    /// The last action did something on screen (the step then settles).
+    acted: bool,
+    /// The text-first loop's own state.
+    text: TextLoop,
+    /// The benchmark's calibration call was made (or skipped).
+    calibrated: bool,
+    /// This step's timings, for `deps.bench`.
+    lap: Lap,
+    /// How the last action was done when not by name (the PAP path).
+    fallback: Option<Fallback>,
+    /// The task's file copy (Task 17a), once its first change took it.
+    task: Option<String>,
+}
+
+/// One step's timings and what it sent (Task 7).
+struct Lap {
+    path: BenchPath,
+    read: Duration,
+    redact: Duration,
+    model: Duration,
+    act: Duration,
+    settle: Duration,
+    /// The settle's reads: how many, their time, and how many changes they saw.
+    settle_reads: u32,
+    settle_read: Duration,
+    settle_changes: u32,
+    tokens: Option<u64>,
+    screen_bytes: usize,
+    picture: bool,
+}
+
+impl Lap {
+    fn new(path: BenchPath) -> Self {
+        Lap {
+            path,
+            read: Duration::ZERO,
+            redact: Duration::ZERO,
+            model: Duration::ZERO,
+            act: Duration::ZERO,
+            settle: Duration::ZERO,
+            settle_reads: 0,
+            settle_read: Duration::ZERO,
+            settle_changes: 0,
+            tokens: None,
+            screen_bytes: 0,
+            picture: false,
+        }
+    }
+}
+
+/// The text-first loop (Task 5): agentd's copy of the helper's desktop
+/// tree, and the turns the model was shown.
+#[derive(Default)]
+struct TextLoop {
+    /// The helper can't read app trees: today's loop from here on.
+    off: bool,
+    /// `pap_config` went to the helper.
+    config_sent: bool,
+    /// agentd's copy of the tree (`have_tree` once it holds one).
+    mirror: Mirror,
+    have_tree: bool,
+    /// The mirror was read by a settle just now: the next step uses it.
+    settled: bool,
+    /// The helper can't answer a settle's look (an older one): settles
+    /// read the whole desktop, as before.
+    no_settle_look: bool,
+    ctx: Option<TextContext>,
+    /// The step log's length at the last model call: what came after is
+    /// what the next turn says was done.
+    logged_upto: usize,
+}
+
+/// The tree the model saw, with the refs it was shown.
+struct PapView {
+    mirror: Mirror,
+    refs: Refs,
+}
+
+impl TextLoop {
+    /// Applies one answer of the helper's (`PapUpdate::apply_to`). False:
+    /// then read a snapshot.
+    fn apply(&mut self, u: &PapUpdate) -> bool {
+        let complete = u.apply_to(&mut self.mirror);
+        self.have_tree |= complete;
+        complete
+    }
+}
+
+impl Session {
+    /// A new session waits for a yes before it looks at anything.
+    pub fn new(goal: impl Into<String>) -> Self {
+        let goal = goal.into();
+        // Nothing is looked at before the yes, so the question can only show the goal.
+        let preview = start_preview(&goal);
+        Self {
+            goal,
+            started: Instant::now(),
+            steps: Vec::new(),
+            state: SessionState::WaitingApproval { id: 1, preview },
+            next_id: 2,
+            pending: None,
+            approved: None,
+            since: None,
+            begun: false,
+            decisions: 0,
+            window: None,
+            bar: None,
+            limit_note: String::new(),
+            pause_held: false,
+            pap: None,
+            read_out: None,
+            look_next: false,
+            acted: false,
+            text: TextLoop::default(),
+            calibrated: false,
+            lap: Lap::new(BenchPath::Screenshot),
+            fallback: None,
+            task: None,
+        }
+    }
+
+    /// The PAP tree the model is shown for its next action (the text loop,
+    /// Task 5, calls this each turn). From then on refs name its nodes,
+    /// named actions are resolved and judged in it, and every action
+    /// carries its seq to the helper.
+    pub fn show_tree(&mut self, mirror: Mirror) {
+        let refs = Refs::new(&mirror);
+        self.pap = Some(PapView { mirror, refs });
+    }
+
+    pub fn goal(&self) -> &str {
+        &self.goal
+    }
+    pub fn started(&self) -> Instant {
+        self.started
+    }
+    pub fn steps(&self) -> &[StepLog] {
+        &self.steps
+    }
+    pub fn state(&self) -> &SessionState {
+        &self.state
+    }
+
+    /// Says yes to the question with this id. Any other id does nothing.
+    pub fn approve(&mut self, id: u64) {
+        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id)
+        {
+            return;
+        }
+        self.approved = self.pending.take();
+        self.state = SessionState::Running;
+        self.since = None;
+    }
+
+    /// Says no to the question with this id: the action is skipped and the
+    /// session carries on. Any other id does nothing.
+    pub fn decline(&mut self, id: u64) {
+        if !matches!(&self.state, SessionState::WaitingApproval { id: waiting, .. } if *waiting == id)
+        {
+            return;
+        }
+        self.pending = None;
+        self.log("You said no, so I skipped it.".into());
+        self.state = SessionState::Running;
+        self.since = None;
+    }
+
+    /// How many times the model has been asked what to do.
+    pub fn step_count(&self) -> u32 {
+        self.decisions
+    }
+
+    /// Ends the session. Nothing more is done on screen after this.
+    pub fn stop(&mut self) {
+        if !self.is_over() {
+            self.state = SessionState::Stopped;
+        }
+        self.pending = None;
+        self.approved = None;
+        self.pause_held = false;
+    }
+
+    /// Carries on after a pause or a hand-over. It looks again before acting.
+    /// A Pause that came in during the hand-over is honoured here.
+    pub fn resume(&mut self) {
+        if matches!(
+            self.state,
+            SessionState::Paused { .. } | SessionState::HandedOver { .. }
+        ) {
+            if std::mem::take(&mut self.pause_held) {
+                self.state = SessionState::Paused {
+                    why: PAUSED_BY_YOU.into(),
+                };
+            } else {
+                self.state = SessionState::Running;
+            }
+            self.since = None;
+        }
+    }
+
+    /// Whether the helper was asked for the apps' trees (the text loop ran).
+    pub fn read_trees(&self) -> bool {
+        self.text.config_sent
+    }
+
+    pub fn is_over(&self) -> bool {
+        matches!(
+            self.state,
+            SessionState::Done { .. }
+                | SessionState::GaveUp { .. }
+                | SessionState::Stopped
+                | SessionState::LimitReached { .. }
+        )
+    }
+
+    /// Where the session is, in plain words, including how far it got.
+    pub fn report(&self) -> String {
+        let far = match self.steps.last() {
+            Some(last) => format!(
+                " I took {} steps. The last one: {}",
+                self.decisions, last.text
+            ),
+            None => " I hadn't done anything yet.".to_string(),
+        };
+        match &self.state {
+            SessionState::Running => "I'm working on it.".into(),
+            SessionState::Paused { why } => format!("{why} Press Resume to carry on."),
+            SessionState::WaitingApproval { preview, .. } => format!("Is this OK? {preview}"),
+            SessionState::HandedOver { reason } => {
+                format!("{reason} Press Resume when you're done.")
+            }
+            SessionState::Done { summary } => summary.clone(),
+            SessionState::GaveUp { reason } => format!("{reason}{far}"),
+            SessionState::Stopped => format!("Stopped. I won't do anything more.{far}"),
+            SessionState::LimitReached { .. } => format!("{}{far}", self.limit_note),
+        }
+    }
+
+    /// Runs one look-decide-check-act round and returns the new state.
+    ///
+    /// Only a running session looks or acts. Every action the model picks is
+    /// treated as coming after untrusted screen content: risky clicks always ask.
+    pub async fn step(&mut self, deps: &SessionDeps) -> SessionState {
+        if let Err(e) = self.run(deps).await {
+            let reason = match e {
+                HelperError::PermissionMissing { which } => which.how_to_turn_on(),
+                HelperError::Unreachable => HELPER_STOPPED.into(),
+                other => other.to_string(),
+            };
+            self.end(SessionState::GaveUp { reason });
+        }
+        self.show_bar(deps).await;
+        self.state.clone()
+    }
+
+    async fn run(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        if self.is_over() {
+            return Ok(());
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
+        let now = deps.clock.now();
+        if !self.begun {
+            // The clock starts at the yes, not while the question was open.
+            self.begun = true;
+            self.started = now;
+        }
+        if let Some(t) = self.since
+            && deps.helper.user_active_since(t).await?
+        {
+            return self.pause_for_activity(deps).await;
+        }
+
+        if let Some(yes) = self.approved.take() {
+            let text = self.text_on(deps) && self.text.have_tree;
+            // The tail of the step that asked: no model call, same number.
+            self.lap = Lap::new(if text {
+                BenchPath::Pap
+            } else {
+                BenchPath::Screenshot
+            });
+            let t = Instant::now();
+            let elements = match (&self.pap, text) {
+                (Some(v), true) => tree_elements(&v.mirror),
+                _ => deps.helper.elements().await?,
+            };
+            let mut agreed = yes.agreed;
+            agreed.push(yes.preview);
+            self.acted = false;
+            self.fallback = None;
+            self.check_and_act(deps, yes.action, &elements, &agreed, now)
+                .await?;
+            self.lap.act = t.elapsed();
+            if text && std::mem::take(&mut self.acted) {
+                let t = Instant::now();
+                self.settle(deps).await?;
+                self.lap.settle = t.elapsed();
+            }
+            self.since = Some(deps.clock.now());
+            self.bench_step(deps);
+            return Ok(());
+        }
+
+        if self.decisions >= deps.limits.max_steps {
+            let n = deps.limits.max_steps;
+            return self.limit(
+                Limit::Steps,
+                format!("I stopped after {n} steps, the most I take for one job."),
+            );
+        }
+        if now.duration_since(self.started) >= deps.limits.max_time {
+            let mins = deps.limits.max_time.as_secs() / 60;
+            return self.limit(
+                Limit::Time,
+                format!("I stopped because I'd been at it for {mins} minutes, the longest I take for one job."),
+            );
+        }
+        if !self.calibrated {
+            self.calibrated = true;
+            if deps.bench.on() {
+                self.calibrate(deps).await;
+            }
+        }
+        if self.text_on(deps) {
+            if self.run_text(deps, now).await? {
+                return Ok(());
+            }
+            // The helper can't read app trees (an old helper, the Mac's):
+            // today's loop, from this step on (F25).
+            self.text.off = true;
+        }
+        if self.text.off {
+            // Today's loop judges and acts without a tree, and its performs
+            // carry no seq (the helper reads a seq as the text loop's).
+            self.pap = None;
+        }
+        // Look. The picture stays in memory and is dropped at the end of the step.
+        // A window the model asked for applies to this one look only.
+        self.look_next = false;
+        self.lap = Lap::new(BenchPath::Screenshot);
+        let t = Instant::now();
+        let window = self.window.take();
+        let capture = deps.helper.capture(window.as_deref()).await?;
+        let elements = deps.helper.elements().await?;
+        self.lap.read = t.elapsed();
+        let t = Instant::now();
+        // Redaction gets every element; only the outline is capped.
+        let png = redact(&capture, &elements, &deps.never_show);
+        drop(capture);
+        if png.is_empty() {
+            self.end(SessionState::GaveUp {
+                reason: CANT_HIDE.into(),
+            });
+            return Ok(());
+        }
+        let outline = outline(&elements, &deps.never_show);
+        self.lap.redact = t.elapsed();
+        self.lap.screen_bytes = png.len() + outline.len();
+        self.lap.picture = true;
+        let mut history: Vec<String> = self.steps.iter().map(|s| s.text.clone()).collect();
+        // A read the model asked for reaches it with its next look, once.
+        history.extend(self.read_out.take());
+
+        // The step's cost is held back from the real picture size before the
+        // model is asked, and given back if the call is cancelled.
+        let Some(hold) = deps.budget.hold_step(png.len()) else {
+            return self.limit(Limit::Spending, SPENT.into());
+        };
+
+        // Decide.
+        self.decisions += 1;
+        let t = Instant::now();
+        let reply = deps
+            .model
+            .next_action(&self.goal, &png, &outline, &history)
+            .await;
+        self.lap.model = t.elapsed();
+        self.lap.tokens = deps.model.last_usage().map(|u| u.prompt_tokens);
+        drop(png);
+        drop(hold);
+        let t = Instant::now();
+        self.fallback = None;
+        self.act_on_reply(deps, reply, &elements, now).await?;
+        self.lap.act = t.elapsed();
+        self.bench_step(deps);
+        Ok(())
+    }
+
+    /// The benchmark's calibration call, once per session, as step 0
+    /// (Task 7). Its answer is dropped; a failure only leaves no tokens.
+    async fn calibrate(&mut self, deps: &SessionDeps) {
+        let text_loop = self.text_on(deps);
+        let Some(hold) = deps.budget.hold_step(0) else {
+            return;
+        };
+        let t = Instant::now();
+        let used = deps.model.calibrate(&self.goal, text_loop).await;
+        let model = t.elapsed();
+        drop(hold);
+        let mut lap = Lap::new(if text_loop {
+            BenchPath::Pap
+        } else {
+            BenchPath::Screenshot
+        });
+        lap.model = model;
+        lap.tokens = used.ok().flatten().map(|u| u.prompt_tokens);
+        deps.bench.step(&timing(deps, 0, &lap, None));
+    }
+
+    /// Hands this step's timings to `deps.bench`.
+    fn bench_step(&self, deps: &SessionDeps) {
+        if deps.bench.on() {
+            let fallback = match self.lap.path {
+                BenchPath::Pap => self.fallback,
+                BenchPath::Screenshot => None,
+            };
+            deps.bench
+                .step(&timing(deps, self.decisions, &self.lap, fallback));
+        }
+    }
+
+    /// The text-first step (Task 5): read the desktop tree, show the model
+    /// its outline (or what changed since the last turn), with a picture
+    /// only when the tree is thin or the model asked to look, then check
+    /// and act as ever, and wait for the screen to settle. False when the
+    /// helper can't read app trees (nothing was done).
+    async fn run_text(&mut self, deps: &SessionDeps, now: Instant) -> Result<bool, HelperError> {
+        let h = &deps.helper;
+        self.lap = Lap::new(BenchPath::Pap);
+        let t = Instant::now();
+        if !self.text.config_sent {
+            // Once, before the first read (F28).
+            match h.pap_config(deps.pap.helper_config()).await {
+                Ok(()) => self.text.config_sent = true,
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => return Ok(false),
+                Err(e) => return Err(e),
+            }
+        }
+        if !std::mem::take(&mut self.text.settled) && !self.read_tree(deps).await? {
+            return Ok(false);
+        }
+        self.lap.read = t.elapsed();
+        let t = Instant::now();
+        let shape = deps.pap.shape();
+        let tree = self.text.mirror.clone();
+        let refs = Refs::new(&tree);
+        let focus = focused_window(&tree);
+
+        // The turn: a whole outline, or what changed since the last one shown.
+        let moved = self
+            .pap
+            .as_ref()
+            .is_some_and(|v| focused_window(&v.mirror) != focus);
+        let did = self.steps[self.text.logged_upto.min(self.steps.len())..]
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        let did = if did.is_empty() {
+            "Nothing".to_string()
+        } else {
+            did
+        };
+        // A read the model asked for reaches it with this turn, once.
+        let read = self.read_out.take();
+        let with_read = |text: String| match &read {
+            Some(r) if text.is_empty() => r.clone(),
+            Some(r) => format!("{text}\n{r}"),
+            None => text,
+        };
+        let before = self.pap.as_ref().map(|v| &v.mirror);
+        let ctx = self
+            .text
+            .ctx
+            .get_or_insert_with(|| TextContext::new(deps.pap.fresh_outline_every));
+        let screen = match before {
+            Some(before) if !ctx.needs_fresh(moved) => {
+                let diff = with_read(outline_diff(before, &tree, &refs, &shape));
+                let n = diff.len();
+                ctx.push_step(did, diff);
+                n
+            }
+            _ => {
+                if !ctx.turns().is_empty() {
+                    // Its words stay in the history.
+                    ctx.push_step(did, String::new());
+                }
+                let outline = with_read(compact_outline(&tree, &shape, &refs));
+                let n = outline.len();
+                ctx.reset(outline);
+                n
+            }
+        };
+        self.lap.redact = t.elapsed();
+        self.lap.screen_bytes = screen;
+
+        // A picture only when the tree can't show enough, or the model asked.
+        let thin = focus.is_none_or(|w| is_thin(&tree, w, deps.pap.thin_min_nodes));
+        let look = std::mem::take(&mut self.look_next);
+        let window = self.window.take();
+        let picture = if thin || look {
+            let t = Instant::now();
+            let capture = h.capture(window.as_deref()).await?;
+            let mut hide = h.elements().await?;
+            self.lap.read += t.elapsed();
+            let t = Instant::now();
+            // The tree's hidden windows and password fields are blacked out
+            // too, whatever the helper's element list says.
+            hide.extend(hidden_elements(&tree));
+            let png = redact(&capture, &hide, &deps.never_show);
+            drop(capture);
+            self.lap.redact += t.elapsed();
+            if png.is_empty() {
+                self.end(SessionState::GaveUp {
+                    reason: CANT_HIDE.into(),
+                });
+                return Ok(true);
+            }
+            self.lap.screen_bytes += png.len();
+            self.lap.picture = true;
+            Some(png)
+        } else {
+            None
+        };
+        let elements = tree_elements(&tree);
+        // From here, refs and named actions mean this tree.
+        self.show_tree(tree);
+
+        let Some(hold) = deps.budget.hold_step(picture.as_ref().map_or(0, Vec::len)) else {
+            self.limit(Limit::Spending, SPENT.into())?;
+            return Ok(true);
+        };
+        self.decisions += 1;
+        self.text.logged_upto = self.steps.len();
+        let turns = self.text.ctx.as_ref().map_or(&[][..], |c| c.turns());
+        let t = Instant::now();
+        let reply = deps
+            .model
+            .next_action_turns(&self.goal, turns, picture.as_deref())
+            .await;
+        self.lap.model = t.elapsed();
+        self.lap.tokens = deps.model.last_usage().map(|u| u.prompt_tokens);
+        drop(picture);
+        drop(hold);
+        self.acted = false;
+        self.fallback = None;
+        let t = Instant::now();
+        self.act_on_reply(deps, reply, &elements, now).await?;
+        self.lap.act = t.elapsed();
+        if std::mem::take(&mut self.acted) && self.state == SessionState::Running {
+            let t = Instant::now();
+            self.settle(deps).await?;
+            self.lap.settle = t.elapsed();
+        }
+        self.bench_step(deps);
+        Ok(true)
+    }
+
+    /// True while the text-first loop is on and the helper can read trees.
+    fn text_on(&self, deps: &SessionDeps) -> bool {
+        deps.pap.text_loop && !self.text.off
+    }
+
+    /// Reads the desktop tree into agentd's copy: a diff from where the copy
+    /// is, or a snapshot. A copy out of step with the helper starts again
+    /// from a snapshot. False when the helper can't read app trees.
+    async fn read_tree(&mut self, deps: &SessionDeps) -> Result<bool, HelperError> {
+        let req = |since| PapRead {
+            keep: true,
+            since,
+            scope: PapScope::All,
+            shape: deps.pap.shape(),
+        };
+        let since = self.text.have_tree.then(|| self.text.mirror.seq());
+        for since in [since, None] {
+            match deps.helper.pap_read(req(since)).await {
+                Ok(u) => {
+                    if self.text.apply(&u) {
+                        return Ok(true);
+                    }
+                }
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => return Ok(false),
+                Err(e) => return Err(e),
+            }
+            if since.is_none() {
+                break;
+            }
+            self.text.mirror = Mirror::new();
+            self.text.have_tree = false;
+        }
+        Err(HelperError::Failed(CANT_READ_SCREEN.into()))
+    }
+
+    /// After an action: looks every 50 ms until two looks `settle_ms` apart
+    /// show the same (`SettleView`: the windows, the focus and the focused
+    /// window), for at most `settle_max_ms` (F28). A look (`PapScope::Settle`,
+    /// nothing kept) reads the focused window only and lists the others, so
+    /// it costs a fraction of a whole read and ages no id; the next step
+    /// then reads the whole desktop. An older helper that can't look gets
+    /// whole reads, the last of them the next step's. Stop and Pause are
+    /// read before every poll: either ends the settle (and the step) at once.
+    async fn settle(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        let quiet = Duration::from_millis(u64::from(deps.pap.settle_ms));
+        let most = Duration::from_millis(u64::from(deps.pap.settle_max_ms));
+        let start = tokio::time::Instant::now();
+        let Some(mut last) = self.settle_read(deps).await? else {
+            return Ok(());
+        };
+        let mut quiet_from = tokio::time::Instant::now();
+        loop {
+            let t = tokio::time::Instant::now();
+            if t - quiet_from >= quiet || t - start >= most {
+                break;
+            }
+            tokio::time::sleep(SETTLE_POLL).await;
+            self.drain_events(deps, false).await?;
+            if self.state != SessionState::Running {
+                return Ok(());
+            }
+            let Some(now) = self.settle_read(deps).await? else {
+                return Ok(());
+            };
+            if now.differs(&last) {
+                last = now;
+                quiet_from = tokio::time::Instant::now();
+                self.lap.settle_changes += 1;
+            }
+        }
+        // Only a whole read can be the next step's.
+        self.text.settled = self.text.no_settle_look;
+        Ok(())
+    }
+
+    /// One read of a settle, timed: a look, or (from an older helper) a
+    /// whole read. None when the helper can't read app trees at all: the
+    /// text loop is off from here.
+    async fn settle_read(&mut self, deps: &SessionDeps) -> Result<Option<SettleView>, HelperError> {
+        let t = Instant::now();
+        let got = self.settle_view(deps).await;
+        self.lap.settle_reads += 1;
+        self.lap.settle_read += t.elapsed();
+        let got = got?;
+        if got.is_none() {
+            self.text.off = true;
+        }
+        Ok(got)
+    }
+
+    async fn settle_view(&mut self, deps: &SessionDeps) -> Result<Option<SettleView>, HelperError> {
+        if !self.text.no_settle_look {
+            let look = PapRead {
+                keep: false,
+                since: None,
+                scope: PapScope::Settle,
+                shape: deps.pap.shape(),
+            };
+            match deps.helper.pap_read(look).await {
+                Ok(u) => {
+                    if let Some(m) = look_mirror(&u) {
+                        return Ok(Some(SettleView::of(&m)));
+                    }
+                    return Err(HelperError::Failed(CANT_READ_SCREEN.into()));
+                }
+                // An older helper can't read this scope: whole reads.
+                Err(HelperError::Failed(w)) if w == CANT_READ_TREES => {
+                    self.text.no_settle_look = true;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        if !self.read_tree(deps).await? {
+            return Ok(None);
+        }
+        Ok(Some(SettleView::of(&self.text.mirror)))
+    }
+
+    /// What follows the model's answer, on either loop: notes, the person's
+    /// input, Stop and Pause, then the action checked and done.
+    async fn act_on_reply(
+        &mut self,
+        deps: &SessionDeps,
+        reply: Result<(String, Value), ModelError>,
+        elements: &[Element],
+        now: Instant,
+    ) -> Result<(), HelperError> {
+        if reply.is_ok() {
+            let extra = deps.model.ignored_extra_actions();
+            if extra > 0 {
+                let s = if extra == 1 { "" } else { "s" };
+                self.log(format!("ignored {extra} extra action{s}"));
+            }
+        }
+        let (name, args) = match reply {
+            Ok(r) => r,
+            Err(ModelError::CapReached) => return self.limit(Limit::Spending, SPENT.into()),
+            Err(e) => {
+                self.end(SessionState::GaveUp {
+                    reason: e.to_string(),
+                });
+                return Ok(());
+            }
+        };
+        // The person may have moved the mouse, pressed Stop or Pause while the
+        // model thought: that is read before anything is checked, asked or done.
+        if deps.helper.user_active_since(now).await? {
+            return self.pause_for_activity(deps).await;
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
+        match parse_action(&name, &args) {
+            Ok(action) => self.check_and_act(deps, action, elements, &[], now).await?,
+            Err(reason) => self.log(format!("Skipped: {reason}")),
+        }
+        self.since = Some(deps.clock.now());
+        Ok(())
+    }
+
+    /// Checks one action against the screen as it is now, then does it, asks,
+    /// hands over or skips. `approved` holds every question about this action
+    /// the person said yes to; any other question is still asked first.
+    async fn check_and_act(
+        &mut self,
+        deps: &SessionDeps,
+        action: ComputerAction,
+        elements: &[Element],
+        approved: &[String],
+        step_start: Instant,
+    ) -> Result<(), HelperError> {
+        match &action {
+            ComputerAction::Done { summary } => {
+                self.log(format!("Finished: {}", capped(summary)));
+                self.end(SessionState::Done {
+                    summary: summary.clone(),
+                });
+                return Ok(());
+            }
+            ComputerAction::GiveUp { reason } => {
+                self.log(format!("Gave up: {}", capped(reason)));
+                self.end(SessionState::GaveUp {
+                    reason: reason.clone(),
+                });
+                return Ok(());
+            }
+            ComputerAction::AskUser { question } => {
+                self.log(format!("Asked you: {}", capped(question)));
+                self.state = SessionState::Paused {
+                    why: question.clone(),
+                };
+                return Ok(());
+            }
+            ComputerAction::Look { window } => {
+                self.window = window.clone();
+                self.look_next = true;
+                self.log("Looked at the screen again.".into());
+                return Ok(());
+            }
+            _ => {}
+        }
+
+        // A click on something with a press is that press, by name (Task 17).
+        let (action, converted) = match self.pap.as_ref().and_then(|v| as_press(v, &action)) {
+            Some(press) => (press, true),
+            None => (action, false),
+        };
+        if matches!(
+            action,
+            ComputerAction::Act { .. }
+                | ComputerAction::Verb { .. }
+                | ComputerAction::ReadText { .. }
+        ) {
+            return self
+                .act_by_name(deps, action, approved, step_start, converted)
+                .await;
+        }
+
+        let h = &deps.helper;
+        // The text loop (a tree was shown): Settings is look-only. Today's
+        // screenshot loop uses Settings as any other window.
+        let text_loop = self.pap.is_some();
+        let mut target: Option<Element> = None;
+        // Each of these is judged as the focused element; the strictest answer wins.
+        let mut focused: Vec<Option<Element>> = vec![None];
+        // Extra answers that join the fold (unknown focus, the drop point of a drag).
+        let mut extra: Vec<Verdict> = Vec::new();
+        match &action {
+            ComputerAction::Click {
+                target: Target::Point(p),
+                ..
+            } => {
+                target = h.element_at(*p).await?;
+            }
+            ComputerAction::Click {
+                target: Target::Element(id),
+                ..
+            } => {
+                if let Some(node) = self.pap_element(&id.0) {
+                    // A ref: the helper finds the node where it is now, in
+                    // the tree the model saw (F1), so nothing to hit-test.
+                    target = Some(node);
+                } else if let Some(meant) = elements.iter().find(|e| &e.id == id) {
+                    // Hit-test right before clicking: if something else is there now, look again.
+                    let there = h.element_at(centre(&meant.frame)).await?;
+                    if there.as_ref().map(|e| &e.id) != Some(id) {
+                        self.log(MOVED.into());
+                        return Ok(());
+                    }
+                    target = there;
+                }
+            }
+            ComputerAction::Scroll {
+                element: Some(id), ..
+            } => {
+                target = match self.pap_element(&id.0) {
+                    Some(node) => Some(node),
+                    // Read live: the area may have changed since the look.
+                    None => h.elements().await?.into_iter().find(|e| &e.id == id),
+                };
+            }
+            ComputerAction::Drag { from, to } => {
+                // Both ends are judged like click targets: pressing down on an unknown
+                // spot, or letting go on one that deletes or sends, asks first.
+                let screens = h.screens().await?;
+                target = h.element_at(*from).await?;
+                extra.push(judge_spot(
+                    *from,
+                    target.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                    false,
+                    text_loop,
+                ));
+                let drop = h.element_at(*to).await?;
+                extra.push(judge_spot(
+                    *to,
+                    drop.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                    true,
+                    text_loop,
+                ));
+            }
+            ComputerAction::Type { .. } => {
+                // Focus can jump to a password box while the model thinks.
+                let now_focused = h.focused().await?;
+                if now_focused.is_none() {
+                    extra.push(Verdict::AskFirst {
+                        preview: UNKNOWN_FIELD.into(),
+                    });
+                }
+                focused = vec![now_focused];
+            }
+            ComputerAction::Press { combo } => {
+                let now_focused = h.focused().await?;
+                let is_button = now_focused.as_ref().is_some_and(is_button);
+                // Enter presses the window's default button even when another button
+                // has focus; space presses the focused button.
+                // Delete, backspace and select-all act on whatever has focus.
+                if now_focused.is_none()
+                    && matches!(combo.as_str(), "delete" | "backspace" | "cmd+a")
+                {
+                    extra.push(Verdict::AskFirst {
+                        preview: format!("I can't tell what pressing {combo} will do."),
+                    });
+                }
+                let add_default = combo == "enter" || (combo == "space" && !is_button);
+                if add_default {
+                    // Read the screen again: a dialog may have opened while the model thought.
+                    let live = h.elements().await?;
+                    let defaults = default_buttons(&live, now_focused.as_ref());
+                    // A default button that couldn't be read could be anything (O2).
+                    let unknown = default_unknown(&live, now_focused.as_ref());
+                    if unknown || (now_focused.is_none() && defaults.is_empty()) {
+                        extra.push(Verdict::AskFirst {
+                            preview: format!("I can't tell what pressing {combo} will do."),
+                        });
+                    }
+                    focused.extend(defaults.into_iter().map(Some));
+                }
+                focused.push(now_focused);
+            }
+            _ => {}
+        }
+        // No click or typing lands in a see-only part or a Settings window
+        // (the text loop only).
+        if let Some(v) = &self.pap {
+            extra.push(judge_pap_in(
+                &action,
+                &v.mirror,
+                &v.refs,
+                &deps.never_show,
+                &deps.policy,
+            ));
+        }
+
+        let screens = h.screens().await?;
+        // The "I can't tell what this key will do" questions come first: when they
+        // tie with a question about the focused element, they win, because what
+        // the key really does may be something else (Enter on an unreadable
+        // dialog may press Delete, not the focused Cancel).
+        let verdict = extra
+            .into_iter()
+            .chain(focused.iter().map(|f| {
+                let judge = if text_loop { judge_text } else { judge };
+                judge(
+                    &action,
+                    target.as_ref(),
+                    f.as_ref(),
+                    &screens,
+                    &deps.never_show,
+                )
+            }))
+            // Questions already answered yes are set aside; every other one is asked.
+            .filter(|v| !matches!(v, Verdict::AskFirst { preview } if approved.contains(preview)))
+            .fold(Verdict::Allow, |worst, v| {
+                if rank(&v) > rank(&worst) { v } else { worst }
+            });
+
+        match verdict {
+            Verdict::Allow => {}
+            Verdict::AskFirst { preview } => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.log(format!("Asked you first: {preview}"));
+                self.pending = Some(Pending {
+                    action,
+                    preview: preview.clone(),
+                    agreed: approved.to_vec(),
+                });
+                self.state = SessionState::WaitingApproval { id, preview };
+                return Ok(());
+            }
+            Verdict::HandOver { reason } => {
+                self.log(reason.clone());
+                self.state = SessionState::HandedOver { reason };
+                return Ok(());
+            }
+            Verdict::Reject { reason } => {
+                self.log(format!("Skipped: {reason}"));
+                return Ok(());
+            }
+        }
+
+        // Last checks. Stop and Pause are read last, right before acting, so one
+        // that arrives during the other checks is never missed.
+        if h.user_active_since(step_start).await? {
+            return self.pause_for_activity(deps).await;
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
+        // A key ref is resolved in the tree the model saw.
+        let seen = self.pap.as_ref().map(|v| v.mirror.seq());
+        match h.perform_seen(&action, seen).await {
+            Ok(()) => {
+                self.acted = true;
+                self.fallback = self.pap.as_ref().and_then(|v| click_fallback(v, &action));
+            }
+            // The person's own key or mouse cut a long type or drag short: that
+            // is a pause (a Stop that came with it still wins), not a failure.
+            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
+                return self.pause_for_activity(deps).await;
+            }
+            // The helper keeps input out of see-only parts and Settings.
+            Err(HelperError::Failed(why)) if why == SEE_ONLY_WORDS || why == SETTINGS_WORDS => {
+                self.log(format!("Skipped: {why}"));
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
+        // For typing, the log names the field it went into (never the text).
+        let about = match &action {
+            ComputerAction::Type { .. } => focused.first().cloned().flatten(),
+            _ => target,
+        };
+        let mut text = describe(&action, about.as_ref());
+        if !approved.is_empty() {
+            text = format!("You said yes, so: {text}");
+        }
+        self.log(text);
+        Ok(())
+    }
+
+    /// A named action (Task 17): judged in the tree the model saw, then sent
+    /// to the helper, which has the app do it (or falls back to input only
+    /// as the risk rules allow). `read_text` is answered here, from that
+    /// tree; it never reaches the helper.
+    async fn act_by_name(
+        &mut self,
+        deps: &SessionDeps,
+        action: ComputerAction,
+        approved: &[String],
+        step_start: Instant,
+        converted: bool,
+    ) -> Result<(), HelperError> {
+        let Some(view) = &self.pap else {
+            self.log(format!("Skipped: {NO_TREE}"));
+            return Ok(());
+        };
+        let verdict = judge_pap_in(
+            &action,
+            &view.mirror,
+            &view.refs,
+            &deps.never_show,
+            &deps.policy,
+        );
+        // The tree judged: the helper acts only while the node is as it was.
+        let pap_seq = view.mirror.seq();
+        // Undo (Task 17a): the files a change may touch go into the task's
+        // copy before any question, so one question says all of it.
+        let plan = match &verdict {
+            Verdict::Allow | Verdict::AskFirst { .. }
+                if !matches!(action, ComputerAction::ReadText { .. }) =>
+            {
+                plan_pap(&action, &view.mirror, &view.refs, &deps.never_show).ok()
+            }
+            _ => None,
+        };
+        let mut undo = StepUndo::default();
+        if let Some(p) = &plan
+            && p.risk >= Risk::Change
+            && !p.cant_undo
+        {
+            undo = self.step_undo(deps, p, pap_seq).await?;
+        }
+        // Its undo would be neither its app's token nor the copy: a yes
+        // first, saying so, whatever its descriptor says.
+        let verdict = match (verdict, &undo.limited, &plan) {
+            (Verdict::Allow, Some(why), Some(p)) => Verdict::AskFirst {
+                preview: format!("{}. {LIMITED_UNDO} {why}", p.preview),
+            },
+            (Verdict::AskFirst { preview }, Some(why), _) => Verdict::AskFirst {
+                preview: format!("{preview}. {LIMITED_UNDO} {why}"),
+            },
+            (v, _, _) => v,
+        };
+        let verdict = match verdict {
+            Verdict::AskFirst { preview } if approved.contains(&preview) => Verdict::Allow,
+            v => v,
+        };
+        let Some(view) = &self.pap else {
+            self.log(format!("Skipped: {NO_TREE}"));
+            return Ok(());
+        };
+        match verdict {
+            Verdict::Allow => {}
+            Verdict::AskFirst { preview } => {
+                let id = self.next_id;
+                self.next_id += 1;
+                self.log(format!("Asked you first: {preview}"));
+                self.pending = Some(Pending {
+                    action,
+                    preview: preview.clone(),
+                    agreed: approved.to_vec(),
+                });
+                self.state = SessionState::WaitingApproval { id, preview };
+                return Ok(());
+            }
+            Verdict::HandOver { reason } => {
+                self.log(reason.clone());
+                self.state = SessionState::HandedOver { reason };
+                return Ok(());
+            }
+            Verdict::Reject { reason } => {
+                self.log(format!("Skipped: {reason}"));
+                return Ok(());
+            }
+        }
+        if let ComputerAction::ReadText { node, from, len } = &action {
+            // Allowed (or said yes to): read from agentd's copy.
+            let read = match view.refs.resolve(node) {
+                Some(id) => read_window(&view.mirror, id, *from, *len).map(|w| (id, w)),
+                None => Err(super::pap::read::NOT_THERE),
+            };
+            let text = match read {
+                Ok((id, window)) => {
+                    let name = view
+                        .mirror
+                        .node(id)
+                        .map(|n| n.name.trim())
+                        .filter(|n| !n.is_empty())
+                        .map_or_else(|| node.clone(), |n| format!("\"{}\"", capped(n)));
+                    let n = window.chars().count();
+                    let unit = if n == 1 { "character" } else { "characters" };
+                    self.read_out = Some(fence(&window));
+                    format!("Read {n} {unit} of {name}")
+                }
+                Err(why) => format!("Skipped: {why}"),
+            };
+            self.log(text);
+            return Ok(());
+        }
+        let Some(plan) = plan else {
+            // judge_pap_in allowed it, so this can't happen; skip it all the same.
+            self.log(format!("Skipped: {}", super::rules::CANT_DO_THAT));
+            return Ok(());
+        };
+        // A change or more has a change id, the one its invoke carries.
+        let change_id = uuid::Uuid::new_v4();
+        let h = &deps.helper;
+        // Last checks, as for any action: the person's own input, Stop, Pause.
+        if h.user_active_since(step_start).await? {
+            return self.pause_for_activity(deps).await;
+        }
+        self.drain_events(deps, false).await?;
+        if self.state != SessionState::Running {
+            return Ok(());
+        }
+        let inv = PapInvoke {
+            node: plan.node,
+            action: plan.verb.clone(),
+            params: plan.params.clone(),
+            change_id,
+            pap_seq,
+            risk: plan.risk,
+            wait_for: None,
+            timeout_ms: deps.pap.invoke_timeout_ms,
+        };
+        let answer = h.pap_invoke(inv).await;
+        // Something may have changed on screen: the step settles.
+        self.acted = matches!(
+            answer,
+            Ok(PapInvokeOutcome::Done { .. }
+                | PapInvokeOutcome::FellBack(_)
+                | PapInvokeOutcome::Failed(_))
+        );
+        if let Ok(PapInvokeOutcome::FellBack(f)) = &answer {
+            self.fallback = Some(*f);
+        }
+        // What it did goes in the history, under the app's own words.
+        let did = match &answer {
+            Ok(PapInvokeOutcome::Done { undo_token, .. }) => Some(undo_token.clone()),
+            // Done by input, or it may have happened: no token, the copy.
+            Ok(PapInvokeOutcome::FellBack(_) | PapInvokeOutcome::Failed(_)) => Some(None),
+            _ => None,
+        };
+        // A change with no way back says so, in the log and the history.
+        let mut no_undo = false;
+        if let Some(token) = did
+            && plan.risk >= Risk::Change
+        {
+            let mut step = screen_step(
+                &plan,
+                change_id,
+                undo.document.as_deref(),
+                token,
+                self.task.clone(),
+            );
+            step.covered = undo.covered;
+            step.files = std::mem::take(&mut undo.files);
+            no_undo = deps.changes.record(step).await.is_none();
+        }
+        let mut text = match answer {
+            Ok(PapInvokeOutcome::Done { .. }) => plan.done.clone(),
+            Ok(PapInvokeOutcome::FellBack(Fallback::Shortcut)) => {
+                format!("{} with its shortcut", plan.done)
+            }
+            Ok(PapInvokeOutcome::FellBack(_)) => format!("{} by clicking it", plan.done),
+            Ok(PapInvokeOutcome::Refused(why)) => format!("Skipped: {}", capped(&why)),
+            Ok(PapInvokeOutcome::Failed(why)) => format!("It didn't work: {}", capped(&why)),
+            Ok(PapInvokeOutcome::HandOver(reason)) => {
+                self.log(capped(&reason));
+                self.state = SessionState::HandedOver { reason };
+                return Ok(());
+            }
+            Ok(PapInvokeOutcome::Paused) => return self.pause_for_activity(deps).await,
+            Ok(PapInvokeOutcome::Gone) => {
+                self.log(MOVED.into());
+                return Ok(());
+            }
+            Err(HelperError::Failed(why)) if why == CANT_INVOKE => format!("Skipped: {why}"),
+            Err(HelperError::Failed(why)) if why == INPUT_CUT_SHORT => {
+                return self.pause_for_activity(deps).await;
+            }
+            Err(e) => return Err(e),
+        };
+        if converted {
+            text = format!("{text} (a click turned into a press)");
+        }
+        if no_undo {
+            text = format!("{text}. {CANT_UNDO_THIS}");
+        }
+        if !approved.is_empty() {
+            text = format!("You said yes, so: {text}");
+        }
+        self.log(text);
+        Ok(())
+    }
+
+    /// What a change's undo will be (Task 17a): the files it may touch,
+    /// put in the task's copy now, and whether that copy covers it. A
+    /// new copy started after the last one was put back is used from now.
+    async fn step_undo(
+        &mut self,
+        deps: &SessionDeps,
+        plan: &PapPlan,
+        pap_seq: u64,
+    ) -> Result<StepUndo, HelperError> {
+        let StepFiles {
+            documents,
+            targets,
+            unknown,
+        } = step_files(deps, plan, pap_seq).await?;
+        let cover = deps
+            .changes
+            .cover(self.task.as_deref(), &documents, &targets, &self.goal)
+            .await;
+        if cover.task.is_some() {
+            self.task = cover.task.clone();
+        }
+        let named = !documents.is_empty() || !targets.is_empty();
+        let covered = named && unknown.is_none() && cover.limited.is_none() && cover.task.is_some();
+        // An app's token is its undo: no question for that.
+        let limited = (!covered && plan.undo != Some(UndoKind::App)).then(|| {
+            unknown
+                .or(cover.limited)
+                .unwrap_or_else(|| UNKNOWN_FILES.to_string())
+        });
+        Ok(StepUndo {
+            document: documents.first().cloned(),
+            covered,
+            files: documents.into_iter().chain(targets).collect(),
+            limited,
+        })
+    }
+
+    /// Handles Stop, Pause and Resume from the bar or keyboard, in the order
+    /// they came. With `stop_only`, only a Stop counts. A Pause that arrives
+    /// while a question or hand-over is open is kept, not dropped.
+    async fn drain_events(
+        &mut self,
+        deps: &SessionDeps,
+        stop_only: bool,
+    ) -> Result<(), HelperError> {
+        for event in deps.helper.events().await? {
+            match event {
+                HelperEvent::Stop => {
+                    self.stop();
+                    return Ok(());
+                }
+                _ if stop_only => {}
+                HelperEvent::Pause => match self.state {
+                    SessionState::Running => self.pause(PAUSED_BY_YOU),
+                    SessionState::WaitingApproval { .. } | SessionState::HandedOver { .. } => {
+                        self.pause_held = true;
+                    }
+                    _ => {}
+                },
+                HelperEvent::Resume => self.resume(),
+            }
+        }
+        if self.state == SessionState::Running && std::mem::take(&mut self.pause_held) {
+            self.pause(PAUSED_BY_YOU);
+        }
+        Ok(())
+    }
+
+    /// The person used the mouse or keyboard: pause, but a Stop that came with
+    /// it is honoured in this same step.
+    async fn pause_for_activity(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        self.pause(MOUSE_MOVED);
+        self.drain_events(deps, true).await
+    }
+
+    fn pause(&mut self, why: &str) {
+        self.state = SessionState::Paused { why: why.into() };
+        self.pending = None;
+        self.approved = None;
+        self.pause_held = false;
+        // The screen is read again on resume.
+        self.text.settled = false;
+    }
+
+    fn end(&mut self, state: SessionState) {
+        self.state = state;
+        self.pending = None;
+        self.approved = None;
+        self.pause_held = false;
+        self.text.settled = false;
+    }
+
+    /// A PAP ref (`#45`, `[save]`) in the tree the model saw, as an element
+    /// today's rules judge. None for anything else (a screenshot element id
+    /// never names a node).
+    fn pap_element(&self, r: &str) -> Option<Element> {
+        if is_element_id(r) {
+            return None;
+        }
+        let v = self.pap.as_ref()?;
+        let path = path_to(&v.mirror, v.refs.resolve(r)?);
+        let window = path.get(1)?;
+        Some(node_to_element(path.last()?, window))
+    }
+
+    /// Ends the session at a limit. Returns Ok so callers can `return` it.
+    fn limit(&mut self, which: Limit, note: String) -> Result<(), HelperError> {
+        self.limit_note = note;
+        self.end(SessionState::LimitReached { which });
+        Ok(())
+    }
+
+    fn log(&mut self, text: String) {
+        self.steps.push(StepLog {
+            number: self.decisions,
+            text,
+        });
+    }
+
+    async fn show_bar(&mut self, deps: &SessionDeps) {
+        if !self.begun {
+            return; // The bar appears only once the person has said yes.
+        }
+        let want = match &self.state {
+            SessionState::Running => BarState::Working,
+            SessionState::Paused { .. } => BarState::Paused,
+            SessionState::WaitingApproval { preview, .. } => BarState::NeedsYou(preview.clone()),
+            SessionState::HandedOver { reason } => BarState::NeedsYou(reason.clone()),
+            _ => BarState::Hidden,
+        };
+        if self.bar.as_ref() != Some(&want) {
+            // The bar is best effort; a failure shows up on the next helper call.
+            let _ = deps.helper.bar(want.clone()).await;
+            self.bar = Some(want);
+        }
+    }
+}
+
+/// The files a change may touch, as far as they can be told.
+#[derive(Default)]
+struct StepFiles {
+    /// The documents open in its window.
+    documents: Vec<String>,
+    /// The files behind its file tokens.
+    targets: Vec<String>,
+    /// Why some can't be told, in plain words.
+    unknown: Option<String>,
+}
+
+/// The files a change may touch (Task 17a): the documents open in its
+/// window, and the files behind its file tokens.
+///
+/// In one of several tabs, whose documents aren't told apart, it has no
+/// documents: putting them back could undo what the student did in another
+/// tab. A change undone by the files then has files nobody can tell, even
+/// when it names some itself.
+async fn step_files(
+    deps: &SessionDeps,
+    plan: &PapPlan,
+    pap_seq: u64,
+) -> Result<StepFiles, HelperError> {
+    let nobody_knows = || StepFiles {
+        unknown: Some(UNKNOWN_FILES.into()),
+        ..StepFiles::default()
+    };
+    let Some(node) = plan.node else {
+        return Ok(nobody_knows());
+    };
+    let q = PapFilesQuery {
+        node,
+        pap_seq,
+        tokens: plan.file_tokens.clone(),
+    };
+    let mut got = match deps.helper.pap_files(q).await {
+        Ok(f) => f,
+        // A helper that can't tell (an older one, the Mac's).
+        Err(HelperError::Failed(_)) => return Ok(nobody_knows()),
+        Err(e) => return Err(e),
+    };
+    if got.shared {
+        got.documents.clear();
+    }
+    let targets: Vec<String> = got.tokens.iter().flatten().cloned().collect();
+    let mut unknown = None;
+    if targets.len() < plan.file_tokens.len() {
+        unknown = Some(UNKNOWN_FILE.to_string());
+    }
+    let none = got.documents.is_empty() && targets.is_empty();
+    if (got.shared || none) && plan.undo == Some(UndoKind::Files) {
+        unknown = Some(UNKNOWN_FILES.into());
+    }
+    Ok(StepFiles {
+        documents: got.documents,
+        targets,
+        unknown,
+    })
+}
+
+/// A done change, for the history: the app's own label, with the name of
+/// the document it was in, and its token when the app said its undo is
+/// its own.
+fn screen_step(
+    plan: &PapPlan,
+    change_id: uuid::Uuid,
+    document: Option<&str>,
+    token: Option<Vec<u8>>,
+    task: Option<String>,
+) -> ScreenStep {
+    let label = match document
+        .and_then(|d| std::path::Path::new(d).file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+    {
+        Some(name) => format!("{} in {}", plan.label, capped(&name)),
+        None => plan.label.clone(),
+    };
+    let window_key = plan.window.as_ref().and_then(|(_, k)| k.clone());
+    // A step its question said can't be undone never offers its token.
+    let token = token.filter(|_| !plan.cant_undo);
+    let token = match (plan.undo, plan.app(), window_key, token) {
+        (Some(UndoKind::App), Some(app), Some(window_key), Some(token)) if !token.is_empty() => {
+            Some(ScreenToken {
+                app: app.to_string(),
+                namespace: namespace(&plan.verb).to_string(),
+                window_key,
+                tab: plan.tab.clone(),
+                token,
+            })
+        }
+        _ => None,
+    };
+    ScreenStep {
+        change_id,
+        label,
+        app_label: plan.label.clone(),
+        token,
+        task,
+        covered: false,
+        files: Vec::new(),
+    }
+}
+
+/// What a change's undo will be, worked out before it runs.
+#[derive(Default)]
+struct StepUndo {
+    /// The first document open in its window, for the history's label.
+    document: Option<String>,
+    /// Every file it may change is in the task's copy.
+    covered: bool,
+    /// The files it may change (paths).
+    files: Vec<String>,
+    /// Why its undo is limited, when it would be neither a token nor the
+    /// copy: the question says so.
+    limited: Option<String>,
+}
+
+/// Why a change's undo is limited when its files can't be told.
+const UNKNOWN_FILES: &str = "I can't tell which files this changes.";
+const UNKNOWN_FILE: &str = "I can't tell which file that is.";
+
+const OUTLINE_CAP: usize = 400;
+const LOG_TEXT_CAP: usize = 200;
+const MOUSE_MOVED: &str = "You moved the mouse, so I paused.";
+const PAUSED_BY_YOU: &str = "You paused me.";
+const MOVED: &str = "What I meant to click moved, so I looked again.";
+pub(crate) const CANT_HIDE: &str = "I couldn't hide private parts of the screen, so I stopped.";
+const START_NOTE: &str =
+    "I'll look at your screen, then work towards this step by step. You can stop me any time.";
+const EMPTY_GOAL_NOTE: &str = "I'll do what you asked.";
+const UNKNOWN_FIELD: &str = "I can't tell where this will be typed.";
+const NO_TREE: &str = "I can't use apps' named actions here.";
+/// What a step says when the helper's trees can't be read even afresh.
+pub(crate) const CANT_READ_SCREEN: &str = "I couldn't read the screen.";
+/// How often a settle reads the screen again (F28).
+const SETTLE_POLL: Duration = Duration::from_millis(50);
+static DROP_DELETES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:trash|bin)\b").expect("fixed pattern"));
+const SPENT: &str = "I stopped because you've reached your spending limit for cloud AI.";
+
+/// How strict a verdict is. A hand-over beats a skip: stopping for the person
+/// is the safer answer.
+fn rank(v: &Verdict) -> u8 {
+    match v {
+        Verdict::Allow => 0,
+        Verdict::AskFirst { .. } => 1,
+        Verdict::Reject { .. } => 2,
+        Verdict::HandOver { .. } => 3,
+    }
+}
+
+/// A plain click (left, once) on a node with a press, outside any canvas,
+/// as that press by name: the deepest node there (at a point) or the node
+/// itself (by ref), else the nearest one above it that has actions, if
+/// its actions include a press. None when it stays a click: a canvas, a
+/// first node with actions but no press, or a see-only part or Settings
+/// window (which `judge_pap` refuses). A screenshot element id is never a
+/// ref.
+fn as_press(v: &PapView, action: &ComputerAction) -> Option<ComputerAction> {
+    let ComputerAction::Click {
+        target,
+        button: Button::Left,
+        count: 1,
+    } = action
+    else {
+        return None;
+    };
+    let path = match target {
+        Target::Point(p) => path_at(&v.mirror, *p),
+        Target::Element(id) => path_to(&v.mirror, v.refs.resolve(&id.0)?),
+    };
+    if input_refused(&path).is_some() {
+        return None;
+    }
+    // Up from the node it lands on, no higher than its window: the first
+    // node that does anything is the one the click is for.
+    let n = path
+        .iter()
+        .rev()
+        .take_while(|n| !matches!(n.role, Role::Canvas | Role::Window | Role::Desktop))
+        .find(|n| !n.actions.is_empty())?;
+    n.actions.contains(&1).then(|| ComputerAction::Act {
+        node: format!("#{}", n.id),
+        action: "press".into(),
+        params: Value::Object(Default::default()),
+    })
+}
+
+/// How a click the helper did by input stands for the benchmark, on the
+/// PAP path: on a ref, a click at the node's centre; at a point over a
+/// node (not its window, the desktop or a canvas), a guessed point (the
+/// model had a node it could have named); at a point over nothing named,
+/// a click on what the picture showed. Not a click: none.
+fn click_fallback(v: &PapView, action: &ComputerAction) -> Option<Fallback> {
+    let ComputerAction::Click { target, .. } = action else {
+        return None;
+    };
+    Some(match target {
+        Target::Element(_) => Fallback::Point,
+        Target::Point(p) => {
+            let on_node = path_at(&v.mirror, *p)
+                .last()
+                .is_some_and(|n| !matches!(n.role, Role::Canvas | Role::Window | Role::Desktop));
+            if on_node {
+                Fallback::GuessedPoint
+            } else {
+                Fallback::Picture
+            }
+        }
+    })
+}
+
+/// A look's answer (one snapshot, kept nowhere) as a tree of its own.
+pub(crate) fn look_mirror(u: &PapUpdate) -> Option<Mirror> {
+    let mut m = Mirror::new();
+    u.apply_to(&mut m).then_some(m)
+}
+
+/// One line for the bench log. Nothing in it is screen text.
+fn timing(deps: &SessionDeps, step: u32, lap: &Lap, fallback: Option<Fallback>) -> StepTiming {
+    let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+    StepTiming {
+        path: lap.path,
+        task: deps.pap.bench_task.clone(),
+        run: deps.pap.bench_run,
+        step,
+        read_ms: ms(lap.read),
+        redact_ms: ms(lap.redact),
+        model_ms: ms(lap.model),
+        act_ms: ms(lap.act),
+        settle_ms: ms(lap.settle),
+        settle_reads: lap.settle_reads,
+        settle_read_ms: ms(lap.settle_read),
+        settle_changes: lap.settle_changes,
+        prompt_tokens: lap.tokens,
+        screen_bytes: lap.screen_bytes as u64,
+        picture: lap.picture,
+        fallback,
+    }
+}
+
+/// Judges one end of a drag as if it were a click there. Letting go on the
+/// Trash (or Bin) deletes, so a drop there asks first too.
+fn judge_spot(
+    at: Point,
+    el: Option<&Element>,
+    screens: &[Rect],
+    never_show: &NeverShow,
+    drop: bool,
+    text_loop: bool,
+) -> Verdict {
+    let judge = if text_loop { judge_text } else { judge };
+    let as_click = ComputerAction::Click {
+        target: Target::Point(at),
+        button: Button::Left,
+        count: 1,
+    };
+    let named = el.filter(|e| !e.name.is_empty());
+    let ask = |e: &Element| {
+        let preview = if drop {
+            format!("Drop onto \"{}\"", e.name)
+        } else {
+            format!("Drag \"{}\"", e.name)
+        };
+        Verdict::AskFirst { preview }
+    };
+    match judge(&as_click, el, None, screens, never_show) {
+        Verdict::AskFirst { preview } => match (named, el) {
+            (Some(e), _) => ask(e),
+            (None, None) if drop => Verdict::AskFirst {
+                preview: format!(
+                    "Drop at ({:.0}, {:.0}), I can't tell what is there.",
+                    at.x, at.y
+                ),
+            },
+            _ => Verdict::AskFirst { preview },
+        },
+        Verdict::Allow => match named {
+            Some(e) if drop && DROP_DELETES.is_match(&e.name) => ask(e),
+            _ => Verdict::Allow,
+        },
+        other => other,
+    }
+}
+
+/// The start question: the goal as a sentence, then what will happen.
+pub fn start_preview(goal: &str) -> String {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        EMPTY_GOAL_NOTE.to_string()
+    } else if goal.ends_with(['.', '?', '!']) {
+        format!("{goal} {START_NOTE}")
+    } else {
+        format!("{goal}. {START_NOTE}")
+    }
+}
+
+/// Model text as it goes in the log: one line, at most 200 characters.
+fn capped(text: &str) -> String {
+    let line = one_line(text);
+    if line.chars().count() <= LOG_TEXT_CAP {
+        return line;
+    }
+    let cut: String = line.chars().take(LOG_TEXT_CAP - 1).collect();
+    format!("{cut}…")
+}
+
+fn centre(r: &Rect) -> Point {
+    Point {
+        x: r.x + r.width / 2.0,
+        y: r.y + r.height / 2.0,
+    }
+}
+
+fn is_button(e: &Element) -> bool {
+    e.role.ends_with("Button") || e.role == "AXCheckBox"
+}
+
+/// True if the focused element's window (or, with no focus, any window) has a
+/// default button the helper couldn't read.
+fn default_unknown(elements: &[Element], focused: Option<&Element>) -> bool {
+    match focused {
+        Some(f) => {
+            f.default_button_unknown
+                || elements.iter().any(|e| {
+                    e.default_button_unknown
+                        && e.app_bundle == f.app_bundle
+                        && e.window_title == f.window_title
+                })
+        }
+        None => elements.iter().any(|e| e.default_button_unknown),
+    }
+}
+
+/// Default buttons in the focused element's window, or every default button
+/// when that can't be told.
+fn default_buttons(elements: &[Element], focused: Option<&Element>) -> Vec<Element> {
+    let all: Vec<&Element> = elements.iter().filter(|e| e.default_button).collect();
+    let same_window: Vec<&Element> = match focused {
+        Some(f) => all
+            .iter()
+            .copied()
+            .filter(|e| e.app_bundle == f.app_bundle && e.window_title == f.window_title)
+            .collect(),
+        None => vec![],
+    };
+    let pick = if same_window.is_empty() {
+        all
+    } else {
+        same_window
+    };
+    pick.into_iter().cloned().collect()
+}
+
+/// Screen text as one line, so it can't pose as another outline entry.
+fn one_line(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
+/// The element list for the model: at most 400 entries, never-show windows
+/// and notification banners left out.
+pub(crate) fn outline(elements: &[Element], never_show: &NeverShow) -> String {
+    elements
+        .iter()
+        .filter(|e| !never_show.hides(e) && !is_notification_owner(&e.app_bundle))
+        .take(OUTLINE_CAP)
+        .map(|e| {
+            let mut notes = String::new();
+            if e.secure {
+                notes.push_str(" [password box]");
+            }
+            if !e.enabled {
+                notes.push_str(" [disabled]");
+            }
+            if e.default_button {
+                notes.push_str(" [default button]");
+            }
+            format!(
+                "{} {} \"{}\" at {:.0},{:.0} size {:.0}x{:.0} in \"{}\"{notes}",
+                one_line(&e.id.0),
+                one_line(&e.role),
+                one_line(&e.name),
+                e.frame.x,
+                e.frame.y,
+                e.frame.width,
+                e.frame.height,
+                one_line(&e.window_title),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn describe(action: &ComputerAction, target: Option<&Element>) -> String {
+    let what = |fallback: String| match target {
+        Some(e) if !e.name.is_empty() => format!("\"{}\"", e.name),
+        _ => fallback,
+    };
+    match action {
+        ComputerAction::Click {
+            target: t,
+            button,
+            count,
+        } => {
+            let verb = match (button, count) {
+                (Button::Right, _) => "Right-clicked",
+                (_, 2) => "Double-clicked",
+                _ => "Clicked",
+            };
+            let fallback = match t {
+                Target::Point(p) => format!("at ({:.0}, {:.0})", p.x, p.y),
+                Target::Element(id) => format!("item {}", id.0),
+            };
+            format!("{verb} {}", what(fallback))
+        }
+        ComputerAction::Drag { from, to } => {
+            format!(
+                "Dragged from ({:.0}, {:.0}) to ({:.0}, {:.0})",
+                from.x, from.y, to.x, to.y
+            )
+        }
+        ComputerAction::Scroll { dir, amount, .. } => {
+            let d = match dir {
+                Dir::Up => "up",
+                Dir::Down => "down",
+                Dir::Left => "left",
+                Dir::Right => "right",
+            };
+            format!("Scrolled {d} {amount}")
+        }
+        // The log is kept for 7 days, so it never holds what was typed.
+        ComputerAction::Type { text } => {
+            let field = match target {
+                Some(e) if !e.name.is_empty() => format!("\"{}\"", one_line(&e.name)),
+                _ => "the focused field".into(),
+            };
+            let n = text.chars().count();
+            let unit = if n == 1 { "character" } else { "characters" };
+            format!("Typed {n} {unit} into {field}")
+        }
+        ComputerAction::Press { combo } => format!("Pressed {combo}"),
+        ComputerAction::OpenApp { name } => format!("Opened {name}"),
+        ComputerAction::Look { .. } => "Looked at the screen again.".into(),
+        ComputerAction::Done { summary } => format!("Finished: {summary}"),
+        ComputerAction::GiveUp { reason } => format!("Gave up: {reason}"),
+        ComputerAction::AskUser { question } => format!("Asked you: {question}"),
+        ComputerAction::Act { node, action, .. } => format!("Did {action} on {node}"),
+        ComputerAction::Verb { verb, .. } => format!("Did {verb}"),
+        ComputerAction::ReadText { node, .. } => format!("Read {node}"),
+    }
+}
+
+// ------------------------------------------------------------ test stand-ins
+
+/// A clock that only moves when told to.
+pub struct FakeClock {
+    now: Mutex<Instant>,
+}
+
+impl Default for FakeClock {
+    fn default() -> Self {
+        Self {
+            now: Mutex::new(Instant::now()),
+        }
+    }
+}
+
+impl FakeClock {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn advance(&self, by: Duration) {
+        let mut now = self.now.lock().unwrap_or_else(|e| e.into_inner());
+        *now += by;
+    }
+}
+
+impl Clock for FakeClock {
+    fn now(&self) -> Instant {
+        *self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// What the fake model was shown on one call.
+#[derive(Debug, Clone, Default)]
+pub struct ModelCall {
+    pub goal: String,
+    pub png: Vec<u8>,
+    pub outline: String,
+    pub history: Vec<String>,
+    /// The text loop's turns (`next_action_turns`); empty otherwise.
+    pub turns: Vec<Turn>,
+    /// The picture sent, if any (`next_action` always sends one).
+    pub picture: Option<Vec<u8>>,
+    /// True for a `next_action_turns` call.
+    pub by_turns: bool,
+}
+
+type Hook = Box<dyn Fn(usize) + Send + Sync>;
+
+/// Scripted model: answers from a queue, and says it can't answer when empty.
+#[derive(Default)]
+pub struct FakeVisionModel {
+    replies: Mutex<VecDeque<Result<(String, Value), ModelError>>>,
+    texts: Mutex<VecDeque<Result<String, ModelError>>>,
+    described: Mutex<Vec<ModelCall>>,
+    extras: Mutex<VecDeque<usize>>,
+    last_extra: Mutex<usize>,
+    calls: Mutex<Vec<ModelCall>>,
+    hook: Mutex<Option<Hook>>,
+    /// What each answer says it used, in order (none: no usage).
+    usages: Mutex<VecDeque<Option<Usage>>>,
+    last_usage: Mutex<Option<Usage>>,
+    /// The `text_loop` of each calibration call, in order.
+    calibrations: Mutex<Vec<bool>>,
+    calibration_usage: Mutex<Option<Usage>>,
+}
+
+impl FakeVisionModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn push(&self, tool: &str, args: Value) {
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Ok((tool.into(), args)));
+    }
+    /// Queues an answer for the next `describe`.
+    pub fn push_text(&self, text: &str) {
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Ok(text.into()));
+    }
+    pub fn push_text_error(&self, e: ModelError) {
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Err(e));
+    }
+    /// Like `push`, and says the answer also carried `extra` unused tool calls.
+    pub fn push_with_extras(&self, tool: &str, args: Value, extra: usize) {
+        self.push(tool, args);
+        self.extras
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(extra);
+    }
+    /// What each `describe` was shown (the goal is empty).
+    pub fn describe_calls(&self) -> Vec<ModelCall> {
+        self.described
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    pub fn push_error(&self, e: ModelError) {
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(Err(e));
+    }
+    /// Runs `f(call_number)` (from 0) while the model "thinks", before it answers,
+    /// so a test can change the screen between the look and the action.
+    pub fn on_call(&self, f: impl Fn(usize) + Send + Sync + 'static) {
+        *self.hook.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f));
+    }
+    pub fn calls(&self) -> Vec<ModelCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    /// Queues what the next answer says it used (`last_usage`).
+    pub fn push_usage(&self, usage: Option<Usage>) {
+        self.usages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(usage);
+    }
+    /// What every calibration call says it used.
+    pub fn set_calibration_usage(&self, usage: Option<Usage>) {
+        *self
+            .calibration_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = usage;
+    }
+    /// The `text_loop` of each calibration call so far.
+    pub fn calibrations(&self) -> Vec<bool> {
+        self.calibrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+}
+
+#[async_trait]
+impl VisionModel for FakeVisionModel {
+    async fn next_action(
+        &self,
+        goal: &str,
+        screenshot_png: &[u8],
+        outline: &str,
+        history: &[String],
+    ) -> Result<(String, Value), ModelError> {
+        self.answer(ModelCall {
+            goal: goal.into(),
+            png: screenshot_png.to_vec(),
+            outline: outline.into(),
+            history: history.to_vec(),
+            picture: Some(screenshot_png.to_vec()),
+            ..ModelCall::default()
+        })
+    }
+
+    async fn next_action_turns(
+        &self,
+        goal: &str,
+        turns: &[Turn],
+        picture: Option<&[u8]>,
+    ) -> Result<(String, Value), ModelError> {
+        self.answer(ModelCall {
+            goal: goal.into(),
+            png: picture.map(<[u8]>::to_vec).unwrap_or_default(),
+            turns: turns.to_vec(),
+            picture: picture.map(<[u8]>::to_vec),
+            by_turns: true,
+            ..ModelCall::default()
+        })
+    }
+
+    async fn describe(&self, screenshot_png: &[u8], outline: &str) -> Result<String, ModelError> {
+        self.described
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ModelCall {
+                goal: String::new(),
+                png: screenshot_png.to_vec(),
+                outline: outline.into(),
+                picture: Some(screenshot_png.to_vec()),
+                ..ModelCall::default()
+            });
+        self.texts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Err(ModelError::BadReply))
+    }
+
+    fn ignored_extra_actions(&self) -> usize {
+        std::mem::take(&mut *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn last_usage(&self) -> Option<Usage> {
+        self.last_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+    }
+
+    async fn calibrate(&self, _goal: &str, text_loop: bool) -> Result<Option<Usage>, ModelError> {
+        self.calibrations
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(text_loop);
+        Ok(*self
+            .calibration_usage
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+impl FakeVisionModel {
+    /// Records `call`, runs the hook, then answers from the queue.
+    fn answer(&self, call: ModelCall) -> Result<(String, Value), ModelError> {
+        let n = {
+            let mut calls = self.calls.lock().unwrap_or_else(|e| e.into_inner());
+            calls.push(call);
+            calls.len() - 1
+        };
+        if let Some(hook) = self.hook.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            hook(n);
+        }
+        *self.last_extra.lock().unwrap_or_else(|e| e.into_inner()) = self
+            .extras
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(0);
+        *self.last_usage.lock().unwrap_or_else(|e| e.into_inner()) = self
+            .usages
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .flatten();
+        self.replies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop_front()
+            .unwrap_or(Err(ModelError::BadReply))
+    }
+}

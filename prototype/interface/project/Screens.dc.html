@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Screens</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;500;600;700&amp;family=Inter:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#9FD3FF}a:hover{color:#CDE8FF}
+.glass{background:rgba(10,20,30,.66);backdrop-filter:blur(28px) saturate(140%);-webkit-backdrop-filter:blur(28px) saturate(140%);border:1px solid rgba(255,255,255,.13)}
+button{font-family:Inter,sans-serif;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #9FD3FF;outline-offset:2px}
+.mb{background:none;border:0;color:#EAF0F5;font-size:13px;height:30px;padding:0 10px;border-radius:8px}
+.mb:hover{background:rgba(255,255,255,.1)}
+.cbtn{height:44px;padding:0 20px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:rgba(255,255,255,.06);color:#EAF0F5;font-size:14px;font-weight:500}
+.cbtn:hover{background:rgba(255,255,255,.14)}
+.cbtn[data-on="true"]{background:#FF8A66;color:#1A0E09;border-color:#FF8A66}
+.chip{height:40px;padding:0 16px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:rgba(10,20,30,.7);color:#EAF0F5;font-size:13px;font-weight:500;display:flex;align-items:center;gap:8px}
+.chip:hover{background:rgba(255,255,255,.16)}
+.ghost{height:40px;padding:0 14px;border-radius:10px;border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.08);color:#EAF0F5;font-size:13px;font-weight:500}
+.ghost:hover{background:rgba(255,255,255,.16)}
+.rect{box-sizing:border-box;border-radius:6px;border:2px solid rgba(255,255,255,.25);background:rgba(255,255,255,.06);display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:'IBM Plex Mono',monospace;font-size:11px;color:#C9D6E0}
+.rect[data-main="true"]{border-color:#FF8A66;color:#FFB59D}
+</style>
+</helmet>
+<div style="width: 2960px; height: 1100px; position: relative; overflow: hidden; background: #0A1219; font-family: Inter, sans-serif; color: #EAF0F5;">
+
+  <!-- Displays card -->
+  <section class="glass" aria-label="Displays" style="position:absolute; left:100px; top:22px; width:600px; box-sizing:border-box; padding:14px 16px; border-radius:14px; display:flex; flex-direction:column; gap:10px; z-index:5">
+    <div style="display:flex; align-items:center; justify-content:space-between">
+      <span style="font-family:Sora,sans-serif; font-weight:600; font-size:15px">Displays</span>
+      <button class="ghost" onClick="{{ swapSides }}">{{ swapLabel }}</button>
+    </div>
+    <div style="display:flex; align-items:center; gap:20px">
+      <div style="display:flex; align-items:flex-end; gap:8px; flex:none; width:230px; justify-content:center">
+        <sc-for list="{{ arrangement }}" as="d" hint-placeholder-count="2">
+          <div class="rect" data-main="{{ d.main }}" style="width:{{ d.w }}px; height:{{ d.h }}px"><span>{{ d.name }}</span></div>
+        </sc-for>
+      </div>
+      <p style="margin:0; font-size:13px; line-height:1.5; color:#C9D6E0">Windows remember which screen they belong to. The coral outline marks the main display.</p>
+    </div>
+  </section>
+
+  <!-- Screens -->
+  <sc-for list="{{ screens }}" as="scr" hint-placeholder-count="2">
+  <div style="position:absolute; left:{{ scr.left }}px; top:{{ scr.top }}px; width:{{ scr.outerW }}px; height:{{ scr.outerH }}px; box-sizing:border-box; padding:14px; background:#05090D; border-radius:18px; box-shadow:0 30px 80px rgba(0,0,0,.55), inset 0 0 0 1px rgba(255,255,255,.07)">
+    <div style="position:relative; width:{{ scr.pw }}px; height:{{ scr.ph }}px; overflow:hidden; border-radius:6px; background:#000">
+      <div style="position:absolute; left:0; top:0; width:{{ scr.innerW }}px; height:{{ scr.innerH }}px; transform:scale({{ scr.s }}); transform-origin:0 0; overflow:hidden; font-family:Inter,sans-serif; color:#EAF0F5">
+
+        <!-- Wallpaper -->
+        <sc-if value="{{ scr.showWall }}" hint-placeholder-val="{{ true }}">
+          <div aria-hidden="true" style="position: absolute; inset: 0; background: linear-gradient(180deg, #0E2A3B 0%, #24505F 40%, #C98A72 74%, #F3C79C 100%)"></div>
+          <div aria-hidden="true" style="position: absolute; left: 68%; top: 52%; width: 14%; aspect-ratio: 1 / 1; border-radius: 50%; background: #FFE2BE; opacity: 0.85"></div>
+          <svg aria-hidden="true" viewBox="0 0 1440 900" preserveAspectRatio="none" style="position: absolute; inset: 0; width: 100%; height: 100%"><path d="M0 610 C 240 540 430 590 640 570 C 840 550 1000 500 1200 545 C 1320 570 1390 585 1440 575 L1440 900 L0 900 Z" fill="#3F5F6C"></path><path d="M0 700 C 210 660 390 690 580 675 C 770 660 930 625 1130 665 C 1270 690 1370 705 1440 695 L1440 900 L0 900 Z" fill="#244451"></path><path d="M0 790 C 260 760 520 780 770 770 C 1010 760 1230 752 1440 780 L1440 900 L0 900 Z" fill="#132C37"></path></svg>
+        </sc-if>
+
+        <!-- Menu bar -->
+        <sc-if value="{{ scr.showWall }}" hint-placeholder-val="{{ true }}">
+          <div class="glass" style="position:absolute; left:0; top:0; right:0; height:36px; box-sizing:border-box; border-width:0 0 1px 0; display:flex; align-items:center; justify-content:space-between; padding:0 14px; z-index:3">
+            <div style="display:flex; align-items:center; gap:4px">
+              <svg width="22" height="22" viewBox="0 0 100 100" aria-hidden="true" style="flex:none;display:block;margin-right:8px;"><polygon points="24,40 41,40 41,76 24,95" fill="#FF8A66"></polygon><circle cx="56" cy="40" r="32" fill="#FF8A66"></circle><circle cx="56" cy="40" r="13" fill="#0E1B26"></circle></svg>
+              <span style="font-family:Sora,sans-serif; font-weight:600; font-size:13px; margin-right:8px">{{ scr.appName }}</span>
+              <button class="mb">File</button><button class="mb">Edit</button><button class="mb">View</button>
+              <sc-if value="{{ scr.mainChip }}" hint-placeholder-val="{{ true }}">
+                <span style="margin-left:10px; padding:3px 10px; border-radius:999px; background:rgba(159,211,255,.14); color:#9FD3FF; font-family:'IBM Plex Mono',monospace; font-size:11px">Main display</span>
+              </sc-if>
+              <sc-if value="{{ scr.mirrorChip }}" hint-placeholder-val="{{ false }}">
+                <span style="margin-left:6px; padding:3px 10px; border-radius:999px; background:rgba(255,138,102,.14); color:#FFB59D; font-family:'IBM Plex Mono',monospace; font-size:11px">Mirroring</span>
+              </sc-if>
+            </div>
+            <div style="position:absolute; left:0; right:0; text-align:center; font-family:'IBM Plex Mono',monospace; font-size:12px; white-space:pre; pointer-events:none">Fri 27 Nov  11:20</div>
+            <div style="display:flex; align-items:center; gap:14px; font-size:12px; color:#C9D6E0">
+              <span style="display:flex; align-items:center; gap:6px"><span aria-hidden="true" style="width:7px; height:7px; border-radius:50%; background:#9FD3FF"></span>AI on device</span>
+              <span>Wi-Fi</span><span>81%</span>
+            </div>
+          </div>
+        </sc-if>
+
+        <!-- Desktop windows -->
+        <sc-if value="{{ scr.showDesktop }}" hint-placeholder-val="{{ true }}">
+          <sc-for list="{{ scr.windows }}" as="w" hint-placeholder-count="2">
+            <div class="glass" style="position:absolute; left:{{ w.left }}px; top:{{ w.top }}px; width:{{ w.width }}px; height:{{ w.height }}px; border-radius:14px; box-shadow:0 24px 60px rgba(0,0,0,.4); display:flex; flex-direction:column; overflow:hidden; transition:left .4s ease, top .4s ease, width .4s ease, height .4s ease">
+              <div style="height:48px; flex:none; display:flex; align-items:center; gap:10px; padding:0 4px 0 12px; border-bottom:1px solid rgba(255,255,255,.08)">
+                <span style="width:28px; height:28px; border-radius:8px; background:{{ w.color }}; display:flex; align-items:center; justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ w.d }}"></path></svg></span>
+                <span style="font-weight:600; font-size:14px">{{ w.title }}</span>
+                <span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0">{{ w.sub }}</span>
+                <span style="flex:1"></span>
+                <button aria-label="Close {{ w.title }}" style="width:40px; height:40px; border:0; background:none; color:#C9D6E0; border-radius:10px"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+              </div>
+              <div style="flex:1; overflow:hidden; background:#F7F9FA; color:#14202B; padding:14px; font-size:13px; box-sizing:border-box">
+                <sc-if value="{{ w.isSheets }}" hint-placeholder-val="{{ true }}">
+                  <div style="display:flex; flex-direction:column; gap:0; border:1px solid #D5DEE5; border-radius:8px; overflow:hidden">
+                    <div style="display:flex; background:#E3EEE8; font-weight:600; padding:8px 12px"><span style="flex:2">Item</span><span style="flex:1">Qty</span><span style="flex:1; text-align:right">Amount</span></div>
+                    <div style="display:flex; padding:8px 12px; border-top:1px solid #E3E9ED"><span style="flex:2">Milk bread</span><span style="flex:1">42</span><span style="flex:1; text-align:right">₹ 1,890</span></div>
+                    <div style="display:flex; padding:8px 12px; border-top:1px solid #E3E9ED"><span style="flex:2">Plum cake</span><span style="flex:1">18</span><span style="flex:1; text-align:right">₹ 5,400</span></div>
+                    <div style="display:flex; padding:8px 12px; border-top:1px solid #E3E9ED"><span style="flex:2">Rose cookies</span><span style="flex:1">60</span><span style="flex:1; text-align:right">₹ 3,000</span></div>
+                    <div style="display:flex; padding:8px 12px; border-top:1px solid #D5DEE5; font-weight:600"><span style="flex:3">Total</span><span style="flex:1; text-align:right">₹ 10,290</span></div>
+                  </div>
+                  <div style="margin-top:8px; font-family:'IBM Plex Mono',monospace; font-size:11px; color:#4A5B6C">Example figures</div>
+                </sc-if>
+                <sc-if value="{{ w.isBrowser }}" hint-placeholder-val="{{ false }}">
+                  <div style="display:flex; flex-direction:column; gap:10px">
+                    <div style="height:30px; border-radius:999px; background:#E3EAEF; display:flex; align-items:center; padding:0 14px; font-family:'IBM Plex Mono',monospace; font-size:12px; color:#4A5B6C">riseandcrumb.in/pongal-boxes</div>
+                    <div style="height:84px; border-radius:10px; background:#FF8A66; display:flex; align-items:center; padding:0 18px; font-family:Sora,sans-serif; font-weight:600; font-size:20px; color:#1A0E09">Pongal gift boxes</div>
+                    <div style="display:flex; gap:10px"><span style="flex:1; height:70px; border-radius:8px; background:#C79A55"></span><span style="flex:1; height:70px; border-radius:8px; background:#C9705A"></span><span style="flex:1; height:70px; border-radius:8px; background:#5E9C7E"></span></div>
+                    <div style="height:8px; width:80%; border-radius:4px; background:#D5DEE5"></div>
+                    <div style="height:8px; width:60%; border-radius:4px; background:#D5DEE5"></div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ w.isMessages }}" hint-placeholder-val="{{ false }}">
+                  <div style="display:flex; flex-direction:column; gap:10px">
+                    <div style="align-self:flex-start; max-width:75%; background:#E3EAEF; border-radius:14px; padding:9px 13px"><b style="font-weight:600">Priya</b><br>Can you send the cake order for Saturday?</div>
+                    <div style="align-self:flex-end; max-width:75%; background:#CFE8DA; border-radius:14px; padding:9px 13px">Yes. 18 plum cakes by 10 am.</div>
+                    <div style="align-self:flex-start; max-width:75%; background:#E3EAEF; border-radius:14px; padding:9px 13px"><b style="font-weight:600">Ravi</b><br>Thanks, see you at Gandhipuram.</div>
+                  </div>
+                </sc-if>
+                <sc-if value="{{ w.isNotes }}" hint-placeholder-val="{{ false }}">
+                  <div style="display:flex; flex-direction:column; gap:8px">
+                    <div style="font-family:Sora,sans-serif; font-weight:600; font-size:16px">Saturday prep</div>
+                    <div>Butter from the Coimbatore dairy</div>
+                    <div>Call Meena about the boxes</div>
+                    <div>Rose cookies: 60 packs</div>
+                    <div style="height:8px; width:55%; border-radius:4px; background:#D5DEE5"></div>
+                  </div>
+                </sc-if>
+              </div>
+            </div>
+          </sc-for>
+        </sc-if>
+
+        <!-- Present: monitor full-screen slide -->
+        <sc-if value="{{ scr.showSlide }}" hint-placeholder-val="{{ false }}">
+          <div style="position:absolute; inset:0; background:#FF8A66; color:#1A0E09; display:flex; flex-direction:column; justify-content:center; padding:0 140px; box-sizing:border-box">
+            <span aria-hidden="true" style="position:absolute; right:120px; top:140px; width:340px; height:340px; border-radius:50%; background:#FFB59D"></span>
+            <span aria-hidden="true" style="position:absolute; right:260px; top:360px; width:200px; height:200px; border-radius:50%; background:#1A0E09; opacity:.9"></span>
+            <div style="font-family:'IBM Plex Mono',monospace; font-size:22px; margin-bottom:24px; position:relative">Pongal season 2026 · example slide</div>
+            <div style="font-family:Sora,sans-serif; font-weight:700; font-size:120px; line-height:1.05; position:relative">Rise &amp; Crumb<br>Bakery</div>
+            <div style="font-size:36px; margin-top:28px; position:relative">Fresh from Coimbatore since 2009</div>
+          </div>
+        </sc-if>
+
+        <!-- Present: laptop presenter view -->
+        <sc-if value="{{ scr.showPresenter }}" hint-placeholder-val="{{ false }}">
+          <div class="glass" style="position:absolute; left:40px; top:56px; width:1200px; height:634px; border-radius:14px; box-shadow:0 24px 60px rgba(0,0,0,.4); display:flex; flex-direction:column; overflow:hidden">
+            <div style="height:48px; flex:none; display:flex; align-items:center; gap:10px; padding:0 12px; border-bottom:1px solid rgba(255,255,255,.08)">
+              <span style="width:28px; height:28px; border-radius:8px; background:#E9714F; display:flex; align-items:center; justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H4zM12 16v4M8 20h8"></path></svg></span>
+              <span style="font-weight:600; font-size:14px">Presenter view</span>
+              <span style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0">Showing on 27-inch monitor</span>
+            </div>
+            <div style="flex:1; display:flex; gap:24px; padding:16px 20px; overflow:hidden">
+              <div style="width:500px; display:flex; flex-direction:column; gap:14px; flex:none">
+                <div>
+                  <div style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0; margin-bottom:6px">Current · 1 of 12</div>
+                  <div style="width:500px; height:281px; background:#FF8A66; color:#1A0E09; border-radius:8px; box-sizing:border-box; padding:34px; display:flex; flex-direction:column; justify-content:center">
+                    <div style="font-family:Sora,sans-serif; font-weight:700; font-size:44px; line-height:1.1">Rise &amp; Crumb<br>Bakery</div>
+                    <div style="font-size:16px; margin-top:12px">Fresh from Coimbatore since 2009</div>
+                  </div>
+                </div>
+                <div>
+                  <div style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0; margin-bottom:6px">Next · Pongal menu</div>
+                  <div style="width:320px; height:180px; background:#F7F9FA; color:#14202B; border-radius:8px; box-sizing:border-box; padding:20px">
+                    <div style="font-family:Sora,sans-serif; font-weight:600; font-size:22px">Pongal menu</div>
+                    <div style="font-size:13px; margin-top:10px; color:#4A5B6C">Plum cake · Rose cookies · Milk bread</div>
+                    <div style="display:flex; gap:8px; margin-top:14px"><span style="flex:1; height:46px; border-radius:6px; background:#C79A55"></span><span style="flex:1; height:46px; border-radius:6px; background:#C9705A"></span><span style="flex:1; height:46px; border-radius:6px; background:#5E9C7E"></span></div>
+                  </div>
+                </div>
+              </div>
+              <div style="flex:1; display:flex; flex-direction:column; gap:14px">
+                <div style="display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,.06); border-radius:12px; padding:14px 18px">
+                  <div><div style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0">Elapsed</div><div style="font-family:Sora,sans-serif; font-weight:600; font-size:44px">04:12</div></div>
+                  <div style="display:flex; gap:8px"><button class="ghost">Previous</button><button style="height:40px; padding:0 18px; border-radius:10px; border:0; background:#FF8A66; color:#1A0E09; font-weight:600; font-size:13px">Next slide</button></div>
+                </div>
+                <div style="flex:1; background:rgba(255,255,255,.05); border-radius:12px; padding:16px 18px; display:flex; flex-direction:column; gap:10px">
+                  <div style="font-family:'IBM Plex Mono',monospace; font-size:11px; color:#C9D6E0">Speaker notes</div>
+                  <div style="font-size:18px; line-height:1.5">Welcome everyone. Thank Meena and Kavin for hosting us in Coimbatore.</div>
+                  <div style="font-size:18px; line-height:1.5; color:#C9D6E0">Mention that Pongal boxes open for orders on Monday.</div>
+                  <span style="align-self:flex-start; margin-top:auto; padding:3px 10px; border-radius:999px; background:rgba(159,211,255,.14); color:#9FD3FF; font-family:'IBM Plex Mono',monospace; font-size:11px">Notes stay on this device</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </sc-if>
+
+        <!-- No signal -->
+        <sc-if value="{{ scr.showDark }}" hint-placeholder-val="{{ false }}">
+          <div style="position:absolute; inset:0; background:#020407; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:16px">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="56" height="56" fill="none" stroke="#4A5B6C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18v12H3zM9 21h6M12 17v4M4 4l16 16"></path></svg>
+            <div style="font-family:'IBM Plex Mono',monospace; font-size:28px; color:#8798A6">No signal</div>
+          </div>
+        </sc-if>
+
+        <!-- Ask chips -->
+        <sc-if value="{{ scr.hasChips }}" hint-placeholder-val="{{ true }}">
+          <div style="position:absolute; left:0; right:0; bottom:98px; display:flex; justify-content:center; gap:10px; z-index:3">
+            <sc-for list="{{ scr.chips }}" as="c" hint-placeholder-count="3">
+              <button class="chip" onClick="{{ c.run }}"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="#FF8A66" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg>{{ c.label }}</button>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- Dock -->
+        <sc-if value="{{ scr.showDock }}" hint-placeholder-val="{{ true }}">
+          <div class="glass" style="position:absolute; left:50%; bottom:16px; transform:translateX(-50%); border-radius:999px; padding:8px 10px; display:flex; align-items:center; gap:10px; z-index:3">
+            <a href="Main.dc.html" style="display:flex; align-items:center; gap:10px; height:48px; padding:0 18px 0 6px; border-radius:999px; background:rgba(255,255,255,.08); text-decoration:none; color:#EAF0F5; font-size:14px"><span style="width:36px; height:36px; border-radius:50%; background:#FF8A66; display:flex; align-items:center; justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#1A0E09" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"></path></svg></span>Ask your computer anything</a>
+            <sc-for list="{{ scr.dock }}" as="t" hint-placeholder-count="6">
+              <button aria-label="{{ t.name }}" style="width:48px; height:48px; border:0; border-radius:12px; background:{{ t.color }}; display:flex; align-items:center; justify-content:center"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{{ t.d }}"></path></svg></button>
+            </sc-for>
+          </div>
+        </sc-if>
+
+        <!-- Toast -->
+        <sc-if value="{{ scr.hasToast }}" hint-placeholder-val="{{ true }}">
+          <div class="glass" role="status" style="position:absolute; right:24px; top:52px; width:440px; box-sizing:border-box; border-radius:14px; padding:14px 16px; box-shadow:0 18px 50px rgba(0,0,0,.45); z-index:4; display:flex; flex-direction:column; gap:10px">
+            <div style="font-size:14px; line-height:1.5">{{ scr.toastText }}</div>
+            <div style="display:flex; align-items:center; gap:10px">
+              <button class="ghost" onClick="{{ scr.undo }}">Undo</button>
+              <button class="ghost" onClick="{{ scr.dismiss }}">Dismiss</button>
+              <sc-if value="{{ scr.toastTag }}" hint-placeholder-val="{{ true }}">
+                <span style="margin-left:auto; padding:3px 10px; border-radius:999px; background:rgba(159,211,255,.14); color:#9FD3FF; font-family:'IBM Plex Mono',monospace; font-size:11px">on this device</span>
+              </sc-if>
+            </div>
+          </div>
+        </sc-if>
+
+      </div>
+    </div>
+    <div style="position:absolute; left:0; top:100%; margin-top:14px; display:flex; align-items:baseline; gap:12px; font-family:'IBM Plex Mono',monospace; font-size:14px; color:#C9D6E0; white-space:nowrap"><span>{{ scr.label }}</span><span style="font-size:12px; color:#8798A6">{{ scr.res }}</span></div>
+  </div>
+  </sc-for>
+
+  <!-- Control strip -->
+  <div style="position:absolute; left:0; right:0; top:1006px; display:flex; justify-content:center">
+    <div class="glass" role="group" aria-label="Screen setup" style="border-radius:999px; padding:8px; display:flex; align-items:center; gap:8px">
+      <sc-for list="{{ modes }}" as="m" hint-placeholder-count="4">
+        <button class="cbtn" data-on="{{ m.on }}" aria-pressed="{{ m.on }}" onClick="{{ m.pick }}">{{ m.label }}</button>
+      </sc-for>
+      <span aria-hidden="true" style="width:1px; height:28px; background:rgba(255,255,255,.18); margin:0 6px"></span>
+      <button class="cbtn" data-on="false" onClick="{{ toggleMain }}">{{ mainLabel }}</button>
+    </div>
+  </div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2960,"height":1100}}'>
+const WINS = {
+  sheets: { title: "Sheets", sub: "Bakery sales", color: "#3F8A68", d: "M4 4h16v16H4zM4 10h16M10 4v16" },
+  browser: { title: "Browser", sub: "riseandcrumb.in", color: "#2F6F86", d: "M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" },
+  messages: { title: "Messages", sub: "Priya, Ravi", color: "#5E9C7E", d: "M4 5h16v11H9l-5 4z" },
+  notes: { title: "Notes", sub: "Saturday prep", color: "#C79A55", d: "M6 3h12v18H6zM9 8h6M9 12h6M9 16h4" }
+};
+const DOCK = [
+  { name: "Files", color: "#3559A8", d: "M3 7h7l2 2h9v10H3z" },
+  { name: "Browser", color: "#2F6F86", d: "M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" },
+  { name: "Docs", color: "#4A6FC9", d: "M6 3h9l4 4v14H6zM9 12h7M9 16h7" },
+  { name: "Notes", color: "#C79A55", d: "M5 4h14v16H5zM8 9h8M8 13h5" },
+  { name: "Music", color: "#7A5C9E", d: "M9 18V5l10-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zM19 16a3 3 0 11-6 0 3 3 0 016 0z" },
+  { name: "Settings", color: "#56616D", d: "M12 8a4 4 0 100 8 4 4 0 000-8zM12 2v3M12 19v3M2 12h3M19 12h3" }
+];
+function layout(ids, W, H) {
+  const L = 24, T = 54, G = 16, AW = W - 2 * L, AH = H - T - 118;
+  const n = ids.length;
+  return ids.map((id, i) => {
+    let x, y, w, h;
+    if (n === 1) { w = Math.min(AW, 1100); h = AH; x = (W - w) / 2; y = T; }
+    else if (n === 2) { w = (AW - G) / 2; h = AH; x = L + i * (w + G); y = T; }
+    else if (n === 3) {
+      w = (AW - G) / 2;
+      if (i === 0) { h = AH; x = L; y = T; }
+      else { h = (AH - G) / 2; x = L + w + G; y = T + (i - 1) * (h + G); }
+    } else { w = (AW - G) / 2; h = (AH - G) / 2; x = L + (i % 2) * (w + G); y = T + Math.floor(i / 2) * (h + G); }
+    const m = WINS[id];
+    return { id: id, title: m.title, sub: m.sub, color: m.color, d: m.d,
+      isSheets: id === "sheets", isBrowser: id === "browser", isMessages: id === "messages", isNotes: id === "notes",
+      left: x, top: y, width: w, height: h };
+  });
+}
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { mode: "extend", mainMon: false, sheetsLaptop: false, swap: false, toast: null };
+  }
+  snap() { const s = this.state; return { mode: s.mode, sheetsLaptop: s.sheetsLaptop }; }
+  unplugToast(sheetsLaptop) {
+    const n = sheetsLaptop ? 1 : 2;
+    return "Your monitor was disconnected. I moved its " + n + " window" + (n > 1 ? "s" : "") + " here. They’ll go back when you reconnect.";
+  }
+  setMode(m) {
+    const s = this.state;
+    let toast = null;
+    if (m === "unplugged" && s.mode !== "unplugged") toast = { text: this.unplugToast(s.sheetsLaptop), tag: false, prev: this.snap() };
+    this.setState({ mode: m, toast: toast });
+  }
+  aiMoveSheets() {
+    const s = this.state;
+    const to = !s.sheetsLaptop;
+    this.setState({ mode: "extend", sheetsLaptop: to,
+      toast: { text: to ? "Moved Sheets to Laptop" : "Moved Sheets back to Monitor", tag: true, prev: this.snap() } });
+  }
+  aiMode(m, text) {
+    const s = this.state;
+    if (s.mode === m) { this.setState({ mode: "extend", toast: { text: "Back to extended desktop", tag: true, prev: this.snap() } }); return; }
+    this.setState({ mode: m, toast: { text: text, tag: true, prev: this.snap() } });
+  }
+  undo() {
+    const t = this.state.toast;
+    if (!t) return;
+    this.setState({ mode: t.prev.mode, sheetsLaptop: t.prev.sheetsLaptop, toast: null });
+  }
+  renderVals() {
+    const s = this.state;
+    const mode = s.mode;
+    const effMain = mode === "unplugged" ? "laptop" : (s.mainMon ? "monitor" : "laptop");
+    const all4 = ["sheets", "browser", "messages", "notes"];
+    let lapIds, monIds;
+    if (mode === "mirror") { lapIds = all4; monIds = all4; }
+    else if (mode === "unplugged") { lapIds = all4; monIds = []; }
+    else if (s.sheetsLaptop) { lapIds = ["sheets", "messages", "notes"]; monIds = ["browser"]; }
+    else { lapIds = ["messages", "notes"]; monIds = ["sheets", "browser"]; }
+    const lapKind = mode === "present" ? "presenter" : "desktop";
+    const monKind = mode === "unplugged" ? "dark" : (mode === "present" ? "slide" : "desktop");
+    const kinds = { laptop: lapKind, monitor: monKind };
+    const okKind = (k) => k === "desktop" || k === "presenter";
+    const other = effMain === "laptop" ? "monitor" : "laptop";
+    const toastScreen = okKind(kinds[effMain]) ? effMain : other;
+
+    const chipsFor = () => {
+      if (mode === "unplugged") {
+        return [{ label: "Reconnect my monitor", run: () => this.setMode("extend") }];
+      }
+      return [
+        { label: s.sheetsLaptop ? "Move Sheets back to the monitor" : "Move Sheets to the laptop", run: () => this.aiMoveSheets() },
+        { label: mode === "present" ? "Stop presenting" : "Present on the big screen", run: () => this.aiMode("present", "Presenting on 27-inch monitor") },
+        { label: mode === "mirror" ? "Stop mirroring" : "Mirror my screens", run: () => this.aiMode("mirror", "Mirroring your screens") }
+      ];
+    };
+
+    const mk = (id, label, res, left, top, iw, ih, sc, kind, ids) => {
+      const isMain = effMain === id;
+      const ok = okKind(kind);
+      const wins = kind === "desktop" ? layout(ids, iw, ih) : [];
+      const t = s.toast;
+      const hasToast = !!t && toastScreen === id;
+      return {
+        id: id, label: label, res: res, left: left, top: top,
+        innerW: iw, innerH: ih, s: sc, pw: iw * sc, ph: ih * sc, outerW: iw * sc + 28, outerH: ih * sc + 28,
+        showWall: ok, showDesktop: kind === "desktop", showPresenter: kind === "presenter", showSlide: kind === "slide", showDark: kind === "dark",
+        appName: kind === "presenter" ? "Slides" : (wins.length ? wins[0].title : "Desktop"),
+        mainChip: isMain && ok, mirrorChip: mode === "mirror",
+        windows: wins,
+        hasChips: isMain && ok, chips: isMain && ok ? chipsFor() : [],
+        showDock: isMain && ok, dock: DOCK,
+        hasToast: hasToast, toastText: hasToast ? t.text : "", toastTag: hasToast ? t.tag : false,
+        undo: () => this.undo(), dismiss: () => this.setState({ toast: null })
+      };
+    };
+    const screens = [
+      mk("laptop", "Laptop · 14-inch", "1280 × 800", 100, 190, 1280, 800, 0.9, lapKind, lapIds),
+      mk("monitor", "27-inch monitor", "1600 × 900", 1440, 100, 1600, 900, 0.9, monKind, monIds)
+    ];
+    const defs = [
+      { id: "extend", label: "Extend" }, { id: "mirror", label: "Mirror" },
+      { id: "present", label: "Present" }, { id: "unplugged", label: "Monitor unplugged" }
+    ];
+    const lap = { name: "Laptop", w: 84, h: 54, main: effMain === "laptop" ? "true" : "false" };
+    const mon = { name: mode === "unplugged" ? "Monitor (off)" : "Monitor", w: 124, h: 70, main: effMain === "monitor" ? "true" : "false" };
+    return {
+      screens: screens,
+      modes: defs.map((d) => ({ label: d.label, on: mode === d.id ? "true" : "false", pick: () => this.setMode(d.id) })),
+      mainLabel: s.mainMon ? "Make laptop the main display" : "Make monitor the main display",
+      toggleMain: () => this.setState({ mainMon: !s.mainMon }),
+      swapLabel: s.swap ? "Monitor is on the left" : "Monitor is on the right",
+      swapSides: () => this.setState({ swap: !s.swap }),
+      arrangement: s.swap ? [mon, lap] : [lap, mon]
+    };
+  }
+}
+</script>
+</body>
+</html>

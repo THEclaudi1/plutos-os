@@ -1,0 +1,17 @@
+[package]
+name = "pikko-genapp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Folders for apps Plutos made for a person: kept versions, a static scan and a launcher"
+
+[dependencies]
+pikko-ipc = { path = "../pikko-ipc" }
+regex = "~1.13"
+serde = { version = "~1.0", features = ["derive"] }
+serde_json = "~1.0"
+thiserror = "~2.0"
+
+[dev-dependencies]
+tempfile = "~3.27"

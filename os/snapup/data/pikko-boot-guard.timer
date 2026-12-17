@@ -1,0 +1,11 @@
+[Unit]
+Description=Give a prepared update a few minutes to reach the sign-in screen
+# Image only: Task 27 creates this marker, so on a converted machine the unit does nothing.
+ConditionPathExists=/var/lib/pikko/snapup/enabled
+
+[Timer]
+OnBootSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

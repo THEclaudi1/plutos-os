@@ -1,0 +1,36 @@
+.DS_Store
+node_modules/
+target/
+build/
+dist/
+# Playwright's per-run output (goldens live in desktop/ui/tests/goldens)
+test-results/
+playwright-report/
+*.log
+.env
+
+# AI assistant files stay local, never in the repo
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+
+# Rendered media
+marketing/*.mp4
+marketing/audio/
+
+# Local working notes
+.superpowers/
+test-artifacts/
+
+# The OOXML checker's dotnet build output (core/fidelity/run.sh builds it in place).
+core/fidelity/check_ooxml/obj/
+core/fidelity/check_ooxml/bin/
+__pycache__/
+
+# The phone app (mobile/)
+mobile/node_modules/
+mobile/ios/Pods/
+mobile/ios/build/
+mobile/android/.gradle/
+mobile/android/build/
+mobile/android/app/build/

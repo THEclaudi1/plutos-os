@@ -1,0 +1,8 @@
+#!/bin/sh
+# The only thing this package's scripts do: put Ubuntu's os-release aside.
+set -e
+case "$1" in
+  install|upgrade)
+    dpkg-divert --package pikko-os-image --rename --divert /usr/lib/os-release.ubuntu --add /usr/lib/os-release
+    ;;
+esac

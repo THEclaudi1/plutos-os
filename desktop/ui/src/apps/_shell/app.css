@@ -1,0 +1,41 @@
+/* The common frame of every built-in app. The window's title bar is the
+   compositor's, so the frame is the whole page: ink behind everything, so
+   nothing flashes white while the page starts. */
+.app-frame {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ink);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+
+/* Reduced motion: nothing in a built-in app moves or fades when the person
+   asked for less (the Files "working" dot stays, steady). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* High contrast (forced colours): the focus ring and the selected row keep
+   a visible edge in the system colours. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight;
+  }
+  [aria-selected="true"],
+  [aria-current],
+  [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

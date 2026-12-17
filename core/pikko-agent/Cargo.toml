@@ -1,0 +1,40 @@
+[package]
+name = "pikko-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pikko-ipc = { path = "../pikko-ipc" }
+pikko-doc = { path = "../pikko-doc" }
+pikko-genapp = { path = "../pikko-genapp" }
+pikko-appsrc = { path = "../pikko-appsrc" }
+pap-schema = { path = "../pap-schema" }
+pap-tree = { path = "../pap-tree" }
+image = { version = "~0.25", default-features = false, features = ["png", "jpeg"] }
+async-trait = "~0.1"
+base64 = "~0.22"
+libc = "~0.2"
+regex = "~1.13"
+reqwest = { version = "~0.13", default-features = false, features = ["rustls", "json"] }
+serde = { version = "~1.0", features = ["derive"] }
+serde_json = "~1.0"
+sha2 = "~0.11"
+thiserror = "~2.0"
+tokio = { version = "~1.54", features = ["rt", "macros", "sync", "time", "fs", "net", "io-util"] }
+toml = "~1.2"
+uuid = { version = "~1.29", features = ["v4", "serde"] }
+
+[dev-dependencies]
+tempfile = "~3.27"
+tokio = { version = "~1.54", features = ["macros", "rt-multi-thread", "test-util"] }
+wiremock = "~0.6"
+proptest = "~1.7"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service = { version = "~6.0", features = ["crypto-rust"] }
+zbus = { version = "~6.5", default-features = false, features = ["tokio", "proxy"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "~3.7"

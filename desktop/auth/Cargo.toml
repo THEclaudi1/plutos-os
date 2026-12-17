@@ -1,0 +1,25 @@
+[package]
+name = "pikko-auth"
+description = "Plutos sign-in work: PAM authentication and the greetd client."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+# Test rig only, never packaged: the fake greetd binary.
+fake = []
+
+[[bin]]
+name = "greetd_fake"
+path = "src/bin/greetd_fake.rs"
+required-features = ["fake"]
+
+# Linux only: the crate is empty elsewhere so the workspace still builds on macOS.
+[target.'cfg(target_os = "linux")'.dependencies]
+secrecy.workspace = true
+serde_json.workspace = true
+pam-client.workspace = true
+greetd_ipc = { workspace = true, features = ["sync-codec"] }
+

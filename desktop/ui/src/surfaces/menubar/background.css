@@ -1,0 +1,192 @@
+/* Apps running in the background, in the menu bar (BackgroundItems.tsx):
+   the player's note, tray icons, "»" for the ones that don't fit. The bar's
+   own look (menubar.css) is theirs; this only adds to it. */
+
+.bg-items {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 4px;
+}
+/* One slot is 32 px wide plus the 2 px gap: BackgroundItems.tsx counts
+   with it. */
+.mb.bg-item {
+  position: relative;
+  width: 32px;
+  min-width: 32px;
+  justify-content: center;
+  padding: 4px 0;
+}
+.bg-icon {
+  display: block;
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+.bg-letter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+  text-transform: uppercase;
+}
+/* Needs attention: a small coral dot at the corner. */
+.bg-dot {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--coral);
+  box-shadow: 0 0 0 1.5px rgba(22, 20, 26, 0.9);
+}
+.bg-dot.inline {
+  position: static;
+  flex: none;
+}
+
+/* The popover: under its button, like the bar's other popups. */
+.bg-popover {
+  position: fixed;
+  top: calc(var(--menubar-height) + 4px);
+  left: 6px;
+  box-sizing: border-box;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(46, 43, 51, var(--tint-opacity));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  color: var(--mist);
+  font-family: var(--font-ui);
+  font-size: var(--fs-footnote);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-footnote);
+  letter-spacing: var(--ls-footnote);
+  white-space: normal;
+}
+.bg-notice {
+  margin: 0;
+  padding: 6px 8px;
+}
+
+.bg-media {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px 6px;
+}
+.bg-media-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--grey);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-medium);
+  line-height: var(--lh-caption);
+  letter-spacing: var(--ls-caption);
+}
+.bg-app,
+.bg-track,
+.bg-artist,
+.bg-row-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+.bg-track {
+  margin: 4px 0 0;
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
+.bg-artist {
+  margin: 0;
+  color: #D9CDC0;
+}
+.bg-controls {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 6px 0 2px;
+}
+.bg-ctl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  cursor: default;
+}
+.bg-ctl:hover,
+.bg-open:hover,
+.bg-row:hover,
+.bg-row:focus {
+  background: rgba(255, 255, 255, 0.14);
+}
+.bg-open {
+  margin-top: 4px;
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.bg-list {
+  display: flex;
+  flex-direction: column;
+}
+.bg-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.bg-row[aria-disabled="true"] {
+  opacity: 0.45;
+}
+.bg-heading {
+  padding: 8px 12px 2px;
+  color: var(--grey);
+  font-family: var(--font-ui);
+  font-size: var(--fs-caption);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-caption);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.bg-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: rgba(255, 255, 255, 0.14);
+}

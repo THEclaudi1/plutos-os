@@ -1,0 +1,9 @@
+Device:           Sleep Button
+Kernel:           /dev/input/event0
+Capabilities:     keyboard
+
+Device:           ELAN0412:00 04F3:3162 Touchpad
+Kernel:           /dev/input/event7
+Capabilities:     pointer gesture
+Tap-to-click:     disabled
+Left-handed:      n/a

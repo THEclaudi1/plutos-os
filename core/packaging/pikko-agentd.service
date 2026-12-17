@@ -1,0 +1,16 @@
+[Unit]
+Description=Pikko assistant
+Documentation=https://github.com/plutos-operating-system/plutos-os
+
+[Service]
+ExecStart=/usr/bin/agentd
+# agentd exits with code 75 on purpose after an update replaced it.
+# Restart=always starts the new version, and SuccessExitStatus keeps that
+# from being logged as a failure. (A stale unit with Restart=on-failure and
+# no SuccessExitStatus also restarts on 75.)
+Restart=always
+SuccessExitStatus=75
+RestartSec=2
+
+[Install]
+WantedBy=default.target

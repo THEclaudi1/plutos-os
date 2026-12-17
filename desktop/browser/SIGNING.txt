@@ -1,0 +1,11 @@
+Signing secrets for the Plutos Firefox add-ons (names only; the values live in
+GitHub's secret store and are never committed).
+
+  AMO_JWT_ISSUER   addons.mozilla.org API key (JWT issuer); passed to web-ext
+                   as WEB_EXT_API_KEY
+  AMO_JWT_SECRET   addons.mozilla.org API secret; passed to web-ext as
+                   WEB_EXT_API_SECRET
+
+Without them the release still builds: the add-ons are packed unsigned, the job
+summary says UNSIGNED, and Plutos loads them as temporary add-ons.
+Signing uses the unlisted channel; each release needs a new add-on version.

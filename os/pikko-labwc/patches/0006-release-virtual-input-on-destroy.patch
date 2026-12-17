@@ -1,0 +1,32 @@
+Subject: close the pointer batch when a virtual pointer holding a button goes
+
+wlroots releases the buttons a virtual pointer still held while it finishes
+the device (wlr_pointer_finish), so the focused client does get the button
+release, but without a wl_pointer.frame. GTK 4 and Qt apply pointer events at
+the frame, so after a helper is killed mid-drag the window kept seeing the
+button as held until the next pointer event. Send the frame from the device's
+destroy handler (guarantee G of the computer-control plan).
+
+--- a/src/seat.c
++++ b/src/seat.c
+@@ -38,6 +38,20 @@
+ 	wl_list_remove(&input->link);
+ 	wl_list_remove(&input->destroy.link);
+ 
++	/*
++	 * Pikko: when a virtual pointer goes while it still holds a button
++	 * (its client was killed, or destroyed it), wlroots releases the
++	 * button through the seat just before this signal, but sends no
++	 * wl_pointer.frame. Clients that batch pointer events by frame (GTK 4,
++	 * Qt) then act on the release only at the next frame, which for a
++	 * killed helper may be never. Close the batch here. `data` is NULL when
++	 * seat_finish() calls this at shutdown, when the seat must not be used.
++	 */
++	if (data && input->is_virtual
++			&& input->wlr_input_device->type == WLR_INPUT_DEVICE_POINTER) {
++		wlr_seat_pointer_notify_frame(input->seat->seat);
++	}
++
+ 	/* `struct keyboard` is derived and has some extra clean up to do */
+ 	if (input->wlr_input_device->type == WLR_INPUT_DEVICE_KEYBOARD) {
+ 		struct keyboard *keyboard = (struct keyboard *)input;

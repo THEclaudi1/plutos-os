@@ -1,0 +1,785 @@
+//! What Files does to files: open, new folder, rename, copy and move (paste
+//! and drag and drop), move to the Bin, and undo.
+//!
+//! Rules that hold everywhere here: copy and move never replace anything (the
+//! later item becomes `name (2).ext`, `FileCopyFlags::NONE`); a copy is
+//! written to `name.pikko-part` and renamed once it is whole, so an
+//! interrupted copy never leaves a half file under its real name; nothing is
+//! deleted for good (trash goes to the Bin, and undo of a copy sends the copy
+//! to the Bin); every operation that changes something leaves an `UndoStep`.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gtk4::gio::{self, prelude::*};
+use gtk4::glib;
+use pikko_app_bridge::{Entry, FilesDone, OpenReply, OpenWithApp, PasteMode};
+use pikko_apps_core::files::{Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name};
+
+use super::trash::{RestoreError, TrashError};
+use super::{Files, NOT_A_FOLDER, NOT_THERE, Via, check, resolve};
+use crate::backend::{AppCtx, ClipEntry, TokenTarget};
+
+/// Restore and move-back found something at the old place.
+pub const ALREADY_THERE: &str = pikko_shell_core::bin::ALREADY_THERE;
+const ALREADY_MOVED: &str = "That was already moved.";
+const NO_ROOM_FOR_FOLDER: &str = "You can't put a folder inside itself.";
+
+pub fn io_words(e: &io::Error) -> String {
+    match e.kind() {
+        io::ErrorKind::PermissionDenied => "You don't have permission to do that here.".into(),
+        io::ErrorKind::AlreadyExists => ALREADY_THERE.into(),
+        io::ErrorKind::NotFound => NOT_THERE.into(),
+        io::ErrorKind::StorageFull => "There isn't enough room for that.".into(),
+        io::ErrorKind::ReadOnlyFilesystem => "That place is read-only.".into(),
+        _ => "That didn't work.".into(),
+    }
+}
+
+fn gio_words(e: &glib::Error) -> String {
+    if e.matches(gio::IOErrorEnum::Exists) {
+        ALREADY_THERE.into()
+    } else if e.matches(gio::IOErrorEnum::PermissionDenied) {
+        "You don't have permission to do that here.".into()
+    } else if e.matches(gio::IOErrorEnum::NotFound) {
+        NOT_THERE.into()
+    } else if e.matches(gio::IOErrorEnum::NoSpace) {
+        "There isn't enough room for that.".into()
+    } else if e.matches(gio::IOErrorEnum::ReadOnly) {
+        "That place is read-only.".into()
+    } else {
+        "That didn't work.".into()
+    }
+}
+
+fn exists(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok()
+}
+
+fn count_words(n: u32) -> String {
+    if n == 1 {
+        "1 item".into()
+    } else {
+        format!("{n} items")
+    }
+}
+
+// -------------------------------------------------------------------- open
+
+/// The file's content type (what decides its programs).
+pub(super) async fn content_type(p: &Path) -> Option<String> {
+    let info = gio::File::for_path(p)
+        .query_info_future(
+            "standard::content-type",
+            gio::FileQueryInfoFlags::NONE,
+            glib::Priority::DEFAULT,
+        )
+        .await
+        .ok()?;
+    info.content_type().map(|c| c.to_string())
+}
+
+fn uri_of(p: &Path) -> String {
+    gio::File::for_path(p).uri().to_string()
+}
+
+pub async fn open(ctx: &AppCtx, token: &str) -> Result<OpenReply, String> {
+    let p = resolve(ctx, token, Via::Target)?;
+    let md = std::fs::metadata(&p).map_err(|e| io_words(&e))?;
+    if md.is_dir() {
+        return Ok(OpenReply::Folder);
+    }
+    if !md.is_file() {
+        return Err("That can't be opened.".into());
+    }
+    gio::AppInfo::launch_default_for_uri_future(&uri_of(&p), None::<&gio::AppLaunchContext>)
+        .await
+        .map_err(|_| "Plutos couldn't find a program to open that.".to_owned())?;
+    Ok(OpenReply::Opened)
+}
+
+async fn programs_for(p: &Path) -> Vec<gio::AppInfo> {
+    let Some(ct) = content_type(p).await else {
+        return Vec::new();
+    };
+    gio::AppInfo::all_for_type(&ct)
+        .into_iter()
+        .filter(|a| a.should_show() && a.id().is_some())
+        .collect()
+}
+
+pub async fn open_with_list(ctx: &AppCtx, token: &str) -> Result<Vec<OpenWithApp>, String> {
+    let p = resolve(ctx, token, Via::Target)?;
+    if !p.is_file() {
+        return Err("That can't be opened.".into());
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(programs_for(&p)
+        .await
+        .into_iter()
+        .filter_map(|a| {
+            let id = a.id()?.to_string();
+            seen.insert(id.clone()).then(|| OpenWithApp {
+                desktop_id: id,
+                name: display_name(OsStr::new(a.name().as_str())),
+            })
+        })
+        .collect())
+}
+
+pub async fn open_with(ctx: &AppCtx, token: &str, desktop_id: &str) -> Result<OpenReply, String> {
+    let p = resolve(ctx, token, Via::Target)?;
+    if !p.is_file() {
+        return Err("That can't be opened.".into());
+    }
+    // Only a program the list for this file offers.
+    let app = programs_for(&p)
+        .await
+        .into_iter()
+        .find(|a| a.id().is_some_and(|i| i.as_str() == desktop_id))
+        .ok_or_else(|| "That program can't open this file.".to_owned())?;
+    let uri = uri_of(&p);
+    app.launch_uris_future(&[uri.as_str()], None::<&gio::AppLaunchContext>)
+        .await
+        .map_err(|_| "That program didn't start.".to_owned())?;
+    Ok(OpenReply::Opened)
+}
+
+// ----------------------------------------------------- entries after a change
+
+fn unix_secs(t: SystemTime) -> i64 {
+    t.duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_secs()).ok())
+        .unwrap_or(0)
+}
+
+/// The entry for `path` (which was just made or renamed), with its token.
+fn entry_at(ctx: &AppCtx, path: &Path) -> Entry {
+    let md = std::fs::metadata(path).or_else(|_| std::fs::symlink_metadata(path));
+    let (is_dir, size, modified) = match &md {
+        Ok(m) => (
+            m.is_dir(),
+            if m.is_dir() { 0 } else { m.len() },
+            m.modified().map(unix_secs).unwrap_or(0),
+        ),
+        Err(_) => (false, 0, 0),
+    };
+    let name = path.file_name().map(display_name).unwrap_or_default();
+    let kind = if is_dir {
+        Kind::Folder
+    } else {
+        kind_of(&name, None)
+    };
+    Entry {
+        token: ctx
+            .tokens
+            .borrow_mut()
+            .issue(TokenTarget::Path(path.to_path_buf())),
+        hidden: name.starts_with('.'),
+        name,
+        kind: super::list::file_kind(kind),
+        size,
+        modified,
+        is_dir,
+        link_outside: false,
+    }
+}
+
+// ------------------------------------------------------------ new folder, rename
+
+pub fn new_folder(files: &Files, ctx: &AppCtx, parent: &str, name: &str) -> Result<Entry, String> {
+    let dir = resolve(ctx, parent, Via::Target)?;
+    if !dir.is_dir() {
+        return Err(NOT_A_FOLDER.into());
+    }
+    valid_new_name(name).map_err(|e| e.words().to_owned())?;
+    let chosen = unique_name(name, &|n| exists(&dir.join(n)));
+    let path = dir.join(&chosen);
+    // `create_dir` fails if something appeared meanwhile; nothing is replaced.
+    std::fs::create_dir(&path).map_err(|e| io_words(&e))?;
+    files
+        .undo
+        .borrow_mut()
+        .push(UndoStep::RemoveEmptyFolder { path: path.clone() });
+    Ok(entry_at(ctx, &path))
+}
+
+pub async fn rename(files: &Files, ctx: &AppCtx, token: &str, name: &str) -> Result<Entry, String> {
+    // The item itself: a link is renamed, never followed.
+    let item = resolve(ctx, token, Via::Link)?;
+    valid_new_name(name).map_err(|e| e.words().to_owned())?;
+    let parent = item.parent().ok_or_else(|| NOT_THERE.to_owned())?;
+    let dest = parent.join(name);
+    if dest == item {
+        return Ok(entry_at(ctx, &item));
+    }
+    if exists(&dest) {
+        return Err(ALREADY_THERE.into());
+    }
+    gio::File::for_path(&item)
+        .move_future(
+            &gio::File::for_path(&dest),
+            gio::FileCopyFlags::NONE,
+            glib::Priority::DEFAULT,
+        )
+        .0
+        .await
+        .map_err(|e| gio_words(&e))?;
+    files.undo.borrow_mut().push(UndoStep::MoveBack {
+        from: dest.clone(),
+        to: item,
+    });
+    ctx.tokens.borrow_mut().forget(token);
+    Ok(entry_at(ctx, &dest))
+}
+
+// ------------------------------------------------------- clipboard and drag
+
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Clipboard,
+    Drag,
+}
+
+/// Resolves the tokens to targets and holds them (replacing what was held).
+pub fn hold(ctx: &AppCtx, items: &[String], mode: PasteMode, slot: Slot) -> Result<(), String> {
+    let mut targets: Vec<TokenTarget> = Vec::new();
+    for t in items {
+        match resolve(ctx, t, Via::Item) {
+            Ok(p) => {
+                let t = TokenTarget::Path(p);
+                if !targets.contains(&t) {
+                    targets.push(t);
+                }
+            }
+            // Gone since the page listed it: left out.
+            Err(e) if e == NOT_THERE => {}
+            Err(e) => return Err(e),
+        }
+    }
+    if targets.is_empty() {
+        return Err("Nothing is selected.".into());
+    }
+    let entry = Some(ClipEntry { targets, mode });
+    match slot {
+        Slot::Clipboard => *ctx.shared.clipboard.borrow_mut() = entry,
+        Slot::Drag => *ctx.shared.drag.borrow_mut() = entry,
+    }
+    Ok(())
+}
+
+pub async fn paste(files: &Files, ctx: &AppCtx, dest: &str) -> Result<FilesDone, String> {
+    let held = ctx.shared.clipboard.borrow().clone();
+    let Some(held) = held else {
+        return Err("Nothing to paste.".into());
+    };
+    let done = transfer(files, ctx, dest, &held.targets, held.mode).await?;
+    if held.mode == PasteMode::Move && done.count > 0 {
+        ctx.shared.clipboard.borrow_mut().take();
+    }
+    Ok(done)
+}
+
+pub async fn drop_on(
+    files: &Files,
+    ctx: &AppCtx,
+    dest: &str,
+    copy: bool,
+) -> Result<FilesDone, String> {
+    // A drop with no drag the host knows of is ignored.
+    let held = ctx.shared.drag.borrow_mut().take();
+    let Some(held) = held else {
+        return Ok(FilesDone {
+            message: String::new(),
+            count: 0,
+            failed: 0,
+            undoable: false,
+        });
+    };
+    let mode = if copy { PasteMode::Copy } else { held.mode };
+    transfer(files, ctx, dest, &held.targets, mode).await
+}
+
+// -------------------------------------------------------------- copy and move
+
+async fn transfer(
+    files: &Files,
+    ctx: &AppCtx,
+    dest_token: &str,
+    targets: &[TokenTarget],
+    mode: PasteMode,
+) -> Result<FilesDone, String> {
+    let dest = resolve(ctx, dest_token, Via::Target)?;
+    if !dest.is_dir() {
+        return Err(NOT_A_FOLDER.into());
+    }
+    // A drive can't be ejected while this runs.
+    let hub = files.hub(ctx).clone();
+    let _busy = hub.begin();
+    let mut steps = Vec::new();
+    let (mut ok, mut failed) = (0u32, 0u32);
+    let mut why: Option<String> = None;
+    for t in targets {
+        let TokenTarget::Path(raw) = t else {
+            failed += 1;
+            continue;
+        };
+        // The held target is checked again: it may have changed since.
+        let src = match check(&ctx.roots, raw, Via::Item) {
+            Ok(p) => p,
+            Err(e) => {
+                failed += 1;
+                why.get_or_insert(e);
+                continue;
+            }
+        };
+        match one(files, &src, &dest, mode).await {
+            Ok(step) => {
+                ok += 1;
+                steps.extend(step);
+            }
+            Err(e) => {
+                failed += 1;
+                // A copy that stopped because a stick was pulled out says so
+                // (the `.pikko-part` file is already removed by `copy_any`;
+                // on a drive that is gone there is nothing left to remove).
+                let e = if hub.is_gone(&src) || hub.is_gone(&dest) {
+                    super::drives::DRIVE_REMOVED.to_owned()
+                } else {
+                    e
+                };
+                why.get_or_insert(e);
+            }
+        }
+    }
+    let undoable = !steps.is_empty();
+    if undoable {
+        let step = if steps.len() == 1 {
+            steps.remove(0)
+        } else {
+            UndoStep::Batch(steps)
+        };
+        files.undo.borrow_mut().push(step);
+    }
+    let verb = if mode == PasteMode::Copy {
+        "Copied"
+    } else {
+        "Moved"
+    };
+    let mut message = if ok > 0 {
+        format!("{verb} {}.", count_words(ok))
+    } else {
+        String::new()
+    };
+    if let Some(w) = why {
+        if !message.is_empty() {
+            message.push(' ');
+        }
+        message.push_str(&w);
+    }
+    Ok(FilesDone {
+        message,
+        count: ok,
+        failed,
+        undoable,
+    })
+}
+
+/// Copies or moves one item into `dest`. The undo step, when there is one.
+async fn one(
+    files: &Files,
+    src: &Path,
+    dest: &Path,
+    mode: PasteMode,
+) -> Result<Option<UndoStep>, String> {
+    let name = src.file_name().ok_or_else(|| NOT_THERE.to_owned())?;
+    let md = std::fs::symlink_metadata(src).map_err(|e| io_words(&e))?;
+    if md.is_dir() && dest.starts_with(src) {
+        return Err(NO_ROOM_FOR_FOLDER.into());
+    }
+    if mode == PasteMode::Move && src.parent() == Some(dest) {
+        // Already there.
+        return Ok(None);
+    }
+    let target = dest.join(free_name(name, dest));
+    match mode {
+        PasteMode::Copy => {
+            copy_any(src, &target, &md).await?;
+            Ok(Some(UndoStep::TrashCopies {
+                paths: vec![target],
+            }))
+        }
+        PasteMode::Move => {
+            let moved = gio::File::for_path(src)
+                .move_future(
+                    &gio::File::for_path(&target),
+                    gio::FileCopyFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .0
+                .await;
+            match moved {
+                Ok(()) => Ok(Some(UndoStep::MoveBack {
+                    from: target,
+                    to: src.to_path_buf(),
+                })),
+                // A folder across drives: GIO can't move it in one go. Copy
+                // it whole, then send the original to the Bin (never
+                // delete it), so nothing is lost if anything fails.
+                Err(e) if e.matches(gio::IOErrorEnum::WouldRecurse) && md.is_dir() => {
+                    copy_any(src, &target, &md).await?;
+                    match files.trash.trash(&[src.to_path_buf()]).await.pop() {
+                        Some(Ok(_)) => Ok(None),
+                        _ => Err("I copied it, but couldn't remove the original.".into()),
+                    }
+                }
+                Err(e) => Err(gio_words(&e)),
+            }
+        }
+    }
+}
+
+/// `name`, or `name (2)`.. when `dest` already has it.
+fn free_name(name: &OsStr, dest: &Path) -> OsString {
+    if !exists(&dest.join(name)) {
+        return name.to_os_string();
+    }
+    OsString::from(unique_name(&name.to_string_lossy(), &|n| {
+        exists(&dest.join(n))
+    }))
+}
+
+/// Where a copy is written until it is whole.
+fn part_path(target: &Path) -> PathBuf {
+    let name = target
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let mut n = 1u32;
+    loop {
+        let suffix = if n == 1 {
+            String::new()
+        } else {
+            format!("{n}")
+        };
+        let p = target.with_file_name(format!("{name}.pikko-part{suffix}"));
+        if !exists(&p) {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+async fn copy_any(src: &Path, target: &Path, md: &std::fs::Metadata) -> Result<(), String> {
+    let part = part_path(target);
+    let made = if md.file_type().is_symlink() {
+        // A link is copied as a link (never the thing it leads to).
+        std::fs::read_link(src)
+            .and_then(|t| symlink(t, &part))
+            .map_err(|e| io_words(&e))
+    } else if md.is_dir() {
+        copy_tree(src, &part).await
+    } else if md.is_file() {
+        gio::File::for_path(src)
+            .copy_future(
+                &gio::File::for_path(&part),
+                gio::FileCopyFlags::NONE,
+                glib::Priority::DEFAULT,
+            )
+            .0
+            .await
+            .map_err(|e| gio_words(&e))
+    } else {
+        Err("That kind of file can't be copied.".into())
+    };
+    if let Err(e) = made {
+        remove_part(&part);
+        return Err(e);
+    }
+    // Whole: it takes its real name, replacing nothing.
+    let renamed = gio::File::for_path(&part)
+        .move_future(
+            &gio::File::for_path(target),
+            gio::FileCopyFlags::NONE,
+            glib::Priority::DEFAULT,
+        )
+        .0
+        .await;
+    if let Err(e) = renamed {
+        remove_part(&part);
+        return Err(gio_words(&e));
+    }
+    Ok(())
+}
+
+/// Removes a partial copy this code made (and only that).
+fn remove_part(part: &Path) {
+    match std::fs::symlink_metadata(part) {
+        Ok(m) if m.is_dir() => {
+            // A copied read-only folder may need its mode back to be emptied.
+            let _ = std::fs::remove_dir_all(part);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(part);
+        }
+        Err(_) => {}
+    }
+}
+
+/// Copies a folder's contents into the new folder `part`. Links inside are
+/// copied as links; anything but files, folders and links is skipped.
+async fn copy_tree(src: &Path, part: &Path) -> Result<(), String> {
+    std::fs::create_dir(part).map_err(|e| io_words(&e))?;
+    let mut stack = vec![(src.to_path_buf(), part.to_path_buf())];
+    let mut modes: Vec<(PathBuf, std::fs::Permissions)> = Vec::new();
+    modes.push((
+        part.to_path_buf(),
+        std::fs::metadata(src)
+            .map_err(|e| io_words(&e))?
+            .permissions(),
+    ));
+    while let Some((from_dir, to_dir)) = stack.pop() {
+        for entry in std::fs::read_dir(&from_dir).map_err(|e| io_words(&e))? {
+            let entry = entry.map_err(|e| io_words(&e))?;
+            let ft = entry.file_type().map_err(|e| io_words(&e))?;
+            let from = from_dir.join(entry.file_name());
+            let to = to_dir.join(entry.file_name());
+            if ft.is_symlink() {
+                let t = std::fs::read_link(&from).map_err(|e| io_words(&e))?;
+                symlink(t, &to).map_err(|e| io_words(&e))?;
+            } else if ft.is_dir() {
+                std::fs::create_dir(&to).map_err(|e| io_words(&e))?;
+                let perms = entry.metadata().map_err(|e| io_words(&e))?.permissions();
+                modes.push((to.clone(), perms));
+                stack.push((from, to));
+            } else if ft.is_file() {
+                gio::File::for_path(&from)
+                    .copy_future(
+                        &gio::File::for_path(&to),
+                        gio::FileCopyFlags::NONE,
+                        glib::Priority::DEFAULT,
+                    )
+                    .0
+                    .await
+                    .map_err(|e| gio_words(&e))?;
+            }
+        }
+    }
+    // Folder modes last, deepest first, so a read-only folder could be filled.
+    for (p, perms) in modes.into_iter().rev() {
+        let _ = std::fs::set_permissions(p, perms);
+    }
+    Ok(())
+}
+
+// --------------------------------------------------------------------- trash
+
+pub async fn trash(files: &Files, ctx: &AppCtx, tokens: &[String]) -> Result<FilesDone, String> {
+    let mut paths: Vec<(String, PathBuf)> = Vec::new();
+    let mut failed = 0u32;
+    let mut why: Option<String> = None;
+    for t in tokens {
+        match resolve(ctx, t, Via::Link) {
+            Ok(p) => {
+                if !paths.iter().any(|(_, q)| *q == p) {
+                    paths.push((t.clone(), p));
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                why.get_or_insert(e);
+            }
+        }
+    }
+    if paths.is_empty() && failed == 0 {
+        return Err("Nothing is selected.".into());
+    }
+    let just_paths: Vec<PathBuf> = paths.iter().map(|(_, p)| p.clone()).collect();
+    let results = if just_paths.is_empty() {
+        Vec::new()
+    } else {
+        files.trash.trash(&just_paths).await
+    };
+    let mut steps = Vec::new();
+    let mut ok = 0u32;
+    for ((token, _), r) in paths.iter().zip(results) {
+        match r {
+            Ok(id) => {
+                ok += 1;
+                ctx.tokens.borrow_mut().forget(token);
+                if let Some(bin_uri) = id {
+                    steps.push(UndoStep::Restore { bin_uri });
+                }
+            }
+            Err(TrashError::Unsupported) => {
+                failed += 1;
+                why.get_or_insert("This drive has no Bin. Use Delete forever.".into());
+            }
+            Err(TrashError::Failed(_)) => {
+                failed += 1;
+                why.get_or_insert("Plutos couldn't move that to the Bin.".into());
+            }
+        }
+    }
+    let undoable = !steps.is_empty();
+    if undoable {
+        let step = if steps.len() == 1 {
+            steps.remove(0)
+        } else {
+            UndoStep::Batch(steps)
+        };
+        files.undo.borrow_mut().push(step);
+    }
+    let mut message = if ok > 0 {
+        format!("Moved {} to the Bin.", count_words(ok))
+    } else {
+        String::new()
+    };
+    if let Some(w) = why {
+        if !message.is_empty() {
+            message.push(' ');
+        }
+        message.push_str(&w);
+    }
+    Ok(FilesDone {
+        message,
+        count: ok,
+        failed,
+        undoable,
+    })
+}
+
+// ---------------------------------------------------------------------- undo
+
+pub async fn undo(files: &Files, ctx: &AppCtx) -> Result<FilesDone, String> {
+    let step = files.undo.borrow_mut().pop();
+    let Some(step) = step else {
+        return Ok(FilesDone {
+            message: "There's nothing to undo.".into(),
+            count: 0,
+            failed: 0,
+            undoable: false,
+        });
+    };
+    // A batch is undone last to first.
+    let mut flat = Vec::new();
+    flatten(step, &mut flat);
+    flat.reverse();
+    let (mut ok, mut failed) = (0u32, 0u32);
+    let mut why: Option<String> = None;
+    for s in flat {
+        match undo_one(files, ctx, s).await {
+            Ok(()) => ok += 1,
+            Err(e) => {
+                failed += 1;
+                why.get_or_insert(e);
+            }
+        }
+    }
+    let message = match (&why, ok) {
+        (None, _) => "Undone.".to_owned(),
+        (Some(w), 0) => w.clone(),
+        (Some(w), n) => format!("Undid {}. {w}", count_words(n)),
+    };
+    Ok(FilesDone {
+        message,
+        count: ok,
+        failed,
+        undoable: false,
+    })
+}
+
+fn flatten(step: UndoStep, out: &mut Vec<UndoStep>) {
+    match step {
+        UndoStep::Batch(v) => v.into_iter().for_each(|s| flatten(s, out)),
+        other => out.push(other),
+    }
+}
+
+async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), String> {
+    match step {
+        UndoStep::Batch(_) => Ok(()),
+        UndoStep::MoveBack { from, to } => {
+            // Both ends are checked again: the folders may have changed.
+            let from = check(&ctx.roots, &from, Via::Link).map_err(|e| {
+                if e == NOT_THERE {
+                    ALREADY_MOVED.to_owned()
+                } else {
+                    e
+                }
+            })?;
+            let to_parent = to.parent().ok_or_else(|| NOT_THERE.to_owned())?;
+            let to_parent = std::fs::canonicalize(to_parent)
+                .map_err(|_| "The folder it came from isn't there any more.".to_owned())?;
+            if !ctx.roots.contains(&to_parent) {
+                return Err(super::OUTSIDE.into());
+            }
+            let to = to_parent.join(to.file_name().ok_or_else(|| NOT_THERE.to_owned())?);
+            if exists(&to) {
+                return Err(ALREADY_THERE.into());
+            }
+            gio::File::for_path(&from)
+                .move_future(
+                    &gio::File::for_path(&to),
+                    gio::FileCopyFlags::NONE,
+                    glib::Priority::DEFAULT,
+                )
+                .0
+                .await
+                .map_err(|e| gio_words(&e))
+        }
+        UndoStep::Restore { bin_uri } => {
+            let item = files
+                .trash
+                .list()
+                .await?
+                .into_iter()
+                .find(|e| e.id == bin_uri)
+                .ok_or_else(|| ALREADY_MOVED.to_owned())?;
+            super::bin::put_back(files, ctx, &item).await
+        }
+        UndoStep::TrashCopies { paths } => {
+            let mut present = Vec::new();
+            for p in paths {
+                if let Ok(p) = check(&ctx.roots, &p, Via::Link) {
+                    present.push(p);
+                }
+            }
+            if present.is_empty() {
+                return Err("Those copies are already gone.".into());
+            }
+            for r in files.trash.trash(&present).await {
+                if r.is_err() {
+                    return Err("Plutos couldn't move the copies to the Bin.".into());
+                }
+            }
+            Ok(())
+        }
+        UndoStep::RemoveEmptyFolder { path } => {
+            let path = check(&ctx.roots, &path, Via::Link)
+                .map_err(|_| "That folder is already gone.".to_owned())?;
+            match std::fs::remove_dir(&path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    Err("That folder is already gone.".into())
+                }
+                // Anything in it (or it is not a folder any more): left alone.
+                Err(_) => Err("There's something in that folder now, so I left it.".into()),
+            }
+        }
+    }
+}
+
+// Used by the Bin when a put-back says why it can't.
+pub fn restore_words(e: &RestoreError) -> String {
+    match e {
+        RestoreError::Exists => ALREADY_THERE.to_owned(),
+        RestoreError::Gone => pikko_shell_core::bin::NOT_IN_BIN.to_owned(),
+        RestoreError::Failed(_) => pikko_shell_core::bin::CANT_RESTORE.to_owned(),
+    }
+}

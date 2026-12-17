@@ -1,0 +1,5 @@
+# labwc reads this file at start (labwc-config(5)). pikko-session already
+# sets the desktop names, the toolkit hints and the keyboard layout (from
+# GNOME's input-source setting), so none of them are set here.
+XCURSOR_THEME=Yaru
+XCURSOR_SIZE=24

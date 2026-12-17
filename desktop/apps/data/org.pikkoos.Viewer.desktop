@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer
+Comment=Look at a page of text
+Exec=pikko-app viewer %U
+Icon=org.pikkoos.Viewer
+Terminal=false
+Categories=Office;Viewer;
+X-Pikko-Builtin=true
+Keywords=text;view;read;file;
+MimeType=text/plain;application/pdf;
+StartupNotify=true
+StartupWMClass=org.pikkoos.Viewer
+DBusActivatable=false

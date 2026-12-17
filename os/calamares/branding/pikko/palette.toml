@@ -1,0 +1,20 @@
+# Installer colours. First copied from the prototype boards and the brand sheet
+# (brand/README.md); replaced by a generated copy of desktop/ui/src/lib/tokens.css once
+# SP1 Task 8 is on the branch (os/calamares/tests/t_screens.sh palette_matches_tokens).
+[colors]
+coral = "#C98E62"        # primary buttons, highlights
+ink = "#16141A"          # text on light
+on_coral = "#16141A"     # text on the coral button
+night = "#16141A"        # window background
+surface = "#2E2B33"      # cards
+line = "#8E3B22"         # card borders
+mist = "#F4E6D2"         # text on dark
+muted = "#A8A2AF"        # secondary text
+sky = "#8CCBEA"          # "on this device" signals
+peach = "#F4E6D2"        # warm accents
+warn = "#C98E62"         # warnings
+white = "#FFFFFF"
+
+[fonts]
+body = "Inter"
+heading = "Unbounded"
