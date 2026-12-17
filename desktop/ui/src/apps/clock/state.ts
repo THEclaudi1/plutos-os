@@ -144,8 +144,9 @@ export function useClock(app: AppApi) {
   const [spoken, setSpoken] = useState({ count: 0, words: "" });
   /** Where a call is on its way from. */
   const asking = useRef(new Set<string>());
-  /** The `data-at` that gets the keyboard as soon as it is there. */
-  const keyboard = useRef<string | null>(kept.box ? "box" : null);
+  /** The `data-at` that gets the keyboard as soon as it is there. When Clock opens that is the line at
+   * the bottom, where an alarm can be typed at once. */
+  const keyboard = useRef<string | null>(kept.box ? "box" : kept.page === ALARMS ? "line" : "page");
   /** The one that has it. */
   const holder = useRef<string | null>(null);
   const now = useRef({ kept, view: seen?.view });

@@ -93,8 +93,26 @@ test("golden: stopwatch and world clock", async ({ page }) => {
 
 // ---- the keyboard ---------------------------------------------------------------------------
 
+test("Clock opens with the keyboard in its line, where a ring shows once Tab is used", async ({ page }) => {
+  await open(page);
+  const ask = page.locator(".ask");
+  await expect(line(page)).toBeFocused();
+  await expect(ask).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Shift+Tab");
+  await expect(button(page, "New timer")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(line(page)).toBeFocused();
+  await expect(ask).toHaveCSS("outline-style", "solid");
+  await line(page).click();
+  await expect(ask).toHaveCSS("outline-style", "none");
+  await page.keyboard.type("10 minutes for tea");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Pause tea")).toBeVisible();
+});
+
 test("the keyboard reaches everything, in reading order", async ({ page }) => {
   await open(page);
+  await page.getByRole("heading", { name: "Alarms" }).focus();
   expect(await tabOrder(page)).toEqual([
     "Pause Rice",
     "Stop Rice",

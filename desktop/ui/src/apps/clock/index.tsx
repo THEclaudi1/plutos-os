@@ -1,7 +1,7 @@
 // Clock (docs/superpowers/specs/2026-12-17-clock-design.md): alarms and timers, the stopwatch, and
 // the time in other cities. The bar above the page, with the names of the three pages, is the
 // window's own: the host is told which page shows, and tells which one was chosen there.
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { AppCall } from "../../gen/apps/AppCall";
 import type { ClockMadeReply } from "../../gen/apps/ClockMadeReply";
 import { followContrast } from "../../lib/a11y";
@@ -97,8 +97,11 @@ function Clock({ app }: { app: AppApi }) {
     // Once: a verb reads the latest state through the ref.
   }, []);
 
+  /** The keyboard moves with Tab, so where it is has to be seen. */
+  const [tabbing, setTabbing] = useState(false);
   const { page, box } = clock.kept;
   const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Tab") setTabbing(true);
     if (e.key === "Escape" && box && page === ALARMS) clock.close();
     else if (e.key === "n" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) clock.open(NEW_ALARM);
     else return;
@@ -114,8 +117,9 @@ function Clock({ app }: { app: AppApi }) {
 
   if (!seen) return null;
   const Shown = page === ALARMS ? Alarms : page === STOPWATCH ? Stopwatch : World;
+  const classes = ["clock", seen.view.h12 ? "h12" : "", tabbing ? "tabbing" : ""].filter(Boolean).join(" ");
   return (
-    <main class={seen.view.h12 ? "clock h12" : "clock"} onFocusCapture={clock.onFocus} onBlurCapture={clock.onBlur}>
+    <main class={classes} onFocusCapture={clock.onFocus} onBlurCapture={clock.onBlur} onPointerDown={() => setTabbing(false)}>
       <Shown clock={{ ...clock, ...seen }} />
       <p class="sr-only" role="status">
         <span key={clock.spoken.count}>{clock.spoken.words}</span>

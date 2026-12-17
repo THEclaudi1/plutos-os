@@ -268,6 +268,12 @@ button.row-text:not([aria-disabled]):hover {
 
 /* -------------------------------------------------------------------------------- controls */
 
+/* A field has its caret, as the drawings have no ring around the line when Clock opens. Who moves
+   with the keyboard sees one. */
+:root:not([data-hc]) .clock:not(.tabbing) input:focus-visible {
+  outline: none;
+}
+
 .btn {
   min-height: 36px;
   padding: 0 12px;
@@ -402,6 +408,9 @@ button.row-text:not([aria-disabled]):hover {
   background: var(--page);
   color: inherit;
 }
+.field:focus {
+  border-color: var(--brand);
+}
 .field:focus-visible {
   outline-offset: -1px;
 }
@@ -482,7 +491,8 @@ button.row-text:not([aria-disabled]):hover {
 .ask.find {
   padding: 0 16px;
 }
-.ask:has(input:focus) {
+.tabbing .ask:has(input:focus),
+[data-hc] .ask:has(input:focus) {
   outline: var(--focus-ring);
   outline-offset: 2px;
 }
