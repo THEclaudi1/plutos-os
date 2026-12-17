@@ -156,14 +156,16 @@ rig_type "Winter"
 rig_key Return
 save_file "$BOOK" "Monsoon|Winter"
 
-# ---- a deck: typed in the title's field, reached with Tab.
+# ---- a deck: typed in the title's field, reached with Tab. (WebKit names a
+# field in a label by the label and what the field holds.)
+in_title() { on_screen | grep -q "^\*entry:Title Volcanoes:"; }
 open_file "$DECK" "Magma rises"
 for _ in $(seq 1 40); do
-  has_keys Title && break
+  in_title && break
   rig_key Tab
   sleep 0.3
 done
-has_keys Title || fail_seen "no" "the Title field" "Tab reaches the slide's title"
+in_title || fail_seen "no" "the Title field" "Tab reaches the slide's title"
 rig_key End
 rig_type " erupt"
 save_file "$DECK" "Volcanoes erupt|Magma rises"
