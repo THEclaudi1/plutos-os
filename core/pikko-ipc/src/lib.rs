@@ -120,7 +120,8 @@ pub enum Request {
         text: String,
         #[serde(default, skip_serializing_if = "is_false")]
         stream: bool,
-        /// Structured reply kinds this client can show (`"file_results"`).
+        /// Structured reply kinds this client can show (`"file_results"`,
+        /// `"clock_rows"`).
         /// A 0.3.0 client never sends it, so its bytes are unchanged.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         accept: Vec<String>,
@@ -740,6 +741,31 @@ pub struct FileHit {
     pub modified: Option<i64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClockKind {
+    Alarm,
+    Timer,
+}
+
+/// An alarm or a timer, as a row that can be changed or turned off.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockRow {
+    /// Its number in `org.pikkoos.Ringer1`.
+    pub id: u32,
+    pub kind: ClockKind,
+    /// "7:00", or "10 minute timer".
+    pub title: String,
+    /// "Weekdays", or "Ready at 15:20".
+    pub when: String,
+    /// A timer always is.
+    pub on: bool,
+    /// What the person called it. Only for a client at the computer itself,
+    /// and only while it isn't locked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
 /// How an approval ended; see [`Response::ApprovalSettled`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -792,6 +818,15 @@ pub enum Response {
     FileResults {
         message: String,
         files: Vec<FileHit>,
+        #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
+        place: Option<Where>,
+    },
+    /// The answer to an `Ask` that accepted `"clock_rows"`, when it is about
+    /// alarms or timers. `message` is what to say with the rows, perhaps
+    /// nothing. Any other client gets the same in words, as `Done`.
+    ClockRows {
+        message: String,
+        rows: Vec<ClockRow>,
         #[serde(rename = "where", default, skip_serializing_if = "Option::is_none")]
         place: Option<Where>,
     },

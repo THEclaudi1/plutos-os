@@ -743,6 +743,39 @@ fn file_results_round_trips() {
 }
 
 #[test]
+fn clock_rows_round_trip_and_leave_out_a_missing_name() {
+    let row = ClockRow {
+        id: 3,
+        kind: ClockKind::Alarm,
+        title: "7:00".into(),
+        when: "Weekdays".into(),
+        on: true,
+        name: None,
+    };
+    let r = Response::ClockRows {
+        message: "Next alarm in 9 hours 12 minutes.".into(),
+        rows: vec![row.clone()],
+        place: Some(Where::Device),
+    };
+    assert_eq!(
+        json(&r),
+        r#"{"type":"clock_rows","data":{"message":"Next alarm in 9 hours 12 minutes.","rows":[{"id":3,"kind":"alarm","title":"7:00","when":"Weekdays","on":true}],"where":"device"}}"#
+    );
+    assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    let named = ClockRow {
+        kind: ClockKind::Timer,
+        name: Some("Rice".into()),
+        ..row
+    };
+    assert!(json(&named).ends_with(r#""on":true,"name":"Rice"}"#));
+    assert!(json(&named).contains(r#""kind":"timer""#));
+    assert_eq!(
+        serde_json::from_str::<ClockRow>(&json(&named)).unwrap(),
+        named
+    );
+}
+
+#[test]
 fn features_list_left_out_when_empty() {
     let s = StatusInfo {
         protocol: PROTOCOL_VERSION,
