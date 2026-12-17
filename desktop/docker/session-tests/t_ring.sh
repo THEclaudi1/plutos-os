@@ -13,6 +13,8 @@
 # - What was missed stays until OK.
 # - It goes when the ringer dies and is back when the ringer is. A page whose web process died is
 #   made again with what rings, and what is typed goes into the window again.
+# - A name that comes after its ringer went is dropped: the next ringer numbers its rings from 1
+#   again, and its ring 1 has a name of its own.
 # - The ringer hears from the shell about 12 or 24 hours, the battery and the lid, and a new
 #   ringer hears it again. The rig's only screen isn't a laptop's own: plugged in, closing the lid
 #   does nothing (design 9.2.12), so the lid is checked on battery.
@@ -226,6 +228,23 @@ sleep 0.5
 rig_key Return
 rig_wait '[ "$(missed)" = "[]" ]' 5 || rig_assert_eq "$(missed)" "[]" "OK takes it away"
 expect_no_card "OK closes the card"
+
+# ------------------------------------------------- a name from a ringer that went
+# A stand-in (rig/ringer_twice.py) goes while the card asks for ring 1's name, and answers a second
+# later. Then it is the next ringer, whose ring 1 is another timer with a name of its own.
+ringer_end TERM
+rig_wait '! rig_bus_has session org.pikkoos.Ringer1' 5 || rig_assert_eq "a ringer" "none" "the ringer ends"
+TWICE_LOG="$RIG_OUT/ringer-twice.log"
+rm -f "$TWICE_LOG"
+rig_spawn python3 desktop/docker/rig/ringer_twice.py "$TWICE_LOG" >"$RIG_OUT/ringer-twice.out" 2>&1
+twice="$RIG_LAST_PID"
+expect_card "Feed the cat" "the next ringer's ring 1 has its own name"
+grep -qx "answered Wake up" "$TWICE_LOG" ||
+  rig_assert_eq "$(tr '\n' ' ' <"$TWICE_LOG")" "... answered Wake up ..." "the first name came after its ringer went"
+kill "$twice"
+wait "$twice" 2>/dev/null || true
+expect_no_card "the stand-in is gone"
+ringer_start
 
 # ------------------------------------------------- a small screen
 wlr-randr --output HEADLESS-1 --custom-mode 1000x700

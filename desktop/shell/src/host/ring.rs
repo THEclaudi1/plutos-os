@@ -40,6 +40,9 @@ pub struct RingState {
     view: RingingView,
     /// The names the ringer has told, empty for one that has none.
     names: HashMap<u32, String>,
+    /// One more each time a ringer comes or goes. A name asked for before that is dropped when it
+    /// comes: the next ringer numbers its rings from 1 again, so it may be another ring's number.
+    ringer: u64,
     /// The card, and what its page was sent last.
     window: Option<gtk4::Window>,
     shown: Option<RingingView>,
@@ -59,11 +62,17 @@ impl Host {
                 let Some(host) = host.upgrade() else { return };
                 match told {
                     Told::Here => {
-                        host.ring.borrow_mut().told = None;
+                        let mut ring = host.ring.borrow_mut();
+                        ring.told = None;
+                        ring.ringer += 1;
+                        drop(ring);
                         host.ring_machine();
                     }
                     Told::Ringing(view) => host.ring_changed(view),
-                    Told::Gone => host.ring_changed(RingingView::default()),
+                    Told::Gone => {
+                        host.ring.borrow_mut().ringer += 1;
+                        host.ring_changed(RingingView::default());
+                    }
                 }
             }
         });
@@ -115,8 +124,10 @@ impl Host {
     }
 
     /// Asks for the names of `ids` while the card is there already. A ringer that doesn't answer is
-    /// asked again when something changes.
+    /// asked again when something changes. Names that come after a ringer came or went are dropped
+    /// (`RingState::ringer`).
     fn ring_names(self: &Rc<Self>, ids: Vec<u32>) {
+        let ringer = self.ring.borrow().ringer;
         let host = Rc::downgrade(self);
         glib::MainContext::default().spawn_local(async move {
             for id in ids {
@@ -124,7 +135,12 @@ impl Host {
                     return;
                 };
                 let Some(host) = host.upgrade() else { return };
-                host.ring.borrow_mut().names.insert(id, name);
+                let mut ring = host.ring.borrow_mut();
+                if ring.ringer != ringer {
+                    return;
+                }
+                ring.names.insert(id, name);
+                drop(ring);
                 host.ring_sync();
             }
         });
