@@ -284,7 +284,7 @@ fn clean_name(name: &str) -> Result<String, Refusal> {
 
 /// The day a one-time alarm rings: `wanted` if that is still to come, or without one the first
 /// day whose `hour:minute` is.
-fn day_for<Z: TimeZone>(
+pub(super) fn day_for<Z: TimeZone>(
     hour: u8,
     minute: u8,
     wanted: Option<NaiveDate>,

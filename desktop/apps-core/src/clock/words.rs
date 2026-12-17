@@ -1,9 +1,20 @@
 //! What alarms and timers are called, and the sentences about them. Clock, the assistant, the
 //! desktop and the lock screen all get them from `pikko-ringer`, so they always say the same.
 
-use chrono::{DateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, TimeZone, Timelike, Utc};
 
+use super::Days;
 use super::keeper::{Missed, What, Why};
+
+const DAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
 
 /// "7:00" or "15:20"; with `h12` "7:00 AM" or "3:20 PM".
 pub fn time(hour: u8, minute: u8, h12: bool) -> String {
@@ -57,6 +68,40 @@ pub fn length(seconds: u32) -> String {
 
 fn join<const N: usize>(parts: [Option<String>; N]) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// On which days an alarm rings, as its row says it: "Weekdays", "Monday and Thursday",
+/// "Tomorrow", "Friday 25 December". `date`: the day of a one-time alarm.
+pub fn days(days: Days, date: Option<NaiveDate>, today: NaiveDate) -> String {
+    if days.is_once() {
+        return date.map_or_else(|| "Once".to_owned(), |d| one_day(d, today));
+    }
+    let names: Vec<&str> = (0..)
+        .zip(DAY_NAMES)
+        .filter_map(|(i, name)| days.has(i).then_some(name))
+        .collect();
+    match (days, names.as_slice()) {
+        (Days::EVERY, _) => "Every day".to_owned(),
+        (Days::WEEKDAYS, _) => "Weekdays".to_owned(),
+        (_, [one]) => format!("Every {one}"),
+        (_, [first @ .., last]) => format!("{} and {last}", first.join(", ")),
+        (_, []) => String::new(),
+    }
+}
+
+/// A day, seen from `today`.
+pub fn one_day(day: NaiveDate, today: NaiveDate) -> String {
+    let name = DAY_NAMES[day.weekday().num_days_from_monday() as usize];
+    let full = day.format("%-d %B");
+    match (day - today).num_days() {
+        // One that has rung, and is kept to be switched on again.
+        ..0 => "Once".to_owned(),
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        // From a year on, the day and the month alone would mean an earlier one.
+        _ if today + Months::new(12) <= day => format!("{name} {full} {}", day.year()),
+        _ => format!("{name} {full}"),
+    }
 }
 
 /// What rings, without its name: all that the lock screen is ever told.
@@ -141,6 +186,39 @@ mod tests {
             assert_eq!(label(&What::Timer { length_s: seconds }), words);
         }
         assert_eq!(label(&What::Alarm { hour: 7, minute: 0 }), "Alarm");
+    }
+
+    #[test]
+    fn on_which_days() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).expect("a date");
+        let today = d(2026, 12, 17);
+        for (bits, words) in [
+            (0b111_1111, "Every day"),
+            (0b001_1111, "Weekdays"),
+            (0b110_0000, "Saturday and Sunday"),
+            (0b010_0000, "Every Saturday"),
+            (0b000_1001, "Monday and Thursday"),
+            (0b001_0101, "Monday, Wednesday and Friday"),
+            (
+                0b011_1111,
+                "Monday, Tuesday, Wednesday, Thursday, Friday and Saturday",
+            ),
+        ] {
+            assert_eq!(days(Days(bits), None, today), words);
+        }
+        for (date, words) in [
+            (Some(d(2026, 12, 17)), "Today"),
+            (Some(d(2026, 12, 18)), "Tomorrow"),
+            (Some(d(2026, 12, 19)), "Saturday 19 December"),
+            (Some(d(2027, 1, 1)), "Friday 1 January"),
+            (Some(d(2027, 12, 16)), "Thursday 16 December"),
+            (Some(d(2027, 12, 17)), "Friday 17 December 2027"),
+            // It rang, and is switched off.
+            (Some(d(2026, 12, 16)), "Once"),
+            (None, "Once"),
+        ] {
+            assert_eq!(days(Days::ONCE, date, today), words);
+        }
     }
 
     #[test]

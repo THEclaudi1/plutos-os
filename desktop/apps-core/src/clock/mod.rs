@@ -3,11 +3,13 @@
 //!
 //! - this file: what an alarm and a timer are, and when an alarm is due;
 //! - [`keeper`]: what happens when someone looks at the clock, and every change a person can make;
-//! - [`words`]: the sentences.
+//! - [`phrases`]: what a typed sentence asks for;
+//! - [`words`]: the sentences that Clock says.
 //!
 //! `pikko-ringer` is the only program that keeps them.
 
 pub mod keeper;
+pub mod phrases;
 pub mod words;
 
 use chrono::{
@@ -46,6 +48,8 @@ pub struct Days(pub u8);
 impl Days {
     pub const ONCE: Days = Days(0);
     pub const EVERY: Days = Days(0b111_1111);
+    pub const WEEKDAYS: Days = Days(0b001_1111);
+    pub const WEEKENDS: Days = Days(0b110_0000);
 
     pub fn is_once(self) -> bool {
         self.0 == 0
