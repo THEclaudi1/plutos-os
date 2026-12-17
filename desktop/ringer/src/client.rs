@@ -57,7 +57,7 @@ pub async fn take(who: &str, call: Call) -> Result<(), &'static str> {
     })
 }
 
-/// Stop, Snooze or Add a minute. One that has stopped already is no error.
+/// Stop, Snooze or Add a minute. To stop one that has stopped already is no error.
 async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
     let how = match answer {
         RingAnswer::Stop => "stop",
