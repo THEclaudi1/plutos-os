@@ -563,6 +563,20 @@ fn cancel_leaves_nothing_behind() {
 }
 
 #[test]
+fn cancel_does_not_wait_for_a_slow_disk() {
+    let (done, slow) = std::sync::mpsc::channel::<()>();
+    let asked = Cell::new(0);
+    let go_on = || {
+        asked.set(asked.get() + 1);
+        asked.get() < 3
+    };
+    let stopped = or_stop(move || slow.recv(), &go_on);
+    assert!(matches!(stopped, Err(ZipError::Stopped)), "{stopped:?}");
+    drop(done);
+    assert!(matches!(or_stop(|| 7, &|| true), Ok(7)));
+}
+
+#[test]
 fn a_huge_zip_asks_first() {
     let mut desk = Desk::new();
     let huge = Maker::of([Item::file("zeros", b"").says(1_100_000_000)]);

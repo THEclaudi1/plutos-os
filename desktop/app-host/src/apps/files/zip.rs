@@ -689,7 +689,8 @@ fn name_it(
         // Or a power cut could leave a folder that looks whole and is full of
         // empty files. (A stick is written out when it is ejected.)
         let folder = File::open(part).map_err(ZipError::Io)?;
-        rustix::fs::syncfs(folder).map_err(|e| ZipError::Io(e.into()))?;
+        let written = or_stop(move || rustix::fs::syncfs(folder), go_on)?;
+        written.map_err(|e| ZipError::Io(e.into()))?;
     }
     if !go_on() {
         return Err(ZipError::Stopped);
@@ -697,6 +698,23 @@ fn name_it(
     // Ubuntu runs programs from a folder called bin in the home folder.
     let taken = |name: &str| task.home && name == "bin";
     zips::finish(part, plan.folder_name(), disk, &taken).map_err(ZipError::Io)
+}
+
+/// What `slow` gives, or `Stopped` as soon as `go_on` says no: a slow disk can
+/// take many seconds to write everything out, and nobody who said Cancel waits
+/// for that.
+fn or_stop<T: Send + 'static>(
+    slow: impl FnOnce() -> T + Send + 'static,
+    go_on: &dyn Fn() -> bool,
+) -> Result<T, ZipError> {
+    let slow = std::thread::spawn(slow);
+    while !slow.is_finished() {
+        if !go_on() {
+            return Err(ZipError::Stopped);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    slow.join().map_err(broken)
 }
 
 fn free(at: &Path) -> Option<u64> {
