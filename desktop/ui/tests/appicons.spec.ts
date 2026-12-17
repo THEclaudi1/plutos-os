@@ -6,7 +6,7 @@ import type { AppGridItem } from "../src/gen/AppGridItem";
 import type { Event } from "../src/gen/Event";
 import { emit, mount } from "./harness";
 
-const BUILTIN = ["Files", "Office", "Notes", "Photos", "Music", "Viewer", "Calculator", "Terminal", "Settings"];
+const BUILTIN = ["Files", "Office", "Notes", "Photos", "Music", "Viewer", "Calculator", "Clock", "Terminal", "Settings"];
 const STORE = { id: "org.pikkoos.AppStore.desktop", name: "App store" };
 
 function dockApp(desktop_id: string, name: string, windows: number[] = []) {

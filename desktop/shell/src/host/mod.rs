@@ -2738,7 +2738,7 @@ impl Host {
     }
 
     /// Starts the app menu service: the name `org.pikkoos.AppMenu1` on the
-    /// session bus, for the five built-in apps (and only them: the caller's
+    /// session bus, for the built-in apps (and only them: the caller's
     /// executable is checked). Menus come in on the bus's thread and are
     /// handed to this one.
     pub fn start_app_menus(self: &Rc<Self>) {

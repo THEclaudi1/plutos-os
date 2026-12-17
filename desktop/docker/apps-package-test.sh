@@ -39,7 +39,7 @@ apt-get install -y -qq "$PIKKO_DEB" "$DESKTOP_DEB" "$DEB" >/tmp/install.log 2>&1
 for f in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
   [ -x "$f" ] || fail "$f is missing or not executable"
 done
-ENTRIES="Calculator Camera Files Notes Office Terminal Viewer"
+ENTRIES="Calculator Camera Clock Files Notes Office Terminal Viewer"
 for a in $ENTRIES; do
   f="/usr/share/applications/org.pikkoos.$a.desktop"
   [ -f "$f" ] || fail "$f is missing"
@@ -177,7 +177,7 @@ done
 # after asking); flatpak is (the App Store's Flathub source).
 deps="$(dpkg-query -W -f='${Depends}\n' pikko-apps)"
 ! grep -Eq '(^|[ ,|])(snapd|snap)([ ,|(]|$)' <<<"$deps" || fail "pikko-apps depends on snapd: $deps"
-for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex fonts-noto-core libvte-2.91-gtk4-0; do
+for want in pikko-desktop libwebkitgtk-6.0-4 libgtk4-layer-shell0 gvfs-backends udisks2 fonts-inter fonts-sora fonts-ibm-plex fonts-noto-core libvte-2.91-gtk4-0 tzdata; do
   grep -q "$want" <<<"$deps" || fail "pikko-apps does not depend on $want: $deps"
 done
 
@@ -247,6 +247,11 @@ out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user $U/pikko-ringer.
 out="$(XDG_DATA_HOME="$(mktemp -d)" dbus-run-session -- gdbus call --session --dest org.pikkoos.Ringer1 \
   --object-path /org/pikkoos/Ringer1 --method org.pikkoos.Ringer1.Ringing 2>&1)" || fail "a call doesn't start pikko-ringer: $out"
 grep -q '"rings":\[\]' <<<"$out" || fail "pikko-ringer answered: $out"
+# What it makes the sound with, what the world clock goes by, and where its cities are from.
+grep -qx 'Exec=pikko-app clock' /usr/share/applications/org.pikkoos.Clock.desktop || fail "the Clock entry's Exec"
+for f in /usr/bin/pw-play /usr/bin/wpctl /usr/share/zoneinfo/Asia/Kolkata /usr/share/doc/pikko-apps/NOTICE-cities; do
+  [ -e "$f" ] || fail "$f is missing (Clock)"
+done
 
 # Purge: the package's files go, the home folder stays as it was.
 FILES="$(dpkg-query -L pikko-apps | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
