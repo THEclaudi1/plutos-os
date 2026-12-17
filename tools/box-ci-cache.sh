@@ -21,12 +21,14 @@
 #   - the rig's AppArmor profile (tools/box/pikko-rig.apparmor) when the
 #     computer has it loaded, and 9 GB a container (three runners share 32 GB).
 #
-# room: when space is low, the build cache older than a day goes first, then
-# the cache volumes (pikko-*) least recently used first, one by one, until
-# there is room again. A volume in use is never removed (Docker refuses), and
-# images are never removed. stamp (at the end of every job, success or not)
-# records when this runner's volumes were last used; a volume never stamped
-# counts from when it was made.
+# room: the computer may be shared with other projects' runners, so only
+# Docker volumes named pikko-* are ever removed, least recently used first, one
+# by one: while less than GB is free, and while the CI volumes (pikko-ci-*)
+# together take more than PIKKO_CI_CACHE_MAX_GB (100). Nothing else is pruned:
+# no images, no build cache, nothing another project made. A volume in use is
+# never removed (Docker refuses). stamp (at the end of every job, success or
+# not) records when this runner's volumes were last used; a volume never
+# stamped counts from when it was made.
 set -euo pipefail
 
 IMG=ubuntu:26.04
@@ -83,21 +85,36 @@ volumes_by_last_use() {
   done | sort -n
 }
 
+# Size in GB of each pikko-* volume: "<name> <GB>" (Docker's own count).
+volume_sizes() {
+  docker system df -v 2>/dev/null | sed -n '/^Local Volumes/,/^Build [Cc]ache/p' | awk '
+    $1 ~ /^pikko-/ {
+      v = $NF; n = v + 0; u = v; sub(/^[0-9.]+/, "", u)
+      g = (u == "GB") ? n : (u == "TB") ? n * 1024 : (u == "MB") ? n / 1024 : (u == "kB") ? n / 1048576 : 0
+      printf "%s %.2f\n", $1, g
+    }'
+}
+
+ci_total_gb() {
+  volume_sizes | awk '$1 ~ /^pikko-ci-/ { t += $2 } END { printf "%d\n", t }'
+}
+
 cmd_room() {
-  local want="${1:-60}" free t v
+  local want="${1:-60}" max="${PIKKO_CI_CACHE_MAX_GB:-100}" free total t v
   free="$(free_gb)"
-  echo "free: $free GB (wanted: $want GB)"
-  [ "$free" -lt "$want" ] || return 0
-  docker builder prune -f --filter until=24h >/dev/null 2>&1 || true
-  free="$(free_gb)"
-  echo "free after the old build cache went: $free GB"
-  while [ "$free" -lt "$want" ] && read -r t v; do
+  total="$(ci_total_gb)"
+  echo "free: $free GB (wanted: $want GB); CI cache volumes: $total GB (at most $max GB)"
+  [ "$free" -lt "$want" ] || [ "$total" -gt "$max" ] || return 0
+  while { [ "$free" -lt "$want" ] || [ "$total" -gt "$max" ]; } && read -r t v; do
+    # Over the cap only: the CI's own volumes go, not those of hand-started runs.
+    if [ "$free" -ge "$want" ] && [[ "$v" != pikko-ci-* ]]; then continue; fi
     if docker volume rm "$v" >/dev/null 2>&1; then
       echo "removed $v (last used $(date -u -d "@$t" '+%F %H:%M') UTC)"
       free="$(free_gb)"
+      total="$(ci_total_gb)"
     fi
   done < <(volumes_by_last_use)
-  echo "free now: $free GB"
+  echo "free now: $free GB; CI cache volumes: $total GB"
 }
 
 cmd_stamp() {

@@ -120,14 +120,22 @@ jobs:
     env:
       PKG_IMAGE: pikko-pkg:ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # The workspace is kept on pikko-box, and a rig job before may have left
+      # files of other users in it.
+      - name: Take back the last run's files
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Room on this computer (pikko-box)
         if: runner.environment == 'self-hosted'
         run: tools/box-ci-cache.sh room 60
-      - run: docker build -f core/docker/package.Dockerfile -t "$PKG_IMAGE" .
-      - run: docker run --rm "$PKG_IMAGE"
+      # On pikko-box: sccache, its cache kept on that computer, and 6 compile
+      # jobs at a time, as the computer is shared (see the Dockerfile).
+      - run: docker build --build-arg PIKKO_SCCACHE=${{ runner.environment == 'self-hosted' && '1' || '' }} --build-arg PIKKO_CARGO_JOBS=${{ runner.environment == 'self-hosted' && '6' || '' }} -f core/docker/package.Dockerfile -t "$PKG_IMAGE" .
+      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} "$PKG_IMAGE"
       - name: Remove this run's image (pikko-box)
         if: always() && runner.environment == 'self-hosted'
         run: docker image rm "$PKG_IMAGE" >/dev/null 2>&1 || true
@@ -410,15 +418,23 @@ jobs:
     env:
       PKG_IMAGE: pikko-desktop-pkg:ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # The workspace is kept on pikko-box, and a rig job before may have left
+      # files of other users in it.
+      - name: Take back the last run's files
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Room on this computer (pikko-box)
         if: runner.environment == 'self-hosted'
         run: tools/box-ci-cache.sh room 60
-      - run: docker build -f desktop/docker/package.Dockerfile -t "$PKG_IMAGE" .
-      - run: docker run --rm "$PKG_IMAGE"
-      - run: docker run --rm "$PKG_IMAGE" bash /pikko-greeter-package-test.sh
+      # On pikko-box: sccache, its cache kept on that computer, and 6 compile
+      # jobs at a time, as the computer is shared (see the Dockerfile).
+      - run: docker build --build-arg PIKKO_SCCACHE=${{ runner.environment == 'self-hosted' && '1' || '' }} --build-arg PIKKO_CARGO_JOBS=${{ runner.environment == 'self-hosted' && '6' || '' }} -f desktop/docker/package.Dockerfile -t "$PKG_IMAGE" .
+      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} "$PKG_IMAGE"
+      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} "$PKG_IMAGE" bash /pikko-greeter-package-test.sh
       - run: |
           mkdir -p debs
           id="$(docker create "$PKG_IMAGE")"
@@ -467,14 +483,22 @@ jobs:
     env:
       PKG_IMAGE: pikko-apps-pkg:ci-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
+      # The workspace is kept on pikko-box, and a rig job before may have left
+      # files of other users in it.
+      - name: Take back the last run's files
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Room on this computer (pikko-box)
         if: runner.environment == 'self-hosted'
         run: tools/box-ci-cache.sh room 60
-      - run: docker build -f desktop/docker/apps-package.Dockerfile -t "$PKG_IMAGE" .
-      - run: docker run --rm "$PKG_IMAGE"
+      # On pikko-box: sccache, its cache kept on that computer, and 6 compile
+      # jobs at a time, as the computer is shared (see the Dockerfile).
+      - run: docker build --build-arg PIKKO_SCCACHE=${{ runner.environment == 'self-hosted' && '1' || '' }} --build-arg PIKKO_CARGO_JOBS=${{ runner.environment == 'self-hosted' && '6' || '' }} -f desktop/docker/apps-package.Dockerfile -t "$PKG_IMAGE" .
+      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} "$PKG_IMAGE"
       - run: |
           mkdir -p debs
           id="$(docker create "$PKG_IMAGE")"
