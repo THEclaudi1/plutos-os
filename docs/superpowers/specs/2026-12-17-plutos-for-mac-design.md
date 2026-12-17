@@ -5,12 +5,13 @@ Drawings: [screens.png](2026-12-17-plutos-for-mac/screens.png), numbered 1 to 8 
 
 ## Why
 
-Students who stay on their Mac can't see what Plutos is. Today the Mac has a background assistant and a terminal command. This app gives it a face: press a key, ask, see what will happen, say yes, undo. It should be useful by itself, and make people curious about Plutos OS.
+People who stay on their Mac can't see what Plutos is. Today the Mac has a background assistant and a terminal command. This app gives it a face: press a key, ask, see what will happen, say yes, undo. It should be useful by itself, and make people curious about Plutos OS.
 
 **Decided by the founder**
 
 - A Raycast-like app for the Mac, and later Windows (14 December 2026).
 - One app in our own code with the Plutos look: approach A (17 December).
+- Plutos is for everyone, not only students (17 December).
 - The small first version: find and tidy files, and write documents. Looking at the screen comes in the next version (17 December).
 
 The rest is my call, and the bigger calls are marked so.
@@ -20,20 +21,20 @@ The rest is my call, and the bigger calls are marked so.
 1. From any app, the bar opens and takes typing within 150 ms of the hotkey.
 2. Three jobs work well from start to finish: **find** a file, **tidy** a folder, **write** a document.
 3. No file that was already there changes without a list and a yes. Everything the app did can be undone, after a restart too.
-4. A student with no technical help goes from download to a tidy Downloads folder without the terminal, an account, or AI.
+4. Someone with no technical help goes from download to a tidy Downloads folder without the terminal, an account, or AI.
 
 ## Not in the first version
 
 - Looking at the screen, and clicking or typing in other apps. Both need the Screen Recording and Accessibility permissions, and come together in the next version.
 - Deleting anything, or moving it to the Bin. Tidying only moves files into folders.
-- Free-form file jobs ("put my lab reports in one folder").
+- Free-form file jobs ("put my tax papers in one folder").
 - Writing with a model on the Mac. Documents need a cloud model today.
 - Sheets, slides and PDF. Word documents only.
 - Clipboard history, snippets, window layouts, starting apps, plug-ins. Raycast does these well.
 - Windows, until agentd runs there. The app's shell is written so it can move.
 - The Mac App Store, whose sandbox gets in the way of tidying folders.
 
-**It has failed if** it feels like a worse Raycast, if it nags about Plutos OS, or if it ever loses or sends something the student didn't agree to.
+**It has failed if** it feels like a worse Raycast, if it nags about Plutos OS, or if it ever loses or sends something the person didn't agree to.
 
 ## Approaches considered
 
@@ -43,7 +44,7 @@ The rest is my call, and the bigger calls are marked so.
 | B | Native Swift | Most Mac-like; a second app for Windows, and nothing shared. |
 | C | A Raycast extension | Fastest; only for people with Raycast, and not our own app. |
 
-## What the student sees
+## What you see
 
 1. **The bar (1).** The hotkey opens it on the screen in use, over full-screen apps too. Esc or a click outside closes it, and the app behind has the keyboard again. Empty, it offers the three jobs.
 2. **Finding (2).** Files matching by name show as you type. This never leaves the Mac. Return opens the chosen file; Command+Return shows it in Finder. The "Ask Plutos" row says where the answer would come from before anything is sent. Nothing is sent before Return.
@@ -75,7 +76,7 @@ Every answer is labelled "on this Mac" or "cloud". Words are plain, short and in
 **Write**
 - The request is the yes, because it only adds a new file. The label already said "cloud".
 - One Word document appears in Documents. The Plutos original is kept in the app's own data.
-- Stop saves nothing. One Undo removes both files, unless the student has edited the Word file; then it stays, and Undo says so.
+- Stop saves nothing. One Undo removes both files, unless the person has edited the Word file; then it stays, and Undo says so.
 
 ## How it is built
 
@@ -95,7 +96,7 @@ Every answer is labelled "on this Mac" or "cloud". Words are plain, short and in
 | Plans list 10 names, then "and N more" | The whole list, grouped, on request |
 | After a restart, History loads only the older staging area | History also lists, and can undo, what the journal holds |
 | Without a cloud model, or when it fails, documents silently become a template | For this app, a clear refusal instead, with the reason |
-| "Write one page on mitochondria" isn't recognised as writing | The app says which job it is asking for, and the word rules are widened |
+| "Write one page about our street party" isn't recognised as writing | The app says which job it is asking for, and the word rules are widened |
 | Other questions go only to a local model | The cloud fallback described above |
 | Document export runs `pikko-export` by bare name, and the Mac download lacks it | It ships in the app and is started by its full path there |
 | One set of tools for everyone | Requests from this app can reach only find, tidy and write. `pikko` in the terminal keeps the rest |
@@ -108,9 +109,9 @@ The app always runs its own signed agentd, because the Homebrew one lacks the ne
 
 ### Starting, updating, removing
 
-- It starts at login only if the student turns that on in Settings.
+- It starts at login only if the person turns that on in Settings.
 - **Updates are new work.** agentd today only knows how to run `brew upgrade`. The app checks our GitHub releases, downloads, checks the signature and notarization, and installs at the next quit. A Homebrew cask install is left to Homebrew.
-- Removing the app leaves the student's files alone. Settings has "Remove Plutos's data", which first says that Undo will no longer work for past changes.
+- Removing the app leaves the person's files alone. Settings has "Remove Plutos's data", which first says that Undo will no longer work for past changes.
 
 ### Getting it
 
@@ -122,7 +123,7 @@ Option+Space, shown and changeable at first run. If Raycast is installed, Option
 
 ## When something goes wrong
 
-| What | What the student sees |
+| What | What the person sees |
 |---|---|
 | agentd isn't running | The app starts it. After three tries: "Plutos couldn't start", with "Try again" and "Save a report" |
 | macOS refused a folder | Which folder, and a button to the right page in System Settings |
