@@ -28,48 +28,35 @@ permissions:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
-# Where jobs run. The project's own computers (tools/box-setup.sh) have two
-# kinds of runner: integration (the home PC, dedicated to full runs; it has
-# KVM) and hetzner (the Hetzner computer, shared with hand-started remote
-# tests and another project's runners). The full-run Docker jobs ask for
-# integration, only for a push to a release/** or integration-* branch.
-# changes, no-attribution, core-appsrc and gtk-clippy ask for hetzner, for a
-# pull request from a branch of this repository and a push to main, release/**
-# or integration-*. A pull request from a fork and everything else keep
-# GitHub's runners, as do the jobs that need sudo, macOS or arm64, and
-# full-report (it holds an issues token). What keeps a fork's pull request off
-# our computers is the repository's rule that every outside contributor's run
-# needs approval (never approve one that touches .github/); the guards stop
-# honest mistakes. Every self-hosted job starts from an empty workspace (a
-# pinned image wipes it) and builds its images from this commit; the build
-# caches (cargo targets and registry, npm, sccache, images keyed by their
-# Dockerfile) are shared between runs on one computer, which is acceptable
-# only because nothing that signs or publishes runs there: release.yml,
-# testing.yml and sign-addons.yml build and sign on GitHub's runners. The guards are in each runs-on, written out the
-# same way everywhere, and core/packaging/release/workflow-test.sh checks
-# them. Never use pull_request_target here. On those computers nothing may
-# need sudo or change the system: the steps that do (freeing disk, sysctl,
-# the cache trimming) run on GitHub's runners only, and the caches are Docker
-# volumes and images kept per computer (tools/box-ci-cache.sh) instead of
-# actions/cache.
+# Where jobs run. Every unit job (what a pull request and main run) uses
+# GitHub's runner, so a pull request never waits behind the hand-started
+# remote tests that fill the project's own computers. The full-run Docker jobs
+# ask for integration (the home PC, dedicated to full runs; it has KVM), only
+# for a push to a release/** or integration-* branch; macOS and arm64 stay on
+# GitHub. The Hetzner computer (label hetzner) is for remote tests only
+# (remote-test.yml). What keeps a fork's pull request off our computers is the
+# repository's rule that every outside contributor's run needs approval (never
+# approve one that touches .github/); the guards stop honest mistakes. Never
+# use pull_request_target here. Every self-hosted job starts from an empty
+# workspace (a pinned image wipes it) and builds its images from this commit;
+# the build caches (cargo targets and registry, npm, sccache, images keyed by
+# their Dockerfile) are shared between runs on one computer, which is
+# acceptable only because nothing that signs or publishes runs there:
+# release.yml, testing.yml and sign-addons.yml build and sign on GitHub's
+# runners. On our computers nothing may need sudo or change the system: those
+# steps run on GitHub's runners only, and the caches there are Docker volumes
+# and images kept per computer (tools/box-ci-cache.sh) instead of actions/cache.
 jobs:
   # What this run tests (tools/ci-plan.sh): code (the unit jobs; false for a
   # pull request that changes only documentation, docs/, marketing/ and *.md,
-  # whose attribution check still runs) and full (every job). Every job waits
-  # for this one, so it runs on hetzner (it only reads git), not behind
-  # GitHub's queue.
+  # whose attribution check still runs) and full (every job). It only reads
+  # git, on GitHub's runner.
   changes:
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "hetzner"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.plan.outputs.code }}
       full: ${{ steps.plan.outputs.full }}
     steps:
-      # Our runners keep their workspace: start from an empty one (nothing a
-      # job before left, its .git hooks and config included, survives).
-      - name: Start from an empty workspace (self-hosted)
-        if: runner.environment == 'self-hosted'
-        working-directory: ${{ runner.temp }}
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -164,14 +151,8 @@ jobs:
   # No tool attribution in commit messages or tracked files.
   no-attribution:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "hetzner"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     steps:
-      # Our runners keep their workspace: start from an empty one (nothing a
-      # job before left, its .git hooks and config included, survives).
-      - name: Start from an empty workspace (self-hosted)
-        if: runner.environment == 'self-hosted'
-        working-directory: ${{ runner.temp }}
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -254,27 +235,20 @@ jobs:
   # The fast desktop checks every pull request needs: ESLint and the markup
   # ban (npm run lint), TypeScript (npm run typecheck), and clippy -D warnings
   # on the crates that link GTK, WebKit or Wayland (desktop/docker/rig/clippy.sh).
-  # No desktop runs; the build caches stay on the Hetzner computer.
+  # No desktop runs; GitHub's runner, with the compiled dependencies in actions/cache.
   desktop-lint:
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "hetzner"]') || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      # Our runners keep their workspace: start from an empty one (nothing a
-      # job before left, its .git hooks and config included, survives).
-      - name: Start from an empty workspace (self-hosted)
-        if: runner.environment == 'self-hosted'
-        working-directory: ${{ runner.temp }}
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: This computer's caches (self-hosted)
-        if: runner.environment == 'self-hosted'
-        run: |
-          tools/box-ci-cache.sh room 60
-          tools/box-ci-cache.sh env >> "$GITHUB_ENV"
+      # The cache folders (runner.temp isn't available in a job's env).
+      - run: |
+          echo "RIG_CACHE_DIR=$RUNNER_TEMP/rig-cache" >> "$GITHUB_ENV"
+          echo "UI_CACHE_DIR=$RUNNER_TEMP/ui-cache" >> "$GITHUB_ENV"
       - uses: ./.github/actions/image
         with:
           dockerfile: desktop/docker/ui.Dockerfile
@@ -285,6 +259,18 @@ jobs:
           dockerfile: desktop/docker/rig.Dockerfile
           tag: pikko-rig
           label: org.pikkoos.rig.dockerfile
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ui-cache
+          key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
+          restore-keys: npm-${{ runner.arch }}-
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/rig-cache
+          key: rig-lint-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
+          restore-keys: |
+            rig-lint-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
+            rig-lint-${{ runner.arch }}-
       - run: chmod -R a+rwX desktop/ui
       - run: desktop/docker/ui-run.sh npm ci
       - run: desktop/docker/ui-run.sh npm run lint
@@ -292,12 +278,18 @@ jobs:
       # The shell embeds the UI build, so clippy needs it.
       - run: desktop/docker/ui-run.sh npm run build:test
       - run: desktop/docker/rig-run.sh desktop/docker/rig/clippy.sh
-      - name: Give back the output, mark the caches used (self-hosted)
-        if: always() && runner.environment == 'self-hosted'
+      # What is kept for the next run: downloaded crates and compiled
+      # dependencies, not the incremental state or this repository's own crates.
+      - name: Trim the build cache
+        if: always()
         run: |
-          docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db chown -R "$(id -u):$(id -g)" /w
-          tools/box-ci-cache.sh stamp
-          tools/box-ci-cache.sh report
+          c="$RUNNER_TEMP/rig-cache"
+          [ -d "$c" ] || exit 0
+          sudo find "$c" -type d -name incremental -prune -exec rm -rf {} +
+          sudo find "$c"/*-target -maxdepth 3 \( -name 'pikko*' -o -name 'libpikko*' -o -name 'agentd*' \) -prune -exec rm -rf {} + 2>/dev/null || true
+          sudo chmod -R a+rX "$c"
+          du -sh "$c"/* || true
+
 
   desktop-ui:
     needs: changes
@@ -776,30 +768,15 @@ jobs:
   core-appsrc:
     needs: changes
     if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "hetzner"]') || 'ubuntu-24.04' }}
-    # A tag of this run's own (two runs on one computer).
-    env:
-      PKG_IMAGE: pikko-appsrc:ci-${{ github.run_id }}-${{ github.run_attempt }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      # Our runners keep their workspace: start from an empty one (nothing a
-      # job before left, its .git hooks and config included, survives).
-      - name: Start from an empty workspace (self-hosted)
-        if: runner.environment == 'self-hosted'
-        working-directory: ${{ runner.temp }}
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Room on this computer (self-hosted)
-        if: runner.environment == 'self-hosted'
-        run: tools/box-ci-cache.sh room 60
-      - run: docker build -f core/docker/appsrc.Dockerfile -t "$PKG_IMAGE" .
-      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} --network none "$PKG_IMAGE" | tee appsrc.log
+      - run: docker build -f core/docker/appsrc.Dockerfile -t pikko-appsrc .
+      - run: docker run --rm --network none pikko-appsrc | tee appsrc.log
       - run: grep -qx 'APPSRC TEST OK' appsrc.log
-      - name: Remove this run's image (self-hosted)
-        if: always() && runner.environment == 'self-hosted'
-        run: docker image rm "$PKG_IMAGE" >/dev/null 2>&1 || true
 
   # The Firefox add-ons, policy and native-messaging host against a real
   # Firefox (Task 17's image).

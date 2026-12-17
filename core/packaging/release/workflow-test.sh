@@ -166,8 +166,8 @@ for f in "$wf" "$phase"; do
     # shellcheck disable=SC2016 # literal workflow text
     grep -q 'build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs' "$f" || fail "$(basename "$f") does not build the testing suite"
 done
-# 10. The project's own runners. hetzner (the Hetzner computer) takes the
-#     unit-side jobs, integration (the home PC) the full runs; neither ever
+# 10. The project's own runners. hetzner (the Hetzner computer) takes remote
+#     tests, integration (the home PC) the full runs; neither ever
 #     runs anything for a fork's pull request, and nothing on them needs sudo
 #     or actions/cache. Every runs-on that names them is one of the guarded
 #     forms below, word for word, so a change to a guard has to change this
@@ -229,8 +229,8 @@ for f in "$root"/.github/workflows/*.yml; do
     ' "$f" || fail "$name: sudo or actions/cache on an own runner (above)"
 done
 # The guards as GitHub evaluates them: a fork's pull request and the schedule
-# get GitHub's runners; this repository's pull requests and main get hetzner;
-# release/** and integration-* pushes get hetzner and integration.
+# get GitHub's runners; release/** and integration-* pushes get integration. (The
+# hetzner form is still checked, in case a job needs that computer again.)
 eval_box() { # event repo-of-head ref
     if { [ "$1" = pull_request ] && [ "$2" = plutos-operating-system/plutos-os ]; } ||
         { [ "$1" = push ] && case "$3" in refs/heads/main | refs/heads/release/* | refs/heads/integration-*) true ;; *) false ;; esac; }; then echo box; else echo github; fi
@@ -259,10 +259,13 @@ for job in desktop-ui desktop-session os-labwc core-package desktop-package desk
     line=$(job_text "$job" | sed -n 's/^    runs-on: /runs-on: /p')
     [ "$(own_runs_on "$line")" = integration ] || fail "ci.yml: $job does not run on the integration runner"
 done
-for job in changes no-attribution core-appsrc desktop-lint; do
-    line=$(job_text "$job" | sed -n 's/^    runs-on: /runs-on: /p')
-    [ "$(own_runs_on "$line")" = box ] || fail "ci.yml: $job does not run on hetzner"
+# The unit jobs (what gates a merge) run on GitHub's runner, so a pull request
+# never waits behind the remote tests that fill our computers; ci.yml asks for
+# no hetzner runner at all.
+for job in changes no-attribution test packaging-scripts notices desktop-logic desktop-lint core-office core-appsrc; do
+    job_text "$job" | grep -Eqx '    runs-on: (ubuntu-24.04|\$\{\{ matrix\.os \}\})' || fail "ci.yml: the unit job $job does not run on GitHub's runner"
 done
+if grep -v '^[[:space:]]*#' "$ci" | grep -q '"hetzner"'; then fail "ci.yml asks for a hetzner runner"; fi
 # full-report holds an issues token: GitHub's runner only.
 job_text full-report | grep -qx '    runs-on: ubuntu-24.04' || fail "ci.yml: full-report runs on a shared computer"
 # Every job on our runners starts from an empty workspace, with the pinned image.

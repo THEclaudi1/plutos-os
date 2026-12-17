@@ -21,7 +21,7 @@ The script prints the run URL, waits, prints the last 200 lines of the command's
 
 The project's computers have two kinds of runner:
 
-- `hetzner` (three slots, shared with another project's runners): remote tests started by hand, and ci.yml's light jobs (changes, no-attribution, core-appsrc, desktop-lint) for this repository's own pull requests and branches, never a fork's. Each test container may use 9 GB.
+- `hetzner` (three slots, shared with another project's runners): remote tests started by hand. No ci.yml job uses it: the unit jobs a pull request waits for run on GitHub's runners, so they never queue behind remote tests. Each test container may use 9 GB.
 - `integration` (the home PC, three slots, with KVM): only ci.yml's full runs, on every push to a `release/**` or `integration-*` branch. Remote tests never run there: remote-test.yml accepts only `hetzner` (or `pikko-box`, sent to hetzner), `ubuntu-24.04` and `ubuntu-24.04-arm`. The home PC's runners lose the old `pikko-box` label once this setup is merged.
 
 Every CI job there starts from an empty workspace, but the build caches (cargo targets and registry, npm, sccache, images keyed by their Dockerfile) are shared between runs on one computer. That is acceptable only because nothing that signs or publishes runs there: releases, the testing channel and the add-on signing build and sign on GitHub's runners. What keeps a fork's pull request off these computers is the repository's rule that every outside contributor's run needs approval; never approve one that changes `.github/`.
