@@ -54,10 +54,12 @@ const sheetFrame = (page: Page) => page.frameLocator('iframe[title^="Spreadsheet
 
 /** Opens a new spreadsheet from Home and waits for its editor to start. */
 async function newSheet(page: Page) {
+  const starts = async () => (await appCalls(page)).filter((c) => c.call === "sheets_recover_find").length;
+  const before = await starts();
   await page.getByRole("button", { name: "New spreadsheet" }).click();
   await expect(sheetFrame(page).getByRole("group", { name: "Formula bar" })).toBeVisible();
-  // The editor has finished starting (it asks about a draft last).
-  await started(page, "sheets_recover_find");
+  // This editor, not one before it, has finished starting (it asks about a draft last).
+  await expect.poll(starts).toBeGreaterThan(before);
 }
 
 async function openFromHost(page: Page, kind: string, token: string, name: string) {
@@ -425,6 +427,64 @@ test("the tab bar is a roving tablist: arrow keys move between tabs", async ({ p
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, /March orders/)).toHaveAttribute("aria-selected", "true");
 });
+
+const PLAN_BODY = {
+  format_version: 1,
+  title: "",
+  page: "A4",
+  blocks: [{ type: "paragraph", align: "Left", runs: [{ text: "Flour and water", bold: false, italic: false, underline: false, font: null, size_pt: null, color: null, link: null }] }],
+};
+
+/** Opens a file that takes the host a moment, and goes back to Home meanwhile. */
+async function openBehindHome(page: Page, kind: "sheet" | "doc", token: string, name: string) {
+  await page.route("**/__fixture/plan.js", (r) =>
+    r.fulfill({ contentType: "text/javascript", body: `window.__pikkoDocsBody = ${JSON.stringify(PLAN_BODY)};` }),
+  );
+  await mount(page, { docs_open: { name: "Bakery plan.pikkodoc", saved: true, body_url: "/__fixture/plan.js" } });
+  await page.evaluate((call) => {
+    window.__mockApp!.delays[call] = 500;
+  }, `${kind}s_open`);
+  await openFromHost(page, kind, token, name);
+  await tab(page, "Home").click();
+}
+
+const docText = (page: Page) => page.frameLocator('iframe[title^="Document"]').locator(".ProseMirror");
+const BEHIND = [
+  {
+    kind: "sheet",
+    token: BUDGET,
+    name: "March orders.pikkosheet",
+    // It looks for a draft last.
+    opened: (page: Page) => started(page, "sheets_recover_find"),
+    here: (page: Page) => sheetFrame(page).getByRole("grid"),
+  },
+  {
+    kind: "doc",
+    token: PLAN,
+    name: "Bakery plan.pikkodoc",
+    opened: (page: Page) => expect(docText(page)).toHaveText("Flour and water"),
+    here: docText,
+  },
+] as const;
+
+for (const f of BEHIND) {
+  test(`a ${f.kind} that finishes opening leaves the keyboard on Home`, async ({ page }) => {
+    await openBehindHome(page, f.kind, f.token, f.name);
+    const ask = page.getByRole("textbox", { name: "Ask for something to make" });
+    await ask.click();
+    await page.keyboard.type("Make a price list ");
+    await f.opened(page);
+    await page.keyboard.type("for the bakery");
+    await expect(ask).toHaveValue("Make a price list for the bakery");
+  });
+
+  test(`a ${f.kind} that opened behind Home has the keyboard once its tab shows`, async ({ page }) => {
+    await openBehindHome(page, f.kind, f.token, f.name);
+    await f.opened(page);
+    await tab(page, f.name).click();
+    await expect(f.here(page)).toBeFocused();
+  });
+}
 
 test("a window that comes back keeps its tabs without opening its first files again", async ({ page }) => {
   const saved = JSON.stringify({
