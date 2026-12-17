@@ -17,7 +17,7 @@ import type { HistoryRow } from "../gen/apps/HistoryRow";
 import type { NotesSummary } from "../gen/apps/NotesSummary";
 import type { Recovered } from "../gen/apps/Recovered";
 import type { UnitGroup } from "../gen/apps/UnitGroup";
-import { DAYS, timeText } from "../apps/clock/entry";
+import { DAYS, readTime, timeText } from "../apps/clock/entry";
 import { cellRef } from "../apps/sheets/types";
 
 export interface MockNote {
@@ -80,6 +80,8 @@ export interface MockClock {
   view: ClockView;
   /** What `clock_find_city` finds, by the beginning of a name. */
   places: ClockFound[];
+  /** Whether the ringer is there again after `clock_try_again`, as it is unless this is false. */
+  back?: boolean;
 }
 
 export interface MockApp {
@@ -475,6 +477,7 @@ const RINGER = /^clock_(say|hear|put_back|set_alarm|switch_alarm|delete_alarm|(s
 const NO_RINGER = "Alarms aren't working right now.";
 const NOT_THERE = "That one isn't there any more.";
 const NOT_CLEAR = "I didn't get that. Try “Wake me at 8 tomorrow” or “10 minutes for rice”.";
+const NEXT = "Next alarm in 9 hours 12 minutes. Keep the lid open.";
 
 /** When `view` was last brought up to now. */
 let clockAt: number | null = null;
@@ -495,7 +498,7 @@ function daysText(days: number): string {
   return DAYS.filter((_, i) => days & (1 << i)).join(" and ");
 }
 
-function answerClock({ view, places }: MockClock, body: AppCall): { ok: unknown } | null {
+function answerClock({ view, places, back }: MockClock, body: AppCall): { ok: unknown } | null {
   if (!body.call.startsWith("clock_")) return null;
   if (view.ringer !== "here" && RINGER.test(body.call)) throw new HostErr(NO_RINGER);
   const now = Date.now();
@@ -519,8 +522,10 @@ function answerClock({ view, places }: MockClock, body: AppCall): { ok: unknown 
     view.alarms = [...rest, alarm].sort((a, b) => a.hour * 60 + a.minute - b.hour * 60 - b.minute);
     return tell({ id: alarm.id });
   };
+  /** Whether that time of the day is still to come today. */
+  const later = (minutes: number) => minutes > (readTime(view.time, false, false) ?? 0);
   const alarm = (id: number, hour: number, minute: number, days: number, name: string, on: boolean, date: string | null): ClockAlarm => {
-    const day = days === 0 ? (date ?? "Tomorrow") : null;
+    const day = days === 0 ? (date ?? (later(hour * 60 + minute) ? "Today" : "Tomorrow")) : null;
     return { id, hour, minute, time: clockTime(view, hour * 60 + minute), when: day ?? daysText(days), days, date: day, name, on };
   };
   const ready = (seconds: number) => {
@@ -538,7 +543,14 @@ function answerClock({ view, places }: MockClock, body: AppCall): { ok: unknown 
     case "clock_state":
       return { ok: view };
     case "clock_try_again":
-      view.ringer = "here";
+      // As the host does: it asks, and tells what it heard.
+      view.ringer = "asked";
+      view.sentence = "";
+      setTimeout(() => {
+        view.ringer = back === false ? "gone" : "here";
+        view.sentence = back === false ? NO_RINGER : NEXT;
+        clockChanged.port2.postMessage(null);
+      }, 50);
       return tell();
     case "clock_say": {
       const minutes = /^(\d+) minutes?(?: for (.+))?$/i.exec(body.args.text);
@@ -550,7 +562,10 @@ function answerClock({ view, places }: MockClock, body: AppCall): { ok: unknown 
     case "clock_set_alarm": {
       const { id, hour, minute, days, name, on } = body.args;
       const was = id === null ? null : inList(view.alarms, id);
-      return keep(alarm(id ?? freeId(), hour, minute, days, name, on, was?.date ?? null));
+      // As the host does: a one-time alarm keeps its day while that is still to come at the new time.
+      const ahead = was?.date === "Today" ? later(hour * 60 + minute) : true;
+      const date = was?.days === 0 && days === 0 && ahead ? was.date : null;
+      return keep(alarm(id ?? freeId(), hour, minute, days, name, on, date));
     }
     case "clock_switch_alarm":
       inList(view.alarms, body.args.id).on = body.args.on;

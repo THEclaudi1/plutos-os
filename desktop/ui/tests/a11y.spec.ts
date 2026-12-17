@@ -658,6 +658,8 @@ const CLOCK = {
   stopwatch: { item: "view.stopwatch" },
   "world clock": { item: "view.world" },
   "no ringer": { view: { ringer: "gone", warn: true, sentence: "Alarms aren't working right now." } },
+  // Marked on the chosen fill, where the quiet colour is too faint.
+  "a new alarm that is off": { off: true },
 } as const;
 
 for (const [name, shown] of Object.entries(CLOCK)) {
@@ -671,6 +673,12 @@ for (const [name, shown] of Object.entries(CLOCK)) {
       await page.getByPlaceholder("Wake me at 8 tomorrow").fill("Wake me at 8 tomorrow");
       await page.keyboard.press("Enter");
       await expect(page.locator(".added")).toBeVisible();
+    }
+    if ("off" in shown) {
+      await page.getByRole("button", { name: "New alarm", exact: true }).click();
+      await page.getByRole("form").getByRole("switch").click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.locator(".added.off")).toBeVisible();
     }
     if (name === "world clock") {
       await page.getByRole("combobox").fill("L");

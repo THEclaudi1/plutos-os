@@ -98,15 +98,15 @@ export interface Gone {
   back: AppCall;
 }
 
-/** The last thing that can be taken back. The next one ends it, and so does going to another page or
- * opening a box, but not a few seconds. */
+/** The last thing that can be taken back. It stays until the next change, not a few seconds. */
 interface Undo {
   gone?: Gone;
   /** What was just added, and the sentence that did it. */
   added?: { kind: "ring" | "city"; id: number; said: string | null };
 }
 
-const pageOf = ({ gone, added }: Undo) => ((gone ?? added)?.kind === "city" ? WORLD : ALARMS);
+/** The calls that change an alarm, a timer or the cities. */
+const CHANGES = /^clock_(say|set_alarm|switch_alarm|delete_alarm|(start|pause|resume|stop)_timer|put_back|add_city|remove_city)$/;
 
 /** The ringer brings back what was taken away for ten minutes. */
 const UNDO_MS = 10 * 60 * 1000;
@@ -146,13 +146,19 @@ export function useClock(app: AppApi) {
   const asking = useRef(new Set<string>());
   /** The `data-at` that gets the keyboard as soon as it is there. When Clock opens that is the line at
    * the bottom, where an alarm can be typed at once. */
-  const keyboard = useRef<string | null>(kept.box ? "box" : kept.page === ALARMS ? "line" : "page");
+  const keyboard = useRef<string | null>(kept.page === ALARMS ? (kept.box ? "box" : "line") : kept.page === WORLD ? "city" : "page");
   /** The one that has it. */
   const holder = useRef<string | null>(null);
+  /** Counts the boxes that were opened and closed: an answer closes only the box that asked. */
+  const boxes = useRef(0);
   const now = useRef({ kept, view: seen?.view });
   now.current = { kept, view: seen?.view };
 
   const keep = (change: Partial<Kept>) => setKept((k) => ({ ...k, ...change }));
+  const setBox = (box: Box | null) => {
+    boxes.current += 1;
+    keep({ box });
+  };
   const focus = (at: string) => {
     keyboard.current = at;
     keep({});
@@ -171,21 +177,32 @@ export function useClock(app: AppApi) {
   };
 
   /** Asks the host for a change. What it refuses with is said at `at`, and a second press there waits
-   * for the first one's answer. */
-  const ask = (at: string, call: AppCall, then: (reply: unknown) => void = () => undefined) => {
+   * for the first one's answer. `then` gets the answer, which can come seconds later, and `move`, which
+   * gives the keyboard to a `data-at` unless the person has taken it somewhere else meanwhile. */
+  const ask = (at: string, call: AppCall, then: (reply: unknown, move: (to: string) => void) => void = () => undefined) => {
     if (asking.current.has(at)) return;
     asking.current.add(at);
     setRefusal(null);
+    const from = document.activeElement;
+    const move = (to: string) => {
+      const here = document.activeElement;
+      if (here === from || !here || here === document.body) focus(to);
+    };
     void appCall(call)
-      .then(then, (e: unknown) => setRefusal({ at, words: wordsOf(e) }))
+      .then(
+        (reply) => {
+          // What could be taken back stays until the next change, which may bring its own.
+          if (CHANGES.test(call.call)) setUndo({});
+          then(reply, move);
+        },
+        (e: unknown) => setRefusal({ at, words: wordsOf(e) }),
+      )
       .finally(() => asking.current.delete(at));
   };
 
   const show = (page: number) => {
-    const left = now.current.kept.page;
-    if (page === left) return;
+    if (page === now.current.kept.page) return;
     keep({ page });
-    setUndo((u) => (pageOf(u) === left ? {} : u));
     setRefusal(null);
     keyboard.current = "page";
   };
@@ -200,8 +217,7 @@ export function useClock(app: AppApi) {
       focus(same ? "box" : "save");
       return;
     }
-    keep({ box });
-    setUndo({});
+    setBox(box);
     setRefusal(null);
     focus("box");
   };
@@ -215,7 +231,7 @@ export function useClock(app: AppApi) {
     const { box } = now.current.kept;
     if (!box) return;
     const row = box.kind === "alarm" && now.current.view?.alarms.some((a) => a.id === box.id);
-    keep({ box: null });
+    setBox(null);
     setRefusal(null);
     focus(box.kind === "timer" ? "new-timer" : row ? `alarm-${box.id}` : "new-alarm");
   };
@@ -223,21 +239,25 @@ export function useClock(app: AppApi) {
   /** Something new is in its list, or will be in a moment: it is marked there. */
   const added = (kind: "ring" | "city", id: number, said: string | null = null) => setUndo({ added: { kind, id, said } });
 
-  const save = (args: Extract<AppCall, { call: "clock_set_alarm" }>["args"]) =>
-    ask("box", { call: "clock_set_alarm", args }, (reply) => {
+  /** The answer to what a box asked closes it, unless another one is open by then. */
+  const fromBox = (call: AppCall, then: (id: number) => void) => {
+    const mine = boxes.current;
+    ask("box", call, (reply, move) => {
       const { id } = reply as ClockMadeReply;
-      keep({ box: null });
+      then(id);
+      if (boxes.current !== mine) return;
+      setBox(null);
+      move(`${call.call === "clock_start_timer" ? "timer" : "alarm"}-${id}`);
+    });
+  };
+
+  const save = (args: Extract<AppCall, { call: "clock_set_alarm" }>["args"]) =>
+    fromBox({ call: "clock_set_alarm", args }, (id) => {
       if (args.id === null) added("ring", id);
-      focus(`alarm-${id}`);
     });
 
   const startTimer = (seconds: number, name: string) =>
-    ask("box", { call: "clock_start_timer", args: { seconds, name } }, (reply) => {
-      const { id } = reply as ClockMadeReply;
-      keep({ box: null });
-      added("ring", id);
-      focus(`timer-${id}`);
-    });
+    fromBox({ call: "clock_start_timer", args: { seconds, name } }, (id) => added("ring", id));
 
   const say = (text: string) =>
     ask("line", { call: "clock_say", args: { text } }, (reply) => {
@@ -246,27 +266,25 @@ export function useClock(app: AppApi) {
     });
 
   /** Takes something away, so that it can come back. */
-  const remove = (at: string, call: AppCall, gone: Gone) =>
-    ask(at, call, () => {
-      if (at === "box") keep({ box: null });
+  const remove = (at: string, call: AppCall, gone: Gone) => {
+    const mine = boxes.current;
+    ask(at, call, (_, move) => {
       setUndo({ gone });
-      focus("undo");
+      if (at === "box" && boxes.current === mine) setBox(null);
+      move("undo");
     });
+  };
 
-  const putBack = ({ kind, id, back }: Gone) =>
-    ask("undo", back, () => {
-      setUndo({});
-      focus(`${kind}-${id}`);
-    });
+  const putBack = ({ kind, id, back }: Gone) => ask("undo", back, (_, move) => move(`${kind}-${id}`));
 
   /** Takes back what was just added, and gives the sentence that did it back to be said again. */
-  const takeBack = (at: string, call: AppCall, then: string) =>
-    ask(at, call, () => {
-      const said = undo.added?.said;
+  const takeBack = (at: string, call: AppCall, then: string) => {
+    const said = undo.added?.said;
+    ask(at, call, (_, move) => {
       if (said) setKept((k) => (k.line === "" ? { ...k, line: said } : k));
-      setUndo({});
-      focus(said ? "line" : then);
+      move(said ? "line" : then);
     });
+  };
 
   useEffect(() => {
     const menu: Record<string, () => void> = {
@@ -305,7 +323,8 @@ export function useClock(app: AppApi) {
     const alarm = view.alarms.find((a) => a.id === toOpen);
     show(ALARMS);
     if (alarm) openAlarm(alarm);
-    else if (view.ringer === "here") setRefusal({ at: "line", words: "That alarm isn't there any more." });
+    // Said where it can be seen: the line is gone while a box is open.
+    else if (view.ringer === "here") setRefusal({ at: now.current.kept.box ? "box" : "line", words: "That alarm isn't there any more." });
   }, [toOpen, view]);
 
   useEffect(() => {
@@ -336,7 +355,11 @@ export function useClock(app: AppApi) {
     if (!el) return;
     keyboard.current = null;
     focusWhenHere(el);
-    if (at === "box") (el as HTMLInputElement).select();
+    if (at === "box") {
+      (el as HTMLInputElement).select();
+      // Its buttons too, when it opens low in the list.
+      el.closest(".box")?.scrollIntoView({ block: "nearest" });
+    }
   });
 
   return {

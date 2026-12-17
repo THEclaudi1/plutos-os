@@ -84,7 +84,10 @@ export function RowText({ time, name, more }: { time?: string; name: string; mor
         </span>
       )}{" "}
       <span class="row-words">
-        <span class="row-name">{name}</span> {more !== undefined && <span class="row-more">{more}</span>}
+        <span class="row-name" dir="auto">
+          {name}
+        </span>{" "}
+        {more !== undefined && <span class="row-more">{more}</span>}
       </span>
     </>
   );

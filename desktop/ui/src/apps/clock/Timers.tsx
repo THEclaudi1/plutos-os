@@ -18,7 +18,7 @@ export function TimerRow({ clock, timer }: { clock: Clock; timer: ClockTimer }) 
   // It rings: there is nothing to come back to.
   const onStop = () =>
     left === 0
-      ? clock.ask(at, stop, () => clock.focus("new-timer"))
+      ? clock.ask(at, stop, (_, move) => move("new-timer"))
       : clock.remove(at, stop, {
           kind: "timer",
           id,
@@ -31,7 +31,10 @@ export function TimerRow({ clock, timer }: { clock: Clock; timer: ClockTimer }) 
     <li class={added ? "timer added" : "timer"} ref={row}>
       <div class="timer-line">
         <span class="row-words">
-          <span class="row-name">{name}</span> <span class="row-more">{when}</span>
+          <span class="row-name" dir="auto">
+            {name}
+          </span>{" "}
+          <span class="row-more">{when}</span>
         </span>
         <div class="timer-end">
           {added && <UndoAdded clock={clock} at={at} call={stop} then="new-timer" />}
@@ -66,9 +69,9 @@ export function TimerRow({ clock, timer }: { clock: Clock; timer: ClockTimer }) 
 const LENGTHS = [1, 5, 10, 15, 30, 60];
 
 const PARTS = [
-  { part: "hours", label: "Hours", unit: "h", max: 24 },
-  { part: "minutes", label: "Minutes", unit: "min", max: 59 },
-  { part: "seconds", label: "Seconds", unit: "s", max: 59 },
+  { part: "hours", label: "Hours", unit: "h", max: 24, one: "hour" },
+  { part: "minutes", label: "Minutes", unit: "min", max: 59, one: "minute" },
+  { part: "seconds", label: "Seconds", unit: "s", max: 59, one: "second" },
 ] as const;
 
 export function NewTimer({ clock, box }: { clock: Clock; box: TimerBox }) {
@@ -94,7 +97,7 @@ export function NewTimer({ clock, box }: { clock: Clock; box: TimerBox }) {
       }}
     >
       <div class="box-line">
-        {PARTS.map(({ part, label, unit, max }) => (
+        {PARTS.map(({ part, label, unit, max, one }) => (
           <label key={part} class="length">
             <input
               type="text"
@@ -117,7 +120,11 @@ export function NewTimer({ clock, box }: { clock: Clock; box: TimerBox }) {
                 const by = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
                 if (by === 0) return;
                 e.preventDefault();
-                change({ [part]: String(Math.min(max, Math.max(0, Number(box[part]) + by))) });
+                // Up stops at the largest that is offered, unless more was typed; down at nothing.
+                const n = Number(box[part]);
+                const to = by > 0 ? Math.min(Math.max(n, max), n + 1) : Math.max(0, n - 1);
+                change({ [part]: String(to) });
+                clock.speak(`${to} ${to === 1 ? one : label.toLowerCase()}`);
               }}
             />{" "}
             <span aria-hidden="true">{unit}</span>

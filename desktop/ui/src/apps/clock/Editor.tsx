@@ -163,7 +163,8 @@ export function Editor({ clock, box }: { clock: Clock; box: AlarmBox }) {
           </button>
         ))}
       </div>
-      {days === 0 && <p class="note">{once(there ? box.was?.date : null)}</p>}
+      {/* The ringer names the day while it is still to come; another time may ring on another. */}
+      {days === 0 && <p class="note">{once(there && box.was && at === box.was.hour * 60 + box.was.minute ? box.was.date : null)}</p>}
       <p class="note">Rings while you're signed in, even when the screen is locked.</p>
       <div class="actions">
         <Button primary submit data-at="save" data-pap-key="clock.alarm.save">
@@ -173,7 +174,8 @@ export function Editor({ clock, box }: { clock: Clock; box: AlarmBox }) {
           Hear it
         </Button>
         {there && (
-          <Button data-pap-key="clock.alarm.delete" onClick={remove}>
+          // The assistant never deletes an alarm.
+          <Button data-pap-key="clock.alarm.delete" data-pap-see-only="" onClick={remove}>
             Delete
           </Button>
         )}

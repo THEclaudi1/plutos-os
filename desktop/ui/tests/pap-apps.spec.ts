@@ -687,6 +687,16 @@ test("clock_sets_an_alarm_starts_a_timer_and_switches_one", async ({ page }) => 
   expect(await call(page, "clock.switch_alarm", { alarm: 77, on: true })).toMatchObject(no);
 });
 
+test("clock_never_lets_the_assistant_delete_an_alarm", async ({ page }) => {
+  await mountApp(page, "clock", { clock: clockWith(), replies: ON });
+  await page.getByRole("button", { name: "8:30 Yoga Saturday and Sunday" }).click();
+  const n = (await waitKeys(page, ["clock.alarm.delete"])).get("clock.alarm.delete")!;
+  expect(n.actions ?? []).not.toContain(STANDARD_VERBS.press);
+  expect(await invoke(page, STANDARD_VERBS.press, {}, n.id)).toMatchObject({ status: "refused" });
+  expect((await appCalls(page)).filter((c) => c.call === "clock_delete_alarm")).toEqual([]);
+  await expect(page.getByRole("button", { name: "Delete", exact: true })).toBeVisible();
+});
+
 test("clock_tells_no_names_that_its_page_does_not_show", async ({ page }) => {
   const state = JSON.stringify({ shape: 1, page: 1, line: "", box: null, city: "" });
   await mountApp(page, "clock", { clock: clockWith(), replies: { ...ON, app_ready: { state, launch: null } } });

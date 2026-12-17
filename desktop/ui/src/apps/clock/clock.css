@@ -185,6 +185,9 @@ button.row-text:not([aria-disabled]):hover {
   border-radius: 10px;
   background: var(--chosen);
 }
+/* The chosen fill leaves the quiet colour 4.46:1, so what is on it is ink, also for one that is off. */
+.added .row-time,
+.added .row-name,
 .added .row-more,
 .added .half,
 .added .btn:not(.next) {
