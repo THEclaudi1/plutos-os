@@ -592,3 +592,59 @@ test("names_past_the_last_column_and_other_refusal_checks", () => {
   );
   expect(onFormat).toHaveProperty("error");
 });
+
+const NEXT_URL = "/__fixture/next.js";
+const page1 = (text: string) => ({ format_version: 1, title: "", page: "A4", blocks: [{ type: "paragraph", align: "Left", runs: [run(text)] }] });
+
+for (const k of [
+  { kind: "document", frame: "Document", ns: "docs", change: "doc.insert_text", params: { text: "Water" }, undo: "doc.undo", global: "__pikkoDocsBody", body: page1("Second") },
+  {
+    kind: "presentation",
+    frame: "Presentation",
+    ns: "slides",
+    change: "slides.add_slide",
+    params: {},
+    undo: "slides.undo",
+    global: "__pikkoSlidesBody",
+    body: { ...DECK, slides: [{ ...DECK.slides[0], title: [run("Second")] }] },
+  },
+] as const) {
+  test(`a_verb_is_refused_while_another_${k.kind}_is_opened`, async ({ page }) => {
+    // The host has the next file open; its body is still on its way here.
+    let arrive = () => {};
+    const gate = new Promise<void>((ok) => (arrive = ok));
+    await page.route(`**${NEXT_URL}`, async (r) => {
+      await gate;
+      await r.fulfill({ contentType: "text/javascript", body: `window.${k.global} = ${JSON.stringify(k.body)};` });
+    });
+    await page.route("**/__fixture/first.js", (r) => r.fulfill({ contentType: "text/javascript", body: `window.__pikkoDocsBody = ${JSON.stringify(page1("First"))};` }));
+    await mount(page);
+    await page.evaluate(
+      ([ns, url]) => {
+        const r = window.__mockApp!.replies;
+        r.docs_new = { name: "Untitled", saved: false, body_url: "/__fixture/first.js" };
+        r[`${ns}_pick_open`] = { token: "tok-next" };
+        r[`${ns}_open`] = { name: "Next", saved: true, body_url: url };
+      },
+      [k.ns, NEXT_URL],
+    );
+    await newTab(page, k.kind);
+    const frame = page.frameLocator(`iframe[title^="${k.frame}"]`);
+    await expect(frame.getByText(k.ns === "docs" ? "First" : "Hello").first()).toBeVisible();
+    const change = await verb(page, 0, k.change);
+    const undo = await verb(page, 0, k.undo);
+    const r = await invoke(page, 0, change, k.params);
+    expect(r.status).toBe("done");
+    await frame.getByRole("button", { name: "Open", exact: true }).click();
+    await frame.getByRole("button", { name: "Don't save" }).click();
+    await expect.poll(async () => (await appCalls(page)).some((c) => c.call === `${k.ns}_open`)).toBe(true);
+    // It would be lost with the one that goes, so it isn't called done.
+    expect((await invoke(page, 0, change, k.params)).status).toBe("refused");
+    expect((await invoke(page, 0, undo, { token: r.undoToken! })).status).toBe("refused");
+    arrive();
+    await expect(page.getByRole("tab", { name: "Next", exact: true })).toBeVisible();
+    await expect(frame.getByText("Water")).toHaveCount(0);
+    // It takes verbs again.
+    expect((await invoke(page, 0, change, k.params)).status).toBe("done");
+  });
+}
