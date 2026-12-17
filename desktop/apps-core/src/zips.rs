@@ -9,11 +9,14 @@
 //!
 //! The zip's list is read by the code here; the bytes of a file go through
 //! flate2 or deflate64. There is no window and no GTK: Files gives what
-//! differs between computers (free room, renaming, the time zone) as a
-//! [`Disk`], so every rule is tested with a zip made to break it.
+//! differs between computers (free room, the time zone, a way to write that
+//! follows no link) as a [`Disk`], so every rule is tested with a zip made to
+//! break it.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::fmt;
 use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
@@ -123,13 +126,14 @@ impl ZipError {
         })
     }
 
-    /// Reading failed: the zip ends too early or makes no sense, or the disk
-    /// it is on failed.
+    /// Reading failed: the zip ends too early or makes no sense, the disk it
+    /// is on failed, or [`Asking`] was told to stop.
     fn reading(e: io::Error) -> ZipError {
         match e.kind() {
             io::ErrorKind::UnexpectedEof
             | io::ErrorKind::InvalidData
             | io::ErrorKind::InvalidInput => ZipError::Damaged,
+            _ if e.get_ref().is_some_and(|e| e.is::<Stop>()) => ZipError::Stopped,
             _ => ZipError::Io(e),
         }
     }
@@ -211,9 +215,11 @@ fn shorten(name: &str, max: usize) -> String {
 /// hold `12:30?.txt`.
 fn plain_name(name: &str) -> String {
     let name = name.replace([':', '*', '?', '"', '<', '>', '|', '\\'], "_");
+    // A shorter one can end with a dot or a space again.
+    let name = shorten(name.trim_end_matches(['.', ' ']), PLAIN_NAME_BYTES);
     match name.trim_end_matches(['.', ' ']) {
         "" => "_".to_owned(),
-        name => shorten(name, PLAIN_NAME_BYTES),
+        name => name.to_owned(),
     }
 }
 
@@ -225,6 +231,13 @@ fn refuses_name(e: &io::Error) -> bool {
         e.kind(),
         io::ErrorKind::InvalidInput | io::ErrorKind::InvalidFilename | io::ErrorKind::NotFound
     ) || e.raw_os_error() == Some(ILSEQ)
+}
+
+/// `name` without the difference between big and small letters. Both ways, as
+/// a disk may compare either: `s` and `ſ` have the same big letter, `k` and the
+/// sign for Kelvin the same small one.
+fn one_case(name: &str) -> String {
+    name.to_lowercase().to_uppercase()
 }
 
 /// Names that are taken get a number. One counter for each folder and name,
@@ -261,7 +274,7 @@ impl Names {
             let (start, first) = split_counter(stem);
             // Room for any number, so the counter's key never changes.
             let start = cut(start, most - ending.len() - " (18446744073709551615)".len());
-            let key = (place, start.to_lowercase(), ending.to_lowercase());
+            let key = (place, one_case(start), one_case(ending));
             let key = self.hasher.hash_one(key);
             let this = match number {
                 None => name.clone(),
@@ -635,6 +648,34 @@ fn read_at<R: Read + Seek>(zip: &mut R, at: u64, buf: &mut [u8]) -> Result<(), Z
     zip.read_exact(buf).map_err(ZipError::reading)
 }
 
+/// What [`Asking`] gives when it is told to stop.
+#[derive(Debug)]
+struct Stop;
+
+impl fmt::Display for Stop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("stopped")
+    }
+}
+
+impl std::error::Error for Stop {}
+
+/// Asks before every piece it reads whether to go on, whatever comes of the
+/// piece: a zip can hold a lot and give nothing out.
+struct Asking<R, F> {
+    from: R,
+    go_on: F,
+}
+
+impl<R: Read, F: FnMut() -> bool> Read for Asking<R, F> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !(self.go_on)() {
+            return Err(io::Error::other(Stop));
+        }
+        self.from.read(buf)
+    }
+}
+
 /// Where the list is.
 struct List {
     start: u64,
@@ -771,10 +812,14 @@ fn decode(raw: &[u8], flags: u16, extra: &[u8]) -> String {
     if flags & (1 << 11) != 0 {
         return String::from_utf8_lossy(raw).into_owned();
     }
-    // A second name in UTF-8, which names the first by its checksum.
+    // A second name in UTF-8, which names the first by its checksum. That is
+    // counted once: there is room for thousands of such fields.
+    let mut sum = None;
     let second = fields(extra).find_map(|(id, body)| {
         let (head, name) = body.split_at_checked(5)?;
-        let this = id == 0x7075 && head[0] == 1 && u32_at(head, 1) == crc32fast::hash(raw);
+        let this = id == 0x7075
+            && head[0] == 1
+            && u32_at(head, 1) == *sum.get_or_insert_with(|| crc32fast::hash(raw));
         this.then(|| std::str::from_utf8(name).ok()).flatten()
     });
     match second.or_else(|| std::str::from_utf8(raw).ok()) {
@@ -828,8 +873,8 @@ fn changed(extra: &[u8], dos: u32) -> When {
 }
 
 /// Reads the list of a zip, and nothing else of it. `stem` is its name
-/// without `.zip` ([`stem`]), which the new folder gets. `go_on` is asked now
-/// and then; false stops the look.
+/// without `.zip` ([`stem`]), which the new folder gets. `go_on` is asked
+/// before every piece of the list; false stops the look.
 pub fn look<R: Read + Seek>(
     zip: &mut R,
     stem: &str,
@@ -838,17 +883,17 @@ pub fn look<R: Read + Seek>(
     let list = find_list(zip)?;
     zip.seek(SeekFrom::Start(list.start))
         .map_err(ZipError::reading)?;
-    let mut from = BufReader::with_capacity(LIST_BUFFER, zip.take(list.len));
+    let from = zip.take(list.len);
+    let mut from = BufReader::with_capacity(LIST_BUFFER, Asking { from, go_on });
     let mut left = list.len;
     let mut seen = 0u64;
+    // What the entries say they take up in front of the list.
+    let mut taken = 0u64;
     let mut tree = Tree::default();
     let (mut links, mut special) = (0u32, 0u32);
     let mut head = [0u8; ENTRY_LEN];
     let mut rest = Vec::new();
     while left > 0 {
-        if seen.is_multiple_of(1024) && !go_on() {
-            return Err(ZipError::Stopped);
-        }
         seen += 1;
         from.read_exact(&mut head).map_err(ZipError::reading)?;
         if head[..4] != ENTRY_SIGN {
@@ -882,6 +927,12 @@ pub fn look<R: Read + Seek>(
                     big = after;
                 }
             }
+        }
+        // Every entry has bytes of its own. If many could share them, a small
+        // zip would keep a computer busy for hours.
+        taken = taken.saturating_add(HEAD_LEN).saturating_add(packed);
+        if taken > list.start {
+            return Err(ZipError::Damaged);
         }
         let folder = match mode & 0o170000 {
             0o120000 => {
@@ -987,7 +1038,9 @@ pub trait Disk {
     /// computer's own; none for a day that isn't there.
     fn local_time(&self, t: LocalTime) -> Option<i64>;
 
-    /// A new file, never one that is there, and never through a link.
+    /// A new file, never one that is there. This plain way follows a link in
+    /// the place of a folder before the name, as do the ones below; the one
+    /// that Files gives follows none.
     fn make_file(&self, at: &Path, mode: u32) -> io::Result<File> {
         OpenOptions::new()
             .write(true)
@@ -999,6 +1052,18 @@ pub trait Disk {
     /// A new folder, never one that is there.
     fn make_folder(&self, at: &Path, mode: u32) -> io::Result<()> {
         DirBuilder::new().mode(mode).create(at)
+    }
+
+    /// Gives the folder `at` its date.
+    fn date_folder(&self, at: &Path, when: SystemTime) -> io::Result<()> {
+        File::open(at)?.set_times(FileTimes::new().set_modified(when))
+    }
+
+    /// Takes away the folder `at`, which isn't whole, and all that is in it.
+    /// On a stick that was pulled out this can't be done now; Files has a list
+    /// of such folders.
+    fn remove_folder(&self, at: &Path) {
+        let _ = fs::remove_dir_all(at);
     }
 }
 
@@ -1051,8 +1116,8 @@ fn folder_rights(mode: u16) -> u32 {
 }
 
 /// Writes everything in `plan` into the new folder `part`, which must not be
-/// there yet. `tick` hears how far it is after every piece and says whether
-/// to go on. On any error, and when `tick` says stop, `part` is removed
+/// there yet. `tick` hears how far it is before and after every piece and says
+/// whether to go on. On any error, and when `tick` says stop, `part` is removed
 /// again.
 pub fn extract<R: Read + Seek>(
     zip: &mut R,
@@ -1088,9 +1153,7 @@ pub fn extract<R: Read + Seek>(
     }
     .run();
     if done.is_err() {
-        // On a stick that was pulled out this can't be done now; Files has a
-        // list of such folders.
-        let _ = fs::remove_dir_all(part);
+        disk.remove_folder(part);
     }
     done
 }
@@ -1138,10 +1201,14 @@ struct Watch<'a> {
 }
 
 impl Watch<'_> {
+    fn go_on(&mut self) -> bool {
+        (self.tick)(self.done)
+    }
+
     fn add(&mut self, files: u32, bytes: u64) -> Result<(), ZipError> {
         self.done.files += files;
         self.done.bytes += bytes;
-        if !(self.tick)(self.done) {
+        if !self.go_on() {
             return Err(ZipError::Stopped);
         }
         // The room is looked at again now and then: other programs use it too.
@@ -1206,9 +1273,8 @@ impl<R: Read + Seek> Job<'_, R> {
         for (i, node) in plan.nodes.iter().enumerate().rev() {
             if matches!(node.what, What::Folder)
                 && let Some(when) = self.moment(node.when)
-                && let Ok(folder) = File::open(self.folder(i as u32))
             {
-                let _ = folder.set_times(FileTimes::new().set_modified(when));
+                let _ = self.disk.date_folder(&self.folder(i as u32), when);
             }
         }
         Ok(())
@@ -1266,7 +1332,12 @@ impl<R: Read + Seek> Job<'_, R> {
             })
             .map_err(ZipError::Io)?;
 
-        let packed = BufReader::with_capacity(LIST_BUFFER, self.zip.by_ref().take(file.packed));
+        let watch = RefCell::new(&mut self.watch);
+        let packed = Asking {
+            from: self.zip.by_ref().take(file.packed),
+            go_on: || watch.borrow_mut().go_on(),
+        };
+        let packed = BufReader::with_capacity(LIST_BUFFER, packed);
         let mut from: Box<dyn Read + '_> = match file.method {
             Method::Stored => Box::new(packed),
             Method::Deflate => Box::new(flate2::bufread::DeflateDecoder::new(packed)),
@@ -1286,7 +1357,7 @@ impl<R: Read + Seek> Job<'_, R> {
             let bytes = &self.buffer[..n];
             crc.update(bytes);
             out.write_all(bytes).map_err(ZipError::Io)?;
-            self.watch.add(0, n as u64)?;
+            watch.borrow_mut().add(0, n as u64)?;
         }
         drop(from);
         if left != 0 || crc.finalize() != file.crc {

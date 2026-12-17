@@ -338,6 +338,33 @@ fn damage_is_said() {
     );
 }
 
+/// A small zip could keep a computer busy for hours if all its entries meant
+/// the same bytes.
+#[test]
+fn parts_that_lie_over_each_other_are_damage() {
+    let zip = |item: &Item, entries: usize| {
+        let files = [item.head(), item.packed.clone()].concat();
+        let list = item.entry(0).repeat(entries);
+        let end = Maker::default().end(files.len() as u64, list.len() as u64, entries as u64);
+        Cursor::new([files, list, end].concat())
+    };
+    for item in [
+        Item::stored("a", b""),
+        Item::stored("a", &[7; 1_000]),
+        Item::file("a", &[7; 1_000]),
+    ] {
+        let one = look(&mut zip(&item, 1), "x", &|| true).unwrap();
+        assert_eq!(one.files(), 1);
+        for entries in [2, 1_000] {
+            let e = look(&mut zip(&item, entries), "x", &|| true).unwrap_err();
+            assert_eq!(e.words().unwrap(), DAMAGED, "{entries}");
+        }
+    }
+    // Being left out is no excuse.
+    let e = look(&mut zip(&Item::link("a", "/etc"), 1_000), "x", &|| true).unwrap_err();
+    assert_eq!(e.words().unwrap(), DAMAGED);
+}
+
 #[test]
 fn a_big_file_with_the_wrong_name_costs_nothing() {
     let mut film = Sparse::new(50_000_000_000, vec![]);
@@ -462,6 +489,31 @@ fn a_look_can_be_stopped() {
     };
     let e = look(&mut Cursor::new(zip.bytes()), "x", &go_on).unwrap_err();
     assert!(matches!(e, ZipError::Stopped));
+    // Few entries can be a long list too.
+    let few = Maker::of((0..100).map(|i| Item::stored(format!("{i}"), b"").extra(9, &[0; 60_000])));
+    asked.set(0);
+    let e = look(&mut Cursor::new(few.bytes()), "x", &go_on).unwrap_err();
+    assert!(matches!(e, ZipError::Stopped));
+}
+
+/// Every entry here has a name of 64 KB, and 7,000 more fields that each say
+/// they know its checksum.
+#[test]
+fn a_list_made_to_be_slow_is_read_quickly() {
+    let name = "n".repeat(65_000);
+    let slow = (0..60).map(|_| {
+        let mut item = Item::stored(&name, b"").flags(0);
+        item.extra = [0x75, 0x70, 5, 0, 1, 0, 0, 0, 0].repeat(7_000);
+        item
+    });
+    let zip = Maker::of(slow).bytes();
+    let from = std::time::Instant::now();
+    assert_eq!(
+        look(&mut Cursor::new(zip), "x", &|| true).unwrap().files(),
+        60
+    );
+    let took = from.elapsed();
+    assert!(took.as_secs() < 20, "{took:?}");
 }
 
 #[test]
@@ -876,7 +928,8 @@ fn the_same_name_twice_gets_a_number() {
     assert!(got.keys().all(|k| k.len() <= 255 && k.ends_with(".txt")));
 }
 
-/// A stick: `A.txt` and `a.txt` are one name, and some letters can't be in a
+/// A stick: `A.txt` and `a.txt` are one name, as are all that differ only in
+/// letters whose big or small ones are the same. Some letters can't be in a
 /// name. Counts the tries.
 #[derive(Default)]
 struct Stick {
@@ -888,13 +941,13 @@ impl Stick {
     fn check(&self, at: &Path) -> io::Result<()> {
         self.tries.set(self.tries.get() + 1);
         let name = at.file_name().unwrap().to_str().unwrap();
-        if name.contains([':', '?', '*']) || name.ends_with(' ') {
+        if name.contains([':', '?', '*']) || name.ends_with([' ', '.']) {
             return Err(io::Error::from_raw_os_error(22)); // EINVAL
         }
         if !self
             .names
             .borrow_mut()
-            .insert(at.to_str().unwrap().to_lowercase())
+            .insert(at.to_str().unwrap().to_lowercase().to_uppercase())
         {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -961,6 +1014,17 @@ fn equal_names_cost_about_one_try_each() {
     let to = take_on(&Maker::of(items), &place, &stick).unwrap();
     assert_eq!(fs::read_dir(to).unwrap().count(), n);
     assert!(stick.tries.get() < 3 * n, "{}", stick.tries.get());
+    // `s` and the old `ſ` have the same big letter, `k` and the sign for
+    // Kelvin the same small one: 1,024 names that are all one on a stick.
+    for (a, b) in [('s', 'ſ'), ('k', '\u{212A}')] {
+        let items = (0..1_024u32).map(|i| {
+            let letter = |bit| if i >> bit & 1 == 0 { a } else { b };
+            Item::stored((0..10).map(letter).collect::<String>(), b"")
+        });
+        let (place, stick) = (Place::new(), Stick::default());
+        take_on(&Maker::of(items), &place, &stick).unwrap();
+        assert!(stick.tries.get() < 3 * 1_024, "{}", stick.tries.get());
+    }
 }
 
 #[test]
@@ -971,6 +1035,9 @@ fn a_name_the_disk_refuses_is_cleaned() {
         Item::file("12_30_.txt", b"2"),
         Item::file("what? /a*b", b"3"),
         Item::file("fine.txt", b"4"),
+        // Cut to 140 letters, these end with a space and with a dot.
+        Item::file(format!(":{} {}", "s".repeat(138), "x".repeat(40)), b"5"),
+        Item::file(format!(":{}.{}", "t".repeat(138), "x".repeat(40)), b"6"),
     ];
     let zip = Maker::of(items);
     let mut zip = Cursor::new(zip.bytes());
@@ -980,9 +1047,12 @@ fn a_name_the_disk_refuses_is_cleaned() {
     .unwrap();
     assert_eq!(to, place.dest.join("Goa_ 1_"));
     let names: Vec<_> = tree(&to).into_keys().collect();
+    let [space, dot] = ["s", "t"].map(|letter| format!("_{}", letter.repeat(138)));
     let want = [
         "12_30_ (2).txt",
         "12_30_.txt",
+        space.as_str(),
+        dot.as_str(),
         "fine.txt",
         "what_",
         "what_/a_b",
@@ -1220,6 +1290,40 @@ fn cancel_leaves_nothing() {
     }
 }
 
+/// Two million bytes of nothing: 400,000 empty pieces, and the last one.
+#[test]
+fn a_file_that_gives_nothing_out_can_be_stopped() {
+    let mut packed = [0, 0, 0, 0xFF, 0xFF].repeat(400_000);
+    packed.extend([1, 0, 0, 0xFF, 0xFF]);
+    let item = Item {
+        says_packed: packed.len() as u64,
+        packed,
+        method: 8,
+        ..Item::stored("a", b"")
+    };
+    let zip = Maker::of([item]).bytes();
+    let take = |most: u32| {
+        let place = Place::new();
+        let mut zip = Sparse::new(zip.len() as u64, vec![(0, zip.clone())]);
+        let mut asked = 0;
+        let done = take_from(&mut zip, "x", &place, &Plain, &mut |_| {
+            asked += 1;
+            asked <= most
+        });
+        place.others_unchanged();
+        (done.map(drop), place.all().len(), zip.read.get())
+    };
+    let (done, there, _) = take(u32::MAX);
+    assert!(matches!((&done, there), (Ok(()), 2)), "{done:?} {there}");
+    let (done, there, read) = take(3);
+    assert!(
+        matches!((&done, there), (Err(ZipError::Stopped), 0)),
+        "{done:?} {there}"
+    );
+    // At once, not at its end.
+    assert!(read < 500_000, "{read}");
+}
+
 // ------------------------------------------------------- zips made elsewhere
 
 #[test]
@@ -1296,6 +1400,28 @@ fn deflate64_comes_out() {
     let (_place, to) = sample("deflate64.zip");
     let got = fs::read_to_string(to.join("far.txt")).unwrap();
     assert!(got == one.repeat(3), "{} bytes", got.len());
+}
+
+#[test]
+fn a_deflate64_file_that_ends_early_is_damage() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/zips");
+    let whole = fs::read(data.join("deflate64.zip")).unwrap();
+    // The bytes of `far.txt`, the one file in it.
+    let packed = &whole[37..10_039];
+    let first = |n: usize| Item {
+        packed: packed[..n].to_vec(),
+        says_packed: n as u64,
+        method: 9,
+        crc: 0xC94D_9E6F,
+        ..Item::stored("far.txt", b"").says(131_679)
+    };
+    assert_eq!(taken([first(packed.len())]).len(), 1);
+    for n in [0, 1, 100, 5_000, 9_000] {
+        let place = Place::new();
+        let e = take_on(&Maker::of([first(n)]), &place, &Plain);
+        assert!(matches!(e, Err(ZipError::Damaged)), "{n} {e:?}");
+        assert!(place.is_empty());
+    }
 }
 
 /// The library that unpacks it is a small one: whatever it is given, it has to
