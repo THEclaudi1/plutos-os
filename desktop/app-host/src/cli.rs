@@ -71,6 +71,7 @@ pub fn app_name(app: AppId) -> &'static str {
         AppId::Camera => "camera",
         AppId::Settings => "settings",
         AppId::Office => "office",
+        AppId::Clock => "clock",
     }
 }
 
@@ -95,6 +96,7 @@ pub fn app_of(name: &str) -> Option<AppId> {
         AppId::Music,
         AppId::MadeApp,
         AppId::Settings,
+        AppId::Clock,
     ]
     .into_iter()
     .find(|a| app_name(*a) == name)

@@ -447,7 +447,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        278,
+        295,
         "{call_inline}"
     );
 
@@ -488,6 +488,7 @@ fn no_u64_or_float_reaches_typescript() {
         .chain(inline_types_from::<AppAgentReply>())
         .chain(inline_types_from::<CalcEvalReply>())
         .chain(inline_types_from::<pikko_app_bridge::CalcLoadReply>())
+        .chain(inline_types_from::<pikko_app_bridge::ClockEvent>())
     {
         let words: Vec<&str> = inline
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -539,6 +540,9 @@ fn bindings_are_current() {
     pikko_app_bridge::ViewerInfoReply::export_all(&cfg).unwrap();
     pikko_app_bridge::ViewerChunk::export_all(&cfg).unwrap();
     pikko_app_bridge::PapHostEvent::export_all(&cfg).unwrap();
+    pikko_app_bridge::ClockEvent::export_all(&cfg).unwrap();
+    pikko_app_bridge::ClockFoundReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::ClockMadeReply::export_all(&cfg).unwrap();
 
     let fresh = read_dir_files(&tmp.join("ui/src/gen/apps"));
     let committed = read_dir_files(&committed_gen_dir());
@@ -799,4 +803,106 @@ fn the_phone_calls_are_bounded() {
     for raw in &bad {
         assert!(decode(AppId::Settings, raw).is_err(), "{raw}");
     }
+}
+
+// ---- Clock -------------------------------------------------------------------
+
+/// `set` on a good call that makes an alarm.
+fn alarm(set: &[(&str, serde_json::Value)]) -> String {
+    let mut args = serde_json::json!({
+        "id": null, "hour": 7, "minute": 0, "days": 31, "name": "Wake up", "on": true,
+    });
+    for (key, value) in set {
+        args[*key] = value.clone();
+    }
+    call("clock_set_alarm", &args.to_string())
+}
+
+#[test]
+fn the_clock_calls_belong_to_clock_alone() {
+    assert_eq!(AppId::Clock.app_id(), "org.pikkoos.Clock");
+    for raw in [
+        call("clock_state", "null"),
+        call("clock_try_again", "null"),
+        call("clock_say", r#"{"text":"Wake me at 8 tomorrow"}"#),
+        alarm(&[]),
+        alarm(&[("id", 7.into()), ("days", 0.into())]),
+        call("clock_switch_alarm", r#"{"id":7,"on":false}"#),
+        call("clock_delete_alarm", r#"{"id":7}"#),
+        call("clock_start_timer", r#"{"seconds":600,"name":""}"#),
+        call("clock_pause_timer", r#"{"id":8}"#),
+        call("clock_resume_timer", r#"{"id":8}"#),
+        call("clock_stop_timer", r#"{"id":8}"#),
+        call("clock_put_back", r#"{"id":8}"#),
+        call("clock_hear", "null"),
+        call("clock_stopwatch", r#"{"press":"lap"}"#),
+        call("clock_find_city", r#"{"text":"bom"}"#),
+        call("clock_add_city", r#"{"id":1275339}"#),
+        call("clock_add_city", r#"{"id":1275339,"at":0}"#),
+        call("clock_remove_city", r#"{"id":1275339}"#),
+    ] {
+        let env = decode(AppId::Clock, &raw)
+            .or_else(|_| decode(AppId::Clock, &raw.replace(r#","args":null"#, "")))
+            .unwrap_or_else(|e| panic!("{raw}: {e:?}"));
+        assert_eq!(env.body.namespace(), AppNs::Clock, "{raw}");
+        for other in [AppId::Notes, AppId::Files, AppId::Music, AppId::Settings] {
+            assert!(decode(other, &raw).is_err(), "{other:?} {raw}");
+        }
+    }
+    use AppNs::*;
+    for ns in ALL_NS {
+        assert_eq!(allowed(AppId::Clock, ns), ns == App, "{ns:?}");
+    }
+}
+
+#[test]
+fn the_clock_calls_are_bounded() {
+    let text = |n: usize| format!(r#"{{"text":"{}"}}"#, "ழ".repeat(n));
+    let timer = |seconds: u32, name: usize| {
+        let name = "ழ".repeat(name);
+        call(
+            "clock_start_timer",
+            &format!(r#"{{"seconds":{seconds},"name":"{name}"}}"#),
+        )
+    };
+    let named = |n: usize| alarm(&[("name", "ழ".repeat(n).into())]);
+    for raw in [
+        call("clock_say", &text(200)),
+        call("clock_find_city", &text(200)),
+        alarm(&[("hour", 23.into()), ("minute", 59.into())]),
+        alarm(&[("days", 127.into())]),
+        named(60),
+        timer(1, 60),
+        timer(86_400, 0),
+    ] {
+        assert!(decode(AppId::Clock, &raw).is_ok(), "{raw}");
+    }
+    for raw in [
+        call("clock_say", &text(201)),
+        call("clock_find_city", &text(201)),
+        alarm(&[("hour", 24.into())]),
+        alarm(&[("minute", 60.into())]),
+        alarm(&[("days", 128.into())]),
+        alarm(&[("hour", (-1).into())]),
+        alarm(&[("hour", "7".into())]),
+        alarm(&[("date", "2026-12-24".into())]),
+        named(61),
+        timer(0, 0),
+        timer(86_401, 0),
+        timer(600, 61),
+        call("clock_stopwatch", r#"{"press":"again"}"#),
+        call("clock_add_city", r#"{"id":1275339,"zone":"Asia/Kolkata"}"#),
+    ] {
+        assert!(decode(AppId::Clock, &raw).is_err(), "{raw}");
+    }
+}
+
+#[test]
+fn every_app_may_name_its_tab() {
+    let raw = call("app_set_tab", r#"{"tab":1}"#);
+    assert_eq!(
+        decode(AppId::Clock, &raw).unwrap().body.namespace(),
+        AppNs::App
+    );
+    assert!(decode(AppId::Clock, &call("app_set_tab", r#"{"tab":-1}"#)).is_err());
 }
