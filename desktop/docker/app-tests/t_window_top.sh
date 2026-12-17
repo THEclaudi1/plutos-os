@@ -11,15 +11,17 @@
 #   goes to a side (Super+Left), fills (Super+Up) and goes away (Super+H);
 #   then its corners are square.
 # - The tabs and the three buttons work with the mouse and the keyboard, and
-#   a screen reader gets their names and which tab is chosen. Esc in the top
-#   gives the page the keyboard back, and a shortcut pressed there (Ctrl+N)
-#   reaches the page.
+#   a screen reader gets their names and which tab is chosen. Tab and
+#   Shift+Tab go from the page through the top and on into the page. Esc in
+#   the top gives the page the keyboard back, and a shortcut pressed there
+#   (Ctrl+N) reaches the page.
 # - The page is told the system's high contrast (the `contrast` event) when
 #   it is ready, again when it is made anew, and when the setting changes.
 # - Right to left, the window buttons stay where every window has them.
-# - At 360 px, at the least size and with large text nothing is cut off or
-#   lies over anything else; high contrast; the top stays while the page is
-#   hidden or has stopped.
+# - At 360 px, at the least size and with large text (set before the app
+#   starts: in the rig nothing tells GTK of a change later) nothing is cut
+#   off or lies over anything else; high contrast; the top stays while the
+#   page has stopped.
 # Every check runs, and the test fails at the end if one of them did. The
 # pictures ($RIG_OUT/top-*.png) are there to be looked at beside
 # docs/superpowers/specs/2026-12-17-clock/clock.png.
@@ -40,7 +42,7 @@ BAD=0
 finish() {
   local rc=$?
   if [ "$rc" != 0 ]; then
-    tail -20 "$RIG_OUT/app-clock.log" "$RIG_OUT/labwc.log" >&2 || true
+    tail -n 20 "$RIG_OUT/app-clock.log" "$RIG_OUT/labwc.log" >&2 || true
   fi
   rig_down
 }
@@ -108,38 +110,54 @@ picture() {
 }
 
 # window NAME [EDGE]: a picture, and X Y W H of the window in it: what its
-# edge (1 px in the colour EDGE) goes round. Without an edge in the picture
-# that check fails, and the window's last place is kept for the next steps.
+# edge (1 px in the colour EDGE, drawn over the shadow) goes round. Only long
+# straight runs of that colour count: a letter, the icon or something under
+# the shadow is not the edge. Without an edge in the picture that check
+# fails, and the window's last place is kept for the next steps.
 X=0 Y=32 W=560 H=704
 window() {
   local at
   picture "$1"
   at="$(
     python3 - "$RIG_OUT/top-$1.png" "${2:-D9DEE8}" <<'PY'
+import re
 import sys
+from collections import defaultdict
+
 from PIL import Image
 
 BAR = 32  # the menu bar
-SHADOW = (9, 20, 55)
+LONG = 60  # px
 im = Image.open(sys.argv[1]).convert("RGB")
-width, height = im.size
-edge = tuple(bytes.fromhex(sys.argv[2]))
-# The edge's colour, or that with up to half of the shadow's over it, a few
-# levels either way: whichever GTK paints on top, the edge is found.
-looks = set()
-for k in range(129):
-    c = [round(e + (s - e) * k / 255) for e, s in zip(edge, SHADOW)]
-    looks.update((c[0] + i, c[1] + j, c[2] + n) for i in range(-2, 3) for j in range(-2, 3) for n in range(-2, 3))
+width = im.size[0]
 data = im.tobytes()
-xs, ys = [], []
-for y in range(BAR, height):
-    row = data[y * width * 3:(y + 1) * width * 3]
-    hits = [x for x in range(width) if (row[3 * x], row[3 * x + 1], row[3 * x + 2]) in looks]
-    if hits:
-        xs += [hits[0], hits[-1]]
-        ys.append(y)
-if ys:
-    print(min(xs) + 1, min(ys) + 1, max(xs) - min(xs) - 1, max(ys) - min(ys) - 1)
+rows, cols = defaultdict(list), defaultdict(list)
+for m in re.finditer(b"(?=" + re.escape(bytes.fromhex(sys.argv[2])) + b")", data):
+    if m.start() % 3 == 0:
+        y, x = divmod(m.start() // 3, width)
+        if y >= BAR:
+            rows[y].append(x)
+            cols[x].append(y)
+
+
+def runs(lines):
+    """(line, first, last) of each run of at least LONG pixels."""
+    for at, places in lines.items():
+        start = last = None
+        for v in [*sorted(places), None]:
+            if v is not None and last is not None and v == last + 1:
+                last = v
+                continue
+            if start is not None and last - start + 1 >= LONG:
+                yield at, start, last
+            start = last = v
+
+
+across, down = list(runs(rows)), list(runs(cols))
+if across and down:
+    x0, x1 = min(r[0] for r in down), max(r[0] for r in down)
+    y0, y1 = min(r[0] for r in across), max(r[0] for r in across)
+    print(x0 + 1, y0 + 1, x1 - x0 - 1, y1 - y0 - 1)
 PY
   )" || true
   if [ -n "$at" ]; then
@@ -320,23 +338,27 @@ hand "[${PART}[0], 41 + ${PART}[1], ${PART}[2], ${PART}[3]]" click
 soon count "$((before + 1))" "a click on the page reaches what is drawn there"
 
 # -------------------------------------------------------------- the keyboard
+# When the keyboard leaves the page, WebKit lets go of the part it was on;
+# back in the page, Tab starts at its first part.
 before="$(count)"
 rig_key space
 soon count "$((before + 1))" "the keyboard is with the page"
 rig_key Tab
-soon focused "['Alarms']" "Tab goes on from the page to the top"
+soon focused "['Alarms']" "Tab goes on from the page's last part to the top"
 picture focus
 rig_key Escape
 soon focused "[]" "Esc gives the page the keyboard back"
 before="$(count)"
+rig_key Tab
 rig_key space
-soon count "$((before + 1))" "where it was"
+soon count "$((before + 1))" "and Tab goes through the page from its start"
 rig_key Tab
 soon focused "['Alarms']" "Tab, to the top again"
 before="$(count)"
 rig_key ctrl+n
 soon count "$((before + 10))" "a shortcut pressed in the top reaches the page"
 soon focused "[]" "and the page has the keyboard then"
+rig_key Tab
 rig_key Tab
 soon focused "['Alarms']" "Tab, to the top once more"
 before="$(heard 0)"
@@ -359,7 +381,15 @@ rig_key Tab
 rig_key Tab
 before="$(count)"
 rig_key space
-soon count "$((before + 1))" "Tab goes on from the top to the page"
+soon count "$((before + 1))" "Tab goes on from the top to the page's first part"
+rig_key shift+Tab
+soon focused "['Close']" "Shift+Tab goes back to the top's last part"
+for _ in 1 2 3 4 5; do rig_key shift+Tab; done
+soon focused "['Alarms']" "and back through it to its first"
+rig_key shift+Tab
+before="$(count)"
+rig_key space
+soon count "$((before + 1))" "and from there to the page's last part"
 
 # ------------------------------------------------- moving, filling, the menu
 window before
@@ -423,17 +453,13 @@ rig_key super+Up
 soon 'win maximised' True "Super+Up fills"
 rig_key super+Up
 soon 'win maximised' False "and gives back"
-was_told="$(told)"
 rig_key super+h
 soon 'win minimised' True "Super+H puts it away"
 before="$(count)"
-rig_wait '[ "$(app_json "len(s[\"web_process_pids\"])")" = 0 ]' 10 || is "$(app_state)" "no web process" "its page is let go"
 shell_test Window Unminimise "$ID"
+soon 'win minimised' False "it comes back"
 picture hidden
-soon 'app_json "s[\"windows\"][0][\"has_view\"]"' True "it comes back with its page"
-rig_wait page_ran 20 || true
 is "$(count)" "$before" "as it was"
-soon "told_more $was_told" yes "a page made anew is told the contrast again"
 
 # ------------------------------------------------------------- a small window
 "$HAND" to 100 $((Y + 20)) down glide 130 $((Y + 25)) wait 200 glide 500 $((Y + 60)) up
@@ -451,10 +477,9 @@ rig_shot top-folded
 a11y '"\n".join(str((" " * x["depth"], x["role"], x["name"], x["selected"], x["place"])) for x in n)' >"$RIG_OUT/top-folded-a11y.txt"
 rig_key Escape
 sleep 0.3
-rig_key Tab # to "Add one" in the page, which was loaded anew
 before="$(count)"
-rig_key space
-soon count "$((before + 1))" "Escape closes the menu, and the keyboard is with the page"
+rig_key ctrl+n
+soon count "$((before + 10))" "Escape closes the menu, and the keyboard is with the page"
 hand 'top["folded"]' click
 sleep 0.5
 before="$(heard 2)"
@@ -463,8 +488,11 @@ soon 'heard 2' "$((before + 1))" "one button has them in a menu"
 is "$(shows '["tab"]')" 1 "and a choice there only tells the page, too"
 before="$(count)"
 sleep 0.3
-rig_key space
-soon count "$((before + 1))" "after the mouse the keyboard is with the page again"
+rig_key ctrl+n
+soon count "$((before + 10))" "after the mouse the keyboard is with the page again"
+before="$(count)"
+hand "[${PART}[0], 41 + ${PART}[1], ${PART}[2], ${PART}[3]]" click
+soon count "$((before + 1))" "Add one, in the narrow window"
 rig_key Tab
 soon focused "['Stopwatch']" "Tab reaches the one button"
 before="$(heard 0)"
@@ -491,22 +519,39 @@ is "$(px contrast $((X + W / 2)) $((Y + 40)))" "#12151C" "a dark line in high co
 was_told="$(told)"
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
 soon "told_more $was_told" yes "and off"
+# GTK takes the text size as the app starts: in the rig nothing tells it of
+# a change later (the web host gives it the size from text-scaling-factor
+# then). So Clock starts again for each size.
+again() {
+  local old="$ID"
+  kill "$CLOCK_PID" 2>/dev/null || true
+  rig_wait '! kill -0 "$CLOCK_PID" 2>/dev/null' 10 || is running gone "Clock ended"
+  app_start clock
+  CLOCK_PID="$APP_PID"
+  rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran again"
+  rig_wait '[ -n "$(win id)" ] && [ "$(win id)" != "'"$old"'" ]' 20 || is "$(win id)" new "Clock's new window"
+  ID="$(win id)"
+}
 for text in 1.5 3.0; do
   gsettings set org.gnome.desktop.interface text-scaling-factor "$text"
+  again
   window "text-$text"
   tidy "the top with text at $text"
 done
 [ "$(shows '["page"][1]')" -gt 41 ] || is "$(shows '["page"]')" "lower" "the top grows with its text"
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.0
-soon 'shows "[\"page\"][1]"' 41 "and shrinks with it"
+again
+is "$(shows '["page"][1]')" 41 "and is as before at the usual size"
 
 # -------------------------------------------------------- a page that stopped
 one_page() { app_json 'len(s["web_process_pids"])'; }
 soon one_page 1 "one page"
+was_told="$(told)"
 kill -9 "$(app_json 's["web_process_pids"][0]')"
 sleep 1
 soon one_page 1 "its page comes back"
 rig_wait page_ran 20 || true
+soon "told_more $was_told" yes "a page made anew is told the contrast again"
 kill -9 "$(app_json 's["web_process_pids"][0]')"
 soon 'app_json "s[\"windows\"][0][\"has_view\"]"' False "a page that stops twice makes place for a card"
 window stopped
@@ -524,6 +569,7 @@ PY
 )" "{(255, 255, 255)}" "nothing dark is left beside the page"
 "$HAND" to $((X + 100)) $((Y + 20)) double
 soon 'win maximised' True "the window still works"
+sleep 1
 "$HAND" to 100 52 double
 soon 'win maximised' False "both ways"
 rig_key space

@@ -25,7 +25,8 @@
 //!
 //! The keyboard reaches the top from the page by Tab, and goes back by Tab or
 //! Esc. A shortcut pressed in the top (a key with Ctrl, as Ctrl+N) is the
-//! page's: the page gets it, and the keyboard with it.
+//! page's: the page gets it, and the keyboard with it. WebKit's own text view
+//! inside the page is kept out of the way (see `keep_out_of_tab_order`).
 
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
@@ -577,23 +578,41 @@ fn page_below(handle: &gtk4::WindowHandle) -> Option<gtk4::Widget> {
 
 /// Keys the top has no use for are the page's. Esc gives it the keyboard
 /// back; a shortcut (a key with Ctrl, as Ctrl+N for a new alarm) goes to the
-/// page as if it had been pressed there, and the keyboard with it. Tab, the
-/// arrows, Space and Enter stay the top's, and so does every key while the
-/// menu of the one button is open.
+/// page as if it had been pressed there, and the keyboard with it. Tab and
+/// Shift+Tab go through the top, and off either end into the page with the
+/// key, so that the page's first part (or, going back, its last) gets the
+/// keyboard. The arrows, Space and Enter stay the top's, and so does every
+/// key while the menu of the one button is open. When what is below can't
+/// take the keyboard (the card of a page that stopped), GTK moves it, as in
+/// any window.
 fn pass_keys_on(row: &Row, folded: &gtk4::MenuButton, handle: &gtk4::WindowHandle) {
     let keys = gtk4::EventControllerKey::new();
-    let (folded, handle) = (folded.downgrade(), handle.downgrade());
+    let (top, folded, handle) = (row.downgrade(), folded.downgrade(), handle.downgrade());
     keys.connect_key_pressed(move |keys, key, _, state| {
         let held = state & gtk4::accelerator_get_default_mod_mask();
+        let tab = [gdk::Key::Tab, gdk::Key::ISO_Left_Tab, gdk::Key::KP_Tab].contains(&key);
         let leave = key == gdk::Key::Escape && held.is_empty();
-        let shortcut = held.contains(gdk::ModifierType::CONTROL_MASK)
-            && ![gdk::Key::Tab, gdk::Key::ISO_Left_Tab, gdk::Key::KP_Tab].contains(&key);
+        let shortcut = held.contains(gdk::ModifierType::CONTROL_MASK) && !tab;
+        let step = tab && held.difference(gdk::ModifierType::SHIFT_MASK).is_empty();
         let menu_open = folded.upgrade().is_some_and(|f| f.is_active());
-        let page = handle.upgrade().as_ref().and_then(page_below);
-        match page {
-            Some(page) if (leave || shortcut) && !menu_open => {
-                page.grab_focus();
-                if shortcut {
+        if menu_open || !(leave || shortcut || step) {
+            return glib::Propagation::Proceed;
+        }
+        if step {
+            let back =
+                key == gdk::Key::ISO_Left_Tab || held.contains(gdk::ModifierType::SHIFT_MASK);
+            let way = if back {
+                gtk4::DirectionType::TabBackward
+            } else {
+                gtk4::DirectionType::TabForward
+            };
+            if top.upgrade().is_some_and(|t| t.child_focus(way)) {
+                return glib::Propagation::Stop;
+            }
+        }
+        match handle.upgrade().as_ref().and_then(page_below) {
+            Some(page) if page.grab_focus() => {
+                if !leave {
                     keys.forward(&page);
                 }
                 glib::Propagation::Stop
@@ -602,6 +621,25 @@ fn pass_keys_on(row: &Row, folded: &gtk4::MenuButton, handle: &gtk4::WindowHandl
         }
     });
     row.add_controller(keys);
+}
+
+/// WebKit keeps a text view of GTK's inside each web view, 0 px big, to
+/// read the key bindings it borrows from GTK. It could take the keyboard:
+/// Tab off the page's last part went there and stayed (Tab types into it),
+/// and never reached the top. It is kept out of the Tab order; WebKit hands
+/// it keys itself, wherever the keyboard is.
+fn keep_out_of_tab_order(page: &gtk4::Widget) {
+    if !page.is::<webkit6::WebView>() {
+        return;
+    }
+    let mut child = page.first_child();
+    while let Some(c) = child {
+        if c.is::<gtk4::TextView>() || c.is::<gtk4::Text>() {
+            c.set_focusable(false);
+            c.set_can_focus(false);
+        }
+        child = c.next_sibling();
+    }
 }
 
 /// A window's own top, and the place for the page below it.
@@ -763,6 +801,7 @@ impl Top {
         if let Some(page) = page {
             page.set_vexpand(true);
             page.set_size_request(-1, LEAST_PAGE);
+            keep_out_of_tab_order(page);
             self.all.append(page);
         }
     }
