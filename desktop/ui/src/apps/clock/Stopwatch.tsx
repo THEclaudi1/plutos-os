@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { ClockPress } from "../../gen/apps/ClockPress";
 import { Button } from "../../lib/components/Button";
-import { MAX_LAPS, watchText } from "./entry";
+import { watchText } from "./entry";
 import { Figures, Page, RowText, useNext, Words } from "./parts";
 import type { Clock } from "./state";
 
@@ -21,7 +21,8 @@ export function Stopwatch({ clock }: { clock: Clock }) {
     else if (was.runs && !runs) clock.speak(`Stopped at ${watchText(elapsed_ms)}`);
   }, [runs, laps.length]);
 
-  const press = (what: ClockPress, then?: () => void) => clock.ask("stopwatch", { call: "clock_stopwatch", args: { press: what } }, then);
+  const press = (what: ClockPress, then?: (reply: unknown, move: (to: string) => void) => void) =>
+    clock.ask("stopwatch", { call: "clock_stopwatch", args: { press: what } }, then);
   const rest = elapsed - laps.reduce((sum, ms) => sum + ms, 0);
   return (
     <Page
@@ -33,12 +34,12 @@ export function Stopwatch({ clock }: { clock: Clock }) {
               {runs ? "Stop" : "Start"}
             </Button>
             {runs ? (
-              <Button busy={laps.length >= MAX_LAPS} data-pap-key="clock.stopwatch.lap" onClick={() => press("lap")}>
+              <Button data-pap-key="clock.stopwatch.lap" onClick={() => press("lap")}>
                 Lap
               </Button>
             ) : (
               elapsed > 0 && (
-                <Button data-pap-key="clock.stopwatch.reset" onClick={() => press("reset", () => clock.focus("start"))}>
+                <Button data-pap-key="clock.stopwatch.reset" onClick={() => press("reset", (_, move) => move("start"))}>
                   Reset
                 </Button>
               )

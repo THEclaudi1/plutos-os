@@ -15,12 +15,22 @@ function Sentence({ clock }: { clock: Clock }) {
   const [trying, setTrying] = useState(false);
   const gone = ringer === "gone";
   const state = gone ? "gone" : warn ? "warning" : "fine";
-  // It changes with every minute, so it is read out only when it becomes another kind of sentence.
+  // It changes with every minute, so it is read out only when it becomes another kind of sentence,
+  // and after "Try again" whatever it says.
   const [was, setWas] = useState("fine");
   useEffect(() => {
-    if (ringer === "asked" || state === was) return;
-    setWas(state);
-    clock.speak(sentence);
+    if (ringer === "asked") {
+      setWas((w) => (w === "gone" ? "asked" : w));
+      return;
+    }
+    if (state !== was) {
+      setWas(state);
+      clock.speak(sentence);
+    }
+    if (!trying) return;
+    setTrying(false);
+    // Its button is gone, and with it the keyboard.
+    if (!gone && document.activeElement === document.body) clock.focus("line");
   }, [ringer, state]);
   return (
     <div class="sentence">

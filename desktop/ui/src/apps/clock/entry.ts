@@ -5,7 +5,6 @@
 export const MAX_SENTENCE = 200;
 export const MAX_NAME = 60;
 export const MAX_TIMER_S = 24 * 60 * 60;
-export const MAX_LAPS = 99;
 
 /** In the order of their bits. */
 export const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

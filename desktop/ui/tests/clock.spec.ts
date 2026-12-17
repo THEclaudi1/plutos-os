@@ -2,7 +2,7 @@
 // the box an alarm or a timer is made in, and the line at the bottom. The host is the pretend one in
 // src/lib/mock-appbridge.ts. axe, contrast and motion are in a11y.spec.ts, the assistant's verbs in
 // pap-apps.spec.ts.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { inHour, leftText, readDays, readTime, step, timeText, watchText } from "../src/apps/clock/entry";
 import type { AppCall } from "../src/gen/apps/AppCall";
 import type { ClockView } from "../src/gen/apps/ClockView";
@@ -27,6 +27,14 @@ async function asked(page: Page, call: AppCall["call"]) {
   return (await appCalls(page)).filter((c) => c.call === call).map((c) => ("args" in c ? c.args : null));
 }
 
+/** Whether all of it is in sight: inside the window, and inside what scrolls. */
+const inSight = (target: Locator) =>
+  target.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const view = el.closest(".shown")?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+    return r.top >= Math.max(0, view.top) - 0.5 && r.bottom <= Math.min(innerHeight, view.bottom) + 0.5;
+  });
+
 /** From now on the answer to a call comes after the event with what it changed, not before it. */
 const answerLate = (page: Page) =>
   page.evaluate(() => {
@@ -35,19 +43,35 @@ const answerLate = (page: Page) =>
     }
   });
 
-/** The names of what Tab reaches from here on, in its order. */
-async function tabOrder(page: Page): Promise<string[]> {
-  const names: string[] = [];
+/** What Tab reaches from here on, in its order: its name, and how far the window, or what scrolls,
+ * cuts into the ring around it. */
+async function tabThrough(page: Page) {
+  const stops: { name: string; cut: number }[] = [];
   for (;;) {
     await page.keyboard.press("Tab");
-    const name = await page.evaluate(() => {
+    const stop = await page.evaluate(async () => {
+      // What scrolls has a frame to bring the ring into sight.
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const el = document.activeElement;
-      return !el || el === document.body ? null : (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+      if (!el || el === document.body) return null;
+      const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+      // The line at the bottom has the ring around all of it.
+      const ringed = (el.matches("input") && el.closest(".ask")) || el;
+      const { outlineStyle, outlineWidth, outlineOffset, boxShadow } = getComputedStyle(ringed);
+      // A field's ring is its border, which is inside it.
+      const border = /\binset$/.test(boxShadow);
+      if (outlineStyle === "none" && !border) return { name, cut: Infinity };
+      const by = border ? 0 : Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+      const r = ringed.getBoundingClientRect();
+      const within = ringed.parentElement!.closest(".shown")?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
+      const cut = Math.max(within.left - r.left, within.top - r.top, r.right - within.right, r.bottom - within.bottom) + by;
+      return { name, cut: Math.max(0, Math.round(cut * 10) / 10) };
     });
-    if (name === null || names.includes(name)) return names;
-    names.push(name);
+    if (!stop || stops.some((s) => s.name === stop.name)) return stops;
+    stops.push(stop);
   }
 }
+const tabOrder = async (page: Page) => (await tabThrough(page)).map((stop) => stop.name);
 
 // ---- how it looks ---------------------------------------------------------------------------
 
@@ -81,8 +105,45 @@ test("golden: stopwatch and world clock", async ({ page }) => {
 
 // ---- the keyboard ---------------------------------------------------------------------------
 
+test("Clock opens with the keyboard in its line, where a ring shows once Tab is used", async ({ page }) => {
+  await open(page);
+  const ask = page.locator(".ask");
+  await expect(line(page)).toBeFocused();
+  await expect(ask).toHaveCSS("outline-style", "none");
+  await page.keyboard.press("Shift+Tab");
+  await expect(button(page, "New timer")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(line(page)).toBeFocused();
+  await expect(ask).toHaveCSS("outline-style", "solid");
+  await line(page).click();
+  await expect(ask).toHaveCSS("outline-style", "none");
+  await page.keyboard.type("10 minutes for tea");
+  await page.keyboard.press("Enter");
+  await expect(button(page, "Pause tea")).toBeVisible();
+});
+
+test("a field with a border has 2 px of blue while it has the keyboard, also after a click", async ({ page }) => {
+  await open(page);
+  await button(page, "New alarm").click();
+  const name = field(page, "Name");
+  const blue = tokenRgb("brand");
+  await expect(name).toHaveCSS("box-shadow", "none");
+  const at = await name.boundingBox();
+  await name.click();
+  for (const how of ["a click", "Tab"]) {
+    await expect(name, how).toBeFocused();
+    await expect(name, how).toHaveCSS("border-top", `1px solid ${blue}`);
+    await expect(name, how).toHaveCSS("box-shadow", `${blue} 0px 0px 0px 1px inset`);
+    await expect(name, how).toHaveCSS("outline-style", "none");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+  }
+  expect(await name.boundingBox()).toEqual(at);
+});
+
 test("the keyboard reaches everything, in reading order", async ({ page }) => {
   await open(page);
+  await page.getByRole("heading", { name: "Alarms" }).focus();
   expect(await tabOrder(page)).toEqual([
     "Pause Rice",
     "Stop Rice",
@@ -167,6 +228,41 @@ test("Esc closes the box and changes nothing, wherever the keyboard is", async (
   expect(await asked(page, "clock_set_alarm")).toEqual([]);
 });
 
+test("the ring around what has the keyboard is never cut off", async ({ page }) => {
+  // More laps than fit, so that the list of them has the keyboard too.
+  const stopwatch = { runs: false, elapsed_ms: 990_000, laps: Array.from({ length: 99 }, () => 10_000) };
+  for (const size of [
+    { width: 560, height: 664 },
+    { width: 280, height: 332 },
+  ]) {
+    await open(page, clockWith({ stopwatch }), { size });
+    for (const item of ["view.stopwatch", "view.world", "view.alarms", "file.new_timer"]) {
+      await menu(page, item);
+      const stops = await tabThrough(page);
+      expect(stops.length, item).toBeGreaterThan(2);
+      expect(stops.filter((s) => s.cut > 0), `${item} in ${size.width} px`).toEqual([]);
+    }
+  }
+});
+
+test("a box opens in sight with its buttons, also low in the list", async ({ page }) => {
+  await open(page);
+  for (const [name, go] of [
+    ["New alarm", "Save"],
+    ["New timer", "Start"],
+  ] as const) {
+    await button(page, name).click();
+    await expect(field(page, name === "New alarm" ? "Time" : "Minutes")).toBeFocused();
+    await expect.poll(() => inSight(button(page, go)), name).toBe(true);
+    await page.keyboard.press("Escape");
+  }
+  await open(page, clockWith(), { size: { width: 560, height: 480 } });
+  await button(page, "17:00 Water the plants Monday and Thursday").click();
+  await expect(field(page, "Time")).toBeFocused();
+  await expect.poll(() => inSight(button(page, "Save"))).toBe(true);
+  await expect.poll(() => inSight(field(page, "Time"))).toBe(true);
+});
+
 // ---- alarms ---------------------------------------------------------------------------------
 
 test("a time is typed, or changed with the arrow keys", async ({ page }) => {
@@ -228,7 +324,7 @@ test("the box says that an alarm without days rings once, and when the ringer kn
   await open(page);
   await button(page, "13:45 Call the bank Tomorrow").click();
   await expect(box(page)).toContainText("Rings once, tomorrow.");
-  await expect(box(page)).toContainText("Rings while you’re signed in, even when the screen is locked.");
+  await expect(box(page)).toContainText("Rings while you're signed in, even when the screen is locked.");
   await button(page, "Monday").click();
   await expect(box(page)).not.toContainText("Rings once");
   await button(page, "Monday").click();
@@ -238,6 +334,23 @@ test("the box says that an alarm without days rings once, and when the ringer kn
   await expect(box(page)).toContainText("Rings once, on Friday 25 December.");
   await button(page, "Hear it").click();
   expect(await asked(page, "clock_hear")).toHaveLength(1);
+});
+
+test("a one-time alarm's day is named only while its time stays, as another time may ring on another day", async ({ page }) => {
+  const { view } = clockWith();
+  const today = { ...view.alarms[2]!, hour: 22, minute: 30, time: "22:30", when: "Today", date: "Today" };
+  await open(page, clockWith({ alarms: [view.alarms[0]!, view.alarms[1]!, view.alarms[3]!, today] }));
+  await button(page, "22:30 Call the bank Today").click();
+  await expect(box(page)).toContainText("Rings once, today.");
+  await field(page, "Time").fill("7:00");
+  await expect(box(page)).toContainText("Rings once.");
+  await expect(box(page)).not.toContainText("today");
+  await field(page, "Time").fill("22:30");
+  await expect(box(page)).toContainText("Rings once, today.");
+  await field(page, "Time").fill("7:00");
+  await page.keyboard.press("Enter");
+  // It is 21:48, so the ringer gives it the next 7:00.
+  await expect(button(page, "7:00 Call the bank Tomorrow")).toBeFocused();
 });
 
 test("an alarm that is off rings again when it gets another time", async ({ page }) => {
@@ -362,9 +475,51 @@ test("what can't come back any more says so where it was", async ({ page }) => {
   await setReply(page, "clock_put_back", { err: "That one isn't there any more." });
   await button(page, "Undo: Wake up, Deleted").click();
   await expect(items(page, "Alarms").first()).toContainText("That one isn't there any more.");
-  // It stands there until something else is done.
+  // It stands there until the next change.
   await button(page, "New timer").click();
+  await expect(items(page, "Alarms")).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await page.getByRole("switch", { name: "8:30 Yoga" }).click();
   await expect(items(page, "Alarms")).toHaveCount(3);
+});
+
+test("Undo stays when something is opened, as the second click of a double click on Delete does", async ({ page }) => {
+  await open(page);
+  await button(page, "8:30 Yoga Saturday and Sunday").click();
+  await button(page, "Delete").click();
+  const undo = button(page, "Undo: Yoga, Deleted");
+  await expect(undo).toBeFocused();
+  await button(page, "New timer").click();
+  await expect(undo).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "13:45 Call the bank Tomorrow").click();
+  await expect(undo).toBeVisible();
+  await menu(page, "view.world");
+  await menu(page, "view.alarms");
+  await expect(undo).toBeVisible();
+});
+
+test("a late answer closes only the box that asked, and leaves the keyboard where the person is", async ({ page }) => {
+  await open(page);
+  const late = (call: string) => page.evaluate((call) => void (window.__mockApp!.delays[call] = 500), call);
+  await late("clock_set_alarm");
+  await button(page, "7:00 Wake up Weekdays").click();
+  await field(page, "Name").fill("Early");
+  await button(page, "Save").click();
+  await page.keyboard.press("Escape");
+  await button(page, "8:30 Yoga Saturday and Sunday").click();
+  await expect(field(page, "Time")).toBeFocused();
+  await expect.poll(async () => (await asked(page, "clock_set_alarm")).length).toBe(1);
+  await page.waitForTimeout(700);
+  await expect(field(page, "Name")).toHaveValue("Yoga");
+  await expect(field(page, "Time")).toBeFocused();
+
+  await late("clock_delete_alarm");
+  await button(page, "Delete").click();
+  await button(page, "Pause Rice").click();
+  await expect(button(page, "Undo: Yoga, Deleted")).toBeVisible();
+  await expect(box(page)).toHaveCount(0);
+  await expect(button(page, "Resume Rice")).toBeFocused();
 });
 
 test("an open alarm follows what another window does, but for what was typed here", async ({ page }) => {
@@ -463,6 +618,11 @@ test("a new timer has a length that is chosen, or any up to a day, and a name", 
   await expect(words(page)).toHaveText("How long? Type it or choose one.");
   expect(await asked(page, "clock_start_timer")).toEqual([]);
 
+  // Down from more than is offered goes one down, and the new length is said.
+  await minutes.fill("90");
+  await page.keyboard.press("ArrowDown");
+  await expect(minutes).toHaveValue("89");
+  await expect(page.getByRole("status")).toHaveText("89 minutes");
   await minutes.fill("3");
   await field(page, "Seconds").focus();
   await page.keyboard.press("ArrowUp");
@@ -495,9 +655,27 @@ test("without the ringer the alarms can be read but not changed, and what is typ
 
   await button(page, "Try again").click();
   await expect(button(page, "Try again")).toHaveCount(0);
+  await expect(page.locator(".sentence")).toContainText("Next alarm in");
   expect(await asked(page, "clock_try_again")).toHaveLength(1);
   await page.getByRole("switch", { name: "7:00 Wake up" }).click();
   expect(await asked(page, "clock_switch_alarm")).toEqual([{ id: 1, on: false }]);
+});
+
+test("Try again is heard when the ringer still isn't there, and gives the keyboard to the line when it is", async ({ page }) => {
+  await open(page, { ...clockWith({ ringer: "gone", sentence: GONE, timers: [] }), back: false });
+  const again = button(page, "Try again");
+  const status = page.getByRole("status");
+  await expect(status).toHaveText(GONE);
+  await status.locator("span").evaluate((el) => el.setAttribute("data-heard", ""));
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await expect(status.locator("span:not([data-heard])")).toHaveText(GONE);
+  await expect(again).toBeFocused();
+  await page.evaluate(() => void (window.__mockApp!.clock!.back = true));
+  await page.keyboard.press("Enter");
+  await expect(again).toHaveCount(0);
+  await expect(line(page)).toBeFocused();
+  await expect(status).toHaveText("Next alarm in 9 hours 12 minutes. Keep the lid open.");
 });
 
 test("what is open when the ringer goes stays as it was typed", async ({ page }) => {
@@ -571,7 +749,7 @@ test("the stopwatch counts on from the host, with the lap that runs first", asyn
   expect((await asked(page, "clock_stopwatch")).map((a) => (a as { press: string }).press)).toEqual(["lap", "stop", "start", "stop", "reset"]);
 });
 
-test("after 99 laps there is no other, and the keyboard scrolls through them", async ({ page }) => {
+test("the 100th lap is refused in the host's words, and the keyboard scrolls through the laps", async ({ page }) => {
   await open(page, clockWith({ stopwatch: { runs: false, elapsed_ms: 990_000, laps: Array.from({ length: 99 }, () => 10_000) } }));
   await menu(page, "view.stopwatch");
   await expect(items(page, "Laps")).toHaveCount(100);
@@ -581,7 +759,9 @@ test("after 99 laps there is no other, and the keyboard scrolls through them", a
   await page.keyboard.press("End");
   await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
   await button(page, "Start").click();
-  await expect(button(page, "Lap")).toHaveAttribute("aria-disabled", "true");
+  await button(page, "Lap").click();
+  await expect(words(page)).toHaveText("That's 99 laps, the most Clock can keep.");
+  await expect(items(page, "Laps")).toHaveCount(100);
 });
 
 // ---- the world clock --------------------------------------------------------------------------
@@ -646,6 +826,95 @@ test("only the answer for what is typed now counts", async ({ page }) => {
   await wait(0);
   await page.keyboard.type("Atlantis");
   await expect(words(page)).toHaveText("No city by that name.");
+  // It stays while the answer to the next key is on its way, and goes with one that finds a city.
+  await wait(300);
+  await page.keyboard.type("x");
+  await page.waitForTimeout(100);
+  expect(await words(page).isVisible()).toBe(true);
+  await wait(0);
+  await search(page).fill("Li");
+  // Lisbon was added above.
+  await expect(page.getByRole("option")).toHaveText(["Lisbon Portugal, in your list already", "Lima Peru"]);
+  await expect(words(page)).toHaveCount(0);
+});
+
+test("a city is added while the host still writes down another, and what it couldn't save is said where it was asked", async ({ page }) => {
+  const NOT_SAVED = "Plutos couldn't save that. The disk may be full.";
+  await open(page);
+  await menu(page, "view.world");
+  await page.evaluate(() => void (window.__mockApp!.delays.clock_add_city = 2000));
+  const found = page.getByRole("option");
+  await search(page).focus();
+  await page.keyboard.type("Lis");
+  await expect(found).toHaveText(["Lisbon Portugal"]);
+  await page.keyboard.press("Enter");
+  await search(page).fill("Lim");
+  await expect(found).toHaveText(["Lima Peru"]);
+  await page.keyboard.press("Enter");
+  // Neither answer is there yet.
+  expect(await asked(page, "clock_add_city")).toEqual([
+    { id: 15, at: null },
+    { id: 16, at: null },
+  ]);
+  expect(await page.locator(".added").count()).toBe(0);
+  // What is typed when they come stays.
+  await search(page).fill("Lo");
+  await expect(items(page, "Cities").last()).toHaveClass(/added/);
+  await expect(page.getByRole("status")).toHaveText("Added: Lima, 21:48, The same time as you");
+  await expect(search(page)).toHaveValue("Lo");
+  await expect(items(page, "Cities")).toHaveCount(5);
+
+  await setReply(page, "clock_add_city", { err: NOT_SAVED });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".foot").getByRole("alert")).toHaveText(NOT_SAVED);
+  await tell(page, await page.evaluate(() => window.__mockApp!.clock!.view));
+  await expect(search(page)).toHaveValue("Lo");
+  await expect(search(page)).toBeFocused();
+
+  await setReply(page, "clock_remove_city", { err: NOT_SAVED });
+  await button(page, "Remove London").focus();
+  await page.keyboard.press("Enter");
+  await expect(items(page, "Cities").first().getByRole("alert")).toHaveText(NOT_SAVED);
+  await expect(button(page, "Remove London")).toBeFocused();
+  await expect(items(page, "Cities")).toHaveCount(5);
+});
+
+test("the 31st city is refused in the host's words", async ({ page }) => {
+  const cities = Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, name: `Town ${i + 1}`, time: "21:48", apart: "The same time as you" }));
+  await open(page, clockWith({ cities }));
+  await menu(page, "view.world");
+  await search(page).focus();
+  await page.keyboard.type("Lis");
+  await expect(page.getByRole("option")).toHaveText(["Lisbon Portugal"]);
+  await page.keyboard.press("Enter");
+  await expect(words(page)).toHaveText("That's 30 cities, the most Clock can keep. Remove one first.");
+  await expect(search(page)).toHaveValue("Lis");
+  await expect(items(page, "Cities")).toHaveCount(30);
+});
+
+test("a city whose time this computer doesn't know has a dash where its time would be", async ({ page }) => {
+  const NO_ZONE = "This computer doesn't know the time there.";
+  await open(page);
+  await menu(page, "view.world");
+  // The host tells the new city before its answer comes.
+  await page.evaluate(() => {
+    window.__mockApp!.replies.clock_add_city = null;
+    window.__mockApp!.delays.clock_add_city = 300;
+  });
+  await search(page).focus();
+  await page.keyboard.type("Lim");
+  await expect(page.getByRole("option")).toHaveText(["Lima Peru"]);
+  await page.keyboard.press("Enter");
+  const { view } = clockWith();
+  await tell(page, { ...view, cities: [...view.cities, { id: 16, name: "Lima", time: "", apart: NO_ZONE }] });
+  const lima = items(page, "Cities").last();
+  await expect(lima).toHaveClass(/added/);
+  await expect(page.getByRole("status")).toHaveText(`Added: Lima, ${NO_ZONE}`);
+  await expect(lima.locator(".row-time")).toHaveText("—");
+  await expect(lima.locator(".row-time > span")).toHaveAttribute("aria-hidden", "true");
+  const left = (row: Locator) => row.locator(".row-name").evaluate((el) => el.getBoundingClientRect().left);
+  expect(await left(lima)).toBe(await left(items(page, "Cities").first()));
 });
 
 // ---- what is kept, and how pages are reached --------------------------------------------------
@@ -683,6 +952,7 @@ test("nothing is lost when the app was hidden", async ({ page }) => {
 
   await open(page, clockWith(), { replies: { app_ready: { state, launch: { alarm: null } } } });
   await expect(search(page)).toHaveValue("Lim");
+  await expect(search(page)).toBeFocused();
   expect(await asked(page, "app_set_tab")).toEqual([{ tab: 2 }]);
   await menu(page, "view.alarms");
   await expect(field(page, "Time")).toHaveValue("9:4");
@@ -704,6 +974,52 @@ test("the window opens on the alarm it was asked for", async ({ page }) => {
   await page.keyboard.press("Escape");
   await emitApp(page, { event: "open_alarm", data: { id: 99 } });
   await expect(words(page)).toHaveText("That alarm isn't there any more.");
+  // With a box open, where the line is gone, it is said in the box.
+  await button(page, "New alarm").click();
+  await emitApp(page, { event: "open_alarm", data: { id: 98 } });
+  await expect(box(page).getByRole("alert")).toHaveText("That alarm isn't there any more.");
+});
+
+test("the alarm the window was asked for opens once the ringer is there, also after it was gone", async ({ page }) => {
+  const stopwatch = JSON.stringify({ shape: 1, page: 1, line: "", box: null, city: "" });
+  await open(page, clockWith({ ringer: "asked", sentence: "" }), { replies: { app_ready: { state: stopwatch, launch: { alarm: 3 } } } });
+  // Its page shows at once, its box once the ringer has said which alarms there are.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alarms");
+  await expect(box(page)).toHaveCount(0);
+  const { view } = clockWith();
+  await tell(page, { ...view, ringer: "gone", sentence: GONE, warn: true });
+  await expect(page.locator(".sentence")).toContainText(GONE);
+  await expect(box(page)).toHaveCount(0);
+  // Another one asked for meanwhile is the one that opens.
+  await menu(page, "view.world");
+  await emitApp(page, { event: "open_alarm", data: { id: 1 } });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alarms");
+  await expect(box(page)).toHaveCount(0);
+  await tell(page, view);
+  await expect(field(page, "Name")).toHaveValue("Wake up");
+  await expect(field(page, "Time")).toBeFocused();
+});
+
+test("high contrast comes from the host, as the system's setting doesn't reach the page", async ({ page }) => {
+  await open(page);
+  const html = page.locator("html");
+  const quiet = page.locator(".row-more").first();
+  await expect(html).not.toHaveAttribute("data-hc");
+  await expect(quiet).toHaveCSS("color", tokenRgb("quiet"));
+  await emitApp(page, { event: "contrast", data: { high: true } });
+  await expect(html).toHaveAttribute("data-hc", "");
+  await expect(quiet).toHaveCSS("color", tokenRgb("ink"));
+  await emitApp(page, { event: "contrast", data: { high: false } });
+  await expect(html).not.toHaveAttribute("data-hc");
+});
+
+test("a name in a right-to-left script reads from the right, where it is shown", async ({ page }) => {
+  const { view } = clockWith();
+  const name = "منبه الصباح";
+  await open(page, clockWith({ alarms: view.alarms.map((a, i) => (i === 0 ? { ...a, name } : a)), timers: view.timers.map((t) => ({ ...t, name })) }));
+  await expect(items(page, "Alarms").first().locator(".row-name")).toHaveCSS("direction", "rtl");
+  await expect(items(page, "Timers").first().locator(".row-name")).toHaveCSS("direction", "rtl");
+  await expect(items(page, "Alarms").nth(1).locator(".row-name")).toHaveCSS("direction", "ltr");
 });
 
 // ---- outside text, and room --------------------------------------------------------------------
@@ -742,9 +1058,11 @@ const cutOff = (page: Page) =>
     const out: string[] = [];
     for (const el of document.querySelectorAll<HTMLElement>("main *:not(svg, svg *, .bar *, .sr-only, .sr-only *)")) {
       if (el.getClientRects().length === 0) continue;
-      const { left, right } = el.getBoundingClientRect();
+      const { left, right, top, bottom } = el.getBoundingClientRect();
       const what = `${el.tagName} ${el.className} "${(el.textContent || (el as HTMLInputElement).placeholder || "").slice(0, 30)}"`;
       if (left < 0 || right > wide + 0.5) out.push(`${what} is from ${left} to ${right} in ${wide}`);
+      // What scrolls may be out of sight; what doesn't, mustn't.
+      if (!el.closest(".shown") && (top < -0.5 || bottom > innerHeight + 0.5)) out.push(`${what} is from y ${top} to ${bottom} in ${innerHeight}`);
       if (!(el instanceof HTMLInputElement)) {
         if (el.scrollWidth > el.clientWidth + 1) out.push(`${what} needs ${el.scrollWidth}, has ${el.clientWidth}`);
         continue;
@@ -783,6 +1101,8 @@ for (const { how, size, scale } of [
     await expect(words(page)).toBeVisible();
     expect(await cutOff(page)).toEqual([]);
     await items(page, "Alarms").first().getByRole("button").click();
+    await expect(field(page, "Time")).toBeFocused();
+    await expect.poll(() => inSight(field(page, "Time"))).toBe(true);
     await field(page, "Name").fill("Early");
     await expect(button(page, "Cancel")).toBeVisible();
     expect(await cutOff(page)).toEqual([]);

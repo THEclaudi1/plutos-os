@@ -11,7 +11,7 @@ import { type Clock, withGone } from "./state";
 function CityRow({ clock, city }: { clock: Clock; city: ClockCity }) {
   const { id, name, time, apart } = city;
   const at = `city-${id}`;
-  const { row, added } = useAdded(clock, "city", id, `${name}, ${time}, ${apart}`);
+  const { row, added } = useAdded(clock, "city", id, [name, time, apart].filter(Boolean).join(", "));
   const call = { call: "clock_remove_city", args: { id } } as const;
   const remove = () => {
     const place = clock.view.cities.indexOf(city);
@@ -40,17 +40,28 @@ function AddCity({ clock }: { clock: Clock }) {
   const [found, setFound] = useState<{ text: string; cities: ClockFound[] }>({ text: "", cities: [] });
   const [chosen, setChosen] = useState(0);
   const [here, setHere] = useState(false);
+  /** The last answer found nothing: that is said until one finds something, not at each key. */
+  const [none, setNone] = useState(false);
   /** Enter was pressed before the answer was there. */
   const enter = useRef(false);
   const list = useRef<HTMLUListElement>(null);
 
   const has = (city: ClockFound) => clock.view.cities.some((c) => c.id === city.id);
+  // The answer comes once the host has written its file, which can take seconds: another city can be
+  // found and added meanwhile, and what is typed by then stays.
   const add = (city: ClockFound | undefined) => {
     if (!city || has(city)) return;
-    clock.ask("city", { call: "clock_add_city", args: { id: city.id, at: null } }, () => {
-      clock.keep({ city: "" });
-      clock.added("city", city.id);
-    });
+    const typed = clock.kept.city;
+    const call = { call: "clock_add_city", args: { id: city.id, at: null } } as const;
+    clock.ask(
+      "city",
+      call,
+      () => {
+        clock.keep((k) => (k.city === typed ? { city: "" } : {}));
+        clock.added("city", city.id);
+      },
+      `city-add-${city.id}`,
+    );
   };
 
   useEffect(() => {
@@ -58,6 +69,7 @@ function AddCity({ clock }: { clock: Clock }) {
     const answer = (cities: ClockFound[]) => {
       if (!latest) return;
       setFound({ text, cities });
+      setNone(text !== "" && cities.length === 0);
       setChosen(0);
       if (enter.current) add(cities[0]);
       enter.current = false;
@@ -102,7 +114,7 @@ function AddCity({ clock }: { clock: Clock }) {
               onMouseMove={() => setChosen(i)}
               onClick={() => add(city)}
             >
-              {city.name} <span>{has(city) ? `${city.country}, in your list already` : city.country}</span>
+              <bdi>{city.name}</bdi> <span>{has(city) ? `${city.country}, in your list already` : city.country}</span>
             </li>
           ))}
         </ul>
@@ -137,7 +149,7 @@ function AddCity({ clock }: { clock: Clock }) {
           onKeyDown={onKeyDown}
         />
       </div>
-      <Words clock={clock} at="city" words={text !== "" && found.text === text && cities.length === 0 ? "No city by that name." : undefined} />
+      <Words clock={clock} at="city" words={none && text !== "" ? "No city by that name." : undefined} />
     </>
   );
 }
