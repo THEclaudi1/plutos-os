@@ -4864,6 +4864,12 @@ async fn handle(
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             layer::set_input_rects(&w, &rects);
+            // Now it is known where the card is: banners there already go below it.
+            if surface == Surface::Ringing
+                && let Some(host) = &host
+            {
+                host.ring_move_banners();
+            }
             Ok(json!(true))
         }
         Call::SurfaceSetProtectedRects { rects } => {

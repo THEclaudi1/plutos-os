@@ -9,7 +9,7 @@
 //!   at the screen (presenting, a slideshow).
 //! - **The same place** is where the restart toast and the assistant's bar go. The toast waits, and
 //!   the card goes below the bar. Banners go below the card where a small screen has no room beside
-//!   it.
+//!   it, also those that were there first, and back up when it closes.
 //! - **It never takes the keyboard.** Super+P puts it on the card, and Super+P or Esc (seen here
 //!   first, in case the page is stuck) gives it back.
 //! - **Dark screens come on** when something begins to ring (`services::idle`).
@@ -178,6 +178,24 @@ impl Host {
         at.y as i32 - screen.y() + card.y + card.height as i32
     }
 
+    /// Puts banners that are there already where [`Host::ring_above`] says. That needs the card on
+    /// the screen and its page's word on where the card is, so this is called when each of those
+    /// comes, and again when the card closes, which takes them back up.
+    pub(super) fn ring_move_banners(&self) {
+        let banners: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::Banners)
+            .map(|o| o.window.clone())
+            .collect();
+        for w in banners {
+            if let Some(monitor) = layer::layer_monitor(&w) {
+                w.set_margin(Edge::Top, self.ring_above(&monitor));
+            }
+        }
+    }
+
     /// Opens the card, changes it or closes it. Called when what rings changed, when a hold did
     /// (locked, presenting), and when there is another main screen.
     pub(super) fn ring_sync(self: &Rc<Self>) {
@@ -227,12 +245,20 @@ impl Host {
         });
         window.add_controller(keys);
         let host = Rc::downgrade(self);
+        window.connect_map(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.ring_move_banners();
+            }
+        });
+        let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
                 let mut ring = host.ring.borrow_mut();
                 if ring.window.as_ref() == Some(w) {
                     ring.window = None;
                 }
+                drop(ring);
+                host.ring_move_banners();
             }
             glib::Propagation::Proceed
         });

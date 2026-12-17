@@ -9,7 +9,8 @@
 # - Focus doesn't hold it back. While presenting it is there without the name.
 # - A locked screen has no card (pikko-lock shows what rings itself). Unlocked, it is back, and the
 #   restart toast, which has the same place, waits for it.
-# - It goes below the assistant's bar, and on a small screen the banners go below it.
+# - It goes below the assistant's bar, and on a small screen the banners go below it: those that
+#   come while it is there, and those there already. When it goes they go back up.
 # - What was missed stays until OK.
 # - It goes when the ringer dies and is back when the ringer is. A page whose web process died is
 #   made again with what rings, and what is typed goes into the window again.
@@ -248,10 +249,45 @@ ringer_start
 
 # ------------------------------------------------- a small screen
 wlr-randr --output HEADLESS-1 --custom-mode 1000x700
+# Where the first banner begins, from the top of the screen.
+banner_top() { shell_json 'next((str(round(p["rect"][1])) for p in s["protected"] if p["surface"] == "banners"), "")'; }
+# A notification that stays until it is closed: its id.
+note() { notify-send -p -t 0 "$@"; }
+unnote() { # ID
+  gdbus call --session -d org.freedesktop.Notifications -o /org/freedesktop/Notifications \
+    -m org.freedesktop.Notifications.CloseNotification "$1" >/dev/null
+  rig_wait '[ -z "$(banner_top)" ]' 5 || rig_assert_eq "$(banner_top)" "" "the banner closes"
+}
+# Its colour where Stop is: the button's blue when no banner lies over it.
+at_stop() { # SHOT
+  rig_shot "$1" && rig_pixel "$1" $((x + w - 14)) $((y + h / 2))
+}
+
+# A banner there first goes below the card, and back up when the card goes.
+note_id="$(note "Post" "A parcel is at the door.")"
+rig_wait '[ -n "$(banner_top)" ]' 10 || rig_assert_eq "$(shell_names)" "a banner" "a notification first"
+sleep 1 # its way in is over: it is where it rests
+alone="$(banner_top)"
 tell StartTimer 1 Rice
 expect_card Rice "a timer on a small screen"
 rig_wait '[ -n "$(rect)" ]' 5 || rig_assert_eq "nowhere" "somewhere" "where the card is"
-notify-send "Dinner" "It is nearly ready."
+sleep 1
+read -r x y w h < <(rect)
+rig_wait "[ \"\$(banner_top)\" -ge $((y + h)) ]" 5 ||
+  rig_assert_eq "$(banner_top) from the top" "$((y + h)) or more" "a banner that was there goes below the card"
+rig_wait '[ "$(at_stop small-first)" = "#1F4FC4" ]' 5 ||
+  rig_assert_eq "$(at_stop small-first)" "#1F4FC4" "the banner doesn't cover Stop"
+tell Answer "$(ring_id)" stop
+expect_no_card "answered"
+rig_wait "[ \"\$(banner_top)\" = $alone ]" 5 ||
+  rig_assert_eq "$(banner_top) from the top" "$alone" "the banner goes back up when the card goes"
+unnote "$note_id"
+
+# A banner that comes while the card is there opens below it, and goes back up after it too.
+tell StartTimer 1 Rice
+expect_card Rice "another timer on a small screen"
+rig_wait '[ -n "$(rect)" ]' 5 || rig_assert_eq "nowhere" "somewhere" "where the card is"
+note_id="$(note "Dinner" "It is nearly ready.")"
 rig_wait 'shell_names | grep -q "It is nearly ready"' 10 || rig_assert_eq "$(shell_names)" "a banner" "a notification meanwhile"
 sleep 0.5
 read -r x y w h < <(rect)
@@ -259,6 +295,9 @@ rig_shot small
 rig_assert_eq "$(rig_pixel small $((x + w - 14)) $((y + h / 2)))" "#1F4FC4" "the banner doesn't cover Stop"
 tell Answer "$(ring_id)" stop
 expect_no_card "answered"
+rig_wait "[ \"\$(banner_top)\" = $alone ]" 5 ||
+  rig_assert_eq "$(banner_top) from the top" "$alone" "the banner goes back up when the card goes"
+unnote "$note_id"
 wlr-randr --output HEADLESS-1 --custom-mode 1440x900
 
 # ------------------------------------------------- what the ringer hears about this computer
