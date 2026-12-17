@@ -31,8 +31,8 @@ pub const ALLOWED: [&str; 10] = [
 /// say; they never reach agentd, and any level may send them.
 pub const LINK_ONLY: [&str; 2] = ["push_token", "presence"];
 
-/// The longest push address kept. Apple's are 64 hex characters, Google's
-/// about 160; the push service refuses a request over 1 KB.
+/// The longest push address kept (Google's; Apple's are at most 200). The
+/// push service checks tokens the same way and refuses a request over 1 KB.
 pub const MAX_PUSH_TOKEN_CHARS: usize = 512;
 
 pub const BAD_PUSH_TOKEN: &str = "That notification address isn't one I can use.";
@@ -198,7 +198,9 @@ pub fn vet(level: Level, req: &Value) -> Result<Vetted, Refusal> {
 
 /// `{"type":"push_token","platform":"apns"|"fcm","token":"..."}`, or
 /// `"token": null` to forget it. The token is an opaque string from Apple or
-/// Google: only the characters theirs use, and not too long.
+/// Google, checked the way the push service checks it (so a kept token can
+/// always be sent): Apple's are 64 to 200 hex digits, Google's 32 to 512 of
+/// `A-Z a-z 0-9 - _ :`.
 fn push_token(req: &Value) -> Result<Vetted, Refusal> {
     let bad = || Refusal::new(BAD_PUSH_TOKEN);
     let token = match req.get("token") {
@@ -211,11 +213,19 @@ fn push_token(req: &Value) -> Result<Vetted, Refusal> {
         Some("fcm") => PushPlatform::Fcm,
         _ => return Err(bad()),
     };
-    let fits = !token.is_empty()
-        && token.len() <= MAX_PUSH_TOKEN_CHARS
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-' | b'.'));
+    let fits = match platform {
+        PushPlatform::Apns => {
+            (64..=200).contains(&token.len())
+                && token.len().is_multiple_of(2)
+                && token.bytes().all(|b| b.is_ascii_hexdigit())
+        }
+        PushPlatform::Fcm => {
+            (32..=MAX_PUSH_TOKEN_CHARS).contains(&token.len())
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+        }
+    };
     if !fits {
         return Err(bad());
     }

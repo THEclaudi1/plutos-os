@@ -278,6 +278,9 @@ fn an_answer_without_a_signature_is_refused() {
     }
 }
 
+const APNS: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+const FCM: &str = "dQw4w9WgXcQ:APA91bH-x_y_z0123456789abcdefghij";
+
 #[test]
 fn the_links_own_messages_are_these_two_and_never_reach_agentd() {
     assert_eq!(LINK_ONLY, ["push_token", "presence"]);
@@ -285,26 +288,21 @@ fn the_links_own_messages_are_these_two_and_never_reach_agentd() {
         assert!(!ALLOWED.contains(&kind));
     }
     for level in [Level::ViewOnly, Level::ViewAndApprove] {
-        assert_eq!(
-            vet(
-                level,
-                &json!({"type": "push_token", "platform": "apns", "token": "ab12"})
-            ),
-            Ok(Vetted::PushToken(Some(PushToken {
-                platform: PushPlatform::Apns,
-                token: "ab12".into()
-            })))
-        );
-        assert_eq!(
-            vet(
-                level,
-                &json!({"type": "push_token", "platform": "fcm", "token": "a:B-c_d.9"})
-            ),
-            Ok(Vetted::PushToken(Some(PushToken {
-                platform: PushPlatform::Fcm,
-                token: "a:B-c_d.9".into()
-            })))
-        );
+        for (platform, p, t) in [
+            ("apns", PushPlatform::Apns, APNS),
+            ("fcm", PushPlatform::Fcm, FCM),
+        ] {
+            assert_eq!(
+                vet(
+                    level,
+                    &json!({"type": "push_token", "platform": platform, "token": t})
+                ),
+                Ok(Vetted::PushToken(Some(PushToken {
+                    platform: p,
+                    token: t.into()
+                })))
+            );
+        }
         assert_eq!(
             vet(level, &json!({"type": "push_token", "token": null})),
             Ok(Vetted::PushToken(None))
@@ -323,28 +321,33 @@ fn the_links_own_messages_are_these_two_and_never_reach_agentd() {
 #[test]
 fn a_bad_push_token_or_presence_is_refused_in_plain_words() {
     let l = Level::ViewAndApprove;
+    let tok = |platform: &str, token: Value| json!({"type": "push_token", "platform": platform, "token": token});
     for req in [
         json!({"type": "push_token"}),
         json!({"type": "push_token", "platform": "apns"}),
-        json!({"type": "push_token", "platform": "apns", "token": ""}),
-        json!({"type": "push_token", "platform": "apns", "token": 7}),
-        json!({"type": "push_token", "platform": "APNS", "token": "ab"}),
-        json!({"type": "push_token", "platform": "web", "token": "ab"}),
-        json!({"type": "push_token", "token": "ab"}),
-        json!({"type": "push_token", "platform": "apns", "token": "a b"}),
-        json!({"type": "push_token", "platform": "apns", "token": "a/b"}),
-        json!({"type": "push_token", "platform": "apns", "token": "\u{e9}"}),
-        json!({"type": "push_token", "platform": "apns", "token": "x".repeat(513)}),
+        json!({"type": "push_token", "token": APNS}),
+        tok("apns", json!("")),
+        tok("apns", json!(7)),
+        tok("APNS", json!(APNS)),
+        tok("web", json!(APNS)),
+        // Apple's: hex only, an even count, 64 to 200.
+        tok("apns", json!(&APNS[..62])),
+        tok("apns", json!(format!("{APNS}0"))),
+        tok("apns", json!(APNS.replace('a', "g"))),
+        tok("apns", json!("ab".repeat(101))),
+        // Google's: 32 to 512, no dots, spaces, slashes, quotes or other letters.
+        tok("fcm", json!("short:token")),
+        tok("fcm", json!(format!("{FCM}.x"))),
+        tok("fcm", json!(format!("{FCM} x"))),
+        tok("fcm", json!(format!("{FCM}/x"))),
+        tok("fcm", json!(format!("{FCM}\"x"))),
+        tok("fcm", json!(format!("{FCM}\u{e9}"))),
+        tok("fcm", json!("x".repeat(513))),
     ] {
         assert_eq!(vet(l, &req).unwrap_err().0, BAD_PUSH_TOKEN, "{req}");
     }
-    assert!(
-        vet(
-            l,
-            &json!({"type": "push_token", "platform": "apns", "token": "x".repeat(512)})
-        )
-        .is_ok()
-    );
+    assert!(vet(l, &tok("fcm", json!("x".repeat(512)))).is_ok());
+    assert!(vet(l, &tok("apns", json!("ab".repeat(100)))).is_ok());
     for req in [
         json!({"type": "presence"}),
         json!({"type": "presence", "visible": 1}),
@@ -358,7 +361,7 @@ fn a_bad_push_token_or_presence_is_refused_in_plain_words() {
         assert_eq!(
             vet(
                 l,
-                &json!({"type": kind, "visible": true, "platform": "apns", "token": "ab"})
+                &json!({"type": kind, "visible": true, "platform": "apns", "token": APNS})
             )
             .unwrap_err()
             .0,

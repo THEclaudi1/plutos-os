@@ -621,7 +621,7 @@ async fn the_same_signed_answer_sent_twice_reaches_agentd_once() {
 // ---------------------------------------------------------------- protocol 3
 
 const APNS: &str = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
-const FCM: &str = "dQw4w9WgXcQ:APA91bH-x_y.z0123456789";
+const FCM: &str = "dQw4w9WgXcQ:APA91bH-x_y_z0123456789abcdefghij";
 
 /// The link's whole saved state, as a restarted link would read it.
 fn saved_state(rig: &Rig) -> String {
@@ -764,6 +764,8 @@ async fn a_bad_push_token_is_refused_and_nothing_is_kept() {
         json!({"type": "push_token", "token": APNS}),
         json!({"type": "push_token", "platform": "apns", "token": "has space"}),
         json!({"type": "push_token", "platform": "apns", "token": "<script>"}),
+        json!({"type": "push_token", "platform": "apns", "token": FCM}),
+        json!({"type": "push_token", "platform": "fcm", "token": "too:short"}),
         json!({"type": "push_token", "platform": "fcm", "token": "x".repeat(513)}),
     ]
     .into_iter()
