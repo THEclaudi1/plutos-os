@@ -161,6 +161,10 @@ expect() { # CMD SECONDS WHAT
 }
 
 files_windows() { shell_json '[t["id"] for t in s["toplevels"] if t["app_id"] == "org.pikkoos.Files"]'; }
+# Files has ended, and its name on the bus is free: a process that is gone can
+# still hold it for a moment, and the next start would ask that one to open a
+# window and get no answer.
+files_gone() { [ "$(app_procs files)" = 0 ] && ! rig_bus_has session org.pikkoos.Files; }
 has_keyboard() {
   [ "$(shell_json '[t["activated"] for t in s["toplevels"] if t["app_id"] == "org.pikkoos.Files"]')" = "[True]" ]
 }
@@ -230,7 +234,7 @@ rig_assert_eq "$(cat "$DOWN/Invoices/june.txt" "$DOWN/Invoices/july.txt")" 1234 
 rig_assert_eq "$(ls -A "$MAIL")" Invoices.zip "not in the mail program's folder"
 rig_assert_eq "$(app_json 's["refused_loads"]')" "[]" "nothing was loaded from outside pikko://"
 close_windows
-expect '[ "$(app_procs files)" = 0 ]' 20 "Files ends with its last window"
+expect files_gone 20 "Files ends with its last window"
 rm -r "$DOWN/Invoices"
 
 # ------------------------------------------------------------- making a zip
@@ -271,7 +275,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.getinfo("Recipes/.drafts/sauce.txt").date_time[0] == 1980
 PY
 close_windows
-expect '[ "$(app_procs files)" = 0 ]' 20 "Files ends with its window"
+expect files_gone 20 "Files ends with its window"
 
 # ------------------------------------------------------ what a page may ask
 export PIKKO_TEST_PICK="$DOCS" # the folder the person picks
@@ -334,7 +338,7 @@ close_windows
 expect '[ -e "$DOWN/Big" ]' 180 "the files still come out"
 rig_assert_eq "$(stat -c %s "$DOWN/Big/zeros")" 1500000000 "all of them"
 expect 'notified "Big is ready\."' 20 "a notification says so"
-expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+expect files_gone 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
 
 # ------------------------------------------------------------ Cancel halfway
@@ -387,7 +391,7 @@ wait "$asking" || true
 rig_assert_eq "$(kind "$(cat "$RIG_OUT/files-zip-long.txt")")" started "a zip whose window is gone"
 expect 'notified "Long is ready\. .* links were left out\."' 60 "its file comes out all the same"
 rig_assert_eq "$(cat "$DOWN/Long/a.txt")" "Found." "and it is the right one"
-expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+expect files_gone 30 "and then Files ends"
 rm -r "$DOWN/Long" "$DOWN/Long.zip"
 
 # ------------------------------------------ the same two while a zip is made
@@ -416,7 +420,7 @@ close_windows
 [ -n "$(parts)" ] || rig_assert_eq "over" "halfway" "the window closed while the zip was made"
 expect '[ -e "$DOWN/Long.zip" ]' 600 "the zip is still made"
 expect 'notified "Long\.zip is ready\."' 20 "a notification says so"
-expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+expect files_gone 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
 python3 -I - "$DOWN/Long.zip" <<'PY'
 import sys
@@ -436,7 +440,7 @@ r="$(zip_call files_zip_extract "$(token_of Big.zip)" true)"
 rig_assert_eq "$(kind "$r")" started "once more"
 expect '[ -n "$(parts)" ]' 20 "it begins"
 kill -KILL "$APP_PID"
-expect '[ "$(app_procs files)" = 0 ]' 10 "Files was killed"
+expect files_gone 10 "Files was killed"
 [ -n "$(parts)" ] || rig_assert_eq "nothing" "a hidden folder" "what was half-made"
 rig_assert_eq "$([ -e "$DOWN/Big" ] && echo there || echo no)" no "never under the name it would get"
 app_start files
@@ -446,7 +450,7 @@ expect '[ -z "$(parts)" ]' 30 "the next start removes what was half-made"
 rig_assert_eq "$(kind "$(compress Long)")" started "and a zip"
 expect '[ -n "$(parts)" ]' 20 "it begins"
 kill -KILL "$APP_PID"
-expect '[ "$(app_procs files)" = 0 ]' 10 "Files was killed"
+expect files_gone 10 "Files was killed"
 [ -f "$(parts)" ] || rig_assert_eq "nothing" "a hidden file" "what was half-made"
 rig_assert_eq "$([ -e "$DOWN/Long (2).zip" ] && echo there || echo no)" no "never under the name it would get"
 APP_PAGE="" app_start files
