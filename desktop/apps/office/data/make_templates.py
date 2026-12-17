@@ -164,8 +164,8 @@ for i, (what, qty, price) in enumerate(lines):
     r = 11 + i
     if what:
         inv += [cell(r, 0, what), cell(r, 1, qty), cell(r, 2, price, MONEY)]
-    # A line with no price yet shows nothing, not 0.00.
-    inv.append(cell(r, 3, f'=IF(C{r + 1}="","",B{r + 1}*C{r + 1})', MONEY))
+    # A line without both a quantity and a price shows nothing, not 0.00.
+    inv.append(cell(r, 3, f'=IF(OR(B{r + 1}="",C{r + 1}=""),"",B{r + 1}*C{r + 1})', MONEY))
 inv += [cell(18, 2, "Subtotal"), cell(18, 3, "=SUM(D12:D17)", MONEY),
         cell(19, 2, "Tax rate"), cell(19, 3, "0.1", "Percent"),
         cell(20, 2, "Tax"), cell(20, 3, "=ROUND(D19*D20,2)", MONEY),
@@ -197,6 +197,9 @@ bud += [cell(17, 0, "Total out", bold=True), cell(17, 1, "=SUM(B11:B17)", MONEY,
 bud += [cell(19, 0, "What is left", bold=True), cell(19, 1, "=B8-B18", MONEY, True),
         cell(19, 2, "=C8-C18", MONEY, True),
         cell(20, 0, "Overspent?"), cell(20, 2, '=IF(C20<0,"Yes","No")')]
+# Difference is Actual - Planned for money in and Planned - Actual for money
+# out, so above zero is good in both. One short word a cell, read across.
+bud += [cell(22, i, t) for i, t in enumerate(["Difference:", "above zero", "is good, in", "and out."])]
 write("budget.pikkosheet", book("Budget", [
     sheet("Budget", [190, 110, 110, 110], bud,
           [{"kind": "Pie", "title": "Where the money goes",

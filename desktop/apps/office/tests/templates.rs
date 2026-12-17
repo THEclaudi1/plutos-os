@@ -301,6 +301,15 @@ fn the_invoice_adds_up_its_lines_the_tax_and_the_total() {
         assert_eq!(e.shown(0, r, amount, NumFmt::Number2), "", "row {r}");
     }
 
+    // A price with no quantity yet, or a quantity with no price, shows nothing.
+    e.set(0, first + 3, price, "9").unwrap();
+    assert_eq!(e.shown(0, first + 3, amount, NumFmt::Number2), "");
+    e.set(0, first + 3, price, "").unwrap();
+    e.set(0, first + 4, qty, "2").unwrap();
+    assert_eq!(e.shown(0, first + 4, amount, NumFmt::Number2), "");
+    e.set(0, first + 4, qty, "").unwrap();
+    assert_eq!(at(&e, sub), Value::Number(265.0));
+
     // A line added on the last free row counts; so does another tax rate.
     e.set(0, first + 5, qty, "4").unwrap();
     e.set(0, first + 5, price, "2.5").unwrap();
@@ -327,6 +336,11 @@ fn the_budget_says_what_is_left() {
     );
     let (pay, food) = (row_of(&wb, "Pay"), row_of(&wb, "Food"));
 
+    // A line says how to read Difference: above zero is good, in and out.
+    let tip = row_of(&wb, "Difference:");
+    let words: Vec<_> = (0..4).map(|c| e.shown(0, tip, c, NumFmt::General)).collect();
+    assert_eq!(words.join(" "), "Difference: above zero is good, in and out.");
+
     // As it opens: the plan is filled in, and nothing is spent yet.
     assert_eq!(e.value(0, total_in, planned), Value::Number(3200.0));
     assert_eq!(e.value(0, total_out, planned), Value::Number(2500.0));
@@ -340,6 +354,11 @@ fn the_budget_says_what_is_left() {
     assert_eq!(e.value(0, food, difference), Value::Number(-50.0));
     assert_eq!(e.value(0, total_out, actual), Value::Number(500.0));
     assert_eq!(e.value(0, left, actual), Value::Number(2700.0));
+    // Spent exactly what came in: nothing left, and not overspent.
+    e.set(0, food, actual, "3200").unwrap();
+    assert_eq!(e.value(0, left, actual), Value::Number(0.0));
+    assert_eq!(e.value(0, over, actual), Value::Text("No".into()));
+    e.set(0, food, actual, "500").unwrap();
     // Less came in than was spent.
     e.set(0, pay, actual, "100").unwrap();
     assert_eq!(e.value(0, pay, difference), Value::Number(-2900.0));
