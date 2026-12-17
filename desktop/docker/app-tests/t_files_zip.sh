@@ -177,6 +177,9 @@ ended() {
 }
 
 shell_start
+# Every notification, in full: on the screen one is gone after five seconds.
+rig_spawn dbus-monitor --session "interface='org.freedesktop.Notifications',member='Notify'" >"$RIG_OUT/files-zip-notify.txt"
+notified() { grep -qx " *string \"$1\"" "$RIG_OUT/files-zip-notify.txt"; }
 before="$(theirs)"
 
 # ------------------------------------------------ opened by another program
@@ -259,7 +262,7 @@ close_windows
 echo "extracting 1.5 GB with no window: $(rig_mem "$APP_PID") kB" | tee "$RIG_OUT/files-zip-mem.txt"
 expect '[ -e "$DOWN/Big" ]' 180 "the files still come out"
 rig_assert_eq "$(stat -c %s "$DOWN/Big/zeros")" 1500000000 "all of them"
-expect 'shows "Big is ready\."' 20 "a notification says so"
+expect 'notified "Big is ready\."' 20 "a notification says so"
 expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
 
