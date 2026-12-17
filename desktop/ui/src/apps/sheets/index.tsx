@@ -59,6 +59,7 @@ interface Step {
  * what puts it back. It is taken back only while every cell it wrote still
  * holds what it wrote. */
 interface AgentChange {
+  book: number;
   sheet: number;
   applied: CellInput[];
   back: CellInput[];
@@ -113,8 +114,8 @@ function Sheets({ app }: { app: AppApi }) {
   // What handlers must see now, not as of the render that made them.
   // `changes` counts every change to what the page shows (an edit, another
   // workbook or sheet): a verb that read the sheet checks it before writing.
-  // `edits` counts the edits alone, and `books` the workbooks shown.
-  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false, goneSaid: false, changes: 0, edits: 0, books: 0 });
+  // `edits` counts the edits alone, and `book` names the workbook shown.
+  const cur = useRef({ sheet: 0, row: 0, col: 0, draft: null as string | null, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, busy: false, goneSaid: false, changes: 0, edits: 0, book: 0 });
   /** Changes made for the agent, kept for `sheet.undo` (one workbook's). */
   const tokens = useRef(new UndoTokens<AgentChange>("sheet")).current;
   /** The token of the workbook shown, when it was opened by one (the agent's
@@ -211,7 +212,7 @@ function Sheets({ app }: { app: AppApi }) {
     // Another workbook: the agent's changes to the last one can't be taken back here.
     tokens.clear();
     cur.current.changes++;
-    cur.current.books++;
+    cur.current.book = r.book ?? 0;
     cur.current.sheet = 0;
     cur.current.dirty = r.dirty === true;
     cur.current.changed = r.dirty === true;
@@ -332,7 +333,7 @@ function Sheets({ app }: { app: AppApi }) {
     const step = undo.current.pop();
     if (!step) return;
     try {
-      const r = (await appCall({ call: "sheets_apply", args: { sheet: step.sheet, edits: step.back } })) as { cells?: CellData[] };
+      const r = (await appCall({ call: "sheets_apply", args: { book: cur.current.book, sheet: step.sheet, edits: step.back } })) as { cells?: CellData[] };
       put(r.cells ?? []);
       markChanged();
       void refreshInfo();
@@ -397,10 +398,10 @@ function Sheets({ app }: { app: AppApi }) {
         // Another file now, whose token this page was never given.
         setFileToken(null);
       }
-      const { edits, books } = cur.current;
+      const { edits, book } = cur.current;
       const r = (await appCall({ call: "sheets_save" })) as { name: string; dirty?: boolean };
       // Another workbook is shown by now: the name and file are the last one's.
-      if (cur.current.books !== books) return true;
+      if (cur.current.book !== book) return true;
       cur.current.hasFile = true;
       setHasFile(true);
       setName(r.name.replace(/\.pikkosheet$/i, ""));
@@ -514,11 +515,14 @@ function Sheets({ app }: { app: AppApi }) {
     return out;
   };
 
-  /** Writes `edits` to sheet `sh` as one step; `back` takes it back, and is
-   * the student's Ctrl+Z step too when `history`. Returns the edits as the
-   * module kept them. */
-  const writeStep = async (sh: number, edits: CellInput[], back: CellInput[], history: boolean): Promise<CellInput[]> => {
-    const r = (await appCall({ call: "sheets_apply", args: { sheet: sh, edits } })) as { cells?: CellData[] };
+  /** Writes `edits` to sheet `sh` of workbook `book` as one step (the host
+   * refuses it when the window holds another by then); `back` takes it back,
+   * and is the student's Ctrl+Z step too when `history`. Returns the edits as
+   * the module kept them. */
+  const writeStep = async (book: number, sh: number, edits: CellInput[], back: CellInput[], history: boolean): Promise<CellInput[]> => {
+    const r = (await appCall({ call: "sheets_apply", args: { book, sheet: sh, edits } })) as { cells?: CellData[] };
+    // Another workbook is shown by now: these cells aren't its.
+    if (cur.current.book !== book) return edits;
     const got = r.cells ?? [];
     put(got);
     if (history) {
@@ -536,8 +540,7 @@ function Sheets({ app }: { app: AppApi }) {
   const insertRow = async (above: number): Promise<VerbResult> => {
     if (!Number.isInteger(above) || above < 1 || above > MAX_ROWS) return refused(`Give a row number from 1 to ${MAX_ROWS}.`);
     if (cur.current.draft !== null) return refused(BUSY_TYPING);
-    const sh = cur.current.sheet;
-    const stamp = cur.current.changes;
+    const { sheet: sh, changes: stamp, book: shown } = cur.current;
     try {
       const book = (await appCall({ call: "sheets_current" })) as BookInfo;
       const sheets = book.sheets ?? [];
@@ -582,8 +585,8 @@ function Sheets({ app }: { app: AppApi }) {
       const now = await readAt(sh, plan.back);
       if (plan.back.some((b) => (now.get(keyOf(b.row, b.col)) ?? "") !== b.input)) return refused(CHANGED_WHILE_READING);
       if (cur.current.draft !== null || cur.current.changes !== stamp || cur.current.sheet !== sh) return refused(CHANGED_WHILE_READING);
-      const applied = await writeStep(sh, plan.edits, plan.back, true);
-      return done(tokens.issue({ sheet: sh, applied, back: plan.back }));
+      const applied = await writeStep(shown, sh, plan.edits, plan.back, true);
+      return done(tokens.issue({ book: shown, sheet: sh, applied, back: plan.back }));
     } catch (e) {
       report("sheet.insert_row", e);
       return failed(words(e));
@@ -596,13 +599,13 @@ function Sheets({ app }: { app: AppApi }) {
     if (!at) return refused("Name a cell the way the sheet does, such as B7.");
     if ([...value].length > MAX_INPUT_CHARS) return refused(`That is longer than a cell can hold (${MAX_INPUT_CHARS.toLocaleString("en")} characters).`);
     if (cur.current.draft !== null) return refused(BUSY_TYPING);
-    const sh = cur.current.sheet;
+    const { sheet: sh, book } = cur.current;
     try {
       const was = (await readAt(sh, [at])).get(keyOf(at.row, at.col)) ?? "";
       if (was === value) return done();
       const back = [{ ...at, input: was }];
-      const applied = await writeStep(sh, [{ ...at, input: value }], back, true);
-      return done(tokens.issue({ sheet: sh, applied, back }));
+      const applied = await writeStep(book, sh, [{ ...at, input: value }], back, true);
+      return done(tokens.issue({ book, sheet: sh, applied, back }));
     } catch (e) {
       report("sheet.set_cell", e);
       return failed(words(e));
@@ -644,7 +647,7 @@ function Sheets({ app }: { app: AppApi }) {
       if (c.applied.some((e) => (now.get(keyOf(e.row, e.col)) ?? "") !== e.input)) {
         return refused("Those cells changed since, so I left them as they are.");
       }
-      await writeStep(c.sheet, c.back, c.applied, false);
+      await writeStep(c.book, c.sheet, c.back, c.applied, false);
       return done();
     } catch (e) {
       tokens.keep(token, c);
@@ -805,7 +808,7 @@ function Sheets({ app }: { app: AppApi }) {
     try {
       const r = (await appCall({
         call: "sheets_apply",
-        args: { sheet: sh, edits: edits.map((e) => ({ row: e.row, col: e.col, input: e.input })) },
+        args: { book: cur.current.book, sheet: sh, edits: edits.map((e) => ({ row: e.row, col: e.col, input: e.input })) },
       })) as { cells?: CellData[] };
       put(r.cells ?? []);
       undo.current.push({ sheet: sh, back: edits.map((e) => ({ row: e.row, col: e.col, input: e.before })) });
