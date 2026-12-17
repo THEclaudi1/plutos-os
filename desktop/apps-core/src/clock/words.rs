@@ -124,6 +124,31 @@ pub fn one_day(day: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// A city's clock, seen from here: "Tomorrow, 5 hours 30 minutes ahead of you". `here` and
+/// `there`: how far each clock is ahead of UTC, in seconds. `days`: how many days further the
+/// calendar is there.
+pub fn apart(here: i32, there: i32, days: i64) -> String {
+    let minutes = (i64::from(there) - i64::from(here)) / 60;
+    let way = match minutes {
+        0 => return "The same time as you".to_owned(),
+        1.. => "ahead of you",
+        _ => "behind you",
+    };
+    let by = minutes.unsigned_abs();
+    let by = join(
+        [(by / 60, "hour"), (by % 60, "minute")].map(|(n, unit)| (n > 0).then(|| count(n, unit))),
+    );
+    let day = match days {
+        0 => "",
+        1 => "Tomorrow, ",
+        -1 => "Yesterday, ",
+        // Where the first and the last clocks on Earth are more than a day apart.
+        2.. => "The day after tomorrow, ",
+        _ => "The day before yesterday, ",
+    };
+    format!("{day}{by} {way}")
+}
+
 /// What rings, without its name: all that the lock screen is ever told.
 pub fn label(what: &What) -> String {
     match what {
@@ -310,6 +335,40 @@ mod tests {
         assert_eq!(ready(&t, &now, true, &Kolkata), "Ready at 9:56 PM");
         t.ends = None;
         assert_eq!(ready(&t, &now, false, &Kolkata), "Paused");
+    }
+
+    #[test]
+    fn a_city_seen_from_here() {
+        const HOUR: i32 = 3600;
+        let kolkata = 5 * HOUR + HOUR / 2;
+        for (here, there, days, words) in [
+            (kolkata, 0, 0, "5 hours 30 minutes behind you"),
+            (kolkata, -5 * HOUR, 0, "10 hours 30 minutes behind you"),
+            (
+                kolkata,
+                11 * HOUR,
+                1,
+                "Tomorrow, 5 hours 30 minutes ahead of you",
+            ),
+            (kolkata, kolkata, 0, "The same time as you"),
+            (kolkata, kolkata + HOUR / 4, 0, "15 minutes ahead of you"),
+            (0, HOUR, 0, "1 hour ahead of you"),
+            (HOUR, -8 * HOUR, -1, "Yesterday, 9 hours behind you"),
+            (
+                -11 * HOUR,
+                14 * HOUR,
+                2,
+                "The day after tomorrow, 25 hours ahead of you",
+            ),
+            (
+                14 * HOUR,
+                -11 * HOUR,
+                -2,
+                "The day before yesterday, 25 hours behind you",
+            ),
+        ] {
+            assert_eq!(apart(here, there, days), words);
+        }
     }
 
     #[test]

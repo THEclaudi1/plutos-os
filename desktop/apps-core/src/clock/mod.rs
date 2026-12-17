@@ -4,10 +4,12 @@
 //! - this file: what an alarm and a timer are, and when an alarm is due;
 //! - [`keeper`]: what happens when someone looks at the clock, and every change a person can make;
 //! - [`phrases`]: what a typed sentence asks for;
+//! - [`cities`]: the cities of the world clock;
 //! - [`words`]: the sentences that Clock says.
 //!
 //! `pikko-ringer` is the only program that keeps them.
 
+pub mod cities;
 pub mod keeper;
 pub mod phrases;
 pub mod words;
