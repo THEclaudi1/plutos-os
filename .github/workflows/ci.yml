@@ -1,66 +1,71 @@
 name: CI
+# What gates a merge (the founder's rule, 2026-12-18): a pull request merges
+# once its unit jobs pass: changes, no-attribution, test, desktop-logic
+# (Ubuntu), notices, packaging-scripts, core-office and core-appsrc, each a
+# few minutes, with no desktop, VM or package build. Pushes to main run the
+# same unit jobs. Every push to a release/** branch (a release is cut by
+# creating release/X.Y from main) or an integration-* branch is a full run:
+# every job, the desktop, session and package tests (desktop-ui,
+# desktop-session, os-labwc, the package builds and desktop-firefox) on the
+# dedicated integration runner, macOS and arm64 on GitHub's. A failing full
+# run opens or updates the issue "Full tests failing on <branch>", and the
+# next green one closes it (full-report, tools/ci-full-run.py). Only a commit
+# with a green full run is published (testing-channel; release.yml's gate).
 on:
   push:
-    # integration-0.4.0 also runs these jobs on every push: its last job, testing-channel,
-    # publishes a test build only once they have all passed (docs/design/2026-12-13-testing-channel.md).
-    branches: [main, integration-0.4.0]
-  # Draft pull requests run the quick checks only (Rust and UI tests, lint,
-  # packaging scripts); the long builds and the session, image and package
-  # tests run once the pull request is marked ready, on every push after that,
-  # and on main. The runners are shared, so drafts no longer queue them.
+    branches: [main, 'release/**', 'integration-*']
+  # Draft pull requests skip core-office and core-appsrc too.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  # Mondays: only the labwc-upstream job runs (the others skip on schedule).
+  # Mondays: only the labwc-upstream job runs.
   schedule:
     - cron: '17 6 * * 1'
 permissions:
   contents: read
 # A newer push to the same branch or pull request cancels the run it replaces
-# (main's runs are kept: each one is a build of record).
+# (the runs of main and release branches are kept: each one is a build of record).
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-# The heavy amd64 Docker jobs (desktop-ui, desktop-session, os-labwc and the
-# three package builds), and the changes job they wait for, run on the pikko-box runners, the project's own
-# computers (tools/box-setup.sh), for a pull request from a branch of this
-# repository and for a push to main; GitHub's free plan runs only 20 jobs at
-# once. A pull request from a fork, the schedule and every other branch keep
-# GitHub's runners: the guard is in each runs-on, written out the same way
-# everywhere, and core/packaging/release/workflow-test.sh checks it. Never use
-# pull_request_target here. On those computers nothing may need sudo or change
-# the system: the steps that do (freeing disk, sysctl, the cache trimming) run
-# on GitHub's runners only, and the caches are Docker volumes and images kept
-# per computer (tools/box-ci-cache.sh) instead of actions/cache.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/heads/release/') }}
+# Where jobs run. The project's own computers (tools/box-setup.sh) have two
+# kinds of runner: integration (the home PC, dedicated to full runs; it has
+# KVM) and pikko-box (the Hetzner computer, shared with hand-started remote
+# tests). The full-run Docker jobs ask for integration, only for a push to a
+# release/** or integration-* branch. changes, no-attribution, core-appsrc and
+# full-report ask for pikko-box, for a pull request from a branch of this
+# repository and a push to main, release/** or integration-*. A pull request
+# from a fork and everything else keep GitHub's runners, as do the jobs that
+# need sudo, macOS or arm64. The guards are in each runs-on, written out the
+# same way everywhere, and core/packaging/release/workflow-test.sh checks
+# them. Never use pull_request_target here. On those computers nothing may
+# need sudo or change the system: the steps that do (freeing disk, sysctl,
+# the cache trimming) run on GitHub's runners only, and the caches are Docker
+# volumes and images kept per computer (tools/box-ci-cache.sh) instead of
+# actions/cache.
 jobs:
-  # Pull requests that change only documentation (docs/, marketing/, *.md)
-  # skip every build and test below; the attribution check still runs. main's
-  # runs are builds of record and always run everything. Every heavy job
-  # waits for this one, so it runs where they do: on pikko-box (it only reads
-  # git), not behind GitHub's queue.
+  # What this run tests (tools/ci-plan.sh): code (the unit jobs; false for a
+  # pull request that changes only documentation, docs/, marketing/ and *.md,
+  # whose attribution check still runs) and full (every job). Every job waits
+  # for this one, so it runs on pikko-box (it only reads git), not behind
+  # GitHub's queue.
   changes:
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
     outputs:
-      code: ${{ steps.diff.outputs.code }}
+      code: ${{ steps.plan.outputs.code }}
+      full: ${{ steps.plan.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: diff
+      - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.sha }}
-        run: |
-          code=true
-          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if git diff --name-only "$BASE...$HEAD" | grep -qvE '^(docs/|marketing/)|\.md$'; then code=true; else code=false; fi
-          fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "code changed: $code"
+        run: sh tools/ci-plan.sh | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule')
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -84,7 +89,7 @@ jobs:
 
   test-macos:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.full == 'true'
     runs-on: macos-15
     defaults:
       run:
@@ -104,7 +109,7 @@ jobs:
   # architecture, installed and checked in a clean Ubuntu 26.04.
   core-package:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -113,7 +118,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'amd64' && (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || matrix.runner }}
     timeout-minutes: 60
     # A tag of this run's own: two runs on one pikko-box computer never test
     # each other's build.
@@ -143,7 +148,7 @@ jobs:
   # No tool attribution in commit messages or tracked files.
   no-attribution:
     if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,7 +158,7 @@ jobs:
 
   packaging-scripts:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule')
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -173,7 +178,7 @@ jobs:
   # THIRD-PARTY-NOTICES.txt) match the crates and npm packages locked now.
   notices:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule')
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -195,11 +200,12 @@ jobs:
   # links GTK, WebKit or Wayland runs in Ubuntu 26.04 containers.
   desktop-logic:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule')
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        # macOS in a full run only.
+        os: ${{ fromJSON(needs.changes.outputs.full == 'true' && '["ubuntu-24.04", "macos-15"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -222,8 +228,8 @@ jobs:
 
   desktop-ui:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule')
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || 'ubuntu-24.04' }}
     timeout-minutes: 45
     steps:
       # On a pikko-box runner the workspace is kept: the containers of the last
@@ -280,12 +286,8 @@ jobs:
 
   desktop-session:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
-    # The rig on pikko-box: only the home PC's runners (label kvm). On the
-    # Hetzner computer the host's AppArmor policy refuses the rig's D-Bus
-    # notifications (notify-send: "Permission denied"), so the session and
-    # cc-tests that show one fail there; they pass on the home PC.
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box", "kvm"]') || 'ubuntu-24.04' }}
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || 'ubuntu-24.04' }}
     timeout-minutes: 120
     # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
     # below, none of Plutos's labwc patches), not Ubuntu's own: Ubuntu's wlroots
@@ -406,7 +408,7 @@ jobs:
   # only (not in the apt pool or release.yml); testers install it from here.
   desktop-package:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -415,7 +417,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'amd64' && (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || matrix.runner }}
     timeout-minutes: 120
     # A tag of this run's own: two runs on one pikko-box computer never test
     # each other's build.
@@ -471,7 +473,7 @@ jobs:
   # all four.
   desktop-apps-package:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && ((github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -480,7 +482,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'amd64' && (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || matrix.runner }}
     timeout-minutes: 120
     # A tag of this run's own: two runs on one pikko-box computer never test
     # each other's build.
@@ -534,7 +536,7 @@ jobs:
   # SP1's whole session suite and the 40 MB compositor check.
   os-labwc:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -543,11 +545,7 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    # The rig on pikko-box: only the home PC's runners (label kvm). On the
-    # Hetzner computer the host's AppArmor policy refuses the rig's D-Bus
-    # notifications (notify-send: "Permission denied"), so the session and
-    # cc-tests that show one fail there; they pass on the home PC.
-    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box", "kvm"]') || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'amd64' && (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || matrix.runner }}
     timeout-minutes: 180
     steps:
       # On a pikko-box runner the workspace is kept: the containers of the last
@@ -684,7 +682,7 @@ jobs:
   # image with no network.
   core-office:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && ((github.event_name != 'pull_request' || !github.event.pull_request.draft))
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -718,28 +716,59 @@ jobs:
   # APPSRC TEST OK.
   core-appsrc:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && ((github.event_name != 'pull_request' || !github.event.pull_request.draft))
-    runs-on: ubuntu-24.04
+    if: needs.changes.outputs.code == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
+    # A tag of this run's own (two runs on one computer).
+    env:
+      PKG_IMAGE: pikko-appsrc:ci-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 60
     steps:
+      - name: Take back the last run's files
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
-      - run: docker build -f core/docker/appsrc.Dockerfile -t pikko-appsrc .
-      - run: docker run --rm --network none pikko-appsrc | tee appsrc.log
+        with:
+          persist-credentials: false
+      - name: Room on this computer (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: tools/box-ci-cache.sh room 60
+      - run: docker build -f core/docker/appsrc.Dockerfile -t "$PKG_IMAGE" .
+      - run: docker run --rm ${{ runner.environment == 'self-hosted' && '--memory 9g --memory-swap 9g' || '' }} --network none "$PKG_IMAGE" | tee appsrc.log
       - run: grep -qx 'APPSRC TEST OK' appsrc.log
+      - name: Remove this run's image (self-hosted)
+        if: always() && runner.environment == 'self-hosted'
+        run: docker image rm "$PKG_IMAGE" >/dev/null 2>&1 || true
 
   # The Firefox add-ons, policy and native-messaging host against a real
   # Firefox (Task 17's image).
   desktop-firefox:
     needs: changes
-    if: needs.changes.outputs.code == 'true' && ((github.event_name != 'pull_request' || !github.event.pull_request.draft))
-    runs-on: ubuntu-24.04
+    if: needs.changes.outputs.full == 'true'
+    runs-on: ${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))) && fromJSON('["self-hosted", "integration"]') || 'ubuntu-24.04' }}
+    # A tag of this run's own (two runs on one computer).
+    env:
+      PKG_IMAGE: pikko-firefox:ci-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 60
     steps:
+      - name: Take back the last run's files
+        if: runner.environment == 'self-hosted'
+        working-directory: ${{ runner.temp }}
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
-      - run: docker build -f desktop/docker/firefox.Dockerfile -t pikko-firefox .
+        with:
+          persist-credentials: false
+      - name: Room on this computer (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: tools/box-ci-cache.sh room 60
+      - run: docker build -f desktop/docker/firefox.Dockerfile -t "$PKG_IMAGE" .
       - run: docker run --rm pikko-firefox
+      - name: Remove this run's image (self-hosted)
+        if: always() && runner.environment == 'self-hosted'
+        run: docker image rm "$PKG_IMAGE" >/dev/null 2>&1 || true
 
-  # The testing channel: after every job above has passed on a push to integration-0.4.0,
+  # The testing channel: after every job above has passed on a push to integration-0.4.0
+  # (a full run: never from a run of the unit jobs only),
   # build the packages as <version>~test<UTC time> and publish them as the apt site's
   # "testing" suite (.github/workflows/testing.yml). Off until the founder sets the repository
   # variable PIKKO_TESTING_PUBLISH to true; never on a pull request or any other branch, so
@@ -761,10 +790,46 @@ jobs:
       - core-office
       - core-appsrc
       - desktop-firefox
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/integration-0.4.0' && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/integration-0.4.0' && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
     permissions:
       contents: write
       pages: write
       id-token: write
     uses: ./.github/workflows/testing.yml
     secrets: inherit
+
+  # After a full run (a push to release/** or integration-*): on failure, open
+  # or comment on the one issue "Full tests failing on <branch>", with the
+  # commits since that branch's last green full run and the failing jobs; on
+  # success, close it.
+  full-report:
+    needs:
+      - changes
+      - test
+      - test-macos
+      - core-package
+      - packaging-scripts
+      - notices
+      - desktop-logic
+      - desktop-ui
+      - desktop-session
+      - desktop-package
+      - desktop-apps-package
+      - os-labwc
+      - core-office
+      - core-appsrc
+      - desktop-firefox
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' }}
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RESULT: ${{ (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) && 'failure' || 'success' }}
+        run: python3 tools/ci-full-run.py report "$RESULT"

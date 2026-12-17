@@ -14,7 +14,9 @@ name: Remote test
 # never to a fork's pull request (ci.yml, checked by
 # core/packaging/release/workflow-test.sh): those computers run what the
 # workflow says with Docker, which amounts to administrator rights there.
-# Never pull_request_target. This workflow stays dispatch-only.
+# Never pull_request_target. This workflow stays dispatch-only, and never runs
+# on the integration runner (the home PC, kept for ci.yml's full runs): the
+# runner input must be one of GitHub's, pikko-box or hetzner.
 run-name: "remote-test ${{ inputs.ref }} ${{ inputs.label }}"
 on:
   workflow_dispatch:
@@ -28,7 +30,7 @@ on:
         required: true
         type: string
       runner:
-        description: Runner label (ubuntu-24.04, ubuntu-24.04-arm for arm64, or pikko-box)
+        description: Runner label (ubuntu-24.04, ubuntu-24.04-arm for arm64, pikko-box or hetzner)
         required: false
         default: ubuntu-24.04
         type: string
@@ -44,6 +46,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run:
+    if: contains(fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm", "pikko-box", "hetzner"]'), inputs.runner)
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 300
     steps:
@@ -89,9 +92,9 @@ jobs:
         env:
           CMD: ${{ inputs.command }}
           # On pikko-box: the rig's own AppArmor profile (tools/box-apparmor.sh), and
-          # some memory left for the computer's owner.
+          # 9 GB a container (that computer is shared with other runners).
           PIKKO_RIG_APPARMOR: ${{ runner.environment == 'self-hosted' && 'pikko-rig' || '' }}
-          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '24g' || '' }}
+          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '9g' || '' }}
         run: |
           set -o pipefail
           bash -euo pipefail -c "$CMD" 2>&1 | tee "$RUNNER_TEMP/remote-test.log"
