@@ -1,31 +1,36 @@
 //! The chime, and turning the sound up for an alarm that nobody would hear.
 //!
-//! A thread of its own runs two programs, with fixed arguments and never through a shell:
+//! A thread of its own runs three programs, with fixed arguments and never through a shell:
 //!
-//! - `pw-play --volume <gain> <chime>`, started anew for each three seconds, a little louder each
-//!   time, so it plays wherever sound plays at that moment;
-//! - `wpctl inspect @DEFAULT_AUDIO_SINK@`, whose first line has the output's number, and
-//!   `wpctl get-volume | set-volume | set-mute <number>`.
+//! - `pw-play --volume <gain> -P <props> <chime>`, started anew for each chime, a little louder
+//!   each time, so it plays wherever sound plays at that moment. The props ask WirePlumber not to
+//!   give the chime a level it remembers, and not to remember the chime's: otherwise the next
+//!   music would begin as quietly as the first chime;
+//! - `wpctl inspect @DEFAULT_AUDIO_SINK@ | <number>`, for which output that is: its number, its
+//!   name (which stays when the number changes) and its sound card, and
+//!   `wpctl get-volume | set-volume | set-mute <number>`;
+//! - `pw-dump <card>`, for the port the card plays through. Speakers and headphones are often one
+//!   output with two ports, and each port keeps a level of its own.
 //!
-//! Before each chime of an alarm it looks which output that is. One it hasn't seen yet is turned
-//! up once, so headphones that are taken off don't leave the alarm to a muted speaker; what a
-//! person then does to the level is theirs.
+//! Before each chime of an alarm it looks which output and port that is. One it hasn't heard yet
+//! is turned up once if nobody would hear it, so headphones that are taken off don't leave the
+//! alarm to a muted speaker; what a person then does to the level is theirs.
 //!
-//! What the level was is written to `sound.json` before it is changed. So a ringer that dies in
-//! the middle finds the note when it starts again and puts the level back.
+//! What a level was is written to `sound.json` before it is changed. It is put back when the alarm
+//! ends, or later when its output or port comes back, unless someone has changed it since. A
+//! ringer that dies in the middle finds the note when it starts again.
 
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
-use crate::store::write_private;
+use crate::store::{read_private, write_private};
 
 const GROWS_MS: u64 = 30_000;
 const QUIETEST_DB: f64 = -24.0;
@@ -34,26 +39,48 @@ const TOO_LOW: u8 = 35;
 const MIDDLE: u8 = 50;
 /// Some sound cards know only steps: a level that is this close to the one it was set to is that.
 const STEP: u8 = 2;
+/// A card with few steps sets a level near the one asked for, and that is what it reads back.
+const ROUNDS: u8 = 8;
 const DEFAULT_OUTPUT: &str = "@DEFAULT_AUDIO_SINK@";
+/// What WirePlumber is told about the chime (`pw-play -P`): neither give it a level or an output
+/// it remembers, nor remember its own.
+pub const NOT_REMEMBERED: &str =
+    r#"{"state.restore-props":"false","state.restore-target":"false"}"#;
 const NOTE: &str = "sound.json";
+const NOTE_BYTES: u64 = 64 * 1024;
+const MOST_NOTES: usize = 8;
+/// A level that couldn't be put back in a day isn't the ringer's any more.
+const KEEP_NOTE_S: u64 = 24 * 60 * 60;
 
 /// How often it looks whether the chime has ended, while something rings.
 const TICK: Duration = Duration::from_millis(50);
 /// A player that fails at once isn't started more often than this.
 const START_EVERY: Duration = Duration::from_secs(1);
+/// The chime lasts three seconds: a player that takes this long is stuck.
+const PLAY_TAKES: Duration = Duration::from_secs(6);
 const TOOL_TAKES: Duration = Duration::from_secs(2);
-/// The sound system may start after the ringer: how often and how long a level waits for it.
+/// All that is asked before one chime, or to put levels back, takes at most this long.
+const BUSY_AT_MOST: Duration = Duration::from_secs(4);
+/// What `wpctl` says is short; one card with all its ports and profiles can be some hundred KB.
+const CTL_SAYS: u64 = 64 * 1024;
+const DUMP_SAYS: u64 = 2 * 1024 * 1024;
+/// The sound system may start after the ringer, and an output may come back later: how often a
+/// level that is still to be put back is tried again.
 const TRY_AGAIN: Duration = Duration::from_secs(5);
 const TRIES: u32 = 12;
+const TRY_LATER: Duration = Duration::from_secs(60);
 
+/// What rings. An alarm by its ring: a later one is turned up again, even when the person turned
+/// the first one down.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Want {
     Nothing,
     Timer,
-    Alarm,
+    Alarm(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Level {
     pub percent: u8,
     pub muted: bool,
@@ -98,43 +125,174 @@ fn number_in(said: &str) -> Option<String> {
     (!digits.is_empty()).then_some(digits)
 }
 
+/// An output as it stays: its name, and the port of its card that plays, when it has one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Output {
+    name: String,
+    route: Option<String>,
+}
+
+impl Output {
+    /// Whether `now` is this one: the same name, through the same port when that was known.
+    fn is(&self, now: &Output) -> bool {
+        self.name == now.name && (self.route.is_none() || self.route == now.route)
+    }
+
+    fn alike(&self, other: &Output) -> bool {
+        self.is(other) || other.is(self)
+    }
+}
+
+/// What `wpctl inspect` says about an output.
+#[derive(Debug, PartialEq, Eq)]
+struct Inspected {
+    number: String,
+    name: String,
+    /// Its card's number, and which of the card's devices it is.
+    card: Option<(String, i64)>,
+}
+
+/// Lines after the first are `  * key = "value"` (`*` for some keys, a space for others).
+fn inspected(said: &str) -> Option<Inspected> {
+    let number = number_in(said)?;
+    let (mut name, mut card, mut device) = (None, None, None);
+    for line in said.lines().skip(1) {
+        let line = line.trim_start().trim_start_matches('*').trim_start();
+        let Some((key, value)) = line.split_once(" = ") else {
+            continue;
+        };
+        let Some(value) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else {
+            continue;
+        };
+        match key {
+            "node.name" if !value.is_empty() => name = Some(value.to_owned()),
+            "device.id" if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
+                card = Some(value.to_owned());
+            }
+            "card.profile.device" => device = value.parse::<i64>().ok(),
+            _ => {}
+        }
+    }
+    Some(Inspected {
+        number,
+        name: name?,
+        card: card.zip(device),
+    })
+}
+
+/// One object in what `pw-dump` says, with nothing but what tells the port.
+#[derive(Deserialize)]
+struct Found {
+    id: u64,
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    info: Option<FoundInfo>,
+}
+
+#[derive(Deserialize)]
+struct FoundInfo {
+    params: Option<FoundParams>,
+}
+
+#[derive(Deserialize)]
+struct FoundParams {
+    #[serde(rename = "Route", default)]
+    route: Vec<RouteParam>,
+}
+
+#[derive(Deserialize)]
+struct RouteParam {
+    direction: Option<String>,
+    device: Option<i64>,
+    name: Option<String>,
+}
+
+/// The port that plays for `card`'s device, in what `pw-dump <card>` says: `None` when the card
+/// isn't in it, `Some(None)` when it has no port that plays.
+fn route_in(dump: &[u8], card: &(String, i64)) -> Option<Option<String>> {
+    let id: u64 = card.0.parse().ok()?;
+    // Objects whose serial or name is that number come too.
+    let found: Vec<Found> = serde_json::from_slice(dump).ok()?;
+    let card_found = found
+        .into_iter()
+        .find(|o| o.id == id && o.kind.as_deref() == Some("PipeWire:Interface:Device"))?;
+    let routes = card_found
+        .info
+        .and_then(|i| i.params)
+        .map(|p| p.route)
+        .unwrap_or_default();
+    Some(
+        routes
+            .into_iter()
+            .find(|r| r.direction.as_deref() == Some("Output") && r.device == Some(card.1))
+            .and_then(|r| r.name),
+    )
+}
+
 /// The programs and the sound file.
 #[derive(Debug, Clone)]
 pub struct Tools {
     pub play: PathBuf,
     pub ctl: PathBuf,
+    pub dump: PathBuf,
     pub chime: PathBuf,
 }
 
-/// What was changed and has to be put back.
+/// A level that was changed and has to be put back.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Note {
-    /// The number of the output, good until the computer starts again.
-    output: String,
-    boot: Uuid,
+    output: Output,
     was: Level,
+    /// What it was turned up to, as the card has it.
+    to: Level,
+    /// When, in seconds since 1970.
+    at: u64,
+    /// Its number while this ringer runs: after that a number may be another output's.
+    #[serde(skip)]
+    number: Option<String>,
 }
 
-/// The thread that makes the sound. Dropping it stops the sound and puts the level back.
+/// What became of a level that was to be put back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Back {
+    /// Its output or its port isn't there now, or the sound system doesn't answer.
+    Later,
+    /// It is back.
+    Set,
+    /// It was so already, or someone changed it since: that is theirs.
+    Left,
+}
+
+/// The output an alarm is heard from: nothing more is done to its level.
+struct Heard {
+    number: String,
+    output: Output,
+    /// Turned up just now: the sound system may still put back the level it remembered.
+    check: bool,
+}
+
+/// The thread that makes the sound. Dropping it stops the sound and puts the levels back.
 pub struct Sound {
     tell: Option<Sender<Want>>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Sound {
-    /// `dir` is where the note is kept, `boot` which start of the computer this is.
-    pub fn start(tools: Tools, dir: PathBuf, boot: Uuid) -> Sound {
+    /// `dir` is where the notes are kept.
+    pub fn start(tools: Tools, dir: PathBuf) -> Sound {
         let (tell, told) = channel();
         let player = Player {
             tools,
-            note: read_note(&dir),
+            notes: read_notes(&dir),
             dir,
-            boot,
+            tried: None,
             tries: 0,
             heard: None,
             playing: None,
             started: None,
+            until: Instant::now(),
         };
         let thread = thread::Builder::new()
             .name("ringer-sound".to_owned())
@@ -166,55 +324,66 @@ impl Drop for Sound {
 struct Player {
     tools: Tools,
     dir: PathBuf,
-    boot: Uuid,
-    note: Option<Note>,
-    /// How often putting the level back has failed.
+    /// Oldest first.
+    notes: Vec<Note>,
+    /// When putting levels back last left some, and how often in a row.
+    tried: Option<Instant>,
     tries: u32,
-    /// The output this alarm is heard from: nothing more is done to its level.
-    heard: Option<String>,
+    heard: Option<Heard>,
     playing: Option<Child>,
     started: Option<Instant>,
+    /// Until when the programs asked now may take.
+    until: Instant,
 }
 
 impl Player {
     fn run(mut self, told: &Receiver<Want>) {
         let mut want = Want::Nothing;
         let mut since = Instant::now();
-        // A ringer that died while it rang leaves the sound up.
-        self.put_back();
+        // A ringer that died while it rang left the sound up; one that ended checks it was put back.
+        self.put_back_all(None, false);
         loop {
-            let next = match want {
-                Want::Nothing if self.note.is_none() => {
-                    told.recv().map_err(|_| RecvTimeoutError::Disconnected)
-                }
-                Want::Nothing => told.recv_timeout(TRY_AGAIN),
-                Want::Timer | Want::Alarm => told.recv_timeout(TICK),
+            let next = match (want, self.retry_in()) {
+                (Want::Alarm(_), _) => told.recv_timeout(TICK),
+                (Want::Timer, retry) => told.recv_timeout(retry.map_or(TICK, |r| r.min(TICK))),
+                (Want::Nothing, Some(retry)) => told.recv_timeout(retry),
+                (Want::Nothing, None) => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
                 Ok(new) if new == want => {}
                 Ok(new) => {
-                    // An alarm begins quietly, also when a timer rang before it.
-                    if want == Want::Nothing || new == Want::Alarm {
-                        since = Instant::now();
-                        self.hush();
-                    }
-                    match new {
-                        Want::Alarm => self.heard = None,
-                        Want::Timer => self.put_back(),
-                        Want::Nothing => {
+                    self.tries = 0;
+                    match (want, new) {
+                        // The newest alarm was answered and an older one rings on.
+                        (Want::Alarm(was), Want::Alarm(now)) if now < was => {}
+                        // An alarm begins quietly, also after a timer or another alarm, and is
+                        // turned up even when an earlier one was turned down again.
+                        (_, Want::Alarm(_)) => {
+                            since = Instant::now();
                             self.hush();
-                            self.put_back();
+                            self.heard = None;
+                        }
+                        (Want::Nothing, Want::Timer) => {
+                            since = Instant::now();
+                            self.hush();
+                        }
+                        (_, Want::Timer) => self.put_back_all(None, false),
+                        (_, Want::Nothing) => {
+                            self.hush();
+                            self.put_back_all(None, false);
                         }
                     }
                     want = new;
                 }
-                Err(RecvTimeoutError::Timeout) if want == Want::Nothing => self.put_back(),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     self.hush();
-                    self.put_back();
+                    self.put_back_all(None, true);
                     return;
                 }
+            }
+            if !matches!(want, Want::Alarm(_)) && self.retry_in() == Some(Duration::ZERO) {
+                self.put_back_all(None, false);
             }
             if want != Want::Nothing {
                 self.keep_playing(want, since);
@@ -222,25 +391,44 @@ impl Player {
         }
     }
 
+    /// How long until levels are to be put back again; `None` when there are none.
+    fn retry_in(&self) -> Option<Duration> {
+        if self.notes.is_empty() {
+            return None;
+        }
+        let every = if self.tries < TRIES {
+            TRY_AGAIN
+        } else {
+            TRY_LATER
+        };
+        Some(
+            self.tried
+                .map_or(Duration::ZERO, |t| every.saturating_sub(t.elapsed())),
+        )
+    }
+
     /// Starts the chime when none is playing.
     fn keep_playing(&mut self, want: Want, since: Instant) {
         if let Some(child) = &mut self.playing {
-            if matches!(child.try_wait(), Ok(None)) {
+            let stuck = self.started.is_some_and(|t| t.elapsed() >= PLAY_TAKES);
+            if matches!(child.try_wait(), Ok(None)) && !stuck {
                 return;
             }
-            self.playing = None;
+            self.stop_player();
         }
         if self.started.is_some_and(|t| t.elapsed() < START_EVERY) {
             return;
         }
-        self.started = Some(Instant::now());
-        let gain = gain(since.elapsed().as_millis() as u64);
-        if want == Want::Alarm {
+        if let Want::Alarm(_) = want {
             self.turn_up();
         }
+        self.started = Some(Instant::now());
+        let gain = gain(since.elapsed().as_millis() as u64);
         self.playing = Command::new(&self.tools.play)
             .arg("--volume")
             .arg(format!("{gain:.3}"))
+            .arg("-P")
+            .arg(NOT_REMEMBERED)
             .arg(&self.tools.chime)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -251,87 +439,198 @@ impl Player {
     }
 
     fn hush(&mut self) {
+        self.stop_player();
+        self.started = None;
+    }
+
+    fn stop_player(&mut self) {
         if let Some(mut child) = self.playing.take() {
             let _ = child.kill();
             let _ = child.wait();
         }
-        self.started = None;
     }
 
     /// Turns the sound up when an alarm wouldn't be heard, and notes what it was.
     fn turn_up(&mut self) {
-        let output = self
-            .ctl(&["inspect", DEFAULT_OUTPUT])
-            .and_then(|said| number_in(&said))
-            .unwrap_or_else(|| DEFAULT_OUTPUT.to_owned());
-        if self.heard.as_ref() == Some(&output) || self.level(&output).is_none() {
-            return; // Nothing to do, or the sound system doesn't answer yet.
-        }
-        // What was turned up before isn't used any more. If it is gone it can't be put back.
-        self.put_back();
-        self.forget();
-        let Some(was) = self.level(&output) else {
-            return;
+        self.until = Instant::now() + BUSY_AT_MOST;
+        let Some((number, output)) = self.output(DEFAULT_OUTPUT) else {
+            return; // The sound system doesn't answer yet.
         };
-        self.heard = Some(output.clone());
-        let Some(to) = raised(was) else {
-            return;
-        };
-        let note = Note {
-            output,
-            boot: self.boot,
-            was,
-        };
-        // Without the note a crash leaves the sound up. An alarm nobody hears is worse.
-        if let Err(e) = serde_json::to_vec(&note)
-            .map_err(std::io::Error::from)
-            .and_then(|text| write_private(&self.dir, NOTE, &text))
-        {
-            eprintln!("pikko-ringer: the sound level can't be noted: {e}");
-        }
-        self.set(&note.output, to);
-        self.note = Some(note);
-    }
-
-    /// Puts the level back, unless someone has changed it since.
-    fn put_back(&mut self) {
-        let Some(note) = &self.note else {
-            return;
-        };
-        let output = if note.boot == self.boot {
-            note.output.clone()
-        } else {
-            DEFAULT_OUTPUT.to_owned()
-        };
-        let was = note.was;
-        match self.level(&output) {
-            Some(now) if raised(was).is_some_and(|to| same(now, to)) => self.set(&output, was),
-            Some(_) => {}
-            // The sound system isn't there yet, or the output is gone for good.
-            None if self.tries < TRIES => {
-                self.tries += 1;
-                return;
+        let again = match &mut self.heard {
+            Some(h) if h.number == number && h.output.alike(&output) => {
+                if !std::mem::take(&mut h.check) {
+                    return;
+                }
+                true
             }
-            None => {}
+            _ => false,
+        };
+        if !again {
+            self.heard = None;
+            // What was turned up elsewhere isn't heard any more.
+            self.put_back_all(Some((number.as_str(), &output)), false);
         }
-        self.forget();
+        let Some(now) = self.level(&number) else {
+            return;
+        };
+        let Some(to) = raised(now) else {
+            if !again {
+                self.heard = Some(Heard {
+                    number,
+                    output,
+                    check: false,
+                });
+            }
+            return;
+        };
+        let noted = self.notes.iter().position(|n| n.output.is(&output));
+        let as_it_was = noted.is_some_and(|i| same(now, self.notes[i].was));
+        if again && !as_it_was {
+            return; // Someone turned it down again: that is theirs.
+        }
+        let i = match noted {
+            // Not turned up yet (it didn't take, or the ringer died): what it was before counts.
+            Some(i) if as_it_was => {
+                self.notes[i].number = Some(number.clone());
+                i
+            }
+            noted => {
+                if let Some(i) = noted {
+                    self.notes.remove(i);
+                }
+                self.notes.push(Note {
+                    output: output.clone(),
+                    was: now,
+                    to,
+                    at: seconds_now(),
+                    number: Some(number.clone()),
+                });
+                if self.notes.len() > MOST_NOTES {
+                    self.notes.remove(0);
+                }
+                // Without the note a crash leaves the sound up. An alarm nobody hears is worse.
+                self.write_notes();
+                self.notes.len() - 1
+            }
+        };
+        self.set(&number, to);
+        let Some(after) = self.level(&number).filter(|l| raised(*l).is_none()) else {
+            return; // Tried again before the next chime.
+        };
+        // What the card made of it. Far from it, it is someone else's level: not put back then.
+        let rounded = after.muted == to.muted && after.percent.abs_diff(to.percent) <= ROUNDS;
+        if rounded && self.notes[i].to != after {
+            self.notes[i].to = after;
+            self.write_notes();
+        }
+        self.heard = Some(Heard {
+            number,
+            output,
+            check: !again,
+        });
     }
 
-    fn forget(&mut self) {
-        self.tries = 0;
-        if self.note.take().is_some() {
-            let _ = fs::remove_file(self.dir.join(NOTE));
+    /// Puts levels back, unless someone has changed them since. `during` is the output an alarm
+    /// rings on now, with its number: its level stays up. When the ringer ends (`last`), what was
+    /// just put back stays noted, for the next start to look again: the sound system writes down
+    /// the level a moment later, and the session may end first.
+    fn put_back_all(&mut self, during: Option<(&str, &Output)>, last: bool) {
+        let now_s = seconds_now();
+        let before = self.notes.len();
+        self.notes
+            .retain(|n| now_s.saturating_sub(n.at) < KEEP_NOTE_S);
+        let mut changed = self.notes.len() != before;
+        if !self.notes.is_empty() {
+            if during.is_none() {
+                self.until = Instant::now() + BUSY_AT_MOST;
+            }
+            let mut default = during.map(|(n, o)| Some((n.to_owned(), o.clone())));
+            let mut kept = Vec::new();
+            for mut note in std::mem::take(&mut self.notes) {
+                if during.is_some_and(|(_, o)| note.output.is(o)) {
+                    kept.push(note);
+                    continue;
+                }
+                match self.put_back(&mut note, &mut default) {
+                    Back::Later => kept.push(note),
+                    Back::Set if last => kept.push(note),
+                    Back::Set | Back::Left => changed = true,
+                }
+            }
+            self.notes = kept;
+        }
+        if changed {
+            self.write_notes();
+        }
+        if self.notes.is_empty() {
+            self.tries = 0;
+            self.tried = None;
+        } else {
+            self.tries = self.tries.saturating_add(1);
+            self.tried = Some(Instant::now());
         }
     }
 
-    fn level(&self, output: &str) -> Option<Level> {
-        level_in(&self.ctl(&["get-volume", output])?)
+    /// `default` is the output that plays now, asked once for all the notes.
+    fn put_back(&self, note: &mut Note, default: &mut Option<Option<(String, Output)>>) -> Back {
+        let Some((number, output)) = default.get_or_insert_with(|| self.output(DEFAULT_OUTPUT))
+        else {
+            return Back::Later; // Without a sound system nothing is known.
+        };
+        let number = if note.output.is(output) {
+            number.clone()
+        } else {
+            match note.number.clone() {
+                Some(n) if self.output(&n).is_some_and(|(_, o)| note.output.is(&o)) => n,
+                _ => return Back::Later,
+            }
+        };
+        note.number = Some(number.clone());
+        let Some(now) = self.level(&number) else {
+            return Back::Later;
+        };
+        if !same(now, note.to) {
+            return Back::Left;
+        }
+        self.set(&number, note.was);
+        match self.level(&number) {
+            Some(after) if same(after, note.was) => Back::Set,
+            _ => Back::Later,
+        }
     }
 
-    fn set(&self, output: &str, to: Level) {
+    /// Which output `which` is (`@DEFAULT_AUDIO_SINK@` or a number): its number, and what stays.
+    fn output(&self, which: &str) -> Option<(String, Output)> {
+        let found = inspected(&self.ctl(&["inspect", which])?)?;
+        let route = match &found.card {
+            None => None,
+            Some(card) => {
+                let dump = run(
+                    &self.tools.dump,
+                    &[card.0.as_str()],
+                    DUMP_SAYS,
+                    self.deadline(),
+                )?;
+                route_in(&dump, card)?
+            }
+        };
+        Some((
+            found.number,
+            Output {
+                name: found.name,
+                route,
+            },
+        ))
+    }
+
+    fn level(&self, number: &str) -> Option<Level> {
+        level_in(&self.ctl(&["get-volume", number])?)
+    }
+
+    fn set(&self, number: &str, to: Level) {
         let percent = format!("{}%", to.percent);
-        let volume = ["set-volume", output, percent.as_str(), "-l", "1.0"];
-        let mute = ["set-mute", output, if to.muted { "1" } else { "0" }];
+        let volume = ["set-volume", number, percent.as_str(), "-l", "1.0"];
+        let mute = ["set-mute", number, if to.muted { "1" } else { "0" }];
         // Never louder than meant, not even for a moment.
         if to.muted {
             self.ctl(&mute);
@@ -344,41 +643,106 @@ impl Player {
 
     /// What `wpctl` says; `None` when it fails or takes too long.
     fn ctl(&self, args: &[&str]) -> Option<String> {
-        let mut child = Command::new(&self.tools.ctl)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let began = Instant::now();
-        let ended = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status.success(),
-                Ok(None) if began.elapsed() < TOOL_TAKES => {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break false;
-                }
+        String::from_utf8(run(&self.tools.ctl, args, CTL_SAYS, self.deadline())?).ok()
+    }
+
+    fn deadline(&self) -> Instant {
+        self.until.min(Instant::now() + TOOL_TAKES)
+    }
+
+    /// Writes the notes down, or takes the file away when there are none.
+    fn write_notes(&self) {
+        let written = if self.notes.is_empty() {
+            match fs::remove_file(self.dir.join(NOTE)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
             }
+        } else {
+            serde_json::to_vec(&self.notes)
+                .map_err(io::Error::from)
+                .and_then(|text| write_private(&self.dir, NOTE, &text))
         };
-        let mut said = String::new();
-        child
-            .stdout
-            .take()?
-            .take(64 * 1024)
-            .read_to_string(&mut said)
-            .ok()?;
-        ended.then_some(said)
+        if let Err(e) = written {
+            eprintln!("pikko-ringer: the sound level can't be noted: {e}");
+        }
     }
 }
 
-fn read_note(dir: &Path) -> Option<Note> {
-    let text = fs::read(dir.join(NOTE)).ok()?;
-    serde_json::from_slice(&text).ok()
+/// What a program says when it ends well, read while it runs: `None` when it fails, says more than
+/// `most` bytes, or is still running at `until`.
+fn run(program: &Path, args: &[&str], most: u64, until: Instant) -> Option<Vec<u8>> {
+    if Instant::now() >= until {
+        return None;
+    }
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let (give, said) = channel();
+    let reading = child.stdout.take().and_then(|out| {
+        thread::Builder::new()
+            .name("ringer-read".to_owned())
+            .stack_size(64 * 1024)
+            .spawn(move || {
+                let mut text = Vec::new();
+                // Past `most` the pipe is closed, and the program ends.
+                let read = out.take(most + 1).read_to_end(&mut text);
+                let _ = give.send(read.map(|_| text));
+            })
+            .ok()
+    });
+    let ended = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if reading.is_some() && Instant::now() < until => {
+                thread::sleep(Duration::from_millis(5));
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    if !ended {
+        return None;
+    }
+    // Something it left running may hold the pipe open: that isn't waited for.
+    let wait = until.saturating_duration_since(Instant::now());
+    let text = said
+        .recv_timeout(wait.max(Duration::from_millis(100)))
+        .ok()?
+        .ok()?;
+    (text.len() as u64 <= most).then_some(text)
+}
+
+fn read_notes(dir: &Path) -> Vec<Note> {
+    let file = dir.join(NOTE);
+    let text = match read_private(&file, NOTE_BYTES) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            eprintln!("pikko-ringer: {}: {e}", file.display());
+            return Vec::new();
+        }
+    };
+    match serde_json::from_slice::<Vec<Note>>(&text) {
+        // The newest, when someone wrote more.
+        Ok(mut notes) => notes.split_off(notes.len().saturating_sub(MOST_NOTES)),
+        Err(e) => {
+            eprintln!("pikko-ringer: the sound levels noted can't be read: {e}");
+            Vec::new()
+        }
+    }
+}
+
+fn seconds_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 #[cfg(test)]
@@ -436,6 +800,132 @@ mod tests {
         ] {
             assert_eq!(number_in(odd), None, "{odd:?}");
         }
+    }
+
+    /// As wpctl 0.5 prints it: `*` before the keys the sound system itself gave.
+    const SPEAKERS: &str = "id 57, type PipeWire:Interface:Node\n    \
+        api.alsa.pcm.card = \"0\"\n    \
+        card.profile.device = \"6\"\n  * \
+        client.id = \"34\"\n  * \
+        device.id = \"45\"\n  * \
+        media.class = \"Audio/Sink\"\n  * \
+        node.description = \"Built-in Audio Analog Stereo = \\\"x\\\"\"\n  * \
+        node.name = \"alsa_output.pci-0000_00_1f.3.analog-stereo\"\n  * \
+        object.serial = \"58\"\n";
+
+    #[test]
+    fn which_output_and_card_wpctl_names() {
+        assert_eq!(
+            inspected(SPEAKERS),
+            Some(Inspected {
+                number: "57".to_owned(),
+                name: "alsa_output.pci-0000_00_1f.3.analog-stereo".to_owned(),
+                card: Some(("45".to_owned(), 6)),
+            })
+        );
+        let no_card = "id 61, type PipeWire:Interface:Node\n  * node.name = \"bluez_output.1\"\n";
+        assert_eq!(inspected(no_card).and_then(|i| i.card), None);
+        for odd in [
+            SPEAKERS.replace("\"45\"", "\"4 5\""),
+            SPEAKERS.replace("card.profile.device", "card.profile"),
+        ] {
+            assert_eq!(inspected(&odd).map(|i| i.card), Some(None), "{odd}");
+        }
+        assert_eq!(inspected(&SPEAKERS.replace("node.name", "node.nick")), None);
+        assert_eq!(inspected("Object '61' not found\n"), None);
+    }
+
+    fn dump(routes: &str) -> String {
+        format!(
+            r#"[
+  {{ "id": 99, "type": "PipeWire:Interface:Node", "info": {{ "props": {{ "object.serial": 45 }},
+     "params": {{ "Props": [ {{ "volume": 1.0 }} ] }} }} }},
+  {{ "id": 45, "type": "PipeWire:Interface:Device", "info": {{ "change-mask": [ "props", "params" ],
+     "props": {{ "device.name": "alsa_card.pci-0000_00_1f.3" }},
+     "params": {{ "EnumRoute": [ {{ "index": 0, "direction": "Output", "name": "analog-output-speaker", "devices": [ 6 ] }} ],
+                 "Route": [ {routes} ] }} }} }}
+]"#
+        )
+    }
+
+    #[test]
+    fn which_port_plays_in_what_pw_dump_says() {
+        let card = ("45".to_owned(), 6);
+        let input = r#"{ "index": 1, "direction": "Input", "device": 6, "name": "analog-input-mic", "save": true }"#;
+        let output = r#"{ "index": 3, "direction": "Output", "device": 6, "name": "analog-output-headphones",
+            "props": { "mute": false, "channelVolumes": [ 0.4, 0.4 ] }, "save": true, "devices": [ 6 ] }"#;
+        let other =
+            r#"{ "index": 4, "direction": "Output", "device": 3, "name": "hdmi-output-0" }"#;
+        assert_eq!(
+            route_in(
+                dump(&format!("{input}, {other}, {output}")).as_bytes(),
+                &card
+            ),
+            Some(Some("analog-output-headphones".to_owned()))
+        );
+        assert_eq!(
+            route_in(dump(&format!("{input}, {other}")).as_bytes(), &card),
+            Some(None),
+            "no port plays"
+        );
+        assert_eq!(route_in(b"[]", &card), None, "the card is gone");
+        assert_eq!(
+            route_in(dump(output).as_bytes(), &("99".to_owned(), 6)),
+            None,
+            "a node isn't a card"
+        );
+        assert_eq!(route_in(b"[{\"id\": 45", &card), None);
+    }
+
+    #[test]
+    fn speakers_and_headphones_are_told_apart() {
+        let output = |route: Option<&str>| Output {
+            name: "alsa_output.analog".to_owned(),
+            route: route.map(str::to_owned),
+        };
+        let speakers = output(Some("analog-output-speaker"));
+        let headphones = output(Some("analog-output-headphones"));
+        assert!(speakers.is(&speakers));
+        assert!(!speakers.is(&headphones));
+        assert!(!speakers.is(&output(None)), "a port that isn't known now");
+        assert!(output(None).is(&speakers), "a port that wasn't known then");
+        assert!(speakers.alike(&output(None)) && output(None).alike(&speakers));
+        assert!(!speakers.is(&Output {
+            name: "alsa_output.hdmi".to_owned(),
+            route: Some("analog-output-speaker".to_owned()),
+        }));
+    }
+
+    #[test]
+    fn a_program_is_read_while_it_runs_and_not_for_ever() {
+        let sh = Path::new("/bin/sh");
+        let soon = || Instant::now() + Duration::from_secs(5);
+        let big = run(sh, &["-c", "head -c 300000 /dev/zero"], 400_000, soon());
+        assert_eq!(
+            big.map(|b| b.len()),
+            Some(300_000),
+            "more than a pipe holds"
+        );
+        assert_eq!(
+            run(sh, &["-c", "head -c 300000 /dev/zero"], 100_000, soon()),
+            None,
+            "more than it may say"
+        );
+        assert_eq!(run(sh, &["-c", "echo no; exit 1"], 100, soon()), None);
+        let began = Instant::now();
+        let hangs = run(
+            sh,
+            &["-c", "exec sleep 30"],
+            100,
+            Instant::now() + Duration::from_millis(300),
+        );
+        assert_eq!(hangs, None);
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
+        assert_eq!(run(Path::new("/nowhere"), &[], 100, soon()), None);
     }
 
     #[test]

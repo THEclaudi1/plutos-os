@@ -10,7 +10,7 @@ publish = false
 [features]
 default = []
 # Test rig only, never packaged: PIKKO_TEST_AUDIO_BIN names the stand-ins for
-# pw-play and wpctl.
+# pw-play, wpctl and pw-dump.
 test-hooks = []
 
 [dependencies]

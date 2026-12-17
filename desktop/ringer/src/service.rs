@@ -79,6 +79,16 @@ impl Inner {
     }
 }
 
+/// What the sound is for. The newest alarm counts: one that begins is turned up even when an
+/// earlier one was turned down again.
+fn sound_for(rings: &[Ring]) -> Want {
+    match rings.iter().filter(|r| r.is_alarm()).map(|r| r.id).max() {
+        Some(newest) => Want::Alarm(newest),
+        None if rings.is_empty() => Want::Nothing,
+        None => Want::Timer,
+    }
+}
+
 /// Everything Clock and the assistant show, names included.
 #[derive(Debug, Serialize)]
 pub struct State {
@@ -141,11 +151,6 @@ impl Desk {
         }
     }
 
-    /// Which start of the computer this is.
-    pub fn boot(&self) -> Uuid {
-        self.boot
-    }
-
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -172,11 +177,7 @@ impl Desk {
         }
         Look {
             changed,
-            want: match d.keeper.alarm_rings() {
-                None => Want::Nothing,
-                Some(false) => Want::Timer,
-                Some(true) => Want::Alarm,
-            },
+            want: sound_for(d.keeper.rings()),
             wait: Duration::from_millis(d.keeper.wait_ms(&now, &Local)),
         }
     }
@@ -419,4 +420,32 @@ pub async fn serve(desk: Arc<Desk>) -> zbus::Result<SignalEmitter<'static>> {
         .build()
         .await?;
     SignalEmitter::new(&conn, PATH).map(SignalEmitter::into_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pikko_apps_core::clock::keeper::Source;
+
+    fn ring(id: u32, source: Source) -> Ring {
+        Ring {
+            id,
+            source,
+            what: What::Timer { length_s: 60 },
+            due: Utc::now(),
+            began_ms: 0,
+        }
+    }
+
+    #[test]
+    fn the_sound_is_for_the_newest_alarm() {
+        assert_eq!(sound_for(&[]), Want::Nothing);
+        assert_eq!(sound_for(&[ring(4, Source::Timer(1))]), Want::Timer);
+        let rings = [
+            ring(4, Source::Timer(1)),
+            ring(9, Source::Alarm(2)),
+            ring(7, Source::Alarm(3)),
+        ];
+        assert_eq!(sound_for(&rings), Want::Alarm(9));
+    }
 }

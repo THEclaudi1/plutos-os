@@ -98,6 +98,20 @@ pub(crate) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<
     written
 }
 
+/// Reads a small file of the person's own: only an ordinary file, and at most `most` bytes, so a
+/// pipe or a huge file in its place can't stop the ringer.
+pub(crate) fn read_private(file: &Path, most: u64) -> io::Result<Vec<u8>> {
+    if !fs::symlink_metadata(file)?.is_file() {
+        return Err(io::Error::other("not an ordinary file"));
+    }
+    let mut text = Vec::new();
+    File::open(file)?.take(most + 1).read_to_end(&mut text)?;
+    if text.len() as u64 > most {
+        return Err(io::Error::other("far too big"));
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
