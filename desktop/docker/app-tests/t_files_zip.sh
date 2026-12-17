@@ -279,7 +279,7 @@ kill -KILL "$APP_PID"
 expect '[ "$(app_procs files)" = 0 ]' 10 "Files was killed"
 [ -n "$(parts)" ] || rig_assert_eq "nothing" "a hidden folder" "what was half-made"
 rig_assert_eq "$([ -e "$DOWN/Big" ] && echo there || echo no)" no "never under the name it would get"
-app_start files
+APP_PAGE="" app_start files
 expect '[ -z "$(parts)" ]' 30 "the next start removes what was half-made"
 rig_assert_eq "$(cat "$DOWN/Mine.pikko-part/a" "$DOWN/.Holiday.0123.pikko-part/a" | tr '\n' ' ')" "mine mine " \
   "and nothing else"
