@@ -109,7 +109,7 @@ export function NewTimer({ clock, box }: { clock: Clock; box: TimerBox }) {
               aria-label={label}
               maxLength={4}
               value={box[part]}
-              style={{ width: `${Math.max(1.2, ems(box[part]))}em` }}
+              style={{ width: `${Math.max(0.63, ems(box[part])) + 0.06}em` }}
               onInput={(e) => {
                 // A key that isn't a digit does nothing, so what is typed is always a number.
                 e.currentTarget.value = e.currentTarget.value.replace(/\D/g, "");

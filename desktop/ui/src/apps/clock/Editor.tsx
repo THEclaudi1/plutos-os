@@ -121,22 +121,24 @@ export function Editor({ clock, box }: { clock: Clock; box: AlarmBox }) {
           onKeyDown={onTimeKey}
           onBlur={tidy}
         />
-        {h12 && (
-          <Segmented
-            label="AM or PM"
-            options={[
-              { value: "am", label: "AM" },
-              { value: "pm", label: "PM" },
-            ]}
-            value={(at === null ? pm : at >= NOON) ? "pm" : "am"}
-            onChange={(half) => {
-              if (at === null) change({ time: { text, at, pm: half === "pm" } });
-              else setTime((at % NOON) + (half === "pm" ? NOON : 0));
-            }}
-            papKey="clock.alarm.half"
-          />
-        )}
-        <Switch label="Alarm" on={on} papKey="clock.alarm.on" onChange={(want) => change({ on: want })} />
+        <div class="box-end">
+          {h12 && (
+            <Segmented
+              label="AM or PM"
+              options={[
+                { value: "am", label: "AM" },
+                { value: "pm", label: "PM" },
+              ]}
+              value={(at === null ? pm : at >= NOON) ? "pm" : "am"}
+              onChange={(half) => {
+                if (at === null) change({ time: { text, at, pm: half === "pm" } });
+                else setTime((at % NOON) + (half === "pm" ? NOON : 0));
+              }}
+              papKey="clock.alarm.half"
+            />
+          )}
+          <Switch label="Alarm" on={on} papKey="clock.alarm.on" onChange={(want) => change({ on: want })} />
+        </div>
       </div>
       <input
         type="text"

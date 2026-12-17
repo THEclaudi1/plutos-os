@@ -373,8 +373,12 @@ button.row-text:not([aria-disabled]):hover {
   align-items: center;
   gap: 8px 14px;
 }
-/* What is beside the time stays where it is while the time gets wider. */
-.box-line > .box-time + * {
+/* What is beside the time stays at the right, together, also when there is room for it only below. */
+.box-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
   margin-inline-start: auto;
 }
 .box-time {
