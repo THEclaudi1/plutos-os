@@ -184,12 +184,15 @@ export function BackgroundItems() {
     const ro = new ResizeObserver(measure);
     ro.observe(bar);
     ro.observe(left);
-    const menus = left.querySelector(".appmenus");
-    if (menus) ro.observe(menus);
     for (const c of Array.from(right.children)) if (c !== wrap) ro.observe(c);
+    // The left side stretches, so its size says nothing about what is in it:
+    // another app's menus, or longer ones.
+    const mo = new MutationObserver(measure);
+    mo.observe(left, { childList: true, characterData: true, subtree: true });
     window.addEventListener("resize", measure);
     return () => {
       ro.disconnect();
+      mo.disconnect();
       window.removeEventListener("resize", measure);
     };
   }, [entries.length, bg]);

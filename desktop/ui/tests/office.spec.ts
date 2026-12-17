@@ -54,10 +54,12 @@ const sheetFrame = (page: Page) => page.frameLocator('iframe[title^="Spreadsheet
 
 /** Opens a new spreadsheet from Home and waits for its editor to start. */
 async function newSheet(page: Page) {
+  const starts = async () => (await appCalls(page)).filter((c) => c.call === "sheets_recover_find").length;
+  const before = await starts();
   await page.getByRole("button", { name: "New spreadsheet" }).click();
   await expect(sheetFrame(page).getByRole("group", { name: "Formula bar" })).toBeVisible();
-  // The editor has finished starting (it asks about a draft last).
-  await started(page, "sheets_recover_find");
+  // This editor, not one before it, has finished starting (it asks about a draft last).
+  await expect.poll(starts).toBeGreaterThan(before);
 }
 
 async function openFromHost(page: Page, kind: string, token: string, name: string) {
@@ -77,7 +79,7 @@ test("Home: start something new, Ask, recent files with filters", async ({ page 
   await expect(tab(page, "Home")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "What are you making?" })).toBeVisible();
   for (const name of ["New document", "New spreadsheet", "New presentation"]) {
-    await expect(page.getByRole("button", { name })).toBeVisible();
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(page.getByRole("textbox", { name: "Ask for something to make" })).toHaveAttribute("placeholder", "Make a …");
   // Recent files of all three kinds.
@@ -113,7 +115,7 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   await page.getByRole("button", { name: "New spreadsheet" }).click();
   await started(page, "sheets_new");
   await page.getByRole("tab", { name: "Home" }).click();
-  await page.getByRole("button", { name: "New presentation" }).click();
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
   await started(page, "slides_new");
   await expect(tabs(page)).toHaveCount(4);
   await expect(page.locator('.tab[data-kind="sheet"]')).toHaveCount(1);
@@ -136,32 +138,28 @@ test("From a template: each one opens a new untitled file in the right editor", 
   await mount(page);
   const section = page.getByRole("region", { name: "From a template" });
   await expect(section.getByRole("heading", { name: "From a template" })).toBeVisible();
-  // The five, in order, each saying what it is.
-  await expect(section.locator(".template-name")).toHaveText([
-    "Revision timetable",
-    "Lab report",
-    "Essay",
-    "Budget",
-    "Class presentation",
-  ]);
+  // The six, in order, each saying what it is.
+  await expect(section.locator(".template-name")).toHaveText(["Letter", "CV", "Invoice", "Budget", "Presentation", "Essay"]);
   await expect(section.locator(".template-hint")).toHaveText([
+    /^Document\./,
+    /^Document\./,
     /^Spreadsheet\./,
-    /^Document\./,
-    /^Document\./,
     /^Spreadsheet\./,
     /^Presentation\./,
+    /^Document\./,
   ]);
   const cases: [string, string, string, string][] = [
-    ["revision timetable", "sheet", "sheets_new_from_template", "revision_timetable"],
-    ["lab report", "doc", "docs_new_from_template", "lab_report"],
-    ["essay", "doc", "docs_new_from_template", "essay"],
+    ["letter", "doc", "docs_new_from_template", "letter"],
+    ["CV", "doc", "docs_new_from_template", "cv"],
+    ["invoice", "sheet", "sheets_new_from_template", "invoice"],
     ["budget", "sheet", "sheets_new_from_template", "budget"],
-    ["class presentation", "slides", "slides_new_from_template", "class_presentation"],
+    ["presentation", "slides", "slides_new_from_template", "presentation"],
+    ["essay", "doc", "docs_new_from_template", "essay"],
   ];
   let opened = 1;
   for (const [name, kind, call, id] of cases) {
     await page.getByRole("tab", { name: "Home" }).click();
-    await page.getByRole("button", { name: `New ${name}, from a template` }).click();
+    await page.getByRole("button", { name: `New ${name}, from a template`, exact: true }).click();
     opened += 1;
     await expect(tabs(page)).toHaveCount(opened);
     // The new tab is the right kind, named for the template, and the editor
@@ -176,7 +174,24 @@ test("From a template: each one opens a new untitled file in the right editor", 
   const calls = await appCalls(page);
   expect(calls.filter((c) => c.call === "docs_new" || c.call === "sheets_new" || c.call === "slides_new")).toEqual([]);
   expect(calls.filter((c) => /^(docs|sheets|slides)_open$/.test(c.call))).toEqual([]);
+  // With the presentation showing: axe doesn't count a document's editable text
+  // as something the keyboard reaches, and says its page can't be scrolled.
+  await page.locator('.tab[data-kind="slides"]').click();
   expect(await serious(page)).toEqual([]);
+});
+
+test("each template's name and hint can be read whole in a small window", async ({ page }) => {
+  await mount(page);
+  // Office's window opens at 960 by 640 on a 1440 by 900 screen.
+  await page.setViewportSize({ width: 960, height: 640 });
+  const cut = await page.locator(".template").evaluateAll((cards) =>
+    cards.flatMap((card) =>
+      [...card.querySelectorAll<HTMLElement>(".template-name, .template-hint")]
+        .filter((e) => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight || e.getBoundingClientRect().bottom > card.getBoundingClientRect().bottom)
+        .map((e) => e.textContent),
+    ),
+  );
+  expect(cut).toEqual([]);
 });
 
 test("the plus makes Home show", async ({ page }) => {
@@ -323,7 +338,7 @@ test("Close without saving closes every tab for good, then the window", async ({
   await formula.press("Enter");
   await expect(page.locator(".tab .dirty").first()).toBeVisible();
   await page.getByRole("button", { name: "New file" }).click();
-  await page.getByRole("button", { name: "New presentation" }).click();
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
   await started(page, "slides_new");
   await expect(tabs(page)).toHaveCount(3);
   await emitApp(page, { event: "close_requested", data: { unsaved: 1 } });
@@ -425,6 +440,64 @@ test("the tab bar is a roving tablist: arrow keys move between tabs", async ({ p
   await page.keyboard.press("ArrowRight");
   await expect(tab(page, /March orders/)).toHaveAttribute("aria-selected", "true");
 });
+
+const PLAN_BODY = {
+  format_version: 1,
+  title: "",
+  page: "A4",
+  blocks: [{ type: "paragraph", align: "Left", runs: [{ text: "Flour and water", bold: false, italic: false, underline: false, font: null, size_pt: null, color: null, link: null }] }],
+};
+
+/** Opens a file that takes the host a moment, and goes back to Home meanwhile. */
+async function openBehindHome(page: Page, kind: "sheet" | "doc", token: string, name: string) {
+  await page.route("**/__fixture/plan.js", (r) =>
+    r.fulfill({ contentType: "text/javascript", body: `window.__pikkoDocsBody = ${JSON.stringify(PLAN_BODY)};` }),
+  );
+  await mount(page, { docs_open: { name: "Bakery plan.pikkodoc", saved: true, body_url: "/__fixture/plan.js" } });
+  await page.evaluate((call) => {
+    window.__mockApp!.delays[call] = 500;
+  }, `${kind}s_open`);
+  await openFromHost(page, kind, token, name);
+  await tab(page, "Home").click();
+}
+
+const docText = (page: Page) => page.frameLocator('iframe[title^="Document"]').locator(".ProseMirror");
+const BEHIND = [
+  {
+    kind: "sheet",
+    token: BUDGET,
+    name: "March orders.pikkosheet",
+    // It looks for a draft last.
+    opened: (page: Page) => started(page, "sheets_recover_find"),
+    here: (page: Page) => sheetFrame(page).getByRole("grid"),
+  },
+  {
+    kind: "doc",
+    token: PLAN,
+    name: "Bakery plan.pikkodoc",
+    opened: (page: Page) => expect(docText(page)).toHaveText("Flour and water"),
+    here: docText,
+  },
+] as const;
+
+for (const f of BEHIND) {
+  test(`a ${f.kind} that finishes opening leaves the keyboard on Home`, async ({ page }) => {
+    await openBehindHome(page, f.kind, f.token, f.name);
+    const ask = page.getByRole("textbox", { name: "Ask for something to make" });
+    await ask.click();
+    await page.keyboard.type("Make a price list ");
+    await f.opened(page);
+    await page.keyboard.type("for the bakery");
+    await expect(ask).toHaveValue("Make a price list for the bakery");
+  });
+
+  test(`a ${f.kind} that opened behind Home has the keyboard once its tab shows`, async ({ page }) => {
+    await openBehindHome(page, f.kind, f.token, f.name);
+    await f.opened(page);
+    await tab(page, f.name).click();
+    await expect(f.here(page)).toBeFocused();
+  });
+}
 
 test("a window that comes back keeps its tabs without opening its first files again", async ({ page }) => {
   const saved = JSON.stringify({
