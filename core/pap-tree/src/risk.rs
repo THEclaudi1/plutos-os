@@ -218,7 +218,13 @@ fn reading(text: &str, label: bool) -> Risk {
     let unspaced_risk = l
         .unspaced
         .iter()
-        .filter(|e| if e.0 == "ko" { korean(*e) } else { unspaced(*e) })
+        .filter(|e| {
+            if e.0 == "ko" {
+                korean(e)
+            } else {
+                unspaced(e)
+            }
+        })
         .map(|(_, _, _, r)| *r)
         .max()
         .unwrap_or(Risk::Read);
@@ -280,8 +286,8 @@ fn tokens(text: &str) -> Vec<Token> {
         if !word.is_empty() && !mark {
             let prev = chars[i - 1];
             let next_small = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            let camel = c.is_uppercase()
-                && (prev.is_lowercase() || (prev.is_uppercase() && next_small));
+            let camel =
+                c.is_uppercase() && (prev.is_lowercase() || (prev.is_uppercase() && next_small));
             if c.is_numeric() != number || camel {
                 push(&mut out, &mut word, number, glued);
                 glued = true;
@@ -354,7 +360,7 @@ fn without_counter(w: String, after_number: bool, counters: &[String]) -> String
 /// next to them ("EUR 49,99", "9,99 € pro Monat", "3 Artikel"), counters
 /// written onto them ("12件"), and a menu key at the end ("Payer (P)").
 fn core(toks: &[Token], units: &[String], counters: &[String]) -> Vec<String> {
-    let unit = |t: &Token| !t.number && units.iter().any(|u| *u == t.text);
+    let unit = |t: &Token| !t.number && units.contains(&t.text);
     let mut keep: Vec<bool> = toks.iter().map(|t| !t.number).collect();
     for (i, t) in toks.iter().enumerate() {
         if !t.number {
@@ -378,11 +384,7 @@ fn core(toks: &[Token], units: &[String], counters: &[String]) -> Vec<String> {
         .map(|(t, _)| without_counter(t.text.clone(), t.after_number, counters))
         .filter(|w| !w.is_empty())
         .collect();
-    if out.len() > 1
-        && out
-            .last()
-            .is_some_and(|w| w.len() == 1 && w.is_ascii())
-    {
+    if out.len() > 1 && out.last().is_some_and(|w| w.len() == 1 && w.is_ascii()) {
         out.pop();
     }
     out
@@ -459,7 +461,11 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| {
             .collect()
     }
     fn plain(words: &str) -> Vec<String> {
-        words.split('|').map(fold).filter(|w| !w.is_empty()).collect()
+        words
+            .split('|')
+            .map(fold)
+            .filter(|w| !w.is_empty())
+            .collect()
     }
     let mut spaced = list(SPACED.iter().map(|(_, w)| w));
     for (w, _) in &mut spaced {
