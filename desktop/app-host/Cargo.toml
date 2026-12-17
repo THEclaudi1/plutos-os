@@ -82,7 +82,7 @@ Docs, Sheets, Slides, Photos, Music, Camera and made apps. They \
 run as one small process each and release their web view when hidden."""
 section = "x11"
 priority = "optional"
-depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, gvfs-fuse, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0, pikko (>= 0.1.0), flatpak, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-gtk4, libheif1, libheif-plugin-libde265, libheif-plugin-aomdec, libsqlite3-0, fonts-liberation, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-noto-core, fonts-lohit-taml, tzdata, xdg-desktop-portal"
+depends = "$auto, pikko-desktop, libwebkitgtk-6.0-4, libgtk4-layer-shell0, gvfs-backends, gvfs-fuse, udisks2, fonts-inter, fonts-sora, fonts-ibm-plex, libvte-2.91-gtk4-0, pikko (>= 0.1.0), flatpak, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-gtk4, libheif1, libheif-plugin-libde265, libheif-plugin-aomdec, libsqlite3-0, fonts-liberation, fonts-crosextra-carlito, fonts-crosextra-caladea, fonts-noto-core, fonts-lohit-taml, pipewire-bin, tzdata, wireplumber, xdg-desktop-portal"
 assets = [
   ["../../core/packaging/THIRD-PARTY-NOTICES.txt", "usr/share/doc/pikko-apps/THIRD-PARTY-NOTICES.txt", "644"],
   ["target/release/pikko-app", "usr/bin/", "755"],
