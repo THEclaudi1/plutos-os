@@ -284,6 +284,49 @@ fn risky_words_in_other_languages_ask_first() {
 }
 
 #[test]
+fn an_invisible_character_or_a_price_never_hides_a_risky_button() {
+    // The reviews' labels: a soft hyphen or a zero-width space inside the
+    // word, a price or a count with letters after it.
+    for name in [
+        "Con\u{ad}firm payment",
+        "Con\u{200b}firm payment",
+        "Zahlung bestä\u{ad}tigen",
+        "Zahlung bestätigen EUR 49,99",
+        "Abo bestätigen 9,99 € pro Monat",
+        "Bestellung bestätigen · 3 Artikel",
+        "注文を確認 12件",
+        "구매 12,000원",
+        "¥1,980 購入",
+        "₩12,000 결제",
+        "파일 3 삭제",
+        "ファイル (削除)",
+    ] {
+        assert!(
+            matches!(judge_click(&el("AXButton", name)), Verdict::AskFirst { .. }),
+            "{name:?}"
+        );
+    }
+}
+
+#[test]
+fn enter_in_a_window_titled_with_a_cjk_ok_share_or_confirm_word_doesnt_ask() {
+    // The first review's cases: a CJK window title that merely contains
+    // 確認, 共有 or 확인, and an English title starting with "Commander".
+    let enter = ComputerAction::Press {
+        combo: "enter".into(),
+    };
+    for title in ["確認画面", "共有フォルダ", "확인 필요", "Commander One"] {
+        let mut f = el("AXTextField", "Search");
+        f.window_title = title.into();
+        assert_eq!(
+            judge(&enter, None, Some(&f), &screens(), &NeverShow::default()),
+            Verdict::Allow,
+            "{title}"
+        );
+    }
+}
+
+#[test]
 fn enter_in_a_window_whose_title_has_a_cjk_word_doesnt_ask() {
     // Real titles (Edge's Japanese and Korean pages); a text field in them.
     let enter = ComputerAction::Press {

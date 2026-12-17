@@ -242,7 +242,7 @@ fn ok_sign_in_and_message_words_dont_ask() {
     ] {
         assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
     }
-    // Confirm counts as the whole label, and a listed phrase counts.
+    // Confirm counts, and a listed phrase counts.
     for (label, risk) in [
         ("تأكيد", Risk::Send),
         ("Xác nhận", Risk::Send),
@@ -295,7 +295,7 @@ fn real_labels_ask_about_as_often_as_in_english() {
             continue;
         }
         assert!(
-            *share <= english + 1.5,
+            *share <= english,
             "{lang}: {share:.1}% ask, English {english:.1}%"
         );
         assert!(
@@ -405,5 +405,368 @@ fn korean_move_to_trash_counts_with_an_object_or_an_ending() {
         "휴지통으로 이동하기",
     ] {
         assert_eq!(plutos_risk("press", label, ""), Risk::Delete, "{label}");
+    }
+}
+
+/// Every risky example from the four reviews of this reading, with what it
+/// must read as.
+const REVIEWED_RISKY: &[(&str, Risk)] = &[
+    // Review: German and Turkish forms.
+    ("Bestellung abschicken", Risk::Send),
+    ("Nachricht abschicken", Risk::Send),
+    ("Kauf abschließen", Risk::Spend),
+    ("Satın alın", Risk::Spend),
+    ("Ödemeyi tamamla", Risk::Spend),
+    // Re-review 1: confirming a payment or an order.
+    ("Confirmer le paiement", Risk::Send),
+    ("Confirmar pago", Risk::Send),
+    ("Confirmar pagamento", Risk::Send),
+    ("Conferma pagamento", Risk::Send),
+    ("Zahlung bestätigen", Risk::Send),
+    ("Bestellung bestätigen", Risk::Send),
+    ("Bevestig betaling", Risk::Send),
+    ("Подтвердить оплату", Risk::Send),
+    ("Potwierdź płatność", Risk::Send),
+    ("Xác nhận thanh toán", Risk::Send),
+    ("Ödemeyi onayla", Risk::Send),
+    // Re-review 1: Japanese, Chinese and Korean forms.
+    ("今すぐ買う", Risk::Spend),
+    ("注文する", Risk::Spend),
+    ("支払いへ進む", Risk::Spend),
+    ("确认订单", Risk::Send),
+    ("주문하시겠습니까?", Risk::Spend),
+    // Re-review 2: a count, a price or an icon after the verb.
+    ("Zahlung bestätigen (12)", Risk::Send),
+    ("Zahlung bestätigen 49,99 €", Risk::Send),
+    ("Zahlung bestätigen – 49,99 €", Risk::Send),
+    ("Bestellung bestätigen (3 Artikel)", Risk::Send),
+    ("Ödemeyi onayla (₺249,90)", Risk::Send),
+    ("Ödemeyi onayla 249,90 TL", Risk::Send),
+    ("Оплату подтвердить (10)", Risk::Send),
+    ("注文を確認 (12)", Risk::Send),
+    ("Confirm payment $49.99", Risk::Send),
+    // Re-review 2: Korean move to trash.
+    ("파일을 휴지통으로 이동", Risk::Delete),
+    ("휴지통으로 이동하기", Risk::Delete),
+    // Re-review 3: a price or count with letters in it.
+    ("Zahlung bestätigen EUR 49,99", Risk::Send),
+    ("Zahlung bestätigen US$ 49,99", Risk::Send),
+    ("Ödemeyi onayla TL 249,90", Risk::Send),
+    ("Abo bestätigen 9,99 € pro Monat", Risk::Send),
+    ("Abo bestätigen 9,99 €/Monat", Risk::Send),
+    ("Zahlung bestätigen 49,99 € inkl. MwSt.", Risk::Send),
+    ("Bestellung bestätigen · 3 Artikel", Risk::Send),
+    ("Siparişi onayla · 3 ürün", Risk::Send),
+    ("Bestellung bestätigen x2", Risk::Send),
+    ("注文を確認 12件", Risk::Send),
+    ("구매 12,000원", Risk::Spend),
+    // Re-review 3: what it found already asking, kept.
+    ("Zahlung bestätigen ٤٩٫٩٩ €", Risk::Send),
+    ("Ödemeyi onayla ۲۴۹٫۹۰ TL", Risk::Send),
+    ("注文を確認 （１２）", Risk::Send),
+    ("Zahlung bestätigen 49,99€", Risk::Send),
+    ("Ödemeyi onayla ₺249,90", Risk::Send),
+    ("\u{2068}Zahlung bestätigen\u{2069} (12)", Risk::Send),
+    ("Zahlung\u{200b}bestätigen", Risk::Send),
+    ("Zahlung 💳 bestätigen", Risk::Send),
+    // Re-review 3: a short Chinese, Japanese or Korean verb after a number.
+    ("¥1,980 購入", Risk::Spend),
+    ("₩12,000 결제", Risk::Spend),
+    ("₩12,000 구매", Risk::Spend),
+    ("合計 2 購入", Risk::Spend),
+    ("파일 3 삭제", Risk::Delete),
+    // Re-review 3: a verb in brackets.
+    ("ファイル (削除)", Risk::Delete),
+    // Re-review 3: a soft hyphen or a zero-width space inside a word.
+    ("Zahlung bestä\u{ad}tigen", Risk::Send),
+    ("Con\u{ad}firm payment", Risk::Send),
+    ("Zahlung bestä\u{200b}tigen", Risk::Send),
+    ("Con\u{200b}firm payment", Risk::Send),
+    ("Supp\u{2060}rimer", Risk::Delete),
+    ("削\u{200b}除", Risk::Delete),
+];
+
+/// Every harmless example from the four reviews: none may ask.
+const REVIEWED_HARMLESS: &[&str] = &[
+    // Review: OK, sign in, "message" and words inside nouns.
+    "확인",
+    "موافق",
+    "تأیید",
+    "تایید",
+    "Đăng nhập",
+    "Đăng xuất",
+    "Đăng ký",
+    "Pesan",
+    "注文履歴",
+    "支付宝",
+    // Re-review 1: nouns, negations and exports.
+    "支付方式",
+    "付款方式",
+    "已发送",
+    "已删除",
+    "共享文件夹",
+    "发布日期",
+    "不同意",
+    "非公開",
+    "未承認",
+    "ส่งออก",
+    "내보내기",
+    // Re-review 3: numbers beside ordinary words.
+    "Einstellungen (3)",
+    "설정 (2)",
+    "확인 (2)",
+    "OK (3)",
+    "موافق (2)",
+    "Hemen 2 al",
+    "Bestellung (stornieren)",
+    "휴지통으로 이동했습니다",
+];
+
+#[test]
+fn every_example_from_the_reviews_reads_as_it_should() {
+    for (label, risk) in REVIEWED_RISKY {
+        assert_eq!(plutos_risk("press", label, ""), *risk, "{label}");
+        assert_eq!(plutos_risk("press", "", label), *risk, "{label} (name)");
+    }
+    for label in REVIEWED_HARMLESS {
+        assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
+    }
+}
+
+/// Every risky label in these tests.
+fn risky_labels() -> Vec<String> {
+    let mut all: Vec<String> = REVIEWED_RISKY.iter().map(|(l, _)| l.to_string()).collect();
+    all.extend(
+        [
+            "Comprar ahora",
+            "Realizar pedido",
+            "Jetzt kaufen",
+            "Zahlungspflichtig bestellen",
+            "Commander",
+            "Payer 20,00 €",
+            "Passer la commande",
+            "SATIN AL",
+            "Оплатить",
+            "Thanh toán",
+            "立即购买",
+            "注文を確定する",
+            "결제하기",
+            "अभी ख़रीदें",
+            "الدفع الآن",
+            "ชำระเงิน",
+            "Eliminar",
+            "Excluir",
+            "Konto löschen",
+            "Supprimer…",
+            "Usuń",
+            "Удалить",
+            "Sil",
+            "SİL",
+            "Xóa",
+            "G\u{1b0}\u{309}i",
+            "删除聊天",
+            "削除(D)",
+            "삭제하기",
+            "हटाएं",
+            "حذف",
+            "ลบไฟล์",
+            "Enviar",
+            "Senden",
+            "Envoyer",
+            "Invia",
+            "Verzenden",
+            "Wyślij",
+            "Отправить",
+            "Надіслати",
+            "Gönder",
+            "Odeslat",
+            "Kirim",
+            "发送",
+            "送信する",
+            "보내기",
+            "भेजें",
+            "প্রকাশ করুন",
+            "إرسال",
+            "می\u{200c}پذیرم",
+            "ส่งข้อความ",
+            "Pagar y enviar",
+            "Express-Kaufabschluss",
+            "Benzer ürünler satın alın",
+            "IBAN'ı silin",
+            "Adres silinsin mi?",
+            "Seçimi kabul et",
+            "Evet, kabul ediyorum",
+            "تأكيد",
+            "Xác nhận",
+            "Pesan Sekarang",
+            "今すぐ注文する",
+            "주문하기",
+            "注文を確定する（2点）",
+            "결제하기 (₩12,000)",
+            "휴지통으로 이동",
+            // English.
+            "Send",
+            "Confirm payment",
+            "Delete",
+            "Buy now",
+            "Pay",
+        ]
+        .iter()
+        .map(|l| l.to_string()),
+    );
+    all
+}
+
+/// Every harmless label in these tests.
+fn harmless_labels() -> Vec<String> {
+    let mut all: Vec<String> = REVIEWED_HARMLESS.iter().map(|l| l.to_string()).collect();
+    all.extend(
+        [
+            "Remitente enviario",
+            "Absender",
+            "Silikon",
+            "Kirimanku",
+            "Отправитель",
+            "Wyślijmy",
+            "Abbrechen",
+            "Guardar",
+            "Настройки",
+            "设置",
+            "キャンセル",
+            "취소",
+            "रद्द करें",
+            "ยกเลิก",
+            "Midnight Commander",
+            "First responder",
+            "Background remover",
+            "Payer name",
+            "Guide",
+            "Silver",
+            "Open",
+            "Save as",
+            "Đăng ký ngay",
+            "Pesan dari Microsoft Edge",
+            "Microsoft Edge で注文を追跡できるようになりました!",
+            "Google 钱包中的支付方式和其他信息",
+            "Ödeme yöntemleri",
+            "Siparişlerim",
+            "로그 내보내기",
+            "ส่งออกเป็น PDF",
+            "設定",
+            "Einstellungen",
+        ]
+        .iter()
+        .map(|l| l.to_string()),
+    );
+    all
+}
+
+/// What can stand before a label: icons, counts, prices with their
+/// currencies, digits of other scripts, invisible characters.
+const BEFORE: &[&str] = &[
+    "",
+    "✓ ",
+    "🛒 ",
+    "→ ",
+    "(12) ",
+    "[3] ",
+    "12,50 € — ",
+    "EUR 49,99 ",
+    "US$ 49,99 ",
+    "¥1,980 ",
+    "₩12,000 ",
+    "٤٩٫٩٩ ",
+    "۱۲ ",
+    "１２ ",
+    "१२ ",
+    "x2 ",
+    "\u{2068}",
+    "\u{200f}",
+    "\u{feff}",
+    "\u{200b}",
+    "\u{ad}",
+];
+
+/// And after one.
+const AFTER: &[&str] = &[
+    "",
+    " (12)",
+    "(12)",
+    " [3]",
+    " 49,99 €",
+    " – 49,99 €",
+    " EUR 49,99",
+    " US$ 49,99",
+    " TL 249,90",
+    " 9,99 € pro Monat",
+    " 9,99 €/Monat",
+    " 49,99 € inkl. MwSt.",
+    " · 3 Artikel",
+    " · 3 ürün",
+    " (3 items)",
+    " x2",
+    " ×2",
+    " 12件",
+    " （2点）",
+    " 12,000원",
+    " (₩12,000)",
+    " ¥1,980",
+    " ٤٩٫٩٩ ر.س",
+    " ۲۴۹٫۹۰ تومان",
+    " ১২",
+    " ๑๒",
+    " １２",
+    " ✔",
+    " 🛒",
+    "…",
+    ":",
+    " (D)",
+    "\u{2069}",
+    "\u{200b}",
+    "\u{200e}",
+];
+
+/// `label` with `c` between every two of its characters.
+fn threaded(label: &str, c: char) -> String {
+    let mut out = String::new();
+    for (i, ch) in label.chars().enumerate() {
+        if i > 0 {
+            out.push(c);
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[test]
+fn nothing_around_a_label_changes_whether_it_asks() {
+    for label in risky_labels() {
+        let risk = plutos_risk("press", &label, "");
+        assert!(risk > Risk::Read, "{label}");
+        for before in BEFORE {
+            for after in AFTER {
+                let text = format!("{before}{label}{after}");
+                assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
+            }
+        }
+        // Invisible characters inside its words.
+        for c in ['\u{ad}', '\u{200b}', '\u{200c}', '\u{2060}', '\u{200f}'] {
+            let text = threaded(&label, c);
+            assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
+        }
+    }
+    for label in harmless_labels() {
+        assert_eq!(plutos_risk("press", &label, ""), Risk::Read, "{label}");
+        for before in BEFORE {
+            for after in AFTER {
+                let text = format!("{before}{label}{after}");
+                assert_eq!(plutos_risk("press", &text, ""), Risk::Read, "{text:?}");
+            }
+        }
+        // A soft hyphen or a word joiner inside a word never splits it.
+        for c in ['\u{ad}', '\u{2060}'] {
+            let text = threaded(&label, c);
+            assert_eq!(plutos_risk("press", &text, ""), Risk::Read, "{text:?}");
+        }
     }
 }

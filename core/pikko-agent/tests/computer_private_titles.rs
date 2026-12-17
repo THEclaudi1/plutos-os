@@ -150,3 +150,18 @@ fn accents_written_apart_and_words_joined_to_the_brand_still_hide() {
     // A Latin word joined to the words still isn't them.
     assert!(!ns.hides(&window("Example - Unternavigation privée")));
 }
+
+#[test]
+fn the_first_reviews_titles_hide_as_ruled() {
+    let ns = NeverShow::default();
+    // One-word bracketed tails fail closed (ruled: leave as is), and Brave's
+    // Tor window has the English word.
+    for title in [
+        "Budget (privat)",
+        "Reunión (privada)",
+        "Example - Brave (Private with Tor)",
+        "Example \u{2014} Mozilla Firefox\u{9690}\u{79c1}\u{6d4f}\u{89c8}",
+    ] {
+        assert!(ns.hides(&window(title)), "{title}");
+    }
+}
