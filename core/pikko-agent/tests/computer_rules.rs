@@ -284,6 +284,27 @@ fn risky_words_in_other_languages_ask_first() {
 }
 
 #[test]
+fn enter_in_a_window_whose_title_has_a_cjk_word_doesnt_ask() {
+    // Real titles (Edge's Japanese and Korean pages); a text field in them.
+    let enter = ComputerAction::Press {
+        combo: "enter".into(),
+    };
+    for title in [
+        "Microsoft Edge で注文を追跡できるようになりました!",
+        "공유 문서",
+        "未确认",
+    ] {
+        let mut f = el("AXTextField", "Search");
+        f.window_title = title.into();
+        assert_eq!(
+            judge(&enter, None, Some(&f), &screens(), &NeverShow::default()),
+            Verdict::Allow,
+            "{title}"
+        );
+    }
+}
+
+#[test]
 fn open_never_show_app_rejected() {
     for name in ["1Password", "keepassxc", "Keychain Access"] {
         let a = ComputerAction::OpenApp { name: name.into() };

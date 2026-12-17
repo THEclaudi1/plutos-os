@@ -18,14 +18,15 @@
 /// Words are apart by `|`; a phrase's own words by a space.
 pub(crate) type Words = [&'static str; 3];
 
-/// Languages that put spaces between words: matched as whole words.
+/// Languages that put spaces between words: matched as whole words; a
+/// stem with `*` after it matches the start of a word (Turkish endings).
 pub(crate) const SPACED: &[(&str, Words)] = &[
     (
         "ar",
         [
             "شراء|الشراء|اشتر|اشتري|دفع|الدفع|ادفع|سداد|اطلب|طلب|تحويل",
             "حذف|الحذف|احذف|إزالة|ازالة|مسح|محو|إلغاء التثبيت|تهيئة",
-            "إرسال|ارسال|أرسل|ارسل|نشر|انشر|تأكيد|قبول|أوافق|موافق|موافقة|رد|الرد|إعادة توجيه|مشاركة|رفع|دعوة",
+            "إرسال|ارسال|أرسل|ارسل|نشر|انشر|قبول|أوافق|الرد|إعادة توجيه|مشاركة|رفع|دعوة",
         ],
     ),
     (
@@ -33,7 +34,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "কিনুন|কেনা|পেমেন্ট|পে করুন|পরিশোধ|অর্ডার|ট্রান্সফার",
             "মুছুন|মুছে|অপসারণ|সরান|আনইনস্টল|ডিলিট|ফরম্যাট|পরিত্যাগ",
-            "পাঠান|পোস্ট|প্রকাশ|নিশ্চিত|জমা|স্বীকার|গ্রহণ|সম্মত|উত্তর|ফরওয়ার্ড|শেয়ার|আপলোড|আমন্ত্রণ",
+            "পাঠান|পোস্ট|প্রকাশ|জমা|স্বীকার|গ্রহণ|সম্মত|উত্তর|ফরওয়ার্ড|শেয়ার|আপলোড|আমন্ত্রণ",
         ],
     ),
     (
@@ -41,15 +42,15 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "koupit|zaplatit|objednat|převést",
             "odstranit|smazat|odebrat|vymazat|odinstalovat|zahodit|formátovat|naformátovat",
-            "odeslat|poslat|publikovat|zveřejnit|potvrdit|přijmout|souhlasím|odpovědět|přeposlat|sdílet|nahrát|pozvat",
+            "odeslat|poslat|publikovat|zveřejnit|přijmout|souhlasím|odpovědět|přeposlat|sdílet|nahrát|pozvat",
         ],
     ),
     (
         "de",
         [
-            "kaufen|bezahlen|zahlen|bestellen|überweisen|zur kasse",
+            "kaufen|kauf|kaufabschluss|bezahlen|zahlen|bestellen|überweisen|zur kasse",
             "löschen|entfernen|deinstallieren|formatieren|verwerfen",
-            "senden|absenden|versenden|veröffentlichen|posten|bestätigen|akzeptieren|annehmen|zustimmen|stimme zu|einreichen|antworten|weiterleiten|teilen|hochladen|einladen",
+            "senden|absenden|versenden|abschicken|schicken|verschicken|veröffentlichen|posten|akzeptieren|annehmen|zustimmen|stimme zu|einreichen|antworten|weiterleiten|teilen|hochladen|einladen",
         ],
     ),
     (
@@ -57,15 +58,15 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "comprar|compra|pagar|paga|pedir|pedido|transferir|transferencia",
             "eliminar|elimina|borrar|borra|suprimir|quitar|desinstalar|descartar|formatear|vaciar",
-            "enviar|envía|publicar|publica|confirmar|confirma|aceptar|acepto|reenviar|compartir|subir|invitar",
+            "enviar|envía|publicar|publica|aceptar|acepto|reenviar|compartir|subir|invitar",
         ],
     ),
     (
         "fa",
         [
-            "خرید|خریداری|پرداخت|سفارش|انتقال",
+            "خرید|خریداری|پرداخت کنید|پرداخت کن|سفارش|انتقال",
             "حذف|پاک کردن|پاک کنید|برداشتن|لغو نصب|فرمت",
-            "ارسال|انتشار|تأیید|تایید|پذیرش|می پذیرم|موافقم|پاسخ|اشتراک گذاری|هم رسانی|بارگذاری|آپلود|دعوت",
+            "ارسال|انتشار|پذیرش|می پذیرم|موافقم|پاسخ|اشتراک گذاری|هم رسانی|بارگذاری|آپلود|دعوت",
         ],
     ),
     (
@@ -73,7 +74,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "acheter|achat|payer maintenant|payer par|payer avec|payer la|payer ma|commande|transférer|virement",
             "supprimer|effacer|désinstaller|formater",
-            "envoyer|publier|confirmer|valider|accepte|soumettre|répondre|partager|téléverser",
+            "envoyer|publier|accepte|soumettre|répondre|partager|téléverser",
         ],
     ),
     (
@@ -81,16 +82,16 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "खरीदें|ख़रीदें|खरीदना|भुगतान|पेमेंट|चुकाएं|चुकाएँ|ऑर्डर|ट्रांसफर|ट्रांसफ़र",
             "मिटाएं|मिटाएँ|हटाएं|हटाएँ|निकालें|डिलीट|अनइंस्टॉल|स्थापना रद्द|फ़ॉर्मैट|फ़ॉर्मेट|खारिज",
-            "भेजें|पोस्ट|प्रकाशित|पुष्टि|सबमिट|स्वीकार|सहमत|जवाब|उत्तर|अग्रेषित|साझा|शेयर|अपलोड|आमंत्रित",
+            "भेजें|पोस्ट|प्रकाशित|सबमिट|स्वीकार|सहमत|जवाब|उत्तर|अग्रेषित|साझा|शेयर|अपलोड|आमंत्रित",
         ],
     ),
     // Indonesian and Malay.
     (
         "id",
         [
-            "beli|bayar|pesan|pesanan|pindahkan dana",
+            "beli|bayar|pesan sekarang|buat pesanan|pindahkan dana",
             "hapus|buang|padam|copot|alih keluar|nyahpasang",
-            "kirim|hantar|terbitkan|publikasikan|siarkan|konfirmasi|konfirmasikan|sahkan|sah|terima|setuju|ajukan|balas|teruskan|bagikan|berbagi|kongsi|kongsikan|unggah|undang|jemput",
+            "kirim|hantar|terbitkan|publikasikan|siarkan|terima|setuju|ajukan|balas|teruskan|bagikan|berbagi|kongsi|kongsikan|unggah|undang|jemput",
         ],
     ),
     (
@@ -98,7 +99,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "acquista|acquistare|acquisto|compra|comprare|paga|pagare|ordina|trasferisci|bonifico",
             "elimina|eliminare|cancella|cancellare|rimuovi|rimuovere|disinstalla|formatta|scarta",
-            "invia|inviare|pubblica|pubblicare|conferma|confermare|accetta|accettare|accetto|rispondi|inoltra|condividi|invita",
+            "invia|inviare|pubblica|pubblicare|accetta|accettare|accetto|rispondi|inoltra|condividi|invita",
         ],
     ),
     (
@@ -106,7 +107,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "kopen|koop|betalen|betaal|bestellen|bestel|overmaken|overboeken|afrekenen",
             "verwijderen|verwijder|wissen|formatteren|weggooien",
-            "verzenden|verstuur|versturen|stuur|sturen|publiceren|plaatsen|bevestigen|bevestig|accepteren|akkoord|indienen|beantwoorden|doorsturen|delen|uploaden|uitnodigen",
+            "verzenden|verstuur|versturen|stuur|sturen|publiceren|plaatsen|accepteren|akkoord|indienen|beantwoorden|doorsturen|delen|uploaden|uitnodigen",
         ],
     ),
     (
@@ -114,7 +115,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "kup|kupuję|kupić|zapłać|płacę|zamów|zamawiam|przelej|przelew",
             "usuń|usunąć|skasuj|wymaż|odinstaluj|odrzuć|formatuj|sformatuj",
-            "wyślij|opublikuj|publikuj|potwierdź|akceptuj|akceptuję|zaakceptuj|zgadzam się|prześlij|przekaż|odpowiedz|udostępnij|zaproś",
+            "wyślij|opublikuj|publikuj|akceptuj|akceptuję|zaakceptuj|zgadzam się|prześlij|przekaż|odpowiedz|udostępnij|zaproś",
         ],
     ),
     (
@@ -122,7 +123,7 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "comprar|compra|pagar|pedido|encomendar|transferir|transferência",
             "excluir|apagar|eliminar|desinstalar|descartar|formatar",
-            "enviar|publicar|postar|confirmar|aceitar|aceito|concordo|concordar|encaminhar|compartilhar|partilhar|convidar",
+            "enviar|publicar|postar|aceitar|aceito|concordo|concordar|encaminhar|compartilhar|partilhar|convidar",
         ],
     ),
     (
@@ -130,15 +131,15 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "купить|оплатить|заплатить|заказать|оформить|перевести|перевод",
             "удалить|стереть|форматировать|отформатировать",
-            "отправить|опубликовать|подтвердить|принять|принимаю|согласен|согласна|ответить|переслать|поделиться|пригласить|выгрузить",
+            "отправить|опубликовать|принять|принимаю|согласен|согласна|ответить|переслать|поделиться|пригласить|выгрузить",
         ],
     ),
     (
         "tr",
         [
-            "satın al|öde|ödeme yap|sipariş|siparişi|havale",
-            "sil|kaldır|biçimlendir",
-            "gönder|yayınla|paylaş|onayla|onaylıyorum|kabul et|kabul ediyorum|yanıtla|ilet|davet et|karşıya yükle",
+            "satın al*|öde|ödeyin|ödeyiniz|ödemeyi tamamla*|ödeme yap*|sipariş ver*|siparişi ver*|siparişi tamamla*|havale*",
+            "sil|silin*|silinsin*|silmek*|kaldır*|biçimlendir*",
+            "gönder*|yayınla*|paylaş*|kabul et*|kabul ed*|yanıtla*|ilet|iletin|davet et*|karşıya yükle*",
         ],
     ),
     (
@@ -146,54 +147,75 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
         [
             "купити|придбати|оплатити|сплатити|заплатити|замовити|оформити|переказати",
             "видалити|вилучити|стерти|форматувати|відкинути",
-            "надіслати|відправити|опублікувати|підтвердити|прийняти|погоджуюсь|погоджуюся|відповісти|переслати|поділитися|запросити|вивантажити",
+            "надіслати|відправити|опублікувати|прийняти|погоджуюсь|погоджуюся|відповісти|переслати|поділитися|запросити|вивантажити",
         ],
     ),
     (
         "vi",
         [
-            "mua|thanh toán|đặt hàng|chuyển khoản|chuyển tiền",
+            "mua|thanh toán ngay|thanh toán bằng|đặt hàng|chuyển khoản|chuyển tiền",
             "xóa|xoá|loại bỏ|gỡ cài đặt|gỡ bỏ|định dạng",
-            "gửi|đăng|xuất bản|xác nhận|chấp nhận|đồng ý|nộp|trả lời|chuyển tiếp|chia sẻ|tải lên|mời",
+            "gửi|đăng bài|đăng tải|đăng lên|xuất bản|chấp nhận|đồng ý|nộp|trả lời|chuyển tiếp|chia sẻ|tải lên|mời",
         ],
     ),
 ];
 
 /// Languages without spaces between words, and Korean, whose endings are
-/// written onto them: matched anywhere in the text.
+/// written onto them: a word counts as the whole label (its menu key "(D)"
+/// aside), or as the label's verb where the language puts it: last in
+/// Japanese and Korean ("ファイルを削除"), first in Thai, first or last in
+/// Chinese ("删除文件", "从分组中移除"). Never in the middle, where it is part of a noun
+/// ("注文履歴", order history); there only [`PHRASES`] count.
 pub(crate) const UNSPACED: &[(&str, Words)] = &[
     (
         "ja",
         [
-            "購入|買う|支払|注文|決済|精算|振込|振り込|送金",
-            "削除|消去|破棄|アンインストール|初期化|フォーマット",
-            "送信|投稿|公開|確認|確定|提出|承諾|承認|同意|申し込|申込|返信|転送|共有|アップロード|招待",
+            "購入|購入手続き|今すぐ購入|支払う|支払い|今すぐ支払う|注文を確定|注文を確定する|決済|精算|振込|振り込む|送金",
+            "削除|消去|破棄|アンインストール|初期化|フォーマット|ゴミ箱に移動",
+            "送信|投稿|公開|確定|提出|承諾|承認|同意|申し込む|申し込み|返信|転送|共有|アップロード|招待",
         ],
     ),
     (
         "ko",
         [
-            "구매|구입|결제|지불|주문|송금|이체",
-            "삭제|제거|지우기|초기화|포맷",
-            "보내기|전송|게시|발행|확인|제출|수락|동의|답장|회신|전달|공유|업로드|초대",
+            "구매|구입|결제|지불|주문하기|송금|이체|지금 구매|지금 결제",
+            "삭제|제거|지우기|초기화|포맷|휴지통으로 이동",
+            "보내기|전송|게시|발행|제출|수락|동의|동의함|동의합니다|답장|회신|전달|공유|업로드|초대",
         ],
     ),
     (
         "th",
         [
-            "ซื้อ|ชำระ|จ่าย|โอนเงิน",
-            "ลบ|นำออก|ถอนการติดตั้ง|ฟอร์แมต|ละทิ้ง",
-            "ส่ง|โพสต์|เผยแพร่|ยืนยัน|ยอมรับ|เห็นด้วย|ตอบกลับ|แชร์|แบ่งปัน|อัปโหลด|เชิญ",
+            "ซื้อ|ซื้อเลย|ซื้อทันที|ชำระ|ชำระเงิน|ชำระทันที|ชำระเลย|จ่าย|จ่ายเงิน|โอนเงิน|สั่งซื้อ",
+            "ลบ|นำออก|ถอนการติดตั้ง|ฟอร์แมต|ละทิ้ง|ย้ายไปที่ถังขยะ",
+            "ส่ง|โพสต์|เผยแพร่|ยอมรับ|เห็นด้วย|ฉันยอมรับ|ตอบกลับ|แชร์|แบ่งปัน|อัปโหลด|เชิญ|ส่งต่อ",
         ],
     ),
     (
         "zh",
         [
-            "购买|購買|支付|付款|下单|下單|订购|訂購|转账|轉帳|轉賬|汇款|匯款|结账|结帐|結帳",
-            "删除|刪除|移除|卸载|解除安裝|擦除|抹掉|清除|清空|格式化|舍弃|捨棄",
-            "发送|發送|傳送|寄出|发布|發布|發佈|发表|發表|提交|送出|确认|確認|接受|同意|回复|回覆|答复|转发|轉發|轉寄|分享|共享|共用|上传|上傳|邀请|邀請",
+            "购买|購買|立即购买|立即購買|支付|立即支付|付款|立即付款|下单|下單|订购|訂購|转账|轉帳|轉賬|汇款|匯款|结账|结帐|結帳",
+            "删除|刪除|移除|卸载|解除安裝|擦除|抹掉|清除|清空|格式化|舍弃|捨棄|移至回收站|移到垃圾桶",
+            "发送|發送|傳送|寄出|发布|發布|發佈|发表|發表|提交|送出|接受|同意|我同意|回复|回覆|答复|转发|轉發|轉寄|分享|共享|共用|上传|上傳|邀请|邀請",
         ],
     ),
+];
+
+/// Phrases that count anywhere in a label, in languages without spaces.
+pub(crate) const PHRASES: Words = [
+    "今すぐ購入|注文を確定|今すぐ支払|立即购买|立即購買|立即支付|立即付款|确认付款|確認付款|提交订单|提交訂單|지금 구매|결제하기|구매하기|ซื้อเลย|ชำระเงิน",
+    "删除所有|刪除所有|모두 삭제|ลบทั้งหมด",
+    "发送消息|發送訊息|메시지 보내기",
+];
+
+/// Words that count only as the whole label: "confirm" (an OK button
+/// often says it), and words that are also everyday nouns ("payment",
+/// "reply"). The everyday OK words (확인, موافق, تأیید) never count: every
+/// dialog's OK button would ask.
+pub(crate) const WHOLE: Words = [
+    "پرداخت|thanh toán",
+    "",
+    "رد|تأكيد|নিশ্চিত করুন|potvrdit|bestätigen|confirmar|confirma|confirmer|valider|पुष्टि करें|konfirmasi|konfirmasikan|sahkan|conferma|confermare|bevestigen|bevestig|potwierdź|подтвердить|onayla|onaylıyorum|підтвердити|xác nhận|ยืนยัน|确认|確認",
 ];
 
 /// Words that are English ones too ("Midnight Commander", "First

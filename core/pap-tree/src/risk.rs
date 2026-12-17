@@ -7,7 +7,7 @@ use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::risk_words::{ALONE, FIRST, SPACED, UNSPACED, Words};
+use crate::risk_words::{ALONE, FIRST, PHRASES, SPACED, UNSPACED, WHOLE, Words};
 use crate::{Node, Risk, Role};
 
 /// Words that spend money.
@@ -63,10 +63,21 @@ pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
     risk
 }
 
-/// How risky `text` is from its words in the languages of `risk_words.rs`
-/// (not English): whole words where a language has spaces between them,
-/// anywhere in the text where it hasn't. The highest wins; none is read.
+/// How risky `text`, a button's label, is from its words in the languages
+/// of `risk_words.rs` (not English): whole words where a language has
+/// spaces between them; whole labels and listed phrases where it hasn't;
+/// "confirm" words only as the whole label. The highest wins; none is read.
 pub fn risk_in_other_languages(text: &str) -> Risk {
+    reading(text, true)
+}
+
+/// As [`risk_in_other_languages`] for text that isn't one button's label,
+/// such as a window title: only the words of languages with spaces count.
+pub fn risk_in_spaced_languages(text: &str) -> Risk {
+    reading(text, false)
+}
+
+fn reading(text: &str, label: bool) -> Risk {
     let found = |lists: &[(String, Risk)], has: &dyn Fn(&str) -> bool| {
         lists
             .iter()
@@ -76,25 +87,74 @@ pub fn risk_in_other_languages(text: &str) -> Risk {
             .unwrap_or(Risk::Read)
     };
     let l = &*LISTS;
-    let words: Vec<String> = words(text, true).iter().map(|w| fold(w)).collect();
-    // Every word between spaces, so a phrase is found whole.
+    let mut words: Vec<String> = words(text, true).iter().map(|w| fold(w)).collect();
+    // Every word between spaces, so a phrase is found whole; a stem ends
+    // without one.
     let spaced = format!(" {} ", words.join(" "));
+    let risk = found(&l.spaced, &|w| spaced.contains(w));
+    if !label {
+        return risk;
+    }
+    // A menu key after the label ("削除(D)") isn't part of it.
+    if words.len() > 1 && words.last().is_some_and(|w| w.chars().count() == 1) {
+        words.pop();
+    }
+    let whole = words.join(" ");
     let mut named = words.iter().filter(|w| w.contains(char::is_alphabetic));
     let (first, second) = (named.next(), named.next());
-    let whole = fold(text);
-    found(&l.spaced, &|w| spaced.contains(w))
-        .max(found(&l.unspaced, &|w| whole.contains(w)))
+    // The label's verb where its language puts it: last in Japanese and
+    // Korean, its polite and question endings aside ("ファイルを削除",
+    // "그룹 삭제하기"), first in Chinese and Thai ("删除文件"). Never in the
+    // middle, where it is part of a noun ("注文履歴").
+    let verb_last = strip_endings(&whole);
+    let verb_first = whole.strip_prefix('要').unwrap_or(&whole);
+    risk.max(found(&l.whole, &|w| whole == w))
+        .max(found(&l.last, &|w| verb_last.ends_with(w)))
+        .max(found(&l.first_verb, &|w| verb_first.starts_with(w)))
+        .max(found(&l.zh_last, &|w| verb_last.ends_with(w)))
+        .max(found(&l.phrases, &|w| whole.contains(w)))
         .max(found(&l.first, &|w| first.is_some_and(|f| f == w)))
         .max(found(&l.alone, &|w| {
             second.is_none() && first.is_some_and(|f| f == w)
         }))
 }
 
+/// `label` without the Japanese and Korean endings that make a verb polite
+/// or a question ("削除しますか", "삭제하시겠습니까"). Endings that say it
+/// is done or under way ("削除しました") stay: then it isn't a button.
+fn strip_endings(label: &str) -> &str {
+    const ENDINGS: [&str; 12] = [
+        "吗",
+        "してください",
+        "しますか",
+        "します",
+        "する",
+        "하시겠습니까",
+        "할까요",
+        "합니다",
+        "하세요",
+        "하기",
+        "해요",
+        "해",
+    ];
+    ENDINGS
+        .iter()
+        .find_map(|e| label.strip_suffix(e))
+        .unwrap_or(label)
+}
+
 /// The words of `risk_words.rs`, folded as the text is.
 struct Lists {
-    /// With a space on either side.
+    /// " word " (or " stem" for a stem).
     spaced: Vec<(String, Risk)>,
-    unspaced: Vec<(String, Risk)>,
+    /// Whole labels: the unspaced languages' words and "confirm" words.
+    whole: Vec<(String, Risk)>,
+    /// Verbs that end a label (Japanese, Korean) or start one (Chinese, Thai).
+    last: Vec<(String, Risk)>,
+    first_verb: Vec<(String, Risk)>,
+    /// Chinese verbs end a label too ("从分组中移除").
+    zh_last: Vec<(String, Risk)>,
+    phrases: Vec<(String, Risk)>,
     first: Vec<(String, Risk)>,
     alone: Vec<(String, Risk)>,
 }
@@ -109,11 +169,35 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| {
     }
     let mut spaced = list(SPACED.iter().map(|(_, w)| w));
     for (w, _) in &mut spaced {
-        *w = format!(" {w} ");
+        *w = match w.strip_suffix('*') {
+            Some(stem) => format!(" {stem}"),
+            None => format!(" {w} "),
+        };
     }
+    let mut whole = Vec::new();
+    let mut last = Vec::new();
+    let mut first_verb = Vec::new();
+    let mut zh_last = Vec::new();
+    for (lang, of) in UNSPACED {
+        let place = if matches!(*lang, "ja" | "ko") {
+            &mut last
+        } else {
+            &mut first_verb
+        };
+        place.extend(list([of]));
+        if *lang == "zh" {
+            zh_last.extend(list([of]));
+        }
+        whole.extend(list([of]));
+    }
+    whole.extend(list([&WHOLE]));
     Lists {
         spaced,
-        unspaced: list(UNSPACED.iter().map(|(_, w)| w)),
+        whole,
+        last,
+        first_verb,
+        zh_last,
+        phrases: list([&PHRASES]),
         first: list([&FIRST]),
         alone: list([&ALONE]),
     }

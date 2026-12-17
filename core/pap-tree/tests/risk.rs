@@ -200,3 +200,107 @@ fn other_languages_words_are_whole_words_too() {
         assert_eq!(plutos_risk("press", label, label), Risk::Read, "{label}");
     }
 }
+
+#[test]
+fn german_and_turkish_forms_count() {
+    // Real labels from the browsers' own translations (Edge 159, Opera 142,
+    // Vivaldi 8.3).
+    for (label, risk) in [
+        ("Kauf abschließen", Risk::Spend),
+        ("Express-Kaufabschluss", Risk::Spend),
+        ("Absenden", Risk::Send),
+        ("Benzer ürünler satın alın", Risk::Spend),
+        ("Zip, şimdi satın alın, daha sonra ödeyin", Risk::Spend),
+        ("Kolay taksitlerle ödeyin", Risk::Spend),
+        ("IBAN'ı silin", Risk::Delete),
+        ("Adres silinsin mi?", Risk::Delete),
+        ("Seçimi kabul et", Risk::Send),
+        ("Evet, kabul ediyorum", Risk::Send),
+        ("İleti gönder", Risk::Send),
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), risk, "{label}");
+    }
+}
+
+#[test]
+fn ok_sign_in_and_message_words_dont_ask() {
+    // Real labels: OK buttons, sign in and up, "Message" and words inside
+    // longer CJK nouns.
+    for label in [
+        "확인",
+        "موافق",
+        "تأیید",
+        "Đăng Nhập",
+        "Đăng ký",
+        "Đăng ký ngay",
+        "Pesan",
+        "Pesan dari Microsoft Edge",
+        "Microsoft Edge で注文を追跡できるようになりました!",
+        "Google 钱包中的支付方式和其他信息",
+        "Ödeme yöntemleri",
+        "Siparişlerim",
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
+    }
+    // Confirm counts as the whole label, and a listed phrase counts.
+    for (label, risk) in [
+        ("تأكيد", Risk::Send),
+        ("Xác nhận", Risk::Send),
+        ("Pesan Sekarang", Risk::Spend),
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), risk, "{label}");
+    }
+}
+
+/// The labels in `fixtures/chromium-labels.tsv`, by language: how many ask,
+/// and how many of the buttons whose English starts with a risky verb
+/// ("Delete card", "Send feedback") do.
+fn share_and_recall() -> Vec<(String, f64, f64)> {
+    let text = include_str!("fixtures/chromium-labels.tsv");
+    let mut lines = text.lines().filter(|l| !l.starts_with('#'));
+    let head: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split('\t').collect()).collect();
+    let asks = |s: &str| plutos_risk("press", s, "") > Risk::Read;
+    let english: Vec<bool> = rows
+        .iter()
+        .map(|r| asks(r[0].split(' ').next().unwrap_or("")))
+        .collect();
+    let risky = english.iter().filter(|e| **e).count() as f64;
+    head.iter()
+        .enumerate()
+        .map(|(i, lang)| {
+            let mine: Vec<bool> = rows.iter().map(|r| asks(r[i])).collect();
+            let share = mine.iter().filter(|a| **a).count() as f64 / rows.len() as f64;
+            let found = mine
+                .iter()
+                .zip(&english)
+                .filter(|(a, e)| **a && **e)
+                .count();
+            (
+                lang.to_string(),
+                100.0 * share,
+                100.0 * found as f64 / risky,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn real_labels_ask_about_as_often_as_in_english() {
+    let all = share_and_recall();
+    let english = all[0].1;
+    for (lang, share, recall) in &all {
+        eprintln!("{lang}: {share:.1}% ask, {recall:.0}% of the risky ones");
+        if lang == "en" {
+            continue;
+        }
+        assert!(
+            *share <= english + 1.5,
+            "{lang}: {share:.1}% ask, English {english:.1}%"
+        );
+        assert!(
+            *recall >= 80.0,
+            "{lang}: only {recall:.0}% of the risky ones ask"
+        );
+    }
+}

@@ -245,6 +245,12 @@ fn risky(name: &str) -> bool {
     RULES.risky.is_match(name) || pap_tree::risk_in_other_languages(name) > Risk::Read
 }
 
+/// Whether Enter in a window titled `title` waits for a yes: a risky word in
+/// English, or in a language with spaces (a title isn't a button's label).
+fn risky_title(title: &str) -> bool {
+    RULES.risky.is_match(title) || pap_tree::risk_in_spaced_languages(title) > Risk::Read
+}
+
 fn word_regex(words: &str) -> Regex {
     Regex::new(&format!(r"(?i)\b(?:{words})\b")).expect("fixed pattern")
 }
@@ -424,7 +430,7 @@ fn judge_in(
         && let combo = combo.trim().to_lowercase()
         && (combo == "enter" || combo == "space")
         && let Some(f) = focused
-        && (risky(&f.name) || (combo == "enter" && risky(&f.window_title)))
+        && (risky(&f.name) || (combo == "enter" && risky_title(&f.window_title)))
     {
         return Verdict::AskFirst {
             preview: format!("Press {combo} on \"{}\"", f.name),
