@@ -433,6 +433,8 @@ test("Ask for a spreadsheet opens a blank one and says where to ask", async ({ p
 test("the tab bar is a roving tablist: arrow keys move between tabs", async ({ page }) => {
   await mount(page);
   await openFromHost(page, "sheet", BUDGET, "March orders.pikkosheet");
+  // A file takes the keyboard when it opens.
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
   await tab(page, /March orders/).focus();
   await page.keyboard.press("ArrowLeft");
   await expect(tab(page, "Home")).toHaveAttribute("aria-selected", "true");
