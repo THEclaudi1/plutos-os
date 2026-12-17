@@ -492,7 +492,10 @@ enum Form {
     Short,
 }
 
-fn day_name(word: &str) -> Option<(Weekday, Form)> {
+/// A day, and how its name was typed.
+type DayName = (Weekday, Form);
+
+fn day_name(word: &str) -> Option<DayName> {
     DAYS.iter().find_map(|(day, name, short)| {
         let form = match word.strip_prefix(name) {
             Some("") => Form::One,
@@ -595,7 +598,7 @@ fn on_days(t: Text<'_>, i: usize) -> Option<(When, usize)> {
 
 /// "Monday", "mon, wed and fri" or "Monday to Friday", and the place after it. A single one also
 /// as it was typed.
-fn named_days(t: Text<'_>, i: usize) -> Option<(Days, Option<(Weekday, Form)>, usize)> {
+fn named_days(t: Text<'_>, i: usize) -> Option<(Days, Option<DayName>, usize)> {
     let first = day_name(t.low(i))?;
     if t.is(i + 1, &["-", "to", "through", "thru", "till", "until"])
         && let Some((last, _)) = day_name(t.low(i + 2))
@@ -1009,7 +1012,10 @@ pub fn understand<Z: TimeZone>(
     }))
 }
 
-/// The minute of the day that was meant, and on which days.
+/// The minute of the day, on which days, and the date when it rings once.
+type Rings = (i16, Days, Option<NaiveDate>);
+
+/// When what was typed rings.
 fn place_it<Z: TimeZone>(
     at: Typed,
     block: &Block,
@@ -1018,7 +1024,7 @@ fn place_it<Z: TimeZone>(
     h12: bool,
     now: DateTime<Utc>,
     zone: &Z,
-) -> Result<(i16, Days, Option<NaiveDate>), NotClear> {
+) -> Result<Rings, NotClear> {
     let tonight = (block.when == Some(When::Tonight)).then_some(Part::Night);
     let part = part.or(tonight);
     let hour = i16::from(at.hour);
@@ -1045,7 +1051,7 @@ fn place_it<Z: TimeZone>(
         block.when,
         None | Some(When::Tonight | When::Every(Days::EVERY))
     );
-    let mut best: Option<(bool, DateTime<Utc>, i16, Days, Option<NaiveDate>)> = None;
+    let mut best: Option<((bool, DateTime<Utc>), Rings)> = None;
     for minute in minutes {
         let small_hours = minute < 5 * 60;
         // A night belongs to two days: "Friday at midnight" may be either.
@@ -1095,14 +1101,13 @@ fn place_it<Z: TimeZone>(
             alarm.next(now, zone)
         };
         // Whichever comes next. What has passed today is the keeper's to refuse.
-        if let Some(next) = next
-            && best.is_none_or(|b| (next <= now, next) < (b.0, b.1))
+        if let Some(order) = next.map(|next| (next <= now, next))
+            && best.is_none_or(|(first, _)| order < first)
         {
-            best = Some((next <= now, next, minute, days, date));
+            best = Some((order, (minute, days, date)));
         }
     }
-    best.map(|(_, _, minute, days, date)| (minute, days, date))
-        .ok_or(NotClear::Unknown)
+    best.map(|(_, rings)| rings).ok_or(NotClear::Unknown)
 }
 
 #[cfg(test)]
@@ -1534,8 +1539,8 @@ mod tests {
             minutes|hour|noon|midnight|morning|yoga|?|é\u{301}";
         let now = at(17, 21, 48);
         let any = || ANY.split('|');
-        let mut understood = 0;
-        for a in any() {
+        let beginning_with = move |a: &str| {
+            let mut understood = 0;
             for b in any() {
                 for c in any() {
                     let said = format!("{a} {b} {c}");
@@ -1554,7 +1559,13 @@ mod tests {
                     }
                 }
             }
-        }
+            understood
+        };
+        // More than 50,000 sentences, so on all processors.
+        let understood: u32 = std::thread::scope(|s| {
+            let all: Vec<_> = any().map(|a| s.spawn(move || beginning_with(a))).collect();
+            all.into_iter().map(|t| t.join().unwrap()).sum()
+        });
         assert!(understood > 100, "only {understood} were understood");
     }
 }
