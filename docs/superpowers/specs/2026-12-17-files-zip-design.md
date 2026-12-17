@@ -1,6 +1,6 @@
 # Files: open and make zip files: design
 
-Status: second version, waiting for the founder's OK. 17 December 2026. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
+Status: approved by the founder on 17 December 2026 (zip files as drawn). Nothing is built yet. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
 Drawings: [click a zip](2026-12-17-files-zip/zip-look.png), [double-click it](2026-12-17-files-zip/zip-extracting.png), [done](2026-12-17-files-zip/zip-done.png).
 
 ## Why
@@ -106,7 +106,7 @@ What a double-click does:
 
 | | What | Trade-off |
 |---|---|---|
-| **A, recommended** | Extract at once, as a Mac does. One click shows what is inside in the side panel | The fewest steps and nothing new on the screen. A huge or hostile zip starts before anyone has looked, so the limits above have to hold by themselves |
+| **A, picked by the founder** | Extract at once, as a Mac does. One click shows what is inside in the side panel | The fewest steps and nothing new on the screen. A huge or hostile zip starts before anyone has looked, so the limits above have to hold by themselves |
 | B | Open the zip like a folder, as Windows does | People change a file in there and lose the change. Nearly every action in Files would have to be switched off inside a zip |
 | C | The first version: a sheet with the list and the buttons | Everyone looks first, but it is one more thing on the screen every single time |
 
