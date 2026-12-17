@@ -1672,6 +1672,61 @@ mod tests {
         assert_eq!(events.borrow().len(), 1);
     }
 
+    /// A window that draws its own top has the page below it, and the helper
+    /// reads (and clicks) places from the window's corner.
+    #[test]
+    fn places_are_the_windows_below_its_own_top() {
+        let at = |x: i32, y: i32, w: i32, h: i32| json!({"x": x, "y": y, "w": w, "h": h});
+        let snapshot = |seq: u64| {
+            json!({"kind": "snapshot", "seq": seq, "root": 1, "more": false, "nodes": [
+                {"id": 1, "role": "Window", "name": "Clock", "bounds": at(0, 0, 560, 663),
+                 "children": [2, 3, 4, 5]},
+                {"id": 2, "role": "Button", "name": "Add", "bounds": at(10, 20, 80, 30)},
+                {"id": 3, "role": "Button", "name": "Nowhere", "bounds": at(0, 0, 0, 0)},
+                {"id": 4, "role": "Button", "name": "Half out", "bounds": at(10, -10, 80, 30)},
+                {"id": 5, "role": "Button", "name": "Out", "bounds": at(10, -40, 80, 30)},
+            ]})
+        };
+        let (mut s, rec, events) = surface(Layout::Single);
+        s.set_origin((0, 41));
+        s.page_frame(page(snapshot(1))).unwrap();
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 2, "more": false, "removed": [],
+                   "upserts": [{"id": 2, "bounds": at(10, 60, 80, 30)}]}),
+        ))
+        .unwrap();
+        let place = |id: u64| {
+            let m = consumer(&rec.frames());
+            m.node(id).unwrap().bounds.map(|b| (b.x, b.y, b.w, b.h))
+        };
+        assert_eq!(place(1), Some((0, 41, 560, 663)));
+        assert_eq!(place(2), Some((10, 101, 80, 30)));
+        assert_eq!(place(3), None);
+        assert_eq!(place(4), Some((10, 41, 80, 20)), "cut at the page's edge");
+        assert_eq!(place(5), Some((10, -40, 80, 30)), "outside the window too");
+        assert!(events.borrow().is_empty());
+
+        // The top grew with its text: the page is asked for a fresh tree, and
+        // what it still sends of the old one changes nothing.
+        s.set_origin((0, 41));
+        assert!(events.borrow().is_empty(), "the same place is no change");
+        s.set_origin((0, 52));
+        assert_eq!(
+            events.borrow().as_slice(),
+            [(0, json!({"event": "pap_resync"}))]
+        );
+        s.page_frame(page(
+            json!({"kind": "diff", "seq": 3, "more": false, "removed": [],
+                   "upserts": [{"id": 2, "bounds": at(0, 0, 1, 1)}]}),
+        ))
+        .unwrap();
+        assert_eq!(place(2), Some((10, 101, 80, 30)));
+        s.page_open();
+        s.page_frame(page(snapshot(4))).unwrap();
+        assert_eq!(place(2), Some((10, 72, 80, 30)));
+        assert_eq!(events.borrow().len(), 1);
+    }
+
     #[test]
     fn renaming_a_tab_root_renames_its_tab() {
         let (mut s, rec, _) = surface(Layout::Tabs { tabs: 4 });

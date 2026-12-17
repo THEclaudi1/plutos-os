@@ -26,6 +26,7 @@ mod pick;
 mod secret_dialog;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
+mod top;
 mod window;
 
 use gtk4::prelude::*;
