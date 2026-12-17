@@ -59,6 +59,7 @@ for f in \
   /usr/lib/systemd/user/evolution-addressbook-factory.service.d/pikko-skip.conf \
   /usr/share/glib-2.0/schemas/org.pikkoos.shell.gschema.xml \
   /usr/share/glib-2.0/schemas/org.pikkoos.privacy.gschema.xml \
+  /usr/share/glib-2.0/schemas/org.pikkoos.settings.gschema.xml \
   /etc/fonts/conf.d/52-pikko-rendering.conf \
   /usr/share/xdg-desktop-portal/pikko-portals.conf; do
   [ -f "$f" ] || fail "$f is missing"
@@ -97,6 +98,12 @@ glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas || fail "the
 keys="$(GSETTINGS_BACKEND=memory gsettings list-keys org.pikkoos.shell 2>&1)" ||
   fail "org.pikkoos.shell is not compiled after install: $keys"
 grep -qx pinned-apps <<<"$keys" || fail "org.pikkoos.shell has no pinned-apps key: $keys"
+# The choices in Settings. One that isn't installed is greyed out there as
+# "Not available yet", and the shell keeps to its own default.
+for s in appearance power displays notifications input accessibility; do
+  out="$(GSETTINGS_BACKEND=memory gsettings list-keys "org.pikkoos.$s" 2>&1)" ||
+    fail "org.pikkoos.$s is not compiled after install: $out"
+done
 
 # The installed units, with their drop-ins, against the installed binaries.
 RUNTIME="$(mktemp -d)"
