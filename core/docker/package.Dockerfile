@@ -6,7 +6,7 @@ ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-deb --version ~2.12 --locked
 # sccache, a compiler cache, on the pikko-box runners only: ci.yml passes
 # PIKKO_SCCACHE=1 there, and the cache is a BuildKit cache mount that stays on
-# that computer (10 GB at most, shared by the package builds). Without it
+# that computer (10 GB at most, one per package, one build at a time). Without it
 # (GitHub's runners, a local build) nothing is installed and nothing changes.
 # The cache only skips compiling what was compiled before with the same
 # source, flags and paths, so the packages are the same either way.
@@ -33,7 +33,7 @@ RUN if [ -n "$PIKKO_SCCACHE" ]; then \
 COPY os/pikko-labwc/protocols/ /src/os/pikko-labwc/protocols/
 COPY core/ /src/core/
 WORKDIR /src/core
-RUN --mount=type=cache,id=pikko-sccache,target=/sccache \
+RUN --mount=type=cache,id=pikko-sccache-core,target=/sccache,sharing=locked \
     if [ -n "$PIKKO_SCCACHE" ]; then export RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=10G; fi \
  && if [ -n "$PIKKO_CARGO_JOBS" ]; then export CARGO_BUILD_JOBS="$PIKKO_CARGO_JOBS"; fi \
  && cargo build --release --workspace && cargo deb -p agentd --no-build --output /out/ \

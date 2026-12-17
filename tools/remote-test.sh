@@ -2,6 +2,9 @@
 # Run a command on a GitHub Actions runner (remote-test.yml) and wait for it.
 # Usage: tools/remote-test.sh [--ref REF] [--label TEXT] [--runner LABEL] -- COMMAND...
 # --runner ubuntu-24.04-arm runs on arm64 (needs the workflow on the default branch to have the input).
+# --runner pikko-box (or hetzner) runs on the project's Hetzner computer. Never the
+# integration runner (the home PC): it is kept for ci.yml's full runs, and
+# remote-test.yml refuses it (tools/README-remote-test.md).
 set -euo pipefail
 
 REPO="plutos-operating-system/plutos-os"
