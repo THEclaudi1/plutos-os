@@ -209,9 +209,10 @@
   color: var(--mist);
 }
 
-/* Something rings: the screen is blue, and the planet of the Sunrise wallpaper
-   rises while the sound grows. Stop and Snooze stand where "While you slept"
-   does. What can wait keeps its place, unseen, so nothing moves. */
+/* Something rings: the screen is blue, and the planet rises while the sound
+   grows. Stop and Snooze stand where "While you slept" does. What can wait
+   keeps its place, unseen, so nothing moves. The host draws the password field
+   white and round (lock/src/main.rs). */
 .ringing {
   --focus-ring: 2px solid var(--page);
   background: var(--brand);
@@ -220,12 +221,25 @@
 .ringing :is(.date, .say, .caps) {
   color: var(--page);
 }
+.ringing .date {
+  font-weight: var(--fw-regular);
+}
+.ringing .time {
+  font-family: var(--font-ui-display);
+  font-size: 150px; /* type-exception: a picture of the time */
+  font-weight: var(--fw-semibold);
+  letter-spacing: -0.04em;
+}
+/* On a small screen the heart can come this far up. */
+.ringing :is(.say, .caps) {
+  text-shadow: 0 0 6px var(--brand);
+}
 .ringing :is(.brand, .ask-box, .reply, .status) {
   visibility: hidden;
 }
 .ringing .pw-slot {
   background: none;
-  border-color: rgba(255, 255, 255, 0.6);
+  border: 0;
 }
 .planet {
   position: absolute;
@@ -254,10 +268,10 @@
 
 .ring {
   align-self: center;
-  width: 340px;
+  width: 320px;
   margin: 2px 0 auto;
   display: grid;
-  gap: 4px;
+  gap: 6px;
 }
 .ring .btn,
 .missed .btn {
@@ -267,7 +281,7 @@
   cursor: default;
 }
 .ring .btn {
-  min-height: 48px;
+  min-height: 50px;
   border-radius: 14px;
   background: none;
   color: inherit;
@@ -279,7 +293,6 @@
   background: rgba(255, 255, 255, 0.14);
 }
 .ring .stop {
-  min-height: 56px;
   background: var(--page);
   color: var(--brand);
 }
@@ -290,13 +303,13 @@
   line-height: 24px;
 }
 
-/* The quiet card: what was missed, until OK. The screen stays dark. */
+/* The quiet bar: what was missed, until OK. The screen stays dark. */
 .missed {
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 12px 14px 12px 20px;
-  border-radius: 18px;
+  gap: 14px;
+  padding: 8px 8px 8px 22px;
+  border-radius: 26px;
   background: var(--page);
   color: var(--ink);
   font-size: var(--fs-body);
@@ -306,7 +319,6 @@
 .missed p {
   flex: 1;
   margin: 0;
-  font-weight: var(--fw-medium);
 }
 .missed .more {
   color: var(--quiet);
@@ -314,12 +326,12 @@
 }
 .missed .btn {
   --focus-ring: 2px solid var(--brand);
-  min-height: 44px;
+  min-height: 36px;
   padding: 0 18px;
-  border-radius: 10px;
+  border-radius: 18px;
   background: var(--soft-fill);
   color: var(--ink);
-  font-size: var(--fs-body);
+  font-size: var(--fs-footnote);
 }
 .missed .btn:hover {
   background: var(--hairline);

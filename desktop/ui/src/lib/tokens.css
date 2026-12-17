@@ -34,6 +34,7 @@
   --quiet: #666D7C;
   --soft-fill: #F5F6F8;
   --hairline: #E8EAEF;
+  --edge: #D9DEE8; /* around a card that lies over something */
   --brand: #1F4FC4;
   --planet: #3D6BDB;
   --planet-heart: #5F88EA;

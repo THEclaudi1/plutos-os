@@ -5,8 +5,9 @@
 //! dies in the middle finds the alarm due again when it starts, and it rings again.
 //!
 //! The clock on the wall can be wrong. A computer that also runs Windows often starts hours ahead
-//! and is put right a minute later, and one with an empty clock battery starts years back.
-//! [`Keeper::look`] therefore takes back what it said about a time that turns out to lie ahead.
+//! or behind and is put right a minute later, and one with an empty clock battery starts years
+//! back. [`Keeper::look`] therefore takes back what it said about a time that turns out to lie
+//! ahead, and remembers it for when the clock goes forward again.
 
 use chrono::{DateTime, Days as Later, NaiveDate, TimeDelta, TimeZone, Utc};
 use serde::{Deserialize, Serialize};
@@ -82,25 +83,39 @@ impl Book {
         id
     }
 
-    /// Notes a miss, in place of an older one of the same alarm.
-    fn note(&mut self, source: Source, what: What, due: DateTime<Utc>, why: Why, off: bool) {
+    /// When a running timer ends or a snooze is over. Both count real time.
+    fn moment(&self, source: Source) -> Option<Moment> {
+        match source {
+            Source::Alarm(id) => self.alarms.iter().find(|a| a.id == id)?.snoozed,
+            Source::Timer(id) => self.timers.iter().find(|t| t.id == id)?.ends,
+            Source::File => None,
+        }
+    }
+
+    /// Notes a miss, in place of an older one of the same alarm; its id.
+    fn note(&mut self, source: Source, what: What, due: DateTime<Utc>, why: Why) -> u32 {
         self.missed.retain(|m| m.source != source);
         let id = self.new_id();
-        self.missed.push(Missed {
+        self.show(Missed {
             id,
             source,
             what,
             due,
             why,
-            switched_off: off,
         });
+        id
+    }
+
+    /// Puts a miss on the quiet card.
+    fn show(&mut self, missed: Missed) {
+        self.missed.push(missed);
         let over = self.missed.len().saturating_sub(MAX_MISSED);
         self.missed.drain(..over);
     }
 
     /// Notes that the file before this one couldn't be read.
     pub fn note_lost(&mut self, now: DateTime<Utc>) {
-        self.note(Source::File, What::File, now, Why::Lost, false);
+        self.note(Source::File, What::File, now, Why::Lost);
     }
 }
 
@@ -127,6 +142,8 @@ pub enum What {
 pub enum Why {
     /// The computer was asleep or off.
     Off,
+    /// The clock or the time zone was set past it.
+    Moved,
     /// It rang to its end.
     NoAnswer,
     /// The file couldn't be read.
@@ -141,8 +158,6 @@ pub struct Missed {
     pub what: What,
     pub due: DateTime<Utc>,
     pub why: Why,
-    /// A one-time alarm was switched off because of this.
-    pub switched_off: bool,
 }
 
 /// Something that rings now. Kept in memory only.
@@ -286,6 +301,28 @@ fn day_for<Z: TimeZone>(
         .find(to_come)
 }
 
+/// A timer or a snooze from before this computer started that was missed, as it was. If the clock
+/// was ahead at the start, its time is still to come.
+#[derive(Debug, Clone)]
+struct Over {
+    /// The miss on the quiet card.
+    missed: u32,
+    source: Source,
+    ends: Moment,
+    timer: Option<Timer>,
+}
+
+/// What was known about an alarm before the clock was put back.
+#[derive(Debug, Clone)]
+struct Before {
+    alarm: u32,
+    /// Its [`Alarm::after`].
+    after: DateTime<Utc>,
+    missed: Option<Missed>,
+}
+
+/// What [`Over`] and [`Before`] hold is in memory only: it is for the minutes until the internet
+/// puts the clock right.
 #[derive(Debug, Clone, Default)]
 pub struct Keeper {
     book: Book,
@@ -293,15 +330,16 @@ pub struct Keeper {
     rings: Vec<Ring>,
     next_ring: u32,
     last: Option<Now>,
+    over: Vec<Over>,
+    before: Vec<Before>,
 }
 
 impl Keeper {
     pub fn new(book: Book) -> Keeper {
         Keeper {
             book,
-            rings: Vec::new(),
             next_ring: 1,
-            last: None,
+            ..Keeper::default()
         }
     }
 
@@ -319,7 +357,7 @@ impl Keeper {
     /// be written down.
     pub fn look<Z: TimeZone>(&mut self, now: &Now, zone: &Z) -> bool {
         let before = (self.book.clone(), self.rings.clone());
-        self.follow_the_clock(now);
+        self.follow_the_clock(now, zone);
         self.end_rings(now);
         self.ring_alarms(now, zone);
         self.ring_timers(now);
@@ -328,39 +366,103 @@ impl Keeper {
     }
 
     /// The clock on the wall was set since the last look, or was wrong when this began.
-    fn follow_the_clock(&mut self, now: &Now) {
-        let ahead = |t: DateTime<Utc>| t > now.wall + SMALL_STEP;
-        // Put back: an alarm that hasn't come yet after all isn't late, missed or ringing.
-        self.rings.retain(|r| !(r.is_alarm() && ahead(r.due)));
-        let (gone, stay): (Vec<Missed>, Vec<Missed>) = self
-            .book
-            .missed
-            .drain(..)
-            .partition(|m| matches!(m.source, Source::Alarm(_)) && ahead(m.due));
-        self.book.missed = stay;
-        for a in &mut self.book.alarms {
-            let taken_back = gone
-                .iter()
-                .any(|m| m.switched_off && m.source == Source::Alarm(a.id));
-            if taken_back && a.days.is_once() {
-                a.on = true;
+    fn follow_the_clock<Z: TimeZone>(&mut self, now: &Now, zone: &Z) {
+        self.take_back(now, zone);
+        let jump = match &self.last {
+            Some(last) if last.boot == now.boot => {
+                let real = TimeDelta::milliseconds(now.up_ms as i64 - last.up_ms as i64);
+                now.wall - last.wall - real
             }
-            if ahead(a.after) {
-                a.after = now.wall;
+            _ => TimeDelta::zero(),
+        };
+        // The clock is past a time it was put back from. When it was set there, all is as it was.
+        // When it got there by itself, that time has really come again.
+        let (passed, stay): (Vec<Before>, Vec<Before>) =
+            self.before.drain(..).partition(|b| b.after <= now.wall);
+        self.before = stay;
+        if jump > SMALL_STEP {
+            for b in passed {
+                self.as_before(b, zone);
             }
         }
         // Put forward by more than a day: repeating alarms go on from the new time. A one-time
         // alarm that this skips can't ring any more, and is reported like any other miss.
-        let jumped = self.last.is_some_and(|last| {
-            last.boot == now.boot
-                && (now.wall - last.wall)
-                    - TimeDelta::milliseconds(now.up_ms as i64 - last.up_ms as i64)
-                    > JUMP
-        });
-        if jumped {
+        if jump > JUMP {
             for a in self.book.alarms.iter_mut().filter(|a| !a.days.is_once()) {
                 a.after = now.wall;
             }
+        }
+    }
+
+    /// Takes back what was said about a time that hasn't come yet after all.
+    fn take_back<Z: TimeZone>(&mut self, now: &Now, zone: &Z) {
+        let ahead = |t: DateTime<Utc>| t > now.wall + SMALL_STEP;
+        let to_come = |m: Moment| m.left_ms(now) > SMALL_STEP.num_milliseconds();
+        let book = &mut self.book;
+        self.rings
+            .retain(|r| !book.moment(r.source).map_or(ahead(r.due), to_come));
+        // Timers and snoozes: they are back as they were.
+        let (wrong, over): (Vec<Over>, Vec<Over>) =
+            self.over.drain(..).partition(|o| to_come(o.ends));
+        self.over = over;
+        for o in wrong {
+            if let Some(timer) = o.timer {
+                if book.timers.len() == MAX_TIMERS {
+                    continue; // Others have taken its place, so it stays missed.
+                }
+                book.timers.push(timer);
+            }
+            for a in &mut book.alarms {
+                if o.source == Source::Alarm(a.id) {
+                    a.snoozed = Some(o.ends);
+                    a.on = true;
+                    a.done = false;
+                }
+            }
+            book.missed.retain(|m| m.id != o.missed);
+        }
+        // Alarms: they count from now on again.
+        let (gone, stay): (Vec<Missed>, Vec<Missed>) = book
+            .missed
+            .drain(..)
+            .partition(|m| matches!(m.source, Source::Alarm(_)) && ahead(m.due));
+        book.missed = stay;
+        for a in book.alarms.iter_mut().filter(|a| ahead(a.after)) {
+            let missed = gone.iter().find(|m| m.source == Source::Alarm(a.id));
+            let known = self.before.iter().position(|b| b.alarm == a.id);
+            let older = known.map(|i| self.before.remove(i));
+            self.before.push(Before {
+                alarm: a.id,
+                after: older.as_ref().map_or(a.after, |b| b.after.max(a.after)),
+                missed: missed.cloned().or(older.and_then(|b| b.missed)),
+            });
+            a.after = now.wall;
+            if a.done && a.once_at(zone).is_some_and(ahead) {
+                a.on = true;
+                a.done = false;
+            }
+        }
+    }
+
+    /// The clock is right again, and this is what was known before it was wrong.
+    fn as_before<Z: TimeZone>(&mut self, b: Before, zone: &Z) {
+        let source = Source::Alarm(b.alarm);
+        if self.rings.iter().any(|r| r.source == source) {
+            return;
+        }
+        let Ok(i) = self.alarm_at(b.alarm) else {
+            return;
+        };
+        let a = &mut self.book.alarms[i];
+        a.after = a.after.max(b.after);
+        if a.on && a.snoozed.is_none() && a.once_at(zone).is_some_and(|t| t <= a.after) {
+            a.on = false;
+            a.done = true;
+        }
+        if let Some(missed) = b.missed
+            && !self.book.missed.iter().any(|m| m.source == source)
+        {
+            self.book.show(missed);
         }
     }
 
@@ -372,8 +474,7 @@ impl Keeper {
             .partition(|r| now.up_ms.saturating_sub(r.began_ms) >= r.lasts_ms());
         self.rings = stay;
         for r in over {
-            let off = self.done_with(r.source, r.due);
-            self.book.note(r.source, r.what, r.due, Why::NoAnswer, off);
+            self.miss(r.source, r.what, r.due, Why::NoAnswer, now);
         }
     }
 
@@ -394,13 +495,11 @@ impl Keeper {
                 && snoozed.left_ms(now) <= 0
             {
                 let due = snoozed.on_the_wall(now);
-                self.book.alarms[i].snoozed = None;
                 if snoozed.left_ms(now).unsigned_abs() <= LATE_MS {
                     self.ring(source, what, due, now);
                     continue;
                 }
-                let off = self.done_with(source, due);
-                self.book.note(source, what, due, Why::NoAnswer, off);
+                self.miss(source, what, due, Why::NoAnswer, now);
             }
             let Some(due) = self.book.alarms[i].latest(now.wall, zone) else {
                 continue;
@@ -409,9 +508,23 @@ impl Keeper {
                 self.book.alarms[i].snoozed = None;
                 self.ring(source, what, due, now);
             } else {
-                let off = self.done_with(source, due);
-                self.book.note(source, what, due, Why::Off, off);
+                let why = self.why_late(due, now);
+                self.miss(source, what, due, why, now);
             }
+        }
+    }
+
+    /// Why an alarm is found too late to ring. While someone looks at the clock every minute, only
+    /// a clock or a time zone that was changed goes past one; unless the computer wasn't even on
+    /// then, and it is the new time that is right.
+    fn why_late(&self, due: DateTime<Utc>, now: &Now) -> Why {
+        let looked = self.last.is_some_and(|last| {
+            last.boot == now.boot && now.up_ms.saturating_sub(last.up_ms) <= LATE_MS
+        });
+        if looked && due > now.wall - super::delta(now.up_ms) {
+            Why::Moved
+        } else {
+            Why::Off
         }
     }
 
@@ -434,8 +547,7 @@ impl Keeper {
             if ends.left_ms(now).unsigned_abs() <= LATE_MS {
                 self.ring(source, what, at, now);
             } else {
-                self.done_with(source, at);
-                self.book.note(source, what, at, Why::Off, false);
+                self.miss(source, what, at, Why::Off, now);
             }
         }
     }
@@ -453,27 +565,41 @@ impl Keeper {
         self.rings.sort_by_key(|r| (!r.is_alarm(), r.due, r.id));
     }
 
-    /// The alarm or timer rang, or never will: a timer goes, a one-time alarm is switched off
-    /// (then this is true), and a repeating one waits for its next day.
-    fn done_with(&mut self, source: Source, due: DateTime<Utc>) -> bool {
+    /// Nobody answered, or it came too late to ring.
+    fn miss(&mut self, source: Source, what: What, due: DateTime<Utc>, why: Why, now: &Now) {
+        let ends = self.book.moment(source);
+        let timers = &self.book.timers;
+        let timer = timers.iter().find(|t| source == Source::Timer(t.id));
+        let timer = timer.cloned();
+        self.done_with(source, due);
+        let missed = self.book.note(source, what, due, why);
+        // One that began since the start counted real time, so nothing was wrong about it.
+        if let Some(ends) = ends.filter(|m| m.boot != now.boot) {
+            self.over.push(Over {
+                missed,
+                source,
+                ends,
+                timer,
+            });
+        }
+    }
+
+    /// The alarm or timer rang, or never will: a timer goes, a one-time alarm is switched off, and
+    /// a repeating one waits for its next day.
+    fn done_with(&mut self, source: Source, due: DateTime<Utc>) {
         match source {
             Source::Alarm(id) => {
-                let Some(a) = self.book.alarms.iter_mut().find(|a| a.id == id) else {
-                    return false;
-                };
-                a.after = a.after.max(due);
-                a.snoozed = None;
-                let off = a.days.is_once() && a.on;
-                if off {
-                    a.on = false;
+                if let Some(a) = self.book.alarms.iter_mut().find(|a| a.id == id) {
+                    a.after = a.after.max(due);
+                    a.snoozed = None;
+                    if a.days.is_once() {
+                        a.on = false;
+                        a.done = true;
+                    }
                 }
-                off
             }
-            Source::Timer(id) => {
-                self.book.timers.retain(|t| t.id != id);
-                false
-            }
-            Source::File => false,
+            Source::Timer(id) => self.book.timers.retain(|t| t.id != id),
+            Source::File => {}
         }
     }
 
@@ -610,6 +736,7 @@ impl Keeper {
             date,
             name,
             on: edit.on,
+            done: false,
             after: now.wall,
             snoozed: None,
         };
@@ -617,7 +744,7 @@ impl Keeper {
             Some(i) => self.book.alarms[i] = alarm,
             None => self.book.alarms.push(alarm),
         }
-        self.silence(Source::Alarm(id));
+        self.forget(id);
         Ok(id)
     }
 
@@ -639,16 +766,17 @@ impl Keeper {
                 .or_else(|| day_for(a.hour, a.minute, None, now.wall, zone));
         }
         a.on = on;
+        a.done = false;
         a.after = now.wall;
         a.snoozed = None;
-        self.silence(Source::Alarm(id));
+        self.forget(id);
         Ok(())
     }
 
     pub fn delete_alarm(&mut self, id: u32) -> Result<(), Refusal> {
         let i = self.alarm_at(id)?;
         self.book.alarms.remove(i);
-        self.silence(Source::Alarm(id));
+        self.forget(id);
         Ok(())
     }
 
@@ -709,9 +837,7 @@ impl Keeper {
             .cloned()
             .ok_or(Refusal::NotThere)?;
         match (r.source, answer) {
-            (_, Answer::Stop) => {
-                self.done_with(r.source, r.due);
-            }
+            (_, Answer::Stop) => self.done_with(r.source, r.due),
             (Source::Alarm(id), Answer::Snooze) => {
                 let i = self.alarm_at(id)?;
                 let a = &mut self.book.alarms[i];
@@ -736,6 +862,14 @@ impl Keeper {
 
     fn silence(&mut self, source: Source) {
         self.rings.retain(|r| r.source != source);
+    }
+
+    /// A person changed this alarm: what it was before no longer counts.
+    fn forget(&mut self, alarm: u32) {
+        let source = Source::Alarm(alarm);
+        self.silence(source);
+        self.over.retain(|o| o.source != source);
+        self.before.retain(|b| b.alarm != alarm);
     }
 
     fn not_ringing(&self, source: Source) -> Result<(), Refusal> {
@@ -765,7 +899,7 @@ impl Keeper {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono_tz::Europe::London;
+    use chrono_tz::Europe::{Berlin, London};
     use chrono_tz::Tz;
     use uuid::Uuid;
 
@@ -819,18 +953,23 @@ mod tests {
             self.look()
         }
 
-        /// The computer is off until `wall`, then started: only the file is left.
-        fn restart(&mut self, wall: DateTime<Utc>) -> bool {
+        /// The ringer dies and another one starts: only the file is left.
+        fn next_ringer(&mut self) -> bool {
             let file = serde_json::to_string(self.keeper.book()).expect("JSON");
             let book: Book = serde_json::from_str(&file).expect("the file reads back");
             assert!(book.is_sound(), "a book it wrote itself is sound");
             self.keeper = Keeper::new(book);
+            self.look()
+        }
+
+        /// The computer is off until `wall`, then started.
+        fn restart(&mut self, wall: DateTime<Utc>) -> bool {
             self.now = Now {
                 wall,
                 boot: Uuid::from_u128(self.now.boot.as_u128() + 1),
                 up_ms: 20_000,
             };
-            self.look()
+            self.next_ringer()
         }
 
         fn alarm(&mut self, hour: u8, minute: u8, days: Days) -> u32 {
@@ -943,6 +1082,42 @@ mod tests {
     }
 
     #[test]
+    fn a_snoozed_alarm_that_rings_again_isnt_lost_with_the_ringer() {
+        for computer_too in [false, true] {
+            let mut d = Desk::at(6, 59);
+            let id = d.alarm(7, 0, Days::ONCE);
+            d.pass(1);
+            d.answer(Answer::Snooze);
+            d.pass(10);
+            assert_eq!(d.rings(), [Source::Alarm(id)]);
+            if computer_too {
+                d.restart(at(17, 7, 12));
+            } else {
+                d.next_ringer();
+            }
+            assert_eq!(d.rings(), [Source::Alarm(id)], "nobody has answered it");
+            d.answer(Answer::Stop);
+            d.next_ringer();
+            assert!(d.rings().is_empty() && d.missed().is_empty());
+            assert!(!d.is_on(id));
+        }
+    }
+
+    #[test]
+    fn a_snoozed_alarm_nobody_answers_is_missed_once() {
+        let mut d = Desk::at(6, 59);
+        let id = d.alarm(7, 0, Days::EVERY);
+        d.pass(1);
+        d.answer(Answer::Snooze);
+        d.pass(10);
+        assert_eq!(d.rings(), [Source::Alarm(id)]);
+        d.pass(10);
+        assert!(d.rings().is_empty());
+        assert_eq!(d.missed(), ["You missed the 7:00 alarm."]);
+        assert!(!d.pass(1), "and it isn't rung or missed again");
+    }
+
+    #[test]
     fn add_a_minute_rings_a_minute_later() {
         let mut d = Desk::at(12, 0);
         let id = d.timer(10);
@@ -1011,9 +1186,13 @@ mod tests {
         assert_eq!(d.rings().len(), 1, "woken 9 minutes late");
         let mut d = Desk::at(6, 0);
         d.alarm(7, 0, Days::EVERY);
+        d.look();
         d.pass(90);
         assert!(d.rings().is_empty());
-        assert_eq!(d.missed().len(), 1);
+        assert_eq!(
+            d.missed(),
+            ["Your 7:00 alarm didn't ring. The computer was asleep or off."]
+        );
     }
 
     #[test]
@@ -1202,6 +1381,211 @@ mod tests {
         assert!(d.rings().is_empty() && d.missed().is_empty() && d.is_on(id));
         d.pass(3 * 60 + 54);
         assert_eq!(d.rings(), [Source::Alarm(id)]);
+    }
+
+    #[test]
+    fn stopping_it_at_the_wrong_time_doesnt_lose_the_right_one() {
+        // Started at 1:35 with a clock that says 7:05, so it rings in the middle of the night.
+        let mut d = Desk::at(1, 0);
+        let id = d.alarm(7, 0, Days::ONCE);
+        d.restart(at(17, 7, 5));
+        d.answer(Answer::Stop);
+        d.look();
+        assert!(!d.is_on(id));
+        d.set_clock(at(17, 1, 36));
+        assert!(d.is_on(id), "7:00 is still to come");
+        d.pass(5 * 60 + 24);
+        assert_eq!(d.rings(), [Source::Alarm(id)]);
+    }
+
+    #[test]
+    fn a_one_time_alarm_comes_back_only_for_a_clock_that_was_wrong() {
+        // A person switched it off, before its time or while it was snoozed.
+        for snoozed in [false, true] {
+            let mut d = Desk::at(6, 59);
+            let id = d.alarm(7, 0, Days::ONCE);
+            if snoozed {
+                d.pass(1);
+                d.answer(Answer::Snooze);
+            }
+            d.keeper
+                .switch_alarm(id, false, &d.now, &d.zone)
+                .expect("there");
+            d.set_clock(at(17, 1, 0));
+            assert!(!d.is_on(id), "snoozed: {snoozed}");
+        }
+        // Stopped in Berlin. Then the flight lands in London, where 7:00 is still to come.
+        let mut d = Desk::at(5, 59);
+        d.zone = Berlin;
+        let id = d.alarm(7, 0, Days::ONCE);
+        d.pass(1);
+        d.answer(Answer::Stop);
+        d.zone = London;
+        d.look();
+        assert!(!d.is_on(id));
+        d.pass(60);
+        assert!(d.rings().is_empty() && d.missed().is_empty());
+    }
+
+    #[test]
+    fn a_clock_hours_ahead_at_start_loses_no_timer_and_no_snooze() {
+        // Started again at 7:03 with a clock that is hours ahead, or so little that both seem to be
+        // due just now. It is put right after a minute, or only when the timer has rung to its end.
+        for wrong in [at(17, 11, 3), at(17, 7, 20)] {
+            for minutes in [1, 3] {
+                let mut d = Desk::at(6, 59);
+                let alarm = d.alarm(7, 0, Days::ONCE);
+                let timer = d.timer(20);
+                d.pass(1);
+                d.answer(Answer::Snooze);
+                d.restart(wrong);
+                assert_eq!(d.missed().len() + d.rings().len(), 2, "{wrong}");
+                d.pass(minutes);
+                d.set_clock(at(17, 7, 3 + minutes as u32));
+                assert!(d.rings().is_empty() && d.missed().is_empty(), "{wrong}");
+                assert!(d.is_on(alarm));
+                d.pass(7 - minutes);
+                assert_eq!(d.rings(), [Source::Alarm(alarm)], "snoozed until 7:10");
+                d.answer(Answer::Stop);
+                d.pass(9);
+                assert_eq!(d.rings(), [Source::Timer(timer)], "it ends at 7:19");
+            }
+        }
+    }
+
+    #[test]
+    fn ok_on_a_wrong_miss_doesnt_lose_the_timer() {
+        let mut d = Desk::at(7, 0);
+        let timer = d.timer(20);
+        d.restart(at(17, 11, 3));
+        let shown = [d.keeper.book().missed[0].id];
+        assert!(d.keeper.dismiss(&shown));
+        d.set_clock(at(17, 7, 4));
+        assert!(d.missed().is_empty());
+        d.pass(16);
+        assert_eq!(d.rings(), [Source::Timer(timer)]);
+    }
+
+    #[test]
+    fn a_timer_comes_back_only_while_there_is_room() {
+        let mut d = Desk::at(7, 0);
+        d.timer(20);
+        d.restart(at(17, 11, 3));
+        for _ in 0..MAX_TIMERS {
+            d.timer(60);
+        }
+        d.set_clock(at(17, 7, 4));
+        assert_eq!(d.missed(), ["Your 20 minute timer ended at 7:20."]);
+        assert_eq!(d.keeper.book().timers.len(), MAX_TIMERS);
+        assert!(d.keeper.book().is_sound());
+    }
+
+    #[test]
+    fn a_clock_that_is_put_back_twice_remembers_the_first_time() {
+        for answered in [true, false] {
+            let mut d = Desk::at(6, 59);
+            let id = d.alarm(7, 0, Days::EVERY);
+            d.pass(1);
+            if answered {
+                d.answer(Answer::Stop);
+            } else {
+                d.pass(10);
+            }
+            let said = d.missed();
+            assert_eq!(said.is_empty(), answered);
+            d.set_clock(at(17, 5, 0));
+            d.set_clock(at(17, 3, 0));
+            assert!(d.missed().is_empty());
+            d.set_clock(at(17, 7, 30));
+            assert!(d.rings().is_empty(), "answered: {answered}");
+            assert_eq!(d.missed(), said);
+            d.pass(23 * 60 + 30);
+            assert_eq!(d.rings(), [Source::Alarm(id)]);
+        }
+    }
+
+    #[test]
+    fn a_clock_hours_behind_at_start_doesnt_ring_or_miss_what_was_stopped() {
+        // Stopped at 7:00. Started again at 7:04 or 12:04 with a clock five hours behind, or years,
+        // which the internet puts right a minute later.
+        let years = Utc.with_ymd_and_hms(2020, 1, 1, 0, 0, 0).unwrap();
+        for (hour, wrong) in [(7, at(17, 2, 4)), (12, at(17, 7, 4)), (12, years)] {
+            let mut d = Desk::at(6, 59);
+            let daily = d.alarm(7, 0, Days::EVERY);
+            let once = d.alarm(7, 0, Days::ONCE);
+            d.pass(1);
+            d.answer(Answer::Stop);
+            d.answer(Answer::Stop);
+            d.restart(wrong);
+            d.pass(1);
+            d.set_clock(at(17, hour, 5));
+            assert!(d.rings().is_empty(), "{wrong}");
+            assert!(d.missed().is_empty(), "{wrong}");
+            assert!(!d.is_on(once), "{wrong}");
+            d.pass(u64::from(24 + 7 - hour) * 60 - 5);
+            assert_eq!(d.rings(), [Source::Alarm(daily)], "the next day it rings");
+        }
+    }
+
+    #[test]
+    fn a_miss_stays_as_it_was_through_a_clock_that_starts_behind() {
+        let mut d = Desk::at(6, 50);
+        d.alarm(7, 0, Days::EVERY);
+        for _ in 0..MAX_MISSED {
+            d.timer(1);
+        }
+        for minutes in [1, 2, 7, 10] {
+            d.pass(minutes);
+        }
+        assert_eq!(d.missed().len(), MAX_MISSED);
+        assert_eq!(d.missed()[MAX_MISSED - 1], "You missed the 7:00 alarm.");
+        d.restart(at(17, 3, 0));
+        assert_eq!(d.missed().len(), MAX_MISSED - 1, "7:00 is still to come");
+        d.timer(1);
+        d.pass(1);
+        d.pass(2);
+        assert_eq!(d.missed().len(), MAX_MISSED);
+        d.set_clock(at(17, 8, 0));
+        assert_eq!(d.missed().len(), MAX_MISSED);
+        assert_eq!(d.missed()[MAX_MISSED - 1], "You missed the 7:00 alarm.");
+        assert!(d.keeper.book().is_sound());
+    }
+
+    #[test]
+    fn a_clock_hours_behind_at_start_still_rings_and_misses_the_rest() {
+        let started = |wrong, right| {
+            let mut d = Desk::at(1, 0);
+            d.alarm(7, 0, Days::EVERY);
+            d.restart(wrong);
+            d.pass(1);
+            d.set_clock(right);
+            d
+        };
+        let late = started(at(17, 2, 2), at(17, 7, 3));
+        assert_eq!(late.rings().len(), 1, "three minutes late");
+        let off = started(at(17, 3, 0), at(17, 8, 1));
+        assert_eq!(
+            off.missed(),
+            ["Your 7:00 alarm didn't ring. The computer was asleep or off."]
+        );
+    }
+
+    #[test]
+    fn a_clock_or_a_time_zone_that_skips_an_alarm_is_said() {
+        let moved = ["Your 7:00 alarm didn't ring. The clock was moved past it."];
+        let on_since_five = || {
+            let mut d = Desk::at(5, 0);
+            d.alarm(7, 0, Days::EVERY);
+            d.pass(90);
+            d
+        };
+        let mut d = on_since_five();
+        d.zone = Berlin;
+        d.look();
+        assert_eq!(d.missed(), moved, "6:30 in London is 7:30 in Berlin");
+        let mut d = on_since_five();
+        d.set_clock(at(17, 8, 0));
+        assert_eq!(d.missed(), moved);
     }
 
     #[test]

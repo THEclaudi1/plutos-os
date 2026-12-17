@@ -4,7 +4,7 @@
 # systemd, logind and the lock screen.
 # - A ring turns the screens on. When a lock was due, they stay dark until it covers them, so
 #   nobody sees the desktop of a computer that would have been locked.
-# - They go off again by themselves.
+# - They go off again by themselves. Once it is locked the next ring turns them on at once.
 # - While the lock doesn't come they stay dark, until a key turns them on as ever. Without a
 #   password there is no lock to wait for.
 # - Plugged in, a computer with an alarm on doesn't put itself to sleep. On battery it does,
@@ -31,7 +31,7 @@ LOGIND_CALLS="$RIG_OUT/mock-logind.calls"
 rig_mock_systemd
 laptop_start
 
-# The lock screen as systemd reports it, and as it reports itself.
+# The lock screen as systemd reports it (it runs once the shell started it), and as it reports itself.
 LOCK_UNIT_PATH=/org/freedesktop/systemd1/unit/pikko_2dlock_2eservice
 python3 - "$LOCK_UNIT_PATH" <<'PY'
 import sys
@@ -52,6 +52,10 @@ rig_wait 'rig_bus_has session org.pikkoos.Lock1' 10
 gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
   -m org.freedesktop.DBus.Mock.AddProperty org.pikkoos.Lock1 Covered "<false>" >/dev/null
 
+unit_is() { # active | inactive
+  gdbus call --session -d org.freedesktop.systemd1 -o "$LOCK_UNIT_PATH" \
+    -m org.freedesktop.DBus.Properties.Set org.freedesktop.systemd1.Unit ActiveState "<'$1'>" >/dev/null
+}
 covered() { # true | false
   gdbus call --session -d org.pikkoos.Lock1 -o /org/pikkoos/Lock1 \
     -m org.freedesktop.DBus.Properties.Set org.pikkoos.Lock1 Covered "<$1>" >/dev/null
@@ -60,6 +64,7 @@ unlock() { # what pikko-lock does after the password
   gdbus call --system -d org.freedesktop.login1 -o /org/freedesktop/login1/session/_3 \
     -m org.freedesktop.login1.Session.SetLockedHint false >/dev/null
   covered false
+  unit_is inactive
 }
 locks() { grep -c 'StartUnit "pikko-lock.service" "replace"' "$RIG_SYSTEMD_CALLS" || true; }
 sleeps() { grep -c 'CALL Suspend' "$LOGIND_CALLS" 2>/dev/null || true; }
@@ -72,6 +77,9 @@ expect_dark() { # SECONDS WHAT
     rig_assert_eq "lit, $(shell_json 's["idle"]')" "dark" "$2"
   }
 }
+stop_all() {
+  while [ "$(ringing)" != 0 ]; do tell Answer "$(ring_id)" stop; done
+}
 sleep_after() { # MINUTES on both, 0 for never
   gsettings set org.pikkoos.power sleep-ac-minutes "$1"
   gsettings set org.pikkoos.power sleep-battery-minutes "$1"
@@ -81,7 +89,8 @@ sleep_after 0
 ringer_start
 # Dark after 4 s without input, and the lock 30 s later. Asleep after 5 s, once that is on.
 PIKKO_IDLE_TEST=4,30 PIKKO_SLEEP_TEST_S=5 shell_start
-rig_spawn python3 desktop/docker/rig/testapp.py --fullscreen "A letter" >"$RIG_OUT/testapp.log" 2>&1
+rig_spawn python3 desktop/docker/rig/testapp.py --fullscreen --record "$RIG_OUT/typed.txt" "A letter" \
+  >"$RIG_OUT/testapp.log" 2>&1
 rig_wait 'rig_shot open && [ "$(rig_pixel open 100 2)" = "#13579B" ]' 20 ||
   rig_assert_eq "$(rig_pixel open 100 2)" "#13579B" "a window over the whole screen"
 
@@ -91,6 +100,7 @@ expect_dark 15 "nobody touches the computer"
 rig_assert_eq "$(locks)" 0 "the lock is still to come"
 tell StartTimer 1 Rice
 rig_wait '[ "$(locks)" = 1 ]' 6 || rig_assert_eq "$(locks)" 1 "a ring asks for the lock"
+unit_is active
 sleep 1.5
 ! lit || rig_assert_eq "the screen is on" "dark until the lock covers it" "nobody sees the open desktop"
 covered true
@@ -98,10 +108,12 @@ rig_wait lit 2 || rig_assert_eq "dark" "lit" "the screen comes on with the lock"
 rig_assert_eq "$(ringing)" 1 "it rings"
 
 expect_dark 15 "it goes off again by itself"
+tell StartTimer 1 Egg
+rig_wait lit 4 || rig_assert_eq "dark" "lit" "locked, it comes on at once for the next one"
 rig_assert_eq "$(locks)" 1 "it was locked already"
 
 # ------------------------------------------------- a lock that never comes
-tell Answer "$(ring_id)" stop
+stop_all
 unlock
 rig_key Escape
 rig_wait lit 5 || rig_assert_eq "dark" "lit" "a key turns the screen on"

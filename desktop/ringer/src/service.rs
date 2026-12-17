@@ -236,7 +236,10 @@ impl Desk {
                     date: a.date,
                     name: a.name.clone(),
                     on: a.on,
-                    snoozed_until: a.snoozed.map(|m| at(m.on_the_wall(&now))),
+                    snoozed_until: a
+                        .snoozed
+                        .filter(|m| m.left_ms(&now) > 0)
+                        .map(|m| at(m.on_the_wall(&now))),
                 })
                 .collect(),
             timers: d

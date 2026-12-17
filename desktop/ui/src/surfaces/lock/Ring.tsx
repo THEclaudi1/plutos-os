@@ -6,16 +6,14 @@ import { LATER, useAnswers } from "../../lib/ringing";
 import type { MissedView } from "../../gen/MissedView";
 import type { RingView } from "../../gen/RingView";
 
-/** The planet of the Sunrise wallpaper (session/data/wallpapers/sunrise.svg), its top above the
- * lower edge of the screen. It is as big as the screen is high, so it never gets under the words
- * below the password. */
+/** The planet of the wallpapers, low at the right. */
 export function Planet() {
   return (
-    <svg class="planet" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMax meet" aria-hidden="true" focusable="false">
+    <svg class="planet" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true" focusable="false">
       <g>
-        <circle cx="600" cy="1110" r="540" />
+        <circle cx="1060" cy="900" r="560" />
         <path
-          transform="translate(600 850) scale(17)"
+          transform="translate(1110 850) rotate(-10) scale(24)"
           d="M0 10C-14 0-14-12-6-12-2-12 0-9 0-7 0-9 2-12 6-12 14-12 14 0 0 10Z"
         />
       </g>

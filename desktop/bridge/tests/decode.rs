@@ -3700,6 +3700,18 @@ fn only_the_ringing_card_and_the_lock_screen_answer_a_ring() {
 }
 
 #[test]
+fn one_ok_carries_no_more_than_there_can_be() {
+    let ok = |n: u32| {
+        let ids: Vec<u32> = (0..n).collect();
+        let raw = body(serde_json::json!({"call":"ringer_dismiss","args":{"ids":ids}}));
+        decode(Surface::Ringing, &raw).map(|e| e.body)
+    };
+    let all = (0..120).collect();
+    assert_eq!(ok(120), Ok(Call::RingerDismiss { ids: all }));
+    assert_eq!(ok(121), Err(BridgeError::Malformed));
+}
+
+#[test]
 fn the_ringing_event_has_the_documented_shape() {
     let view = RingingView {
         rings: vec![

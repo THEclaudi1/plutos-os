@@ -10,7 +10,10 @@
 pub mod keeper;
 pub mod words;
 
-use chrono::{DateTime, Datelike, Days as Later, LocalResult, NaiveDate, TimeDelta, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Days as Later, LocalResult, NaiveDate, NaiveDateTime, TimeDelta, TimeZone,
+    Utc,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -113,8 +116,12 @@ pub struct Alarm {
     pub date: Option<NaiveDate>,
     pub name: String,
     pub on: bool,
+    /// A one-time alarm that switched itself off, because it was stopped or missed. One that a
+    /// person switched off isn't.
+    pub done: bool,
     /// Only what comes after this counts: when it was set, or the last time it was dealt with.
     pub after: DateTime<Utc>,
+    /// Until when it is snoozed. It stays while it rings again, until that is answered.
     pub snoozed: Option<Moment>,
 }
 
@@ -144,13 +151,23 @@ pub fn instant<Z: TimeZone>(
     zone: &Z,
 ) -> Option<DateTime<Utc>> {
     let wanted = date.and_hms_opt(u32::from(hour), u32::from(minute), 0)?;
-    for crossed in 0..=MAX_GAP_MINUTES {
-        match zone.from_local_datetime(&(wanted + TimeDelta::minutes(crossed))) {
-            LocalResult::Single(t) | LocalResult::Ambiguous(t, _) => return Some(t.to_utc()),
-            LocalResult::None => {}
-        }
+    (0..=MAX_GAP_MINUTES)
+        .find_map(|crossed| first_showing(wanted + TimeDelta::minutes(crossed), zone))
+}
+
+/// The first moment the clock on the wall shows `shown`.
+fn first_showing<Z: TimeZone>(shown: NaiveDateTime, zone: &Z) -> Option<DateTime<Utc>> {
+    match zone.from_local_datetime(&shown) {
+        LocalResult::Single(t) => Some(t.to_utc()),
+        // The computer's own zone (`chrono::Local`) gives the two in the other order, and gives two
+        // for the minute after the repeated hour as well, so neither is taken at its word.
+        LocalResult::Ambiguous(a, b) => [a, b]
+            .into_iter()
+            .map(|t| t.to_utc())
+            .filter(|t| t.with_timezone(zone).naive_local() == shown)
+            .min(),
+        LocalResult::None => None,
     }
-    None
 }
 
 impl Alarm {
@@ -168,6 +185,11 @@ impl Alarm {
         }
     }
 
+    /// When a one-time alarm rings, whether it is on or not.
+    fn once_at<Z: TimeZone>(&self, zone: &Z) -> Option<DateTime<Utc>> {
+        self.on_date(self.date.filter(|_| self.days.is_once())?, zone)
+    }
+
     /// The first time it is due after `now` (a snooze isn't counted). `None` when it is off.
     pub fn next<Z: TimeZone>(&self, now: DateTime<Utc>, zone: &Z) -> Option<DateTime<Utc>> {
         if !self.on {
@@ -175,7 +197,7 @@ impl Alarm {
         }
         let after = now.max(self.after);
         if self.days.is_once() {
-            return self.on_date(self.date?, zone).filter(|t| *t > after);
+            return self.once_at(zone).filter(|t| *t > after);
         }
         // A day either side of the week: a zone change or a skipped day moves the edges.
         let today = after.with_timezone(zone).date_naive();
@@ -194,7 +216,7 @@ impl Alarm {
         }
         let due = |t: &DateTime<Utc>| *t > self.after && *t <= now;
         if self.days.is_once() {
-            return self.on_date(self.date?, zone).filter(due);
+            return self.once_at(zone).filter(due);
         }
         let today = now.with_timezone(zone).date_naive();
         let start = today.checked_add_days(Later::new(1))?;
@@ -231,6 +253,7 @@ mod tests {
             date: None,
             name: String::new(),
             on: true,
+            done: false,
             after,
             snoozed: None,
         }

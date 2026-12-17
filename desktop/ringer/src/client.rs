@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
 use pikko_bridge::{Call, RingAnswer, RingingView};
-use zbus::connection;
+use zbus::{connection, fdo};
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 /// What a page says when the ringer didn't take its answer.
@@ -16,6 +16,8 @@ const NOT_TAKEN: &str = "That didn't work. Try again.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
+/// How often a ringer that is there but doesn't answer is asked, before it counts as gone.
+const TRIES: u32 = 5;
 
 #[zbus::proxy(
     interface = "org.pikkoos.Ringer1",
@@ -92,7 +94,8 @@ pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> z
 }
 
 /// What the ringer says, on a thread of its own: now and after each change, for as long as `tell`
-/// returns true. When the ringer is gone nothing rings. `who` is for the log.
+/// returns true. When the ringer is gone nothing rings; while it is only slow, what it said last
+/// stays. `who` is for the log.
 pub fn follow(who: &'static str, tell: impl Fn(Told) -> bool + Send + 'static) {
     let run = move || {
         let mut wait = SOON;
@@ -139,9 +142,7 @@ async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
     let mut news = stream::select(changed, owner.map(|o| o.is_some()));
     let mut here = false;
     loop {
-        // The first call also starts a ringer that isn't running.
-        let said = ringer.ringing().await.ok();
-        let view = said.and_then(|json| serde_json::from_str(&json).ok());
+        let view = ask(&ringer).await?;
         if view.is_some() && !here && !tell(Told::Here) {
             return Ok(());
         }
@@ -162,5 +163,29 @@ async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
                 None => return Err(zbus::Error::Failure("the bus is gone".to_owned())),
             }
         }
+    }
+}
+
+/// What rings now, or `None` when there is no ringer. The first call also starts one that isn't
+/// running. On a computer that has just started or woken it may take its time, so one that is
+/// there is asked again: the next change may be a long way off.
+async fn ask(ringer: &RingerProxy<'_>) -> zbus::Result<Option<RingingView>> {
+    let (bus, name) = (ringer.inner().connection(), ringer.inner().destination());
+    let mut tries = 0;
+    loop {
+        let e = match ringer.ringing().await {
+            Ok(said) => return Ok(serde_json::from_str(&said).ok()),
+            Err(e) => e,
+        };
+        let there = fdo::DBusProxy::new(bus).await?;
+        if !there.name_has_owner(name.clone()).await? {
+            return Ok(None);
+        }
+        tries += 1;
+        if tries == TRIES {
+            return Err(e);
+        }
+        // Nothing else runs on this thread.
+        thread::sleep(SOON);
     }
 }

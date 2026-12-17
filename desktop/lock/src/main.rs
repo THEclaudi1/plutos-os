@@ -45,9 +45,22 @@ use webkit6::prelude::*;
 use session::{Action, GdkMonitors, MonitorEvent, MonitorSource, Sink, reconcile};
 
 const EXIT_CANNOT_LOCK: u8 = 2;
-// Square corners: a rounded window shows what is behind it at (5,5).
-const CSS: &str =
-    "window.pikko-lock { background-color: #16141A; border-radius: 0; box-shadow: none; }";
+// Square corners: a rounded window shows what is behind it at (5,5). While something rings the
+// page is blue (ui/src/surfaces/lock/lock.css), and the password field is a white bar on it.
+const CSS: &str = "
+window.pikko-lock { background-color: #16141A; border-radius: 0; box-shadow: none; }
+window.ringing entry {
+  padding: 0 18px;
+  border: none;
+  border-radius: 24px;
+  outline: none;
+  box-shadow: none;
+  background: #FFFFFF;
+  color: #12151C;
+  caret-color: #12151C;
+}
+window.ringing entry image, window.ringing entry placeholder { color: #666D7C; }
+";
 
 /// One output's lock window (real, or model-only for a fake test monitor).
 struct Entry {
@@ -55,6 +68,22 @@ struct Entry {
     window: Option<gtk4::Window>,
     field: Option<PasswordField>,
     view: Option<WebView>,
+}
+
+impl Entry {
+    fn dress(&self, ringing: bool) {
+        let (Some(window), Some(field)) = (&self.window, &self.field) else {
+            return;
+        };
+        if ringing {
+            window.add_css_class("ringing");
+        } else {
+            window.remove_css_class("ringing");
+        }
+        field
+            .entry()
+            .set_placeholder_text(ringing.then_some("Password"));
+    }
 }
 
 pub struct Lock {
@@ -147,7 +176,33 @@ impl Lock {
         });
     }
 
+    /// Tells a page that has just begun to listen what the others know.
+    fn tell(&self, v: &WebView) {
+        view::emit(
+            v,
+            &Event::LockAuth {
+                state: self.shown.get(),
+            },
+        );
+        view::emit(
+            v,
+            &Event::LockCaps {
+                on: self.caps.get(),
+            },
+        );
+        if let Some(ev) = self.last_view.borrow().as_ref() {
+            view::emit(v, ev);
+        }
+        if let Some(card) = self.last_reply.borrow().clone() {
+            view::emit(v, &Event::LockReply(card));
+        }
+        view::emit(v, &Event::Ringing(self.ringing.borrow().clone()));
+    }
+
     fn show_ringing(&self, view: RingingView) {
+        for e in self.entries.borrow().iter() {
+            e.dress(!view.rings.is_empty());
+        }
         self.ringing.replace(view.clone());
         self.emit_all(&Event::Ringing(view));
     }
@@ -288,7 +343,12 @@ impl Lock {
         view::bridge_attach(
             &view,
             Surface::Lock,
-            make_handler(field.clone(), slots.clone(), Rc::downgrade(self)),
+            make_handler(
+                view.downgrade(),
+                field.clone(),
+                slots.clone(),
+                Rc::downgrade(self),
+            ),
         );
 
         let lock = Rc::downgrade(self);
@@ -312,25 +372,6 @@ impl Lock {
                 return;
             }
             let Some(lock) = lock.upgrade() else { return };
-            view::emit(
-                v,
-                &Event::LockAuth {
-                    state: lock.shown.get(),
-                },
-            );
-            view::emit(
-                v,
-                &Event::LockCaps {
-                    on: lock.caps.get(),
-                },
-            );
-            if let Some(ev) = lock.last_view.borrow().as_ref() {
-                view::emit(v, ev);
-            }
-            if let Some(card) = lock.last_reply.borrow().clone() {
-                view::emit(v, &Event::LockReply(card));
-            }
-            view::emit(v, &Event::Ringing(lock.ringing.borrow().clone()));
             lock.refresh_view();
             let lock2 = lock.clone();
             v.call_async_javascript_function(
@@ -367,12 +408,14 @@ impl Lock {
             "{}index.html",
             scheme::surface_prefix(Surface::Lock)
         ));
-        Entry {
+        let entry = Entry {
             name: name.to_owned(),
             window: Some(window),
             field: Some(field),
             view: Some(view),
-        }
+        };
+        entry.dress(!self.ringing.borrow().rings.is_empty());
+        entry
     }
 
     fn submit(self: &Rc<Self>, secret: SecretString) {
@@ -471,15 +514,27 @@ impl Lock {
     }
 }
 
-fn make_handler(field: PasswordField, slots: NativeSlots, lock: Weak<Lock>) -> Handler {
+fn make_handler(
+    view: glib::WeakRef<WebView>,
+    field: PasswordField,
+    slots: NativeSlots,
+    lock: Weak<Lock>,
+) -> Handler {
     Rc::new(move |envelope| {
+        let view = view.clone();
         let field = field.clone();
         let slots = slots.clone();
         let lock = lock.clone();
         async move {
             match envelope.body {
-                Call::SurfaceReady
-                | Call::SurfaceSetInputRects { .. }
+                // Not when the page has loaded: what it is told before this is lost.
+                Call::SurfaceReady => {
+                    if let (Some(lock), Some(view)) = (lock.upgrade(), view.upgrade()) {
+                        lock.tell(&view);
+                    }
+                    Ok(json!(true))
+                }
+                Call::SurfaceSetInputRects { .. }
                 | Call::SurfaceRequestHeight { .. }
                 | Call::SurfaceReleaseKeyboard => Ok(json!(true)),
                 Call::SurfaceSetNativeSlot {
