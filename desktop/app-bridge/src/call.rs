@@ -1379,46 +1379,52 @@ pub enum SlideExportFormat {
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum OfficeTemplate {
-    /// A spreadsheet: a week of study blocks.
-    RevisionTimetable,
-    /// A document: aim, method, results, conclusion.
-    LabReport,
-    /// A document: introduction, arguments, conclusion.
-    Essay,
+    /// A document: addresses, what it is about, what happens next.
+    Letter,
+    /// A document: about you, experience, skills.
+    Cv,
+    /// A spreadsheet: lines, subtotal, tax, total.
+    Invoice,
     /// A spreadsheet: money in, money out, what is left.
     Budget,
-    /// A slide deck: a short talk to the class.
-    ClassPresentation,
+    /// A slide deck: a short talk.
+    Presentation,
+    /// A document: introduction, arguments, conclusion.
+    Essay,
 }
 
 impl OfficeTemplate {
-    pub const ALL: [OfficeTemplate; 5] = [
-        OfficeTemplate::RevisionTimetable,
-        OfficeTemplate::LabReport,
-        OfficeTemplate::Essay,
+    /// Every template, in the order Home shows them.
+    pub const ALL: [OfficeTemplate; 6] = [
+        OfficeTemplate::Letter,
+        OfficeTemplate::Cv,
+        OfficeTemplate::Invoice,
         OfficeTemplate::Budget,
-        OfficeTemplate::ClassPresentation,
+        OfficeTemplate::Presentation,
+        OfficeTemplate::Essay,
     ];
 
     /// The template's file name in the package's templates folder.
     pub fn file_name(self) -> &'static str {
         match self {
-            OfficeTemplate::RevisionTimetable => "revision-timetable.pikkosheet",
-            OfficeTemplate::LabReport => "lab-report.pikkodoc",
-            OfficeTemplate::Essay => "essay.pikkodoc",
+            OfficeTemplate::Letter => "letter.pikkodoc",
+            OfficeTemplate::Cv => "cv.pikkodoc",
+            OfficeTemplate::Invoice => "invoice.pikkosheet",
             OfficeTemplate::Budget => "budget.pikkosheet",
-            OfficeTemplate::ClassPresentation => "class-presentation.pikkoslides",
+            OfficeTemplate::Presentation => "presentation.pikkoslides",
+            OfficeTemplate::Essay => "essay.pikkodoc",
         }
     }
 
     /// What the new file is called until it is saved.
     pub fn title(self) -> &'static str {
         match self {
-            OfficeTemplate::RevisionTimetable => "Revision timetable",
-            OfficeTemplate::LabReport => "Lab report",
-            OfficeTemplate::Essay => "Essay",
+            OfficeTemplate::Letter => "Letter",
+            OfficeTemplate::Cv => "CV",
+            OfficeTemplate::Invoice => "Invoice",
             OfficeTemplate::Budget => "Budget",
-            OfficeTemplate::ClassPresentation => "Class presentation",
+            OfficeTemplate::Presentation => "Presentation",
+            OfficeTemplate::Essay => "Essay",
         }
     }
 }

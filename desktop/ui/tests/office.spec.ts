@@ -77,7 +77,7 @@ test("Home: start something new, Ask, recent files with filters", async ({ page 
   await expect(tab(page, "Home")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "What are you making?" })).toBeVisible();
   for (const name of ["New document", "New spreadsheet", "New presentation"]) {
-    await expect(page.getByRole("button", { name })).toBeVisible();
+    await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(page.getByRole("textbox", { name: "Ask for something to make" })).toHaveAttribute("placeholder", "Make a …");
   // Recent files of all three kinds.
@@ -113,7 +113,7 @@ test("a new document, spreadsheet and presentation each open a tab with their ow
   await page.getByRole("button", { name: "New spreadsheet" }).click();
   await started(page, "sheets_new");
   await page.getByRole("tab", { name: "Home" }).click();
-  await page.getByRole("button", { name: "New presentation" }).click();
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
   await started(page, "slides_new");
   await expect(tabs(page)).toHaveCount(4);
   await expect(page.locator('.tab[data-kind="sheet"]')).toHaveCount(1);
@@ -136,32 +136,28 @@ test("From a template: each one opens a new untitled file in the right editor", 
   await mount(page);
   const section = page.getByRole("region", { name: "From a template" });
   await expect(section.getByRole("heading", { name: "From a template" })).toBeVisible();
-  // The five, in order, each saying what it is.
-  await expect(section.locator(".template-name")).toHaveText([
-    "Revision timetable",
-    "Lab report",
-    "Essay",
-    "Budget",
-    "Class presentation",
-  ]);
+  // The six, in order, each saying what it is.
+  await expect(section.locator(".template-name")).toHaveText(["Letter", "CV", "Invoice", "Budget", "Presentation", "Essay"]);
   await expect(section.locator(".template-hint")).toHaveText([
+    /^Document\./,
+    /^Document\./,
     /^Spreadsheet\./,
-    /^Document\./,
-    /^Document\./,
     /^Spreadsheet\./,
     /^Presentation\./,
+    /^Document\./,
   ]);
   const cases: [string, string, string, string][] = [
-    ["revision timetable", "sheet", "sheets_new_from_template", "revision_timetable"],
-    ["lab report", "doc", "docs_new_from_template", "lab_report"],
-    ["essay", "doc", "docs_new_from_template", "essay"],
+    ["letter", "doc", "docs_new_from_template", "letter"],
+    ["CV", "doc", "docs_new_from_template", "cv"],
+    ["invoice", "sheet", "sheets_new_from_template", "invoice"],
     ["budget", "sheet", "sheets_new_from_template", "budget"],
-    ["class presentation", "slides", "slides_new_from_template", "class_presentation"],
+    ["presentation", "slides", "slides_new_from_template", "presentation"],
+    ["essay", "doc", "docs_new_from_template", "essay"],
   ];
   let opened = 1;
   for (const [name, kind, call, id] of cases) {
     await page.getByRole("tab", { name: "Home" }).click();
-    await page.getByRole("button", { name: `New ${name}, from a template` }).click();
+    await page.getByRole("button", { name: `New ${name}, from a template`, exact: true }).click();
     opened += 1;
     await expect(tabs(page)).toHaveCount(opened);
     // The new tab is the right kind, named for the template, and the editor
@@ -323,7 +319,7 @@ test("Close without saving closes every tab for good, then the window", async ({
   await formula.press("Enter");
   await expect(page.locator(".tab .dirty").first()).toBeVisible();
   await page.getByRole("button", { name: "New file" }).click();
-  await page.getByRole("button", { name: "New presentation" }).click();
+  await page.getByRole("button", { name: "New presentation", exact: true }).click();
   await started(page, "slides_new");
   await expect(tabs(page)).toHaveCount(3);
   await emitApp(page, { event: "close_requested", data: { unsaved: 1 } });

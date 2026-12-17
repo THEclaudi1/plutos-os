@@ -719,19 +719,12 @@ fn only_office_may_name_a_tab_and_only_a_real_one() {
 fn a_template_is_named_never_a_path() {
     // Each editor starts a file from a template by its name from the closed list.
     for (editor, id, name) in [
-        (AppId::Docs, "docs_new_from_template", "lab_report"),
-        (AppId::Docs, "docs_new_from_template", "essay"),
-        (
-            AppId::Sheets,
-            "sheets_new_from_template",
-            "revision_timetable",
-        ),
+        (AppId::Docs, "docs_new_from_template", "letter"),
+        (AppId::Docs, "docs_new_from_template", "cv"),
+        (AppId::Sheets, "sheets_new_from_template", "invoice"),
         (AppId::Sheets, "sheets_new_from_template", "budget"),
-        (
-            AppId::Slides,
-            "slides_new_from_template",
-            "class_presentation",
-        ),
+        (AppId::Slides, "slides_new_from_template", "presentation"),
+        (AppId::Docs, "docs_new_from_template", "essay"),
     ] {
         let args = format!(r#"{{"template":"{name}"}}"#);
         assert!(decode(editor, &call(id, &args)).is_ok(), "{id} {name}");
@@ -745,6 +738,8 @@ fn a_template_is_named_never_a_path() {
         r#"{"template":"/etc/passwd"}"#,
         r#"{"template":"../essay"}"#,
         r#"{"template":"poem"}"#,
+        // One Home no longer offers.
+        r#"{"template":"lab_report"}"#,
         r#"{"template":"essay","path":"/tmp/x"}"#,
         r#"{}"#,
     ] {
