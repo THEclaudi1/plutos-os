@@ -123,10 +123,12 @@ impl Files {
 
     fn start_hub(&self, shared: &Rc<AppShared>) -> &Rc<Hub> {
         self.hub.get_or_init(|| {
+            let jobs = self.jobs.clone();
             Hub::new(
                 self.drive_source.clone(),
                 self.media_dirs.clone(),
                 shared.clone(),
+                Box::new(move |drive| jobs.drive_gone(drive)),
             )
         })
     }

@@ -559,6 +559,9 @@ impl Jobs {
             let step = UndoStep::TrashCopies {
                 paths: vec![folder.clone()],
             };
+            // Its name was free, so what an earlier job made there is gone: that
+            // job's Undo would take this folder for it.
+            self.taken_back(&step);
             self.undo.borrow_mut().push(step.clone());
             let mut all = self.made.borrow_mut();
             all.push_front((job.id, step));
@@ -612,6 +615,22 @@ impl Jobs {
             drop(line);
             self.end(job, Err(STOPPED.to_owned()));
         }
+    }
+
+    /// `step` was taken back, or is about something that is gone: no message
+    /// takes it back again.
+    pub fn taken_back(&self, step: &UndoStep) {
+        self.made.borrow_mut().retain(|(_, made)| made != step);
+    }
+
+    /// The drive at `drive` went away. What was done on it can't be taken back
+    /// any more, also not on another one that comes to the same place.
+    pub fn drive_gone(&self, drive: &Path) {
+        self.undo.borrow_mut().drive_gone(drive);
+        self.made.borrow_mut().retain_mut(|(_, step)| {
+            step.drive_gone(drive);
+            *step != UndoStep::DriveGone
+        });
     }
 }
 

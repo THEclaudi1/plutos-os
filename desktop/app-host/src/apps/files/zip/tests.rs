@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use zipmaker::{Item, Maker};
 
 use super::*;
-use crate::apps::files::drives::{Drive, DriveSource, MediaDirs};
+use crate::apps::files::drives::{Drive, DriveSource, MediaDirs, STILL_COPYING};
 use crate::apps::files::trash::{RestoreError, TrashEntry, TrashError, TrashStore};
 use crate::apps::files::{LINK_OUTSIDE, NOT_A_FOLDER_HERE, OUTSIDE, launch_view};
 use crate::backend::AppBackend;
@@ -513,6 +513,63 @@ fn a_job_is_undone_by_its_own_number() {
     assert_eq!(left(&desk), ["two"]);
 }
 
+/// The same zip again makes a folder with the same name, when the first one is
+/// gone. The first one's Undo doesn't take that for its own.
+#[test]
+fn an_old_undo_leaves_a_new_folder_alone() {
+    for by_hand in [false, true] {
+        let mut desk = Desk::new();
+        let token = desk.zip("home/Goa trip.zip", &goa());
+        let folder = desk.home.join("Goa trip");
+        desk.start(&token);
+        let first = desk.results().pop().unwrap().job;
+        if by_hand {
+            fs::rename(&folder, desk.home.join("Mine")).unwrap();
+        } else {
+            assert_eq!(desk.undo(AppCall::FilesUndo), ("Undone.".into(), 1));
+            fs::remove_dir_all(desk.root.join("bin/Goa trip")).unwrap();
+            // A folder the person puts there isn't taken for it either.
+            fs::create_dir(&folder).unwrap();
+            let undone = desk.undo(AppCall::FilesJobUndo { job: first });
+            assert_eq!(undone, (NOTHING.into(), 0));
+            fs::remove_dir(&folder).unwrap();
+        }
+        desk.start(&token);
+        let second = desk.results().pop().unwrap().job;
+        let undone = desk.undo(AppCall::FilesJobUndo { job: first });
+        assert_eq!(undone, (NOTHING.into(), 0));
+        assert!(folder.join("notes.txt").is_file());
+        let undone = desk.undo(AppCall::FilesJobUndo { job: second });
+        assert_eq!(undone, ("Undone.".into(), 1));
+        assert!(!folder.exists());
+        assert_eq!(desk.home.join("Mine").exists(), by_hand);
+    }
+}
+
+#[test]
+fn another_stick_in_the_same_place_is_not_touched() {
+    let mut desk = Desk::new();
+    let stick = desk.root.join("media/STICK");
+    let here = desk.zip("home/one.zip", &goa());
+    let there = desk.zip("media/STICK/Goa trip.zip", &goa());
+    desk.stick(Some(&stick));
+    desk.start(&here);
+    desk.start(&there);
+    let job = desk.results()[1].job;
+    desk.stick(None);
+    // The next one has a folder with that name too.
+    desk.stick(Some(&stick));
+    let undone = desk.undo(AppCall::FilesJobUndo { job });
+    assert_eq!(undone, (NOTHING.into(), 0));
+    // Ctrl+Z says why, and doesn't take back something older instead.
+    let undone = desk.undo(AppCall::FilesUndo);
+    assert_eq!(undone, (ops::DRIVE_IS_GONE.into(), 0));
+    assert!(stick.join("Goa trip/notes.txt").is_file());
+    assert!(desk.home.join("one").is_dir());
+    assert_eq!(desk.undo(AppCall::FilesUndo), ("Undone.".into(), 1));
+    assert!(!desk.home.join("one").exists());
+}
+
 #[test]
 fn the_same_zip_is_not_started_twice() {
     let mut desk = Desk::new();
@@ -761,6 +818,23 @@ fn a_stick_pulled_halfway_says_so() {
         assert_eq!(left, [part.recv().unwrap()]);
         assert!(!stick.exists());
     }
+}
+
+/// As no drive does.
+#[test]
+fn a_network_folder_is_not_disconnected_while_files_come_out() {
+    let mut desk = Desk::new();
+    let token = desk.zip("home/Goa trip.zip", &goa());
+    let share = TokenTarget::Uri("smb://nas/photos".into());
+    let share = desk.ctx.tokens.borrow_mut().issue(share);
+    let gate = desk.files.jobs.gate.clone();
+    let shut = gate.lock().unwrap();
+    desk.start(&token);
+    desk.until("the job runs", |d| d.told.get() > 0);
+    let eject = AppCall::FilesEject { token: share };
+    assert_eq!(desk.call::<Value>(eject), Err(STILL_COPYING.into()));
+    drop(shut);
+    desk.results();
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use pikko_apps_core::files::*;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn e(name: &str, dir: bool, size: u64, modified: i64) -> EntryMeta {
     EntryMeta {
@@ -247,6 +247,52 @@ fn one_step_can_be_taken_out_of_the_middle() {
     s.remove(&step(2));
     let left: Vec<_> = std::iter::from_fn(|| s.pop()).collect();
     assert_eq!(left, [step(3), step(2), step(1)]);
+}
+
+#[test]
+fn what_was_done_on_a_drive_goes_with_it() {
+    let at = |p: &str| PathBuf::from(p);
+    let moved = |from: &str, to: &str| UndoStep::MoveBack {
+        from: at(from),
+        to: at(to),
+    };
+    let copied = |p: &str| UndoStep::TrashCopies {
+        paths: vec![at("/h/a"), at(p)],
+    };
+    let made = |p: &str| UndoStep::RemoveEmptyFolder { path: at(p) };
+    let binned = UndoStep::Restore {
+        bin_uri: "trash:///a".into(),
+    };
+    let gone = UndoStep::DriveGone;
+    let mut s = UndoStack::default();
+    for step in [
+        binned.clone(),
+        made("/media/me/STICK/new"),
+        made("/media/me/STICK 2/new"),
+        copied("/media/me/STICK/b"),
+        copied("/h/b"),
+        moved("/media/me/STICK/c", "/h/c"),
+        moved("/h/d", "/media/me/STICK/d"),
+        UndoStep::Batch(vec![
+            moved("/h/e", "/h/f/e"),
+            moved("/h/g", "/media/me/STICK/g"),
+        ]),
+    ] {
+        s.push(step);
+    }
+    s.drive_gone(Path::new("/media/me/STICK"));
+    let left: Vec<_> = std::iter::from_fn(|| s.pop()).collect();
+    let want = [
+        UndoStep::Batch(vec![moved("/h/e", "/h/f/e"), gone.clone()]),
+        gone.clone(),
+        gone.clone(),
+        copied("/h/b"),
+        gone.clone(),
+        made("/media/me/STICK 2/new"),
+        gone,
+        binned,
+    ];
+    assert_eq!(left, want);
 }
 
 #[test]

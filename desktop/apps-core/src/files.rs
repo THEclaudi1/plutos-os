@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -383,6 +383,29 @@ pub enum UndoStep {
     /// One action that touched several items (a paste, a trash of a
     /// selection): undone together, in reverse order.
     Batch(Vec<UndoStep>),
+    /// It was on a drive that went away. Another drive can come to the same
+    /// place with the same names on it, so it isn't tried there.
+    DriveGone,
+}
+
+impl UndoStep {
+    /// The drive at `drive` went away, and what would be taken back there.
+    pub fn drive_gone(&mut self, drive: &Path) {
+        let on_it = |p: &PathBuf| p.starts_with(drive);
+        let gone = match self {
+            UndoStep::MoveBack { from, to } => on_it(from) || on_it(to),
+            UndoStep::TrashCopies { paths } => paths.iter().any(on_it),
+            UndoStep::RemoveEmptyFolder { path } => on_it(path),
+            UndoStep::Batch(steps) => {
+                steps.iter_mut().for_each(|step| step.drive_gone(drive));
+                false
+            }
+            UndoStep::Restore { .. } | UndoStep::DriveGone => false,
+        };
+        if gone {
+            *self = UndoStep::DriveGone;
+        }
+    }
 }
 
 pub const UNDO_CAPACITY: usize = 20;
@@ -406,6 +429,10 @@ impl UndoStack {
         if let Some(at) = self.steps.iter().position(|step| step == s) {
             self.steps.remove(at);
         }
+    }
+    /// [`UndoStep::drive_gone`] for all of them.
+    pub fn drive_gone(&mut self, drive: &Path) {
+        self.steps.iter_mut().for_each(|s| s.drive_gone(drive));
     }
     pub fn len(&self) -> usize {
         self.steps.len()
