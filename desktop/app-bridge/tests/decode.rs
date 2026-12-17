@@ -165,7 +165,10 @@ fn zip_files_and_jobs_are_for_files_only() {
     for (name, args) in [
         // Where it goes is the host's to say, and the question is answered
         // in words or not at all.
-        ("files_zip_extract", r#"{"token":"t","anyway":false,"dest":"t"}"#),
+        (
+            "files_zip_extract",
+            r#"{"token":"t","anyway":false,"dest":"t"}"#,
+        ),
         ("files_zip_extract", r#"{"token":"t"}"#),
         ("files_zip_extract", r#"{"token":"t","anyway":"yes"}"#),
         ("files_job_cancel", r#"{"job":-1}"#),

@@ -531,7 +531,10 @@ fn a_waiting_job_can_be_cancelled() {
     desk.call::<Value>(AppCall::FilesJobCancel { job }).unwrap();
     let view = desk.jobs();
     assert_eq!(view.jobs.len(), 1);
-    assert_eq!((view.ended[0].job, view.ended[0].message.as_str()), (job, STOPPED));
+    assert_eq!(
+        (view.ended[0].job, view.ended[0].message.as_str()),
+        (job, STOPPED)
+    );
     drop(shut);
     assert_eq!(desk.messages(), ["one is ready."]);
     assert!(!desk.home.join("two").exists());

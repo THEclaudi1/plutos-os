@@ -100,9 +100,7 @@ impl ZipError {
                                  won't extract it."
                 .into(),
             ZipError::TooMany => "This zip has too many files for Plutos to open.".into(),
-            ZipError::TooDeep => {
-                "The folders in this zip go too deep for Plutos to open.".into()
-            }
+            ZipError::TooDeep => "The folders in this zip go too deep for Plutos to open.".into(),
             ZipError::Password => "This zip has a password. Plutos can't open those yet.".into(),
             ZipError::Packing => "This zip is packed in a way Plutos can't open yet.".into(),
             ZipError::Nothing { links, special } => match left_out(*links, *special) {

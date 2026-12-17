@@ -657,15 +657,14 @@ fn work(task: &Task, far: &Far, parts: &Parts) -> Result<Done, ZipError> {
         far.bytes.store(p.bytes, Relaxed);
         go_on()
     };
-    let done = zips::extract(&mut zip, &plan, &part, task.own_disk, &disk, &mut tick).and_then(
-        |()| {
+    let done =
+        zips::extract(&mut zip, &plan, &part, task.own_disk, &disk, &mut tick).and_then(|()| {
             let named = name_it(task, &plan, &part, &disk, &go_on);
             if named.is_err() {
                 let _ = fs::remove_dir_all(&part);
             }
             named
-        },
-    );
+        });
     match &done {
         // The stick may be gone, with a part of the folder on it: the next
         // start looks.
