@@ -1242,4 +1242,8 @@ fn a_new_name_never_replaces_anything() {
     };
     assert_eq!(disk.local_time(day(7, 14)), Some(1_752_485_420));
     assert_eq!(disk.local_time(day(2, 30)), None);
+    // The other way round, also before 1970, and where no clock goes.
+    assert_eq!(disk.clock(1_752_485_420), Some(day(7, 14)));
+    assert_eq!(disk.clock(-1).map(|t| (t.year, t.second)), Some((1969, 59)));
+    assert_eq!(disk.clock(i64::MAX), None);
 }

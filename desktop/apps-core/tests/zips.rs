@@ -2374,7 +2374,7 @@ fn dates_in_a_new_zip() {
         let bytes = fs::read(&zip).unwrap();
         let says = u32::from(u16_in(&bytes, 10)) | u32::from(u16_in(&bytes, 12)) << 16;
         assert_eq!(says, dos, "{unix}");
-        let to = back(&zip).1;
+        let (_back, to) = back(&zip);
         assert_eq!(fs::metadata(to.join("a")).unwrap().mtime(), unix);
     }
 }
