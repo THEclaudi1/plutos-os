@@ -249,7 +249,7 @@ out="$(XDG_DATA_HOME="$(mktemp -d)" dbus-run-session -- gdbus call --session --d
 grep -q '"rings":\[\]' <<<"$out" || fail "pikko-ringer answered: $out"
 # What it makes the sound with, what the world clock goes by, and where its cities are from.
 grep -qx 'Exec=pikko-app clock' /usr/share/applications/org.pikkoos.Clock.desktop || fail "the Clock entry's Exec"
-for f in /usr/bin/pw-play /usr/bin/wpctl /usr/share/zoneinfo/Asia/Kolkata /usr/share/doc/pikko-apps/NOTICE-cities; do
+for f in /usr/bin/pw-play /usr/bin/pw-dump /usr/bin/wpctl /usr/share/zoneinfo/Asia/Kolkata /usr/share/doc/pikko-apps/NOTICE-cities; do
   [ -e "$f" ] || fail "$f is missing (Clock)"
 done
 

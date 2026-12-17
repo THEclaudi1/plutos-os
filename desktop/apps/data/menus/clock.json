@@ -5,7 +5,7 @@
    {
     "id": "file.new_alarm",
     "label": "New alarm",
-    "shortcut": null,
+    "shortcut": "Ctrl+N",
     "enabled": true,
     "checked": null,
     "separator": false
