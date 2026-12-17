@@ -125,7 +125,7 @@ grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image
 grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
 if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
 # 9. The testing channel (docs/design/2026-12-13-testing-channel.md): testing.yml is only called, by
-#    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0
+#    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0 or release/*
 #    pushes only, once the founder turned PIKKO_TESTING_PUBLISH on. The signing key and the
 #    deploy are in one job, in the same environment and Pages group as a release.
 tw="$root/.github/workflows/testing.yml"
@@ -148,8 +148,16 @@ grep -q 'sh core/packaging/release/build-apt-site.sh ' "$tw" || fail "testing.ym
 if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository inline"; fi
 cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")
 [ -n "$cj" ] || fail "ci.yml has no testing-channel job"
-# Only the branches the github-pages environment allows (today integration-0.4.0), listed once.
-echo "$cj" | grep -qF "contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref)" || fail "testing-channel is not limited to the branches github-pages allows"
+# Only the branches the github-pages environment allows, listed once: the list in
+# testing-channel's condition must stay within the policy the testing-channel doc
+# records (this test cannot read the environment itself).
+echo "$cj" | grep -qF "(contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref) || startsWith(github.ref, 'refs/heads/release/'))" || fail "testing-channel's branch list changed: update it, the doc's policy line and this check together"
+policy=$(sed -n 's/^- github-pages deployment policy ([^)]*): branches \(.*\); tags .*/\1/p' "$root/docs/design/2026-12-13-testing-channel.md")
+[ -n "$policy" ] || fail "the testing-channel doc does not record the github-pages deployment policy"
+# shellcheck disable=SC2016 # literal Markdown code spans
+for b in '`integration-0.4.0`' '`release/*`'; do
+    case ", $policy," in *", $b,"*) ;; *) fail "testing-channel publishes from $b, which the github-pages policy ($policy) does not allow" ;; esac
+done
 echo "$cj" | grep -q "github.event_name == 'push'" || fail "testing-channel can run on a pull request"
 echo "$cj" | grep -q "vars.PIKKO_TESTING_PUBLISH == 'true'" || fail "testing-channel is not gated on vars.PIKKO_TESTING_PUBLISH"
 echo "$cj" | grep -q "uses: ./.github/workflows/testing.yml" || fail "testing-channel does not call testing.yml"
