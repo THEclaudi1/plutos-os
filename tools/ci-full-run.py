@@ -4,7 +4,9 @@ runs every job (pull requests and main run the unit jobs only).
 
   tools/ci-full-run.py green SHA
       exit 0 when commit SHA has a green full run on a release/** or
-      integration-* branch (release.yml publishes nothing without one).
+      integration-* branch: every test job passed (testing-channel and
+      full-report are not judged). release.yml and sign-addons.yml publish
+      nothing without one.
   tools/ci-full-run.py report RESULT
       after a full run (RESULT success or failure) on branch B: on failure
       open, or comment on, the one issue titled "Full tests failing on B",
@@ -56,16 +58,30 @@ def jobs(run_id):
     return api(f"/repos/{repo()}/actions/runs/{run_id}/jobs?per_page=100")["jobs"]
 
 
-def was_full(run, want="success"):
-    """A push run on a release/** or integration-* branch that ran the full jobs."""
-    if run["event"] != "push" or not full_branch(run["head_branch"]):
+# Jobs that are not tests: a branch the github-pages environment does not allow
+# fails testing-channel, and full-report only files issues. The gate ignores them.
+NOT_TESTS = ("testing-channel", "full-report", "labwc-upstream")
+
+
+def is_test(job):
+    return not any(job["name"] == n or job["name"].startswith(n + " ") for n in NOT_TESTS)
+
+
+def tests_green(run):
+    """A finished push run on a release/** or integration-* branch that ran the
+    full jobs, every test job of which passed (testing-channel and full-report
+    are not judged)."""
+    if run["event"] != "push" or not full_branch(run["head_branch"]) or run["status"] != "completed":
         return False
-    return any(j["name"] == MARKER_JOB and j["conclusion"] == want for j in jobs(run["id"]))
+    tests = [j for j in jobs(run["id"]) if is_test(j)]
+    if not any(j["name"] == MARKER_JOB and j["conclusion"] == "success" for j in tests):
+        return False
+    return all(j["conclusion"] in ("success", "skipped") for j in tests)
 
 
 def cmd_green(sha):
-    for run in runs(head_sha=sha, status="success"):
-        if was_full(run):
+    for run in runs(head_sha=sha, status="completed"):
+        if tests_green(run):
             print(f"commit {sha[:12]} has a green full run on {run['head_branch']}: {run['html_url']}")
             return 0
     print(f"commit {sha[:12]} has no green full run on a release/** or integration-* branch")
@@ -73,8 +89,8 @@ def cmd_green(sha):
 
 
 def last_green_sha(branch):
-    for run in runs(branch=branch, event="push", status="success"):
-        if was_full(run):
+    for run in runs(branch=branch, event="push", status="completed"):
+        if tests_green(run):
             return run["head_sha"]
     return None
 

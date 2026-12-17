@@ -163,7 +163,7 @@ jobs:
 
   # No tool attribution in commit messages or tracked files.
   no-attribution:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/'))
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))
     runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')))) && fromJSON('["self-hosted", "hetzner"]') || 'ubuntu-24.04' }}
     steps:
       # Our runners keep their workspace: start from an empty one (nothing a
@@ -830,8 +830,11 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         run: docker image rm "$PKG_IMAGE" >/dev/null 2>&1 || true
 
-  # The testing channel: after every job above has passed on a push to a release/** or
-  # integration-* branch (a full run: never from a run of the unit jobs only),
+  # The testing channel: after every job above has passed in a full run (never a run of
+  # the unit jobs only), on a branch the github-pages environment allows: today only
+  # integration-0.4.0, the one list here (contains(...) below). Other release/** and
+  # integration-* branches do not publish; if the environment comes to allow release/*,
+  # add those branches to the list (docs/design/2026-12-13-testing-channel.md).
   # build the packages as <version>~test<UTC time> and publish them as the apt site's
   # "testing" suite (.github/workflows/testing.yml). Off until the founder sets the repository
   # variable PIKKO_TESTING_PUBLISH to true; never on a pull request or any other branch, so
@@ -854,7 +857,7 @@ jobs:
       - core-office
       - core-appsrc
       - desktop-firefox
-    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' && github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-')) && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full == 'true' && github.event_name == 'push' && contains(fromJSON('["refs/heads/integration-0.4.0"]'), github.ref) && vars.PIKKO_TESTING_PUBLISH == 'true' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
     permissions:
       contents: write
       pages: write

@@ -125,7 +125,7 @@ grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image
 grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
 if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
 # 9. The testing channel (docs/design/2026-12-13-testing-channel.md): testing.yml is only called, by
-#    ci.yml's testing-channel job, which waits for every test job and runs on release/** and integration-*
+#    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0
 #    pushes only, once the founder turned PIKKO_TESTING_PUBLISH on. The signing key and the
 #    deploy are in one job, in the same environment and Pages group as a release.
 tw="$root/.github/workflows/testing.yml"
@@ -148,7 +148,8 @@ grep -q 'sh core/packaging/release/build-apt-site.sh ' "$tw" || fail "testing.ym
 if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository inline"; fi
 cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")
 [ -n "$cj" ] || fail "ci.yml has no testing-channel job"
-echo "$cj" | grep -q "(startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/integration-'))" || fail "testing-channel is not limited to release/** and integration-*"
+# Only the branches the github-pages environment allows (today integration-0.4.0), listed once.
+echo "$cj" | grep -qF "contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref)" || fail "testing-channel is not limited to the branches github-pages allows"
 echo "$cj" | grep -q "github.event_name == 'push'" || fail "testing-channel can run on a pull request"
 echo "$cj" | grep -q "vars.PIKKO_TESTING_PUBLISH == 'true'" || fail "testing-channel is not gated on vars.PIKKO_TESTING_PUBLISH"
 echo "$cj" | grep -q "uses: ./.github/workflows/testing.yml" || fail "testing-channel does not call testing.yml"
@@ -298,6 +299,13 @@ grep -q 'python3 tools/ci-full-run.py green "$GITHUB_SHA"' "$wf" || fail "releas
 rt="$root/.github/workflows/remote-test.yml"
 grep -q "contains(fromJSON('\[\"ubuntu-24.04\", \"ubuntu-24.04-arm\", \"pikko-box\", \"hetzner\"\]'), inputs.runner)" "$rt" || fail "remote-test.yml does not limit its runners"
 grep -qF "runs-on: \${{ (inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('[\"self-hosted\", \"hetzner\"]') || inputs.runner }}" "$rt" || fail "remote-test.yml does not send pikko-box to hetzner"
+# remote-test.yml also starts from an empty workspace, wiped with the pinned image.
+grep -qF 'ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete' "$rt" || fail "remote-test.yml keeps the last job's workspace"
+w=$(grep -n 'find /w -mindepth 1 -delete' "$rt" | head -n 1 | cut -d: -f1)
+c=$(grep -n 'uses: actions/checkout@' "$rt" | head -n 1 | cut -d: -f1)
+[ "$w" -lt "$c" ] || fail "remote-test.yml wipes its workspace after checkout"
+# The release gate judges the test jobs only (a branch github-pages refuses still counts).
+grep -q '^NOT_TESTS = ("testing-channel", "full-report", "labwc-upstream")$' "$root/tools/ci-full-run.py" || fail "ci-full-run.py judges testing-channel or full-report"
 # sign-addons.yml signs only a commit with a green full run.
 # shellcheck disable=SC2016 # literal workflow text
 grep -q 'python3 tools/ci-full-run.py green "$GITHUB_SHA"' "$root/.github/workflows/sign-addons.yml" || fail "sign-addons.yml does not require a green full run"

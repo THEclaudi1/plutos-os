@@ -32,7 +32,8 @@ GitHub Pages deploys the whole site at once, so every workflow that deploys it m
 
 `testing.yml` can only be called, by the `testing-channel` job at the end of `ci.yml`:
 
-- it `needs` every other CI job and runs only for a `push` to a `release/**` or `integration-*` branch, never on a pull request, so no pull request run can reach the signing key;
+- it `needs` every other CI job and runs only in a full run (a `push` to a `release/**` or `integration-*` branch), never on a pull request, so no pull request run can reach the signing key;
+- it publishes only from the branches the `github-pages` environment allows, listed once in its condition in `ci.yml`: today `integration-0.4.0` alone. Other release and integration branches run every test but publish nothing. If the environment is set to allow `release/*`, add those branches to that list; if not, nothing else changes. Either way the release gate (`tools/ci-full-run.py green`) judges the test jobs only, never testing-channel or full-report, so a branch that cannot publish still counts as green;
 - it publishes only from a full run (every push to an `integration-*` or `release/**` branch runs every job; pull requests and main run the unit jobs only), never from a run of the unit jobs alone;
 - it is off until the repository variable `PIKKO_TESTING_PUBLISH` is `true` (the same pattern as `PIKKO_IMAGE_PUBLISH`);
 - the signing secret `PIKKO_APT_SIGNING_KEY` is read once, in the job that deploys, which runs in the `github-pages` environment and the `pikko-pages` concurrency group, as a release does;
