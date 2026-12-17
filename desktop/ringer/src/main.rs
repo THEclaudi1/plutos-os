@@ -45,7 +45,7 @@ fn main() -> ExitCode {
         }
     };
     look_after_sleep(wake);
-    let sound = Sound::start(tools(), dir, desk.boot());
+    let sound = Sound::start(tools(), dir);
     let code = loop {
         let look = desk.look();
         sound.want(look.want);
@@ -80,6 +80,7 @@ fn tools() -> Tools {
     Tools {
         play: program("pw-play"),
         ctl: program("wpctl"),
+        dump: program("pw-dump"),
         chime: PathBuf::from(CHIME),
     }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # App test: alarms and timers (pikko-ringer), the real program with no window
-# at all. pw-play and wpctl are the rig's stand-ins.
+# at all. pw-play, wpctl and pw-dump are the rig's stand-ins.
 #
 # A timer rings and stops, and its name is told only to who asks for it. A
 # ringer that is killed while something rings starts ringing again. An alarm is
@@ -60,7 +60,9 @@ rig_assert_eq "$(json '[v["rings"][0][k] for k in ("kind", "label", "name")]' <<
 ID="$(ring_id)"
 rig_assert_eq "$(ringer Name "$ID")" Rice "the name, when asked for"
 rig_wait '[ -s "$RIG_OUT/pw-play.calls" ]' 4 || fail "no sound" "a chime" "the timer is heard"
-rig_assert_eq "$(head -1 "$RIG_OUT/pw-play.calls")" "[\"--volume\", \"0.063\", \"$CHIME\"]" "it begins quietly"
+# The sound system neither gives the chime a level it remembers nor remembers it.
+PROPS='{"state.restore-props":"false","state.restore-target":"false"}'
+rig_assert_eq "$(head -1 "$RIG_OUT/pw-play.calls")" "$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' --volume 0.063 -P "$PROPS" "$CHIME")" "it begins quietly"
 rig_wait 'grep -q "member=Changed" "$RIG_OUT/ringer.signals"' 4 || rig_assert_eq "$(cat "$RIG_OUT/ringer.signals")" "Changed" "others are told"
 # An alarm's answer isn't a timer's.
 rig_assert_eq "$(ringer Answer "$ID" snooze)" "error: That can't be done while it rings." "a timer can't be snoozed"
@@ -105,11 +107,17 @@ rig_wait '[ "$(level)" = 0.50 ]' 4 || fail "$(level)" 0.50 "a muted sound is tur
 # Killed in the middle: the sound is still up, until it starts again. It rings again then.
 ringer_end KILL
 rig_assert_eq "$(level)" 0.50 "nobody put the level back"
+# The next start puts it back and turns it up again: two more volume changes.
+sets() { grep -c '"set-volume"' "$RIG_OUT/wpctl.calls" || true; }
+WANT_SETS=$(($(sets) + 2))
 ringer_start
-rig_wait '[ "$(ringing)" = 1 ] && [ "$(level)" = 0.50 ] && [ -f "$DIR/sound.json" ]' 5 || fail "$(level)" 0.50 "it rings again"
-# Stopped politely, as at logging out: the level is back before it is gone.
+rig_wait '[ "$(ringing)" = 1 ] && [ "$(level)" = 0.50 ] && [ -f "$DIR/sound.json" ] && [ "$(sets)" -ge '"$WANT_SETS"' ]' 5 || fail "$(level)" 0.50 "it rings again"
+# Stopped politely, as at logging out: the level is back before it is gone. The
+# note stays, for the next start to look again: the sound system writes the
+# level down a moment later, and the session may end first.
 ringer_end TERM
-rig_assert_eq "$(level) $(ls "$DIR")" "0.40 muted clock.json" "logging out puts the level back"
+names=("$DIR"/*)
+rig_assert_eq "$(level) ${names[*]##*/}" "0.40 muted clock.json sound.json" "logging out puts the level back"
 ringer_start
 rig_wait '[ "$(ringing)" = 1 ] && [ "$(level)" = 0.50 ]' 5 || fail "$(level)" 0.50 "and again"
 tell Answer "$(ring_id)" stop
