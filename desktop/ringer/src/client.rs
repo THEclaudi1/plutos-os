@@ -1,0 +1,150 @@
+//! For the programs that show what rings and pass on the answer: the desktop and the lock screen.
+//!
+//! The ringer may be slow, gone or about to start again. Nothing here waits for it longer than
+//! [`ANSWER_WITHIN`], and without it nothing rings.
+
+use std::thread;
+use std::time::{Duration, Instant};
+
+use futures_util::stream::{self, StreamExt};
+use pikko_bridge::{RingAnswer, RingingView};
+use zbus::{Connection, connection};
+
+const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+/// How soon the bus is tried again after it went away, and the longest wait between tries.
+const SOON: Duration = Duration::from_millis(500);
+const LATE: Duration = Duration::from_secs(30);
+
+#[zbus::proxy(
+    interface = "org.pikkoos.Ringer1",
+    default_service = "org.pikkoos.Ringer1",
+    default_path = "/org/pikkoos/Ringer1"
+)]
+pub trait Ringer {
+    fn ringing(&self) -> zbus::Result<String>;
+    fn name(&self, ring: u32) -> zbus::Result<String>;
+    fn answer(&self, ring: u32, how: &str) -> zbus::Result<()>;
+    fn dismiss(&self, missed: &[u32]) -> zbus::Result<()>;
+    fn keep_awake(&self, on_battery: bool) -> zbus::Result<bool>;
+    fn set_machine(&self, h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn changed(&self) -> zbus::Result<()>;
+}
+
+async fn ringer() -> zbus::Result<RingerProxy<'static>> {
+    let conn = connection::Builder::session()
+        .method_timeout(ANSWER_WITHIN)
+        .build()
+        .await?;
+    RingerProxy::new(&conn).await
+}
+
+/// Stop, Snooze or Add a minute. One that has stopped already is no error.
+pub async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
+    let how = match answer {
+        RingAnswer::Stop => "stop",
+        RingAnswer::Snooze => "snooze",
+        RingAnswer::AddMinute => "add_minute",
+    };
+    ringer().await?.answer(ring, how).await
+}
+
+/// OK on the quiet card, for the ones it showed.
+pub async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
+    ringer().await?.dismiss(missed).await
+}
+
+/// The name of what rings. Not for the lock screen.
+pub async fn name(ring: u32) -> Option<String> {
+    let name = ringer().await.ok()?.name(ring).await.ok()?;
+    Some(name).filter(|n| !n.is_empty())
+}
+
+/// Whether the computer should stay awake. Without an answer it sleeps as it always did.
+pub async fn keep_awake(on_battery: bool) -> bool {
+    match ringer().await {
+        Ok(r) => r.keep_awake(on_battery).await.unwrap_or(false),
+        Err(_) => false,
+    }
+}
+
+pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> zbus::Result<()> {
+    ringer()
+        .await?
+        .set_machine(h12, battery_sleeps, lid_sleeps)
+        .await
+}
+
+/// What the ringer says, on a thread of its own: now and after each change, for as long as `tell`
+/// returns true. When the ringer is gone nothing rings. `who` is for the log.
+pub fn follow(who: &'static str, tell: impl Fn(Told) -> bool + Send + 'static) {
+    let run = move || {
+        let mut wait = SOON;
+        loop {
+            let began = Instant::now();
+            match zbus::block_on(watch(&tell)) {
+                Ok(()) => return,
+                Err(e) => eprintln!("{who}: can't hear the ringer: {e}"),
+            }
+            if !tell(Told::Gone) {
+                return;
+            }
+            if began.elapsed() > LATE {
+                wait = SOON;
+            }
+            thread::sleep(wait);
+            wait = (wait * 2).min(LATE);
+        }
+    };
+    if let Err(e) = thread::Builder::new()
+        .name("ringer-watch".to_owned())
+        .spawn(run)
+    {
+        eprintln!("{who}: can't follow the ringer: {e}");
+    }
+}
+
+/// What [`follow`] tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Told {
+    /// The ringer has (again) begun to answer. It doesn't know about this computer yet
+    /// ([`set_machine`]).
+    Here,
+    Ringing(RingingView),
+    Gone,
+}
+
+/// Until nobody listens any more. An error when the bus goes away.
+async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
+    let ringer = ringer().await?;
+    let changed = ringer.receive_changed().await?.map(|_| true);
+    let owner = ringer.inner().receive_owner_changed().await?;
+    // Whether there is a ringer to ask, each time something happened to it.
+    let mut news = stream::select(changed, owner.map(|o| o.is_some()));
+    let mut here = false;
+    loop {
+        // The first call also starts a ringer that isn't running.
+        let said = ringer.ringing().await.ok();
+        let view = said.and_then(|json| serde_json::from_str(&json).ok());
+        if view.is_some() && !here && !tell(Told::Here) {
+            return Ok(());
+        }
+        here = view.is_some();
+        if !tell(view.map_or(Told::Gone, Told::Ringing)) {
+            return Ok(());
+        }
+        loop {
+            match news.next().await {
+                Some(true) => break,
+                // It left. Asking would start it again, which is the session's job.
+                Some(false) => {
+                    here = false;
+                    if !tell(Told::Gone) {
+                        return Ok(());
+                    }
+                }
+                None => return Err(zbus::Error::Failure("the bus is gone".to_owned())),
+            }
+        }
+    }
+}

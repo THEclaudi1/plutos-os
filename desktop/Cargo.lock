@@ -2484,6 +2484,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-ringer"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "pikko-apps-core",
+ "pikko-bridge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "uuid",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-session"
 version = "0.1.0"
 dependencies = [

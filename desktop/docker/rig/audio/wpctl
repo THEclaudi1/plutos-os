@@ -1,40 +1,77 @@
 #!/usr/bin/python3 -I
 """Stand-in for WirePlumber's wpctl in the rig (no PipeWire there). Each run
 appends its arguments, one JSON list per line, to $RIG_OUT/wpctl.calls.
-get-volume @DEFAULT_AUDIO_SINK@ prints the volume set last (0.40 at first),
-with " [MUTED]" while muted; set-volume @DEFAULT_AUDIO_SINK@ N% -l 1.0 sets
-it; set-mute @DEFAULT_AUDIO_SINK@ toggle mutes or unmutes; set-default ID
-accepts the ids pw-dump lists (57, 61, 70); set-volume 80 N% -l 1.0 is the
-app stream's. Anything else exits 2, as wpctl
-does."""
+
+There are two outputs, 57 (the default) and 61. A number in
+$RIG_OUT/wpctl.default makes that one the default, as plugging in headphones
+does. $RIG_OUT/wpctl.down stands for a sound system that isn't running: every
+call fails.
+
+- get-volume OUTPUT prints the volume set last (0.40 at first), with
+  " [MUTED]" while muted;
+- set-volume OUTPUT N% -l 1.0 sets it;
+- set-mute OUTPUT toggle|0|1;
+- inspect @DEFAULT_AUDIO_SINK@ prints the output's number, as wpctl does;
+- set-default ID accepts the ids pw-dump lists (57, 61, 70);
+- set-volume 80 N% -l 1.0 is the app stream's.
+
+OUTPUT is @DEFAULT_AUDIO_SINK@, 57 or 61. Anything else exits 2, as wpctl
+does. Started through a link, it keeps all this beside the link instead, so
+tests that run at the same time don't share it."""
 import json
 import os
 import sys
 
 out = os.environ.get("RIG_OUT", "/tmp/rig-out")
+if os.path.islink(sys.argv[0]):
+    out = os.path.dirname(os.path.abspath(sys.argv[0]))
 args = sys.argv[1:]
 with open(os.path.join(out, "wpctl.calls"), "a") as f:
     f.write(json.dumps(args) + "\n")
-state = os.path.join(out, "wpctl.volume")
-muted = os.path.join(out, "wpctl.muted")
-if args == ["get-volume", "@DEFAULT_AUDIO_SINK@"]:
+if os.path.exists(os.path.join(out, "wpctl.down")):
+    sys.exit(1)
+
+
+def read(name, otherwise):
     try:
-        v = open(state).read().strip()
+        return open(os.path.join(out, name)).read().strip()
     except OSError:
-        v = "0.40"
-    print(f"Volume: {v}" + (" [MUTED]" if os.path.exists(muted) else ""))
-elif args == ["set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]:
-    if os.path.exists(muted):
-        os.remove(muted)
-    else:
+        return otherwise
+
+
+default = read("wpctl.default", "57")
+
+
+def files(output):
+    """Where the volume and the mute of an output are kept; none: not one."""
+    number = default if output == "@DEFAULT_AUDIO_SINK@" else output
+    if number not in ("57", "61"):
+        sys.exit(2)
+    end = "" if number == "57" else "." + number
+    return "wpctl.volume" + end, os.path.join(out, "wpctl.muted" + end)
+
+
+percent = len(args) == 5 and args[0] == "set-volume" and args[3:] == ["-l", "1.0"] \
+    and args[2].endswith("%") and args[2][:-1].isdigit()
+if len(args) == 2 and args[0] == "get-volume":
+    volume, muted = files(args[1])
+    print(f"Volume: {read(volume, '0.40')}" + (" [MUTED]" if os.path.exists(muted) else ""))
+elif len(args) == 3 and args[0] == "set-mute" and args[2] in ("toggle", "0", "1"):
+    _, muted = files(args[1])
+    mute = not os.path.exists(muted) if args[2] == "toggle" else args[2] == "1"
+    if mute:
         open(muted, "w").close()
-elif len(args) == 5 and args[:2] == ["set-volume", "@DEFAULT_AUDIO_SINK@"] and args[3:] == ["-l", "1.0"] \
-        and args[2].endswith("%") and args[2][:-1].isdigit():
-    open(state, "w").write(f"{int(args[2][:-1]) / 100:.2f}\n")
+    elif os.path.exists(muted):
+        os.remove(muted)
+elif args == ["inspect", "@DEFAULT_AUDIO_SINK@"]:
+    print(f'id {default}, type PipeWire:Interface:Node\n  * media.class = "Audio/Sink"')
 elif len(args) == 2 and args[0] == "set-default" and args[1] in ("57", "61", "70"):
     pass
-elif len(args) == 5 and args[0] == "set-volume" and args[1] == "80" and args[3:] == ["-l", "1.0"] \
-        and args[2].endswith("%") and args[2][:-1].isdigit():
+elif percent and args[1] == "80":
     pass
+elif percent:
+    volume, _ = files(args[1])
+    with open(os.path.join(out, volume), "w") as f:
+        f.write(f"{int(args[2][:-1]) / 100:.2f}\n")
 else:
     sys.exit(2)

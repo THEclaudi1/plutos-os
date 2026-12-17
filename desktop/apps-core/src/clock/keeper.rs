@@ -181,7 +181,7 @@ pub struct Machine {
     pub lid_sleeps: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sentence {
     pub text: String,
     /// It may not ring as things are now.

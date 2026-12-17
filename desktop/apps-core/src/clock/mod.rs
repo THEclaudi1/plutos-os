@@ -348,6 +348,11 @@ mod tests {
         // Set at 7:00 exactly: that minute doesn't ring.
         let a = alarm(7, 0, Days::EVERY, utc(2026, 12, 17, 7, 0));
         assert_eq!(a.latest(utc(2026, 12, 17, 7, 5), &London), None);
+        // Stopped at 7:00, and then the clock is put back a little: the next one is tomorrow's.
+        assert_eq!(
+            a.next(utc(2026, 12, 17, 6, 59), &London),
+            Some(utc(2026, 12, 18, 7, 0))
+        );
     }
 
     #[test]
