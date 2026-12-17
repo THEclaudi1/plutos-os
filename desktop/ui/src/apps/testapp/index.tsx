@@ -3,7 +3,11 @@
 // starts at a random number; it is kept with the window on every change and
 // shown in the window's title ("Count N"), which the rig reads. A restored
 // page takes the kept number back instead of starting a new one.
+//
+// In Clock's place it says which alarm it was asked to show ("Alarm N"), with
+// its launch or by the event `open_alarm`.
 import { useEffect, useState } from "preact/hooks";
+import { onHostEvent } from "../../lib/appbridge";
 import { Button } from "../../lib/components/Button";
 import { type AppApi, startApp } from "../_shell";
 
@@ -12,10 +16,19 @@ function Counter({ app }: { app: AppApi }) {
     const kept = Number.parseInt(app.restored ?? "", 10);
     return Number.isSafeInteger(kept) ? kept : 100000 + Math.floor(Math.random() * 900000);
   });
+  const [alarm, setAlarm] = useState((app.launch as { alarm?: number | null } | null)?.alarm ?? null);
+  useEffect(
+    () =>
+      onHostEvent((e) => {
+        const ev = e as { event?: string; data?: { id?: number } };
+        if (ev.event === "open_alarm") setAlarm(ev.data?.id ?? null);
+      }),
+    [],
+  );
   useEffect(() => {
     app.saveState(String(count));
-    app.setTitle(`Count ${count}`);
-  }, [app, count]);
+    app.setTitle(alarm === null ? `Count ${count}` : `Alarm ${alarm}`);
+  }, [app, count, alarm]);
   return (
     <main>
       <p>Count {count}</p>
