@@ -200,7 +200,15 @@ async fn locked_allows_play_music() {
     }
     assert_eq!(
         LOCKED_SAFE_TOOLS,
-        ["media.play", "media.pause", "media.next"]
+        [
+            "media.play",
+            "media.pause",
+            "media.next",
+            "clock.set",
+            "clock.stop",
+            "clock.snooze",
+            "clock.turn_off"
+        ]
     );
 }
 

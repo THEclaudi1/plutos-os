@@ -7,14 +7,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tokio::sync::broadcast;
 
+use crate::clock::{self, Answer, Clock, Next};
 use crate::computer::service::ComputerService;
 use crate::events::{CloudUse, EventHub};
-use crate::executor::{ExecError, Executor, Submit};
+use crate::executor::{ExecError, Executor, Submit, UNKNOWN_TOOL};
 use crate::guard::{Turn, has_untrusted_content, mask_secrets, wrap_untrusted};
 use crate::ipc::{
-    AiPref, CloudLogItem, FileHit, HistoryItem, Job, NOTES_CLOUD_CONSENT_NEEDED, NotesCloud,
-    PROTOCOL_VERSION, Request, Response, SecretString, SpendView, StatusInfo, SuggestionPart,
-    TierItem, Where, WindowBrief,
+    AiPref, ClockRow, CloudLogItem, FileHit, HistoryItem, Job, NOTES_CLOUD_CONSENT_NEEDED,
+    NotesCloud, PROTOCOL_VERSION, Request, Response, SecretString, SpendView, StatusInfo,
+    SuggestionPart, TierItem, Where, WindowBrief,
 };
 use crate::lock::{LOCKED_REFUSAL, LOCKED_SAFE_TOOLS, LockWatch};
 use crate::model::{ChatClient, KeySave, ModelChooser, Msg, Reply, Used};
@@ -50,6 +51,25 @@ const MAX_PART_CHARS: usize = 200;
 
 /// The `accept` entry that asks for structured file results.
 const ACCEPT_FILE_RESULTS: &str = "file_results";
+/// And the one for alarms and timers.
+const ACCEPT_CLOCK_ROWS: &str = "clock_rows";
+
+/// What a client can show besides words (its `accept`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Shows {
+    files: bool,
+    clock: bool,
+}
+
+impl Shows {
+    fn from_accept(accept: &[String]) -> Shows {
+        let has = |kind: &str| accept.iter().any(|a| a == kind);
+        Shows {
+            files: has(ACCEPT_FILE_RESULTS),
+            clock: has(ACCEPT_CLOCK_ROWS),
+        }
+    }
+}
 
 /// The most tool calls run from a single model reply.
 const NO_SCREEN: &str = "I can't look at the screen on this computer.";
@@ -98,6 +118,9 @@ pub struct Service {
     pub jobs: Arc<crate::standing::JobManager>,
     /// The change journal, when agent mode is on (feature `agent_mode`).
     pub journal: Option<Arc<crate::journal::Journal>>,
+    /// Alarms and timers, where there is a ringer. The `clock.*` tools use
+    /// the same one.
+    pub clock: Option<Arc<Clock>>,
 }
 
 const NO_LOCAL_MODEL: &str = "I can't sort windows without the on-device model.";
@@ -121,6 +144,28 @@ fn locked_gate(req: &Request) -> LockedGate {
         Request::Ask { .. } => LockedGate::SafeAskOnly,
         _ => LockedGate::Refuse,
     }
+}
+
+/// A screen asks these by itself, to show how things are. They don't count
+/// as something a person did in between "set a timer" and "cancel it".
+fn only_looks(req: &Request) -> bool {
+    matches!(
+        req,
+        Request::Status
+            | Request::Pending
+            | Request::History
+            | Request::Subscribe
+            | Request::Snapshot
+            | Request::Tiers
+            | Request::MadeApps
+            | Request::GetPrefs
+            | Request::Spend
+            | Request::GroupWindows { .. }
+            | Request::QuestionDetails { .. }
+            | Request::PapDump { .. }
+            | Request::JobList
+            | Request::ReviewOpen { .. }
+    )
 }
 
 fn locked_refusal() -> Response {
@@ -285,6 +330,11 @@ fn placed(resp: Response, at: Where) -> Response {
             message,
             place: Some(at),
         },
+        Response::ClockRows { message, rows, .. } => Response::ClockRows {
+            message,
+            rows,
+            place: Some(at),
+        },
         Response::NeedsApproval {
             id,
             summary,
@@ -327,7 +377,15 @@ impl Service {
             cap_path: None,
             jobs: crate::standing::JobManager::in_memory(),
             journal: None,
+            clock: None,
         }
+    }
+
+    /// Answers requests about alarms and timers. `clock` is the one whose
+    /// tools are registered.
+    pub fn with_clock(mut self, clock: Arc<Clock>) -> Service {
+        self.clock = Some(clock);
+        self
     }
 
     /// Turns agent mode on: changes the file tools make are kept in `journal`,
@@ -504,6 +562,9 @@ impl Service {
         if self.journal.is_some() {
             f.push("agent_mode".into());
         }
+        if self.clock.is_some() {
+            f.push(ACCEPT_CLOCK_ROWS.into());
+        }
         f
     }
 
@@ -553,11 +614,18 @@ impl Service {
                     };
                 }
                 let name = crate::asker::clean_name(&from);
-                return crate::asker::scope(name, Box::pin(self.handle_with(*request, progress)))
+                return crate::asker::remote(name, Box::pin(self.handle_with(*request, progress)))
                     .await;
             }
             other => other,
         };
+        if let Some(clock) = &self.clock
+            && !only_looks(&req)
+            && !clock::in_a_request()
+        {
+            let handled = Box::pin(self.handle_with(req, progress));
+            return clock.request(self.lock.locked(), handled).await;
+        }
         if self.lock.locked() {
             match locked_gate(&req) {
                 LockedGate::Allow => {}
@@ -580,8 +648,8 @@ impl Service {
                 accept,
             } => {
                 let silent = |_: Response| {};
-                let files = accept.iter().any(|a| a == ACCEPT_FILE_RESULTS);
-                self.ask(&text, files, if stream { progress } else { &silent })
+                let shows = Shows::from_accept(&accept);
+                self.ask(&text, shows, if stream { progress } else { &silent })
                     .await
             }
             Request::SuggestCommand { text } => self.suggest(&text).await,
@@ -1144,8 +1212,18 @@ impl Service {
         text: &str,
         progress: &(dyn Fn(Response) + Send + Sync),
     ) -> Response {
-        let Route::Direct(call) = self.route_for(text, true) else {
-            return locked_refusal();
+        let (call, _in_turn) = match self.route_for(text, true) {
+            Route::Direct(call) => (call, None),
+            _ => match self.for_clock(text, true).await {
+                Next::Run(call, in_turn) => (call, Some(in_turn)),
+                Next::Say(message) => {
+                    return Response::Refused {
+                        message,
+                        place: Some(Where::Device),
+                    };
+                }
+                Next::GoOn(_) => return locked_refusal(),
+            },
         };
         if !LOCKED_SAFE_TOOLS.contains(&call.tool.as_str()) {
             return locked_refusal();
@@ -1158,6 +1236,32 @@ impl Service {
                 locked_refusal()
             }
             other => placed(submit_response(other), Where::Device),
+        }
+    }
+
+    /// What to do when `text` is one of Clock's fixed phrases. The ringer has
+    /// the last word on what a sentence means. Text from outside sets nothing.
+    async fn for_clock(&self, text: &str, locked: bool) -> Next<'_> {
+        match (&self.clock, clock::gate::asked(text)) {
+            (Some(clock), Some(asked)) if !has_untrusted_content(text) => {
+                clock.next(asked, text.trim(), locked).await
+            }
+            _ => Next::GoOn(None),
+        }
+    }
+
+    /// Rows with the names people gave, unless they leave this computer or
+    /// it is locked.
+    async fn clock_rows(&self, message: &str, rows: Vec<ClockRow>) -> Response {
+        let here = !crate::asker::is_remote() && !self.lock.locked();
+        let rows = match &self.clock {
+            Some(clock) if here => clock.named(rows).await,
+            _ => rows,
+        };
+        Response::ClockRows {
+            message: message.to_owned(),
+            rows,
+            place: None,
         }
     }
 
@@ -1288,10 +1392,10 @@ impl Service {
     async fn ask(
         &self,
         text: &str,
-        structured: bool,
+        shows: Shows,
         progress: &(dyn Fn(Response) + Send + Sync),
     ) -> Response {
-        self.ask_scoped(text, structured, None, progress).await
+        self.ask_scoped(text, shows, None, progress).await
     }
 
     /// [`ask`](Self::ask), for a standing job's run when `scope` is given:
@@ -1302,7 +1406,7 @@ impl Service {
     pub(crate) async fn ask_scoped(
         &self,
         text: &str,
-        structured: bool,
+        shows: Shows,
         scope: Option<&[&str]>,
         progress: &(dyn Fn(Response) + Send + Sync),
     ) -> Response {
@@ -1323,12 +1427,41 @@ impl Service {
             // Fixed patterns: no model, and the action runs on this device.
             if call.tool == "files.find" {
                 return self
-                    .find_response(call, Where::Device, "", structured)
+                    .find_response(call, Where::Device, "", shows.files)
                     .await;
             }
             let how = self.how_line(&call);
             let resp = submit_response(self.executor.submit(call, false).await);
             return placed(with_how(resp, how), Where::Device);
+        }
+        // Alarms and timers. A job sets none.
+        let mut not_understood = None;
+        if scope.is_none() {
+            match self.for_clock(text, false).await {
+                Next::Run(call, _in_turn) => {
+                    let how = self.how_line(&call);
+                    let resp = submit_response(self.executor.submit(call, false).await);
+                    let answer = match &resp {
+                        Response::Done { result, .. } if shows.clock => Answer::of(result.as_ref()),
+                        _ => None,
+                    };
+                    let resp = match answer {
+                        Some(a) => {
+                            let message = format!("{}{}", a.say, how.unwrap_or_default());
+                            self.clock_rows(message.trim(), a.rows).await
+                        }
+                        None => with_how(resp, how),
+                    };
+                    return placed(resp, Where::Device);
+                }
+                Next::Say(message) => {
+                    return Response::Refused {
+                        message,
+                        place: Some(Where::Device),
+                    };
+                }
+                Next::GoOn(words) => not_understood = words,
+            }
         }
         // The Notes Summarise request carries a note the user did not type in
         // this message. That is untrusted data: a quarantined call with no
@@ -1355,9 +1488,16 @@ impl Service {
             })
             .collect();
         let routed = self.chat_marked(route, &msgs, &tools, progress).await;
-        let (reply, used, notice) = match routed {
-            Ok(r) => r,
-            Err(e) => {
+        let (reply, used, notice) = match (routed, not_understood) {
+            (Ok(r), _) => r,
+            // Nobody else understands it either. The ringer says how to say it.
+            (Err(_), Some(message)) => {
+                return Response::Refused {
+                    message,
+                    place: Some(Where::Device),
+                };
+            }
+            (Err(e), None) => {
                 return Response::Error {
                     message: e.to_string(),
                 };
@@ -1386,7 +1526,7 @@ impl Service {
                 }
             }
             Reply::ToolCalls(mut calls)
-                if structured && calls.len() == 1 && calls[0].tool == "files.find" =>
+                if shows.files && calls.len() == 1 && calls[0].tool == "files.find" =>
             {
                 let call = calls.remove(0);
                 return self.find_response(call, place, &prefix, true).await;
@@ -1396,6 +1536,7 @@ impl Service {
                     calls,
                     &prefix,
                     scope.is_some() || has_untrusted_content(text),
+                    shows,
                 )
                 .await
             }
@@ -1660,6 +1801,7 @@ impl Service {
         mut calls: Vec<ToolCall>,
         prefix: &str,
         untrusted_input: bool,
+        shows: Shows,
     ) -> Response {
         // A model reply may not trigger an unbounded number of actions.
         let over_cap: Vec<String> = if calls.len() > MAX_CALLS_PER_REPLY {
@@ -1679,18 +1821,35 @@ impl Service {
             turn.observe_untrusted();
         }
         let mut messages = Vec::new();
+        // The alarms and timers that were set, for a client that shows rows.
+        // What is said with them is about them all, so the last one counts.
+        let mut set = Answer::default();
         let mut change_ids = Vec::new();
         let mut changes = 0;
         let mut rest = calls.into_iter();
         while let Some(call) = rest.next() {
+            // Not offered, so it isn't known either.
+            if !self.executor.for_model(&call.tool) {
+                messages.push(UNKNOWN_TOOL.to_owned());
+                continue;
+            }
             let reads = self.executor.reads_untrusted(&call.tool);
             let how = self.how_line(&call);
+            let in_rows = shows.clock && call.tool.starts_with("clock.");
             match submit_response(self.executor.submit_with(call, turn.tainted, &ctx).await) {
                 Response::Done {
-                    message, change_id, ..
+                    mut message,
+                    change_id,
+                    result,
+                    ..
                 } => {
                     if reads {
                         turn.observe_untrusted();
+                    }
+                    if in_rows && let Some(answer) = Answer::of(result.as_ref()) {
+                        set.rows.extend(answer.rows);
+                        set.say = answer.say;
+                        message.clear();
                     }
                     messages.push(format!("{message}{}", how.as_deref().unwrap_or_default()));
                     changes += 1;
@@ -1734,6 +1893,13 @@ impl Service {
                 over_cap.len(),
                 over_cap.join(", ")
             ));
+        }
+        if !set.rows.is_empty() {
+            messages.push(set.say);
+            let said = messages.iter().map(|m| m.trim()).filter(|m| !m.is_empty());
+            let said: Vec<&str> = said.collect();
+            let message = format!("{prefix}{}", said.join("\n"));
+            return self.clock_rows(message.trim(), set.rows).await;
         }
         // One Undo button can only stand for one change, and only when that
         // change is everything this reply did.

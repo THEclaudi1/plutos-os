@@ -4,7 +4,8 @@
 //! It is carried with the running request (a task-local), not in every
 //! function's arguments, and only `Service` sets it, for an
 //! `OnBehalf` request. It is a label for the person to read. It is never
-//! used to decide what is allowed.
+//! used to decide what is allowed. Whether there is another device at all
+//! ([`is_remote`]) does decide what an answer may show.
 
 use std::future::Future;
 
@@ -13,6 +14,7 @@ pub const MAX_NAME_CHARS: usize = 40;
 
 tokio::task_local! {
     static ASKER: Option<String>;
+    static REMOTE: ();
 }
 
 /// Makes a name safe to show: control characters and direction marks go,
@@ -36,4 +38,15 @@ pub async fn scope<F: Future>(name: Option<String>, fut: F) -> F::Output {
 /// The asker of the request being served, if it came from a remote client.
 pub fn current() -> Option<String> {
     ASKER.try_with(|a| a.clone()).ok().flatten()
+}
+
+/// Runs `fut` as a request from another device, called `name`.
+pub async fn remote<F: Future>(name: Option<String>, fut: F) -> F::Output {
+    REMOTE.scope((), scope(name, fut)).await
+}
+
+/// Whether the request being served came from another device, even one without a readable name.
+/// Such an answer leaves this computer.
+pub fn is_remote() -> bool {
+    REMOTE.try_with(|_| ()).is_ok()
 }
