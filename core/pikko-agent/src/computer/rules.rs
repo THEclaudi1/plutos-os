@@ -9,6 +9,7 @@ use regex::Regex;
 use serde::Deserialize;
 
 use super::action::{ComputerAction, Element, Point, Rect, Target};
+use super::private_titles;
 use crate::tier::{Policy, Tier};
 
 /// Keys the assistant may press.
@@ -146,7 +147,8 @@ pub struct NeverShow {
     pub bundle_ids: Vec<String>,
     /// Display names of the same apps, so opening them by name is refused too.
     pub app_names: Vec<String>,
-    /// A window whose title contains any of these (any capitals) is hidden.
+    /// A window whose title contains any of these (any capitals) is hidden,
+    /// and so is a private browser window in any language (`private_titles`).
     pub title_words: Vec<String>,
 }
 
@@ -233,6 +235,7 @@ impl NeverShow {
                 .title_words
                 .iter()
                 .any(|w| !w.is_empty() && title.contains(&w.to_lowercase()))
+            || private_titles::is_private(&e.window_title)
     }
 }
 
