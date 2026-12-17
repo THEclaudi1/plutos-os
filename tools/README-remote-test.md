@@ -17,12 +17,14 @@ The script prints the run URL, waits, prints the last 200 lines of the command's
 
 ## On our own computers
 
-`--runner hetzner` (the default of remote-test.yml; `--runner pikko-box` means the same) runs the command on the project's Hetzner computer instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`. It has to be on and running Ubuntu; a run waits for it otherwise. Running `--runner` again adds the runners that are missing (`PIKKO_RUNNERS`, three by default) and leaves the others, and any run on them, alone.
+`--runner remote` (the default of remote-test.yml; the old names `--runner hetzner` and `--runner pikko-box` mean the same) runs the command on the first free slot of the project's own computers instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`. It has to be on and running Ubuntu; a run waits for it otherwise. Running `--runner` again adds the runners that are missing (`PIKKO_RUNNERS`, three by default) and leaves the others, and any run on them, alone.
 
-The project's computers have two kinds of runner:
+Every runner of ours carries `remote`; each computer also has a label of its own:
 
-- `hetzner` (three slots, shared with another project's runners): remote tests started by hand, and ci.yml's light jobs (changes, no-attribution, core-appsrc, desktop-lint) for this repository's own pull requests and branches, never a fork's. Each test container may use 9 GB.
-- `integration` (the home PC, three slots, with KVM): only ci.yml's full runs, on every push to a `release/**` or `integration-*` branch. Remote tests never run there: remote-test.yml accepts only `hetzner` (or `pikko-box`, sent to hetzner), `ubuntu-24.04` and `ubuntu-24.04-arm`. The home PC's runners lose the old `pikko-box` label once this setup is merged.
+- `hetzner` (the Hetzner computer, three slots, shared with another project's runners; a second server is coming): remote tests only. Each test container may use 9 GB.
+- `integration` (the home PC, three slots, with KVM): ci.yml's full runs, on every push to a `release/**` or `integration-*` branch, and remote tests when a slot is free.
+
+Remote tests may use the home PC, and pull requests may not, because remote-test.yml can only be started by hand (`workflow_dispatch`), which needs write access to the repository; a pull request's code is not trusted that far. No ci.yml job asks for `remote` (workflow-test.sh checks this): the unit jobs a pull request waits for run on GitHub's runners, and the full runs ask for `integration`. The cost: a release branch's full run may wait up to about an hour behind remote tests on the home PC.
 
 Every CI job there starts from an empty workspace, but the build caches (cargo targets and registry, npm, sccache, images keyed by their Dockerfile) are shared between runs on one computer. That is acceptable only because nothing that signs or publishes runs there: releases, the testing channel and the add-on signing build and sign on GitHub's runners. What keeps a fork's pull request off these computers is the repository's rule that every outside contributor's run needs approval; never approve one that changes `.github/`.
 

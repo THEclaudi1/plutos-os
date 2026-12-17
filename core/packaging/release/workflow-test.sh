@@ -125,7 +125,7 @@ grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image
 grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
 if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
 # 9. The testing channel (docs/design/2026-12-13-testing-channel.md): testing.yml is only called, by
-#    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0
+#    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0 or release/*
 #    pushes only, once the founder turned PIKKO_TESTING_PUBLISH on. The signing key and the
 #    deploy are in one job, in the same environment and Pages group as a release.
 tw="$root/.github/workflows/testing.yml"
@@ -148,8 +148,16 @@ grep -q 'sh core/packaging/release/build-apt-site.sh ' "$tw" || fail "testing.ym
 if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository inline"; fi
 cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")
 [ -n "$cj" ] || fail "ci.yml has no testing-channel job"
-# Only the branches the github-pages environment allows (today integration-0.4.0), listed once.
-echo "$cj" | grep -qF "contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref)" || fail "testing-channel is not limited to the branches github-pages allows"
+# Only the branches the github-pages environment allows, listed once: the list in
+# testing-channel's condition must stay within the policy the testing-channel doc
+# records (this test cannot read the environment itself).
+echo "$cj" | grep -qF "(contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref) || startsWith(github.ref, 'refs/heads/release/'))" || fail "testing-channel's branch list changed: update it, the doc's policy line and this check together"
+policy=$(sed -n 's/^- github-pages deployment policy ([^)]*): branches \(.*\); tags .*/\1/p' "$root/docs/design/2026-12-13-testing-channel.md")
+[ -n "$policy" ] || fail "the testing-channel doc does not record the github-pages deployment policy"
+# shellcheck disable=SC2016 # literal Markdown code spans
+for b in '`integration-0.4.0`' '`release/*`'; do
+    case ", $policy," in *", $b,"*) ;; *) fail "testing-channel publishes from $b, which the github-pages policy ($policy) does not allow" ;; esac
+done
 echo "$cj" | grep -q "github.event_name == 'push'" || fail "testing-channel can run on a pull request"
 echo "$cj" | grep -q "vars.PIKKO_TESTING_PUBLISH == 'true'" || fail "testing-channel is not gated on vars.PIKKO_TESTING_PUBLISH"
 echo "$cj" | grep -q "uses: ./.github/workflows/testing.yml" || fail "testing-channel does not call testing.yml"
@@ -166,8 +174,8 @@ for f in "$wf" "$phase"; do
     # shellcheck disable=SC2016 # literal workflow text
     grep -q 'build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs' "$f" || fail "$(basename "$f") does not build the testing suite"
 done
-# 10. The project's own runners. hetzner (the Hetzner computer) takes the
-#     unit-side jobs, integration (the home PC) the full runs; neither ever
+# 10. The project's own runners. hetzner (the Hetzner computer) takes remote
+#     tests, integration (the home PC) the full runs; neither ever
 #     runs anything for a fork's pull request, and nothing on them needs sudo
 #     or actions/cache. Every runs-on that names them is one of the guarded
 #     forms below, word for word, so a change to a guard has to change this
@@ -201,9 +209,9 @@ for f in "$root"/.github/workflows/*.yml; do
                     ! echo "$line" | grep -Eq 'pikko|self-hosted|kvm|integration|hetzner'; then continue; fi
                 fail "$name: a runs-on that is neither a GitHub runner nor a guarded form: $line" ;;
             name:* | "- name:"*) ;; # a step's name
-            *pikko-box* | *self-hosted* | *'"kvm"'* | *'"integration"'* | *'"hetzner"'*)
+            *pikko-box* | *self-hosted* | *'"kvm"'* | *'"integration"'* | *'"hetzner"'* | *'"remote"'*)
                 # The only other mention allowed: a step's test of where it runs.
-                if echo "$line" | sed "s/runner\.environment == 'self-hosted'//g" | grep -Eq 'pikko-box|self-hosted|"kvm"|"integration"|"hetzner"'; then
+                if echo "$line" | sed "s/runner\.environment == 'self-hosted'//g" | grep -Eq 'pikko-box|self-hosted|"kvm"|"integration"|"hetzner"|"remote"'; then
                     fail "$name: an own runner named outside a guarded runs-on: $line"
                 fi ;;
         esac
@@ -229,8 +237,8 @@ for f in "$root"/.github/workflows/*.yml; do
     ' "$f" || fail "$name: sudo or actions/cache on an own runner (above)"
 done
 # The guards as GitHub evaluates them: a fork's pull request and the schedule
-# get GitHub's runners; this repository's pull requests and main get hetzner;
-# release/** and integration-* pushes get hetzner and integration.
+# get GitHub's runners; release/** and integration-* pushes get integration. (The
+# hetzner form is still checked, in case a job needs that computer again.)
 eval_box() { # event repo-of-head ref
     if { [ "$1" = pull_request ] && [ "$2" = plutos-operating-system/plutos-os ]; } ||
         { [ "$1" = push ] && case "$3" in refs/heads/main | refs/heads/release/* | refs/heads/integration-*) true ;; *) false ;; esac; }; then echo box; else echo github; fi
@@ -259,10 +267,13 @@ for job in desktop-ui desktop-session os-labwc core-package desktop-package desk
     line=$(job_text "$job" | sed -n 's/^    runs-on: /runs-on: /p')
     [ "$(own_runs_on "$line")" = integration ] || fail "ci.yml: $job does not run on the integration runner"
 done
-for job in changes no-attribution core-appsrc desktop-lint; do
-    line=$(job_text "$job" | sed -n 's/^    runs-on: /runs-on: /p')
-    [ "$(own_runs_on "$line")" = box ] || fail "ci.yml: $job does not run on hetzner"
+# The unit jobs (what gates a merge) run on GitHub's runner, so a pull request
+# never waits behind the remote tests that fill our computers; ci.yml asks for
+# no hetzner runner at all.
+for job in changes no-attribution test packaging-scripts notices desktop-logic desktop-lint core-office core-appsrc; do
+    job_text "$job" | grep -Eqx '    runs-on: (ubuntu-24.04|\$\{\{ matrix\.os \}\})' || fail "ci.yml: the unit job $job does not run on GitHub's runner"
 done
+if grep -v '^[[:space:]]*#' "$ci" | grep -q '"hetzner"'; then fail "ci.yml asks for a hetzner runner"; fi
 # full-report holds an issues token: GitHub's runner only.
 job_text full-report | grep -qx '    runs-on: ubuntu-24.04' || fail "ci.yml: full-report runs on a shared computer"
 # Every job on our runners starts from an empty workspace, with the pinned image.
@@ -294,11 +305,17 @@ plan() { env -i PATH="$PATH" GITHUB_EVENT_NAME="$1" GITHUB_REF="$2" sh "$root/to
 # release.yml publishes only a commit with a green full run.
 # shellcheck disable=SC2016 # literal workflow text
 grep -q 'python3 tools/ci-full-run.py green "$GITHUB_SHA"' "$wf" || fail "release.yml does not require a green full run"
-# remote-test.yml never runs on the integration runner: pikko-box and hetzner
-# both go to the hetzner label, and anything else must be a GitHub runner.
+# remote-test.yml (dispatch-only, by writers) sends remote and its old names
+# hetzner and pikko-box to [self-hosted, remote]; anything else must be one of
+# GitHub's runners.
 rt="$root/.github/workflows/remote-test.yml"
-grep -q "contains(fromJSON('\[\"ubuntu-24.04\", \"ubuntu-24.04-arm\", \"pikko-box\", \"hetzner\"\]'), inputs.runner)" "$rt" || fail "remote-test.yml does not limit its runners"
-grep -qF "runs-on: \${{ (inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('[\"self-hosted\", \"hetzner\"]') || inputs.runner }}" "$rt" || fail "remote-test.yml does not send pikko-box to hetzner"
+grep -q "contains(fromJSON('\[\"ubuntu-24.04\", \"ubuntu-24.04-arm\", \"remote\", \"pikko-box\", \"hetzner\"\]'), inputs.runner)" "$rt" || fail "remote-test.yml does not limit its runners"
+grep -qF "runs-on: \${{ (inputs.runner == 'remote' || inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('[\"self-hosted\", \"remote\"]') || inputs.runner }}" "$rt" || fail "remote-test.yml does not send its runners to remote"
+# No other workflow asks for the remote label: pull requests and full runs never wait behind remote tests' slots.
+for f in "$root"/.github/workflows/*.yml; do
+    [ "$(basename "$f")" = remote-test.yml ] && continue
+    if grep -v '^[[:space:]]*#' "$f" | grep -Eq '"remote"|\[[^]]*\bremote\b[^]]*\]'; then fail "$(basename "$f") asks for the remote label"; fi
+done
 # remote-test.yml also starts from an empty workspace, wiped with the pinned image.
 grep -qF 'ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete' "$rt" || fail "remote-test.yml keeps the last job's workspace"
 w=$(grep -n 'find /w -mindepth 1 -delete' "$rt" | head -n 1 | cut -d: -f1)
