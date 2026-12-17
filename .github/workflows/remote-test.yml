@@ -7,7 +7,9 @@ name: Remote test
 #
 # The runner input can also be "pikko-box": a person's own computer, set up with
 # tools/box-setup.sh --runner. Nothing here may change that computer's system or
-# delete what isn't this run's, so those steps run on GitHub's machines only.
+# delete what isn't this run's, so those steps run on GitHub's machines only. The
+# one exception: when its disk runs low, the Docker caches that test runs made
+# (volumes named pikko-*, and build cache) are removed, since runs rebuild them.
 # Never give a workflow that runs for pull requests the pikko-box label.
 run-name: "remote-test ${{ inputs.ref }} ${{ inputs.label }}"
 on:
@@ -47,6 +49,21 @@ jobs:
         if: runner.environment == 'self-hosted'
         working-directory: ${{ runner.temp }}
         run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
+      # Test runs leave big Docker caches behind (target folders, node_modules). When
+      # less than 60 GB is free, the unused ones go: a volume another run is using
+      # can't be removed and is skipped. Nothing else is touched.
+      - name: Keep room on the test computer
+        if: runner.environment == 'self-hosted'
+        run: |
+          free_gb=$(( $(df --output=avail -k / | tail -1) / 1024 / 1024 ))
+          echo "free: ${free_gb} GB"
+          if [ "$free_gb" -lt 60 ]; then
+            for v in $(docker volume ls -q --filter name='^pikko-'); do
+              docker volume rm "$v" >/dev/null 2>&1 && echo "removed volume $v" || true
+            done
+            docker builder prune -f --filter until=72h >/dev/null 2>&1 || true
+            echo "free now: $(( $(df --output=avail -k / | tail -1) / 1024 / 1024 )) GB"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -83,9 +100,10 @@ jobs:
         env:
           CMD: ${{ inputs.command }}
           # On pikko-box: the rig's own AppArmor profile (tools/box-apparmor.sh), and
-          # some memory left for the computer's owner.
+          # 9 GB a test container: three runners share that 32 GB computer
+          # (tools/box-setup.sh), and its owner keeps the rest.
           PIKKO_RIG_APPARMOR: ${{ runner.environment == 'self-hosted' && 'pikko-rig' || '' }}
-          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '24g' || '' }}
+          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '9g' || '' }}
         run: |
           set -o pipefail
           bash -euo pipefail -c "$CMD" 2>&1 | tee "$RUNNER_TEMP/remote-test.log"

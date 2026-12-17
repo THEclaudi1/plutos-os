@@ -72,18 +72,14 @@ async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
     ringer().await?.dismiss(missed).await
 }
 
-/// The name of what rings. Not for the lock screen.
+/// The name of what rings, empty if it has none; `None` without an answer. Not for the lock screen.
 pub async fn name(ring: u32) -> Option<String> {
-    let name = ringer().await.ok()?.name(ring).await.ok()?;
-    Some(name).filter(|n| !n.is_empty())
+    ringer().await.ok()?.name(ring).await.ok()
 }
 
-/// Whether the computer should stay awake. Without an answer it sleeps as it always did.
-pub async fn keep_awake(on_battery: bool) -> bool {
-    match ringer().await {
-        Ok(r) => r.keep_awake(on_battery).await.unwrap_or(false),
-        Err(_) => false,
-    }
+/// Whether the computer should stay awake; `None` without an answer.
+pub async fn keep_awake(on_battery: bool) -> Option<bool> {
+    ringer().await.ok()?.keep_awake(on_battery).await.ok()
 }
 
 pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> zbus::Result<()> {

@@ -6,7 +6,9 @@
   --focus-ring: 2px solid var(--brand);
 }
 
+/* As tall as the window: it clips what hangs over it (base.css), which is the card's shadow. */
 body {
+  min-height: 100vh;
   color: var(--ink);
 }
 

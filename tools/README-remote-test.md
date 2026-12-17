@@ -17,7 +17,7 @@ The script prints the run URL, waits, prints the last 200 lines of the command's
 
 ## On the test box
 
-`--runner pikko-box` runs the command on our own test computer instead of GitHub's machines. It has to be on and running Ubuntu; a run waits for it otherwise. Set it up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`.
+`--runner pikko-box` runs the command on our own test computer instead of GitHub's machines. It has to be on and running Ubuntu; a run waits for it otherwise. Set it up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`. It has three runners (`PIKKO_RUNNERS`), so three runs can go at once; each test container may use 9 GB of its 32 GB. Running `--runner` again adds the runners that are missing and leaves the others, and any run on them, alone.
 
 It is a person's computer: only commands started by hand by someone with write access run there, one at a time, and never a pull request's. Build output stays there between runs.
 

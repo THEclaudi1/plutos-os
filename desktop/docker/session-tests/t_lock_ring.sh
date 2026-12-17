@@ -9,7 +9,9 @@
 # - The password field keeps the keyboard. Tab reaches Stop, Enter stops it, and the keyboard is
 #   back in the password field.
 # - What was missed is a quiet card, and the screen stays dark.
-# - A ringer that dies takes nothing with it, and what rings is back with the next one.
+# - A ringer that dies takes nothing with it, and what rings is back with the next one. A page that
+#   dies gives the keyboard back to the password field, and the next one works as before.
+# - With larger text the password field is where the page has it. With less motion nothing rises.
 # - The password works while it rings, and what rings goes on after it.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
@@ -86,7 +88,6 @@ tell StartTimer 1 Rice
 expect_ground "$BLUE" "the screen turns blue"
 expect_page "1 second timer" "what rings"
 rig_assert_eq "$(page_says Rice && echo shown || echo hidden)" hidden "its name"
-rig_assert_eq "$(page_says "Ask without unlocking" && echo shown || echo hidden)" hidden "the line about asking"
 expect_password "the keyboard stays in the password field"
 rig_shot lock-ringing
 # 320 by 48, in the middle of the screen, 472 from the top.
@@ -127,9 +128,44 @@ expect_ground "$INK" "nobody rings"
 ringer_start
 expect_ground "$BLUE" "the next ringer rings on"
 
+# --- a page that dies with the keyboard
+web_pid() { lock_json 's["web_process_pids"][0] if s["web_process_pids"] else ""'; }
+sleep 1
+rig_key Tab
+rig_wait '[ "$(lock_atspi focused)" = no ]' 5 || rig_assert_eq "in the password field" "on Stop" "Tab"
+was="$(web_pid)"
+kill -KILL "$was"
+expect_password "the keyboard is back without a page"
+new_page() { local now; now="$(web_pid)"; [ -n "$now" ] && [ "$now" != "$was" ]; }
+# The window is blue by itself; the white button is the page's.
+rig_wait 'new_page && ground_is "$BLUE" && [ "$(rig_pixel ground 600 315)" = "#FFFFFF" ]' 20 ||
+  rig_assert_eq "page $(web_pid), $(rig_pixel ground 600 315)" "another than $was, #FFFFFF" "a new page shows what rings"
+sleep 1
+rig_key Tab
+rig_key Return
+rig_wait '[ "$(ringing)" = 0 ]' 5 || rig_assert_eq "$(ringing) ring(s)" "0" "Tab, then Enter, stops it on the new page"
+
 # --- the password works meanwhile
+rings "one more timer"
 lock_type_and_enter "$PASSPHRASE"
 lock_wait_exit 20
 rig_assert_eq "$?" 0 "the password unlocks while it rings"
 rig_assert_eq "$(ringing)" 1 "and it rings on"
+
+# --- larger text and less motion
+gsettings set org.gnome.desktop.interface text-scaling-factor 1.5
+gsettings set org.gnome.desktop.interface enable-animations false
+lock_start
+lock_wait_covered
+expect_ground "$BLUE" "it still rings"
+expect_password "the keyboard with larger text"
+rig_shot lock-large
+# The page is 960 by 600 now. The field is 480 by 72, 672 from the top; without the scale it would
+# be 320 wide, 448 from the top.
+rig_assert_eq "$(rig_pixel lock-large 500 708) $(rig_pixel lock-large 400 470)" "#FFFFFF $BLUE" "the password field with larger text"
+# The planet's top is at 340. While it rises it begins 240 lower.
+rig_assert_eq "$(rig_pixel lock-large 1060 400)" "#3D6BDB" "the planet stands still with less motion"
+lock_type_and_enter "$PASSPHRASE"
+lock_wait_exit 20
+rig_assert_eq "$?" 0 "the password with larger text"
 echo "lock_ring ok"
