@@ -149,7 +149,7 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn name_cmp(a: &str, b: &str) -> Ordering {
+pub(crate) fn name_cmp(a: &str, b: &str) -> Ordering {
     natural_cmp(a, b).then_with(|| a.cmp(b))
 }
 
@@ -183,7 +183,7 @@ pub fn sort_by_meta<T>(v: &mut [T], s: SortSpec, meta: impl Fn(&T) -> &EntryMeta
     });
 }
 
-fn is_hostile(c: char) -> bool {
+pub(crate) fn is_hostile(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{0}'..='\u{1F}' | '\u{7F}'..='\u{9F}')
 }
 
@@ -276,7 +276,7 @@ pub fn valid_new_name(s: &str) -> Result<(), NameError> {
 }
 
 /// Splits `a.tar.gz` into (`a`, `.tar.gz`), `a.txt` into (`a`, `.txt`), `.bashrc` into (`.bashrc`, ``).
-fn split_ext(name: &str) -> (&str, &str) {
+pub(crate) fn split_ext(name: &str) -> (&str, &str) {
     let Some(i) = name.rfind('.') else {
         return (name, "");
     };
@@ -292,7 +292,7 @@ fn split_ext(name: &str) -> (&str, &str) {
 }
 
 /// `(N)` at the end of a stem, with a space before it: returns (base, N).
-fn split_counter(stem: &str) -> (&str, u64) {
+pub(crate) fn split_counter(stem: &str) -> (&str, u64) {
     if let Some(body) = stem.strip_suffix(')')
         && let Some(i) = body.rfind(" (")
     {

@@ -4,7 +4,8 @@
 
 mod zipmaker;
 
-use std::io::{Cursor, Seek, SeekFrom};
+use std::cell::Cell;
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
 
 use pikko_apps_core::zips::*;
 use zipmaker::{Item, Maker, Sparse, UTF8};
@@ -29,7 +30,7 @@ fn name_of(file: Item) -> String {
 
 /// What a person reads when this zip is looked at.
 fn refused(zip: &Maker) -> String {
-    look_at(zip, "x").err().expect("refused").words().unwrap()
+    look_at(zip, "x").unwrap_err().words().unwrap()
 }
 
 const CLIMBS: &str =
@@ -228,11 +229,11 @@ fn a_list_over_64_mb_is_refused_before_it_is_read() {
         Sparse::new(len, vec![(0, first), (list, end)])
     };
     let mut too_long = zip(64_000_001);
-    let e = look(&mut too_long, "x", &|| true).err().unwrap();
+    let e = look(&mut too_long, "x", &|| true).unwrap_err();
     assert_eq!(e.words().unwrap(), TOO_MANY);
     assert!(too_long.read.get() < 100_000, "{}", too_long.read.get());
     // One byte less is read (and is nonsense after its first entry).
-    let e = look(&mut zip(64_000_000), "x", &|| true).err().unwrap();
+    let e = look(&mut zip(64_000_000), "x", &|| true).unwrap_err();
     assert_eq!(e.words().unwrap(), DAMAGED);
 }
 
@@ -285,8 +286,7 @@ fn damage_is_said() {
     let bytes = good.bytes();
     let of = |b: Vec<u8>| {
         look(&mut Cursor::new(b), "x", &|| true)
-            .err()
-            .expect("refused")
+            .unwrap_err()
             .words()
             .unwrap()
     };
@@ -326,7 +326,7 @@ fn damage_is_said() {
 #[test]
 fn a_big_file_with_the_wrong_name_costs_nothing() {
     let mut film = Sparse::new(50_000_000_000, vec![]);
-    let e = look(&mut film, "film", &|| true).err().unwrap();
+    let e = look(&mut film, "film", &|| true).unwrap_err();
     assert_eq!(e.words().unwrap(), DAMAGED);
     assert!(film.read.get() <= 70_000, "{}", film.read.get());
 }
@@ -437,30 +437,30 @@ fn a_zip_of_nothing_says_so() {
 #[test]
 fn a_look_can_be_stopped() {
     let zip = Maker::of((0..5_000).map(|i| Item::stored(format!("{i}"), b"")));
-    let asked = std::cell::Cell::new(0);
+    let asked = Cell::new(0);
     let go_on = || {
         asked.set(asked.get() + 1);
         asked.get() < 3
     };
-    let e = look(&mut Cursor::new(zip.bytes()), "x", &go_on).err().unwrap();
+    let e = look(&mut Cursor::new(zip.bytes()), "x", &go_on).unwrap_err();
     assert!(matches!(e, ZipError::Stopped));
 }
 
 #[test]
 fn a_disk_that_fails_is_not_a_damaged_zip() {
     struct Pulled(Cursor<Vec<u8>>);
-    impl std::io::Read for Pulled {
-        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
-            Err(std::io::Error::other("pulled out"))
+    impl Read for Pulled {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("pulled out"))
         }
     }
     impl Seek for Pulled {
-        fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
             self.0.seek(to)
         }
     }
     let zip = Maker::of([Item::file("a", b"a")]).bytes();
-    let e = look(&mut Pulled(Cursor::new(zip)), "x", &|| true).err().unwrap();
+    let e = look(&mut Pulled(Cursor::new(zip)), "x", &|| true).unwrap_err();
     assert!(matches!(e, ZipError::Io(_)));
     assert_eq!(e.words(), None);
 }
