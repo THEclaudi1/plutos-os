@@ -12,9 +12,13 @@
 # The GitHub runner (temporary, until the system is stable): when the Mac has put a
 # registration token in ~/pikko-box/.runner-token over SSH (it is never typed or
 # shown), this computer is registered as a runner for plutos-operating-system/plutos-os, labelled
-# pikko-box, used only by .github/workflows/remote-test.yml when started by hand
-# with that label (tools/remote-test.sh --runner pikko-box), never by pull
-# requests. It runs as its own system
+# pikko-box. On GitHub the Hetzner computer's runners also carry hetzner, which
+# remote-test.yml (started by hand, tools/remote-test.sh) and ci.yml's light
+# jobs for this repository's own pull requests and branches ask for, never for
+# a fork's pull request. The home PC's runners carry integration instead (set
+# on GitHub, and pikko-box comes off them; PIKKO_RUNNER_LABELS=integration
+# when registering them again): they run only ci.yml's full runs, on pushes to
+# release/** and integration-*. It runs as its own system
 # user, pikko-runner (home /opt/pikko-runner), not as you, so it cannot read your
 # files; it is in the docker and kvm groups, which amounts to administrator rights
 # here, so only trusted workflows may use it (the repository requires approval for
@@ -167,7 +171,7 @@ setup_runner() {
   fi
   in_runner "$RUNNER_USER" ./config.sh --unattended --replace \
     --url https://github.com/plutos-operating-system/plutos-os --token "$token" \
-    --name "$(hostname)-pikko-box" --labels pikko-box --work _work >/dev/null
+    --name "$(hostname)-pikko-box" --labels "${PIKKO_RUNNER_LABELS:-pikko-box}" --work _work >/dev/null
   token=""
   rm -f "$TOKEN_FILE"
 
