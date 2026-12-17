@@ -7,7 +7,9 @@
 # - The assistant can't press it (it is among the protected rectangles), and no other surface of
 #   the shell may answer for it.
 # - Focus doesn't hold it back. While presenting it is there without the name.
-# - A locked screen has no card (pikko-lock shows what rings itself). Unlocked, it is back.
+# - A locked screen has no card (pikko-lock shows what rings itself). Unlocked, it is back, and the
+#   restart toast, which has the same place, waits for it.
+# - It goes below the assistant's bar, and on a small screen the banners go below it.
 # - What was missed stays until OK.
 # - It goes when the ringer dies and is back when the ringer is. A page whose web process died is
 #   made again with what rings, and what is typed goes into the window again.
@@ -23,6 +25,8 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/rig/ringer.sh
 # shellcheck source=shell.sh
 . desktop/docker/session-tests/shell.sh
+# shellcheck source=../cc-tests/cc_lib.sh
+. desktop/docker/cc-tests/cc_lib.sh
 trap rig_down EXIT
 
 shell_build
@@ -41,6 +45,7 @@ rm -f "$RIG_OUT"/wpctl.* "$RIG_OUT"/pw-play.*
 
 laptop_start
 ringer_start
+export PIKKO_TEST_REBOOT_REQUIRED="$RIG_RUNTIME/reboot-required"
 shell_start
 
 ring_windows() { shell_json 'sum(x["kind"] == "ringing" and x["visible"] for x in s["surfaces"])'; }
@@ -103,6 +108,7 @@ middle=$((2 * x + w - 1440))
 rig_shot ring
 rig_assert_eq "$(rig_pixel ring $((x + w / 2)) $((y + 6)))" "#FFFFFF" "it is over the full-screen window"
 rig_assert_eq "$(rig_pixel ring $((x + w / 2)) $((y + h + 120)))" "#13579B" "which is still there below it"
+[ "$(rig_pixel ring $((x + w / 2)) $((y + h + 20)))" != "#13579B" ] || rig_assert_eq "nothing" "the card's shadow" "just below it"
 
 answer='{"id":1,"body":{"call":"ringer_answer","args":{"id":'$(ring_id)',"answer":"stop"}}}'
 for who in menu_bar banners dialog; do
@@ -141,8 +147,39 @@ hold Focus false
 hold Locked true
 expect_no_card "a locked screen has no card"
 rig_assert_eq "$(ringing)" 1 "it rings on"
+has_toast() { [ "$(shell_json 'sum(x["kind"] == "restart_toast" and x["visible"] for x in s["surfaces"])')" = 1 ]; }
+touch "$PIKKO_TEST_REBOOT_REQUIRED"
 hold Locked false
 expect_card Rice "unlocked, the card is back"
+sleep 1
+! has_toast || rig_assert_eq "the restart toast too" "only the card" "what has its place waits"
+tell Answer "$(ring_id)" stop
+rig_wait has_toast 15 || rig_assert_eq "nothing" "the restart toast" "it comes after the card"
+tell StartTimer 1 Rice
+expect_card Rice "another timer"
+rig_wait '! has_toast' 5 || rig_assert_eq "the restart toast too" "only the card" "and goes for the next one"
+rm "$PIKKO_TEST_REBOOT_REQUIRED"
+
+# ------------------------------------------------- the assistant's bar
+top() { rect | cut -d" " -f2; }
+expect_top() { # PIXELS WHAT
+  rig_wait "[ \"\$(top)\" = $1 ]" 10 || rig_assert_eq "$(top) from the top" "$1" "$2"
+}
+cc_pair_setup
+expect_top 44 "the card's place"
+cc_call Bar working "Opening Files" >/dev/null
+expect_top 84 "below the assistant's bar"
+rig_shot bars
+cc_call Bar hidden "" >/dev/null
+sleep 1
+expect_top 84 "it doesn't move from under a click when the bar goes"
+hold Locked true
+expect_no_card "locked again"
+cc_call Bar working "Opening Files" >/dev/null
+hold Locked false
+expect_card Rice "unlocked while the assistant works"
+expect_top 84 "below its bar from the start"
+cc_call Bar hidden "" >/dev/null
 
 # ------------------------------------------------- what dies and comes back
 ringer_end KILL
@@ -171,6 +208,7 @@ then = datetime.datetime.now() - datetime.timedelta(hours=1)
 set_at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=9)
 path = sys.argv[1]
 book = json.load(open(path))
+book["next_id"] = max(book["next_id"], 78)
 book["alarms"] = [{
     "id": 77, "hour": then.hour, "minute": then.minute, "days": 0, "date": then.date().isoformat(),
     "name": "Yoga", "on": True, "done": False, "after": set_at.isoformat(), "snoozed": None,
@@ -186,6 +224,21 @@ sleep 0.5
 rig_key Return
 rig_wait '[ "$(missed)" = "[]" ]' 5 || rig_assert_eq "$(missed)" "[]" "OK takes it away"
 expect_no_card "OK closes the card"
+
+# ------------------------------------------------- a small screen
+wlr-randr --output HEADLESS-1 --custom-mode 1000x700
+tell StartTimer 1 Rice
+expect_card Rice "a timer on a small screen"
+rig_wait '[ -n "$(rect)" ]' 5 || rig_assert_eq "nowhere" "somewhere" "where the card is"
+notify-send "Dinner" "It is nearly ready."
+rig_wait 'shell_names | grep -q "It is nearly ready"' 10 || rig_assert_eq "$(shell_names)" "a banner" "a notification meanwhile"
+sleep 0.5
+read -r x y w h < <(rect)
+rig_shot small
+rig_assert_eq "$(rig_pixel small $((x + w - 14)) $((y + h / 2)))" "#1F4FC4" "the banner doesn't cover Stop"
+tell Answer "$(ring_id)" stop
+expect_no_card "answered"
+wlr-randr --output HEADLESS-1 --custom-mode 1440x900
 
 # ------------------------------------------------- what the ringer hears about this computer
 read -r hour minute < <(date -d '+3 hours' '+%-H %-M')

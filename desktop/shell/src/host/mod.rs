@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use pikko_appmenu::server::{AppMenuServer, ExeCheck, MenuEvent};
 use pikko_bridge::{
     AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind,
@@ -1087,24 +1087,25 @@ impl Host {
         let showing = self.notifications.has_banners();
         if showing && !self.has_open(Surface::Banners) {
             if let Some(monitor) = self.main_monitor() {
-                self.open_web(
+                let window = self.open_web(
                     Surface::Banners,
                     &banners::spec(&monitor),
                     (banners::WIDTH, banners::START_HEIGHT),
                     "",
                 );
+                window.set_margin(Edge::Top, self.ring_above(&monitor));
             }
         } else if !showing {
             self.close_all(Surface::Banners);
         }
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
-        // A hold may have come on or gone (locked, presenting): the
-        // restart toast waits for it, presenting keeps the screens on, and
-        // what rings is the lock screen's or shows no names.
+        // A hold may have come on or gone (locked, presenting): presenting
+        // keeps the screens on, what rings is the lock screen's or shows no
+        // names, and the restart toast waits for the hold and for the card.
         idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
-        self.restart_toast_sync();
         self.ring_sync();
+        self.restart_toast_sync();
     }
 
     /// Closes (and forgets) every surface of kind `surface`.

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::Timelike;
 use futures_util::FutureExt;
@@ -31,6 +32,7 @@ use pikko_bridge::{Call, Event, LockAuthState, LockCard, NativeSlot, Rect, Ringi
 use pikko_lock::{ask, shellinfo, since, slept};
 use pikko_login::session::{SessionRef, own_session, set_locked_hint};
 use pikko_ringer::client;
+use pikko_shell_core::a11y::{A11Y_SCHEMA, REDUCED_MOTION_KEY, web_zoom_level};
 use pikko_shell_core::agent::AgentClient;
 use pikko_signin_core::slept::held_text;
 use pikko_web_host::password::PasswordField;
@@ -45,6 +47,8 @@ use webkit6::prelude::*;
 use session::{Action, GdkMonitors, MonitorEvent, MonitorSource, Sink, reconcile};
 
 const EXIT_CANNOT_LOCK: u8 = 2;
+/// A page that died is made again at once, and one that dies again only this long after that.
+const PAGE_AGAIN: Duration = Duration::from_secs(60);
 // Square corners: a rounded window shows what is behind it at (5,5). While something rings the
 // page is blue (ui/src/surfaces/lock/lock.css), and the password field is a white bar on it.
 const CSS: &str = "
@@ -52,7 +56,7 @@ window.pikko-lock { background-color: #16141A; border-radius: 0; box-shadow: non
 window.ringing entry {
   padding: 0 18px;
   border: none;
-  border-radius: 24px;
+  border-radius: 99px;
   outline: none;
   box-shadow: none;
   background: #FFFFFF;
@@ -401,13 +405,29 @@ impl Lock {
                 entry.grab_focus();
             });
         });
+        // Without its page a view swallows every key, Tab too: the password field takes the keyboard
+        // and keeps it until there is a page again.
+        let entry = field.entry().clone();
+        let made = Cell::new(None::<Instant>);
+        view.connect_web_process_terminated(move |v, why| {
+            eprintln!("pikko-lock: the page is gone ({why:?})");
+            v.set_can_focus(false);
+            entry.grab_focus();
+            let wait = made
+                .get()
+                .map_or(Duration::ZERO, |at| PAGE_AGAIN.saturating_sub(at.elapsed()));
+            made.set(Some(Instant::now() + wait));
+            let v = v.downgrade();
+            glib::timeout_add_local_once(wait, move || {
+                if let Some(v) = v.upgrade() {
+                    load_page(&v);
+                }
+            });
+        });
 
         self.instance.assign_window_to_monitor(&window, monitor);
         window.present();
-        view.load_uri(&format!(
-            "{}index.html",
-            scheme::surface_prefix(Surface::Lock)
-        ));
+        load_page(&view);
         let entry = Entry {
             name: name.to_owned(),
             window: Some(window),
@@ -514,6 +534,46 @@ impl Lock {
     }
 }
 
+fn load_page(view: &WebView) {
+    view.set_can_focus(true);
+    view.load_uri(&format!(
+        "{}index.html",
+        scheme::surface_prefix(Surface::Lock)
+    ));
+}
+
+/// How many of the window's pixels one of the page's is: WebKit draws the page larger by the
+/// desktop's text scale, which the page doesn't know.
+fn page_scale() -> f64 {
+    1.0 / web_zoom_level(gtk4::Settings::default().map_or(-1, |s| s.gtk_xft_dpi()))
+}
+
+/// Where the page's `r` is in a window that shows it `scale` times as large.
+fn in_window(r: Rect, scale: f64) -> Rect {
+    let to = |v: f64| (v * scale).round();
+    Rect {
+        x: to(r.x.into()) as i32,
+        y: to(r.y.into()) as i32,
+        width: to(r.width.into()) as u32,
+        height: to(r.height.into()) as u32,
+    }
+}
+
+/// Settings' "Reduce motion" is a key WebKit doesn't know. What it does follow, for a page's
+/// `prefers-reduced-motion`, is GTK's own setting.
+fn follow_reduced_motion() {
+    let source = gio::SettingsSchemaSource::default();
+    let known = source
+        .and_then(|s| s.lookup(A11Y_SCHEMA, true))
+        .is_some_and(|s| s.has_key(REDUCED_MOTION_KEY));
+    if known
+        && gio::Settings::new(A11Y_SCHEMA).boolean(REDUCED_MOTION_KEY)
+        && let Some(gtk) = gtk4::Settings::default()
+    {
+        gtk.set_gtk_enable_animations(false);
+    }
+}
+
 fn make_handler(
     view: glib::WeakRef<WebView>,
     field: PasswordField,
@@ -541,6 +601,7 @@ fn make_handler(
                     slot: NativeSlot::Password,
                     rect,
                 } => {
+                    let rect = in_window(rect, page_scale());
                     slots.place(NativeSlot::Password, &field.widget(), rect);
                     Ok(json!(true))
                 }
@@ -619,6 +680,7 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
         &css,
         gtk4::STYLE_PROVIDER_PRIORITY_APPLICATION,
     );
+    follow_reduced_motion();
     let views = match ShellViews::new() {
         Ok(v) => v,
         Err(_) => return fail("web views refused to start"),

@@ -205,6 +205,9 @@ test("a screen reader says what rings, and how to answer", async ({ page }) => {
   await emit(page, ringing([], [MISSED]));
   await expect(alert).toHaveText("");
   await expect(status).toHaveText("You missed the 8:30 alarm. Press Super and P, then Enter, to close this.");
+  // With both, Enter would be Stop.
+  await emit(page, ringing([BANK], [MISSED]));
+  await expect(status).toHaveText("You missed the 8:30 alarm.");
 });
 
 test("a name is text, however odd, and a long one is all there", async ({ page }) => {
@@ -291,6 +294,11 @@ test("when an answer doesn't arrive it says so, and can be tried again", async (
 test("axe", async ({ page }) => {
   await open(page, ringing([BANK, RICE], [MISSED]));
   expect(await serious(page)).toEqual([]);
+});
+
+test("nothing cuts the card's shadow off", async ({ page }) => {
+  await open(page, ringing([BANK]));
+  expect(await page.evaluate(() => document.body.getBoundingClientRect().bottom - innerHeight)).toBe(0);
 });
 
 test("golden ringing", async ({ page }) => {

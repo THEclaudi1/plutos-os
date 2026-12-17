@@ -7,8 +7,8 @@
 # - They go off again by themselves. Once it is locked the next ring turns them on at once.
 # - While the lock doesn't come they stay dark, until a key turns them on as ever. Without a
 #   password there is no lock to wait for.
-# - Plugged in, a computer with an alarm on doesn't put itself to sleep. On battery it does,
-#   unless something is due within the hour.
+# - Plugged in, a computer with an alarm on doesn't put itself to sleep, also when the ringer is
+#   slow to say so. On battery it does, unless something is due within the hour.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -85,6 +85,16 @@ sleep_after() { # MINUTES on both, 0 for never
   gsettings set org.pikkoos.power sleep-battery-minutes "$1"
 }
 
+# What `passwd -S` says about this account, for the shell.
+password() { # P (there is one) | NP
+  echo "ubuntu $1 2026-12-17 0 99999 7 -1" >"$RIG_RUNTIME/password"
+}
+password P
+mkdir "$RIG_RUNTIME/bin"
+printf '#!/bin/sh\ncat "%s"\n' "$RIG_RUNTIME/password" >"$RIG_RUNTIME/bin/passwd"
+chmod +x "$RIG_RUNTIME/bin/passwd"
+export PATH="$RIG_RUNTIME/bin:$PATH"
+
 sleep_after 0
 ringer_start
 # Dark after 4 s without input, and the lock 30 s later. Asleep after 5 s, once that is on.
@@ -118,8 +128,9 @@ unlock
 rig_key Escape
 rig_wait lit 5 || rig_assert_eq "dark" "lit" "a key turns the screen on"
 expect_dark 15 "nobody touches the computer again"
+asked="$(locks)"
 tell StartTimer 1 Rice
-rig_wait '[ "$(ringing)" = 1 ]' 5 || rig_assert_eq "$(ringing)" 1 "another timer"
+rig_wait '[ "$(locks)" -gt "$asked" ]' 6 || rig_assert_eq "$(locks)" "more than $asked" "another ring asks for the lock"
 sleep 6
 ! lit || rig_assert_eq "the screen is on" "dark" "a slow lock: nobody sees the open desktop"
 rig_key Escape
@@ -128,7 +139,7 @@ tell Answer "$(ring_id)" stop
 unlock
 
 # ------------------------------------------------- no password, so nothing to lock
-passwd -d root >/dev/null
+password NP
 expect_dark 15 "nobody touches the computer"
 asked="$(locks)"
 tell StartTimer 1 Rice
@@ -155,6 +166,9 @@ asleep_soon "with no alarm on, it sleeps as ever"
 read -r hour minute < <(date -d '+3 hours' '+%-H %-M')
 tell SetAlarm "{\"hour\":$hour,\"minute\":$minute,\"days\":0}"
 stays_awake "plugged in, it stays awake for the alarm"
+kill -STOP "$RINGER_PID"
+stays_awake "an answer that doesn't come isn't a no"
+kill -CONT "$RINGER_PID"
 laptop_set OnBattery true
 sleep 1
 asleep_soon "on battery it doesn't, for an alarm in three hours"
