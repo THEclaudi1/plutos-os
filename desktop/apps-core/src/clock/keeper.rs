@@ -1645,6 +1645,15 @@ mod tests {
             );
             assert_eq!(d.keeper.book().missed[0].due, at(17, 7, 0), "today's");
         }
+        // Once OK was pressed, it doesn't come back.
+        let mut d = Desk::at(1, 0);
+        d.alarm(7, 0, Days::EVERY);
+        d.restart(at(17, 8, 10));
+        let shown = [d.keeper.book().missed[0].id];
+        assert!(d.keeper.dismiss(&shown));
+        d.pass(1);
+        d.set_clock(at(17, 7, 11));
+        assert!(d.rings().is_empty() && d.missed().is_empty());
     }
 
     #[test]
