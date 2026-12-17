@@ -138,6 +138,7 @@ fn zip_files_and_jobs_are_for_files_only() {
         r#"{"id":7,"body":{"call":"files_zip_look_stop"}}"#.to_owned(),
         call("files_zip_extract", r#"{"token":"t","anyway":false}"#),
         call("files_zip_extract_to", r#"{"token":"t","anyway":true}"#),
+        call("files_compress", r#"{"tokens":["a","b"]}"#),
         r#"{"id":7,"body":{"call":"files_jobs"}}"#.to_owned(),
         call("files_job_cancel", r#"{"job":3}"#),
         call("files_job_undo", r#"{"job":4294967295}"#),
@@ -162,7 +163,24 @@ fn zip_files_and_jobs_are_for_files_only() {
             Err(AppError::Malformed(_))
         ));
     }
+    let tokens = |n: usize, of: usize| {
+        let all = vec![format!("\"{}\"", token(of)); n].join(",");
+        call("files_compress", &format!(r#"{{"tokens":[{all}]}}"#))
+    };
+    assert!(decode(AppId::Files, &tokens(5_000, 9)).is_ok());
+    assert!(decode(AppId::Files, &tokens(1, 255)).is_ok());
+    for raw in [tokens(5_001, 9), tokens(1, 256)] {
+        assert!(matches!(
+            decode(AppId::Files, &raw),
+            Err(AppError::Malformed(_))
+        ));
+    }
     for (name, args) in [
+        // So is what a new zip is called.
+        ("files_compress", r#"{"tokens":["t"],"name":"a.zip"}"#),
+        ("files_compress", r#"{"tokens":["t"],"dest":"t"}"#),
+        ("files_compress", r#"{"token":"t"}"#),
+        ("files_compress", r#"{"tokens":"t"}"#),
         // Where it goes is the host's to say, and the question is answered
         // in words or not at all.
         (
@@ -501,7 +519,7 @@ fn no_call_takes_a_path_or_command() {
     let call_inline = &types[0].1;
     assert_eq!(
         call_inline.matches("{ \"call\": ").count(),
-        285,
+        286,
         "{call_inline}"
     );
 

@@ -1,7 +1,8 @@
 // Zip files in Files (#78). The side panel shows what is inside the zip that is
 // chosen; a double-click or Enter takes its files out; a line at the bottom says
 // how far that is, asks about a zip that grows huge, and gives the result with
-// Open and Undo. A zip another program opened is only shown. The host is
+// Open and Undo. A zip another program opened is only shown. Compress makes a
+// zip of what is chosen, and opens its name for changing. The host is
 // src/lib/mock-appbridge.ts: what may come out of a zip, and where it goes, is
 // Rust, tested in pikko-apps-core, in the app host and in the rig
 // (docker/app-tests/t_files_zip.sh). What the assistant can do is in
@@ -23,6 +24,8 @@ const TRIP = "b0000000000000000000000000000005";
 const MADE = "b0000000000000000000000000000006";
 /** A zip in a mail program's own folder. */
 const OUTSIDE = "b0000000000000000000000000000007";
+/** The zip that is made of Electricity bill.pdf. */
+const PACKED = "b000000000000000000000000000000a";
 
 const GOA: ZipView = {
   files: 120,
@@ -61,8 +64,10 @@ const entry = (token: string, name: string, is_dir = false): Entry => ({
 });
 
 const running: JobView = { job: 1, state: "running", title: "Extracting Goa trip.zip", files: 42, of: 120, percent: 35 };
-const ready: JobEnd = { job: 1, message: "Goa trip is ready.", undoable: true, made: entry(MADE, "Goa trip", true), place: HOME };
-const failed: JobEnd = { job: 1, message: "Stopped. Nothing was extracted.", undoable: false, made: null, place: null };
+const ready: JobEnd = { job: 1, message: "Goa trip is ready.", undoable: true, made: entry(MADE, "Goa trip", true), place: HOME, rename: false };
+const failed: JobEnd = { job: 1, message: "Stopped. Nothing was extracted.", undoable: false, made: null, place: null, rename: false };
+const packing: JobView = { job: 5, state: "running", title: "Compressing Electricity bill.pdf", files: 0, of: 0, percent: 0 };
+const packed: JobEnd = { job: 5, message: "Electricity bill.zip is ready.", undoable: true, made: entry(PACKED, "Electricity bill.zip"), place: HOME, rename: true };
 
 // ---- the page, as a person finds things on it ---------------------------------
 
@@ -91,6 +96,25 @@ async function mountFor(page: Page, zip: { entry: Entry; into: string | null }, 
 const calls = async (page: Page, pattern: RegExp) => (await appCalls(page)).filter((c) => pattern.test(c.call));
 const extracts = (page: Page) => calls(page, /^files_zip_extract/);
 const beside = (token: string, anyway = false) => ({ call: "files_zip_extract", args: { token, anyway } });
+const compresses = (page: Page) => calls(page, /^files_compress$/);
+const pack = (...tokens: string[]) => ({ call: "files_compress", args: { tokens } });
+const menu = (page: Page, item: string) => emitApp(page, { event: "menu", data: { item } });
+
+/** The button in the side panel that makes a zip, and the name it opens. */
+const compress = (page: Page) => panel(page).getByRole("button", { name: "Compress" });
+const newName = (page: Page) => page.getByRole("textbox", { name: "New name" });
+const list = (page: Page) => page.getByRole("listbox", { name: "Files" });
+
+/** Files, where `Electricity bill.pdf` was just compressed: the new zip is
+ * there, with its name open. */
+async function mountPacked(page: Page) {
+  await mountFiles(page, home({ [PACKED]: { inside: { files: 1, folders: 0, size: 1_200, names: ["Electricity bill.pdf"] } } }));
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await expect.poll(() => compresses(page)).toEqual([pack(BILL)]);
+  await news(page, [], [packed]);
+  await expect(newName(page)).toBeFocused();
+}
 
 /** The host has news: these jobs are there, and these are over. */
 async function news(page: Page, jobs: JobView[], ended: JobEnd[] = []) {
@@ -111,8 +135,8 @@ async function news(page: Page, jobs: JobView[], ended: JobEnd[] = []) {
 /** Long enough for anything the page would do by itself to have happened. */
 const settle = (page: Page) => page.waitForTimeout(400);
 
-async function serious(page: Page) {
-  const r = await new AxeBuilder({ page }).analyze();
+async function serious(page: Page, except: string[] = []) {
+  const r = await new AxeBuilder({ page }).disableRules(except).analyze();
   return r.violations
     .filter((v) => v.impact === "serious" || v.impact === "critical")
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
@@ -132,7 +156,7 @@ test("a zip that is chosen shows what is inside, and nothing is taken out", asyn
   // Another file has the panel it always had.
   await row(page, "Electricity bill.pdf").click();
   await expect(panel(page)).toContainText("PDF");
-  await expect(panel(page).getByRole("button")).toHaveCount(0);
+  await expect(panel(page).getByRole("button")).toHaveText(["Compress"]);
 });
 
 test("what is inside is said in plain words", async ({ page }) => {
@@ -225,7 +249,7 @@ test("the panel's buttons take the files out, with the keyboard too", async ({ p
   await panel(page).getByRole("button", { name: "Extract", exact: true }).dblclick();
   await expect.poll(() => extracts(page)).toEqual([beside(TRIP)]);
   // From the list, Tab reaches the buttons.
-  await page.getByRole("listbox", { name: "Files" }).focus();
+  await list(page).focus();
   await page.keyboard.press("Tab");
   await expect(panel(page).getByRole("button", { name: "Extract", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
@@ -246,18 +270,17 @@ test("closing the folder dialog says nothing", async ({ page }) => {
 
 test("the File menu takes them out too, and wants a zip", async ({ page }) => {
   await mountFiles(page);
-  const menu = (item: string) => emitApp(page, { event: "menu", data: { item } });
-  await menu("file.extract");
+  await menu(page, "file.extract");
   await expect(message(page)).toContainText("Choose a zip file first.");
   await row(page, "Electricity bill.pdf").click();
   await expect(panel(page)).toContainText("No preview.");
-  await menu("file.extract_to");
+  await menu(page, "file.extract_to");
   await settle(page);
   expect(await extracts(page)).toEqual([]);
   await row(page, "Goa trip.zip").click();
   await expect(panel(page).getByRole("button")).toHaveCount(2);
-  await menu("file.extract");
-  await menu("file.extract_to");
+  await menu(page, "file.extract");
+  await menu(page, "file.extract_to");
   await expect.poll(() => extracts(page)).toEqual([beside(TRIP), { call: "files_zip_extract_to", args: { token: TRIP, anyway: false } }]);
 });
 
@@ -272,7 +295,6 @@ test("a zip that doesn't fit says why and isn't asked about", async ({ page }) =
 test("a zip that grows huge is asked about first", async ({ page }) => {
   await mountFiles(page, home({ [TRIP]: { inside: GOA, ask: HUGE } }));
   const no = question(page).getByRole("button", { name: "Don't extract" });
-  const list = page.getByRole("listbox", { name: "Files" });
 
   // The answer that does nothing is the one at hand, for Enter and for Esc.
   await row(page, "Goa trip.zip").dblclick();
@@ -280,12 +302,12 @@ test("a zip that grows huge is asked about first", async ({ page }) => {
   await expect(no).toHaveClass(/\bgo\b/);
   await page.keyboard.press("Enter");
   await expect(question(page)).toHaveCount(0);
-  await expect(list).toBeFocused();
+  await expect(list(page)).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(no).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(question(page)).toHaveCount(0);
-  await expect(list).toBeFocused();
+  await expect(list(page)).toBeFocused();
   expect(await extracts(page)).toEqual([beside(TRIP), beside(TRIP)]);
 
   await page.keyboard.press("Enter");
@@ -482,6 +504,205 @@ test("a result stays until someone has had time to read it", async ({ page }) =>
   await expect(lines(page)).toHaveCount(0);
 });
 
+// ---- making a zip ----------------------------------------------------------------------------
+
+test("Compress is in the menu and the panel", async ({ page }) => {
+  await mountFiles(page);
+  await menu(page, "file.compress");
+  await expect(message(page)).toContainText("Choose a file or folder first.");
+  await expect(compress(page)).toHaveCount(0);
+
+  // A double-click on the button is one press.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).dblclick();
+  await expect.poll(() => compresses(page)).toEqual([pack(BILL)]);
+  await settle(page);
+  expect(await compresses(page)).toHaveLength(1);
+  await row(page, "Downloads").click();
+  await expect(panel(page)).toContainText("Folder");
+  await compress(page).click();
+  // The panel of a zip is for taking its files out. The menu does both.
+  await row(page, "Goa trip.zip").click();
+  await expect(panel(page).getByRole("button")).toHaveText(["Extract", "Extract to…"]);
+  await menu(page, "file.compress");
+  // Several: the first one in the list is the first, not the first clicked.
+  await row(page, "Downloads").click({ modifiers: ["ControlOrMeta"] });
+  await expect(panel(page)).toContainText("2 items selected");
+  await compress(page).click();
+  await expect.poll(async () => (await compresses(page)).slice(1)).toEqual([pack(DOWNLOADS), pack(TRIP), pack(DOWNLOADS, TRIP)]);
+  // Without the side panel, the menu still has it, and why it didn't work is said.
+  await menu(page, "view.preview");
+  await setReply(page, "files_compress", { err: "That item isn't there any more." });
+  await menu(page, "file.compress");
+  await expect(message(page)).toContainText("That item isn't there any more.");
+  expect(await extracts(page)).toEqual([]);
+});
+
+test("things in the Bin aren't compressed", async ({ page }) => {
+  const fs = home();
+  fs.bin.push({ token: PACKED, name: "old.txt", parent: HOME, is_dir: false });
+  await mountFiles(page, fs);
+  await menu(page, "go.bin");
+  await page.getByRole("option", { name: "old.txt," }).click();
+  await expect(panel(page).getByRole("heading")).toHaveText("old.txt");
+  await expect(compress(page)).toHaveCount(0);
+  await menu(page, "file.compress");
+  await expect(message(page)).toContainText("Things in the Bin can't be compressed.");
+  expect(await compresses(page)).toEqual([]);
+});
+
+test("the new zip's name is ready to change, with the keyboard alone", async ({ page }) => {
+  await mountFiles(page);
+  await list(page).focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowRight");
+  await expect(panel(page).getByRole("heading")).toHaveText("Electricity bill.pdf");
+  await page.keyboard.press("Tab");
+  await expect(compress(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => compresses(page)).toEqual([pack(BILL)]);
+  await expect(list(page)).toBeFocused();
+  // How much there is isn't known at once.
+  const line = lines(page).getByRole("group", { name: packing.title });
+  await news(page, [packing]);
+  await expect(line).toContainText("Getting ready…");
+  await news(page, [{ ...packing, files: 1, of: 3, percent: 30 }]);
+  await expect(line).toContainText("1 of 3 files");
+  await expect(line.getByRole("button")).toHaveText(["Cancel"]);
+
+  await news(page, [], [packed]);
+  await expect(lines(page)).toContainText("Electricity bill.zip is ready.");
+  await expect(newName(page)).toBeFocused();
+  await expect(newName(page)).toHaveValue("Electricity bill.zip");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
+  // Typing replaces the name and keeps its ending.
+  await page.keyboard.type("For Priya");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "For Priya.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, "Electricity bill.zip")).toHaveCount(0);
+  expect(await calls(page, /^files_rename$/)).toEqual([{ call: "files_rename", args: { token: PACKED, name: "For Priya.zip" } }]);
+  // That Enter was for the name only.
+  await expect(list(page)).toBeFocused();
+  await settle(page);
+  expect(await extracts(page)).toEqual([]);
+});
+
+test("Open shows the new zip and Undo takes it back, whatever it is called now", async ({ page }) => {
+  await mountPacked(page);
+  await page.keyboard.type("For Priya");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "For Priya.zip")).toBeVisible();
+  await menu(page, "view.preview");
+  await page.getByRole("button", { name: "Downloads" }).click();
+  await expect(folder(page)).toHaveText("Downloads");
+
+  await expect(lines(page).getByRole("button")).toHaveText(["Open", "Undo"]);
+  await lines(page).getByRole("button", { name: "Open" }).click();
+  await expect(folder(page)).toHaveText("Home");
+  await expect(row(page, "For Priya.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, "For Priya.zip")).toHaveCount(1);
+  await expect(panel(page)).toContainText("1 file, 1.2 KB");
+  await settle(page);
+  expect(await extracts(page)).toEqual([]);
+
+  await lines(page).getByRole("button", { name: "Undo" }).click();
+  await expect(message(page)).toContainText("Undone.");
+  await expect(row(page, "For Priya.zip")).toHaveCount(0);
+  await expect(row(page, "Electricity bill.pdf")).toBeVisible();
+  expect(await calls(page, /^files_(job_)?undo$/)).toEqual([{ call: "files_job_undo", args: { job: 5 } }]);
+});
+
+test("what is pressed while a new name is on its way is about the new name", async ({ page }) => {
+  await mountPacked(page);
+  const order = async () => (await calls(page, /^files_(rename|compress|job_undo)$/)).map((c) => c.call).slice(1);
+  await page.evaluate(() => (window.__mockApp!.delays.files_rename = 2_000));
+  await page.keyboard.type("For Priya");
+  await menu(page, "file.compress");
+  await settle(page);
+  expect(await order()).toEqual(["files_rename"]);
+  await lines(page).getByRole("button", { name: "Undo" }).click();
+  await settle(page);
+  expect(await order()).toEqual(["files_rename"]);
+  await expect(message(page)).toContainText("Undone.");
+  expect(await order()).toEqual(["files_rename", "files_compress", "files_job_undo"]);
+  // Both were about the zip that is called For Priya now.
+  const gone = await page.evaluate(() => window.__mockApp!.fs!.bin.map(({ token, name }) => ({ token, name })));
+  expect(gone.map((x) => x.name)).toEqual(["For Priya.zip"]);
+  expect((await compresses(page))[1]).toEqual(pack(gone[0]!.token));
+});
+
+test("an old name that something else has now is about that", async ({ page }) => {
+  await mountPacked(page);
+  await page.keyboard.type("For Priya");
+  await page.keyboard.press("Enter");
+  await expect(row(page, "For Priya.zip")).toBeVisible();
+  // The same name again, and so the same token, as the host gives them.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await news(page, [], [{ ...packed, job: 6 }]);
+  await expect(newName(page)).toHaveValue("Electricity bill.zip");
+  await page.keyboard.press("Escape");
+  await menu(page, "file.compress");
+  await expect.poll(() => compresses(page)).toEqual([pack(BILL), pack(BILL), pack(PACKED)]);
+  const open = lines(page).getByRole("button", { name: "Open" });
+  await open.first().click();
+  await expect(row(page, "For Priya.zip")).toHaveAttribute("aria-selected", "true");
+  await open.last().click();
+  await expect(row(page, "Electricity bill.zip")).toHaveAttribute("aria-selected", "true");
+});
+
+test("the name opens only for someone who is still waiting for the zip", async ({ page }) => {
+  await mountFiles(page);
+  const zip = (job: number, name: string): JobEnd => ({ ...packed, job, message: `${name} is ready.`, made: entry(`b00000000000000000000000000000f${job}`, name) });
+  // Several that are still chosen give way to their zip.
+  await row(page, "Downloads").click();
+  await row(page, "Electricity bill.pdf").click({ modifiers: ["ControlOrMeta"] });
+  await compress(page).click();
+  await news(page, [], [zip(1, "Archive.zip")]);
+  await expect(newName(page)).toHaveValue("Archive.zip");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "Archive.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
+
+  // Something else is chosen by now.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await row(page, "Downloads").click();
+  await news(page, [], [zip(2, "Two.zip")]);
+  await expect(row(page, "Two.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(newName(page)).toHaveCount(0);
+
+  // Someone types in another field.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  const ask = page.getByRole("textbox", { name: "Ask Files" });
+  await ask.focus();
+  await news(page, [], [zip(3, "Three.zip")]);
+  await expect(row(page, "Three.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(newName(page)).toHaveCount(0);
+  await expect(ask).toBeFocused();
+
+  // Another zip is still being made, and its own name opens when it is there.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await news(page, [packing], [zip(4, "Four.zip")]);
+  await expect(row(page, "Four.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(newName(page)).toHaveCount(0);
+  await news(page, [], [packed]);
+  await expect(newName(page)).toHaveValue("Electricity bill.zip");
+  await page.keyboard.press("Escape");
+
+  // Another folder is shown.
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await page.getByRole("button", { name: "Downloads" }).click();
+  await expect(folder(page)).toHaveText("Downloads");
+  await news(page, [], [zip(6, "Six.zip")]);
+  await expect(lines(page)).toContainText("Six.zip is ready.");
+  await expect(page.getByRole("option")).toHaveCount(0);
+  await expect(newName(page)).toHaveCount(0);
+});
+
 // ---- opened by another program ---------------------------------------------------------------
 
 test("a zip another program opened is shown, not extracted", async ({ page }) => {
@@ -510,7 +731,7 @@ test("a zip from a place Files can't show has the same panel", async ({ page }) 
   await expect(panel(page).getByRole("heading")).toHaveText("Electricity bill.pdf");
   await row(page, "Electricity bill.pdf").click({ modifiers: ["ControlOrMeta"] });
   await expect(panel(page).getByRole("heading")).toHaveText("Invoices.zip");
-  await page.getByRole("listbox", { name: "Files" }).focus();
+  await list(page).focus();
   await page.keyboard.press("Enter");
   await expect.poll(() => extracts(page)).toEqual([beside(OUTSIDE)]);
   await expect(panel(page)).toContainText("Select a file to see it here.");
@@ -570,6 +791,25 @@ test("axe: the panel, the question, a job and its result", async ({ page }) => {
   await expect(panel(page).getByRole("button")).toHaveCount(2);
   expect(await serious(page)).toEqual([]);
   // High contrast, which has other colours.
+  await page.evaluate(() => document.documentElement.setAttribute("data-hc", ""));
+  expect(await serious(page)).toEqual([]);
+});
+
+test("axe: Compress, and the name of the new zip", async ({ page }) => {
+  await mountFiles(page);
+  await row(page, "Electricity bill.pdf").click();
+  await expect(compress(page)).toBeVisible();
+  await news(page, [packing]);
+  await expect(lines(page)).toContainText("Getting ready…");
+  expect(await serious(page)).toEqual([]);
+  await compress(page).click();
+  await news(page, [], [packed]);
+  await expect(newName(page)).toBeFocused();
+  // The field stands in its row of the list, as for every new name in Files.
+  expect(await serious(page, ["nested-interactive"])).toEqual([]);
+  await page.keyboard.press("Escape");
+  await row(page, "Electricity bill.pdf").click({ modifiers: ["ControlOrMeta"] });
+  await expect(panel(page)).toContainText("2 items selected");
   await page.evaluate(() => document.documentElement.setAttribute("data-hc", ""));
   expect(await serious(page)).toEqual([]);
 });

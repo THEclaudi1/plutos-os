@@ -1,6 +1,7 @@
 //! Zip files in Files, without a window: each test has a home folder, a Bin
 //! and drives of its own.
 
+mod making;
 #[path = "../../../../../apps-core/tests/zipmaker/mod.rs"]
 mod zipmaker;
 
@@ -685,12 +686,15 @@ fn what_a_crash_left_is_removed_and_nothing_else() {
             fs::create_dir_all(home.join(part)).unwrap();
             fs::write(home.join(part).join("a.txt"), "a").unwrap();
         }
-        fs::write(home.join(".file.pikko-part"), "a").unwrap();
+        fs::write(home.join(".Report.zip.1a2b.pikko-part"), "PK").unwrap();
+        let link = home.join(".link.pikko-part");
+        std::os::unix::fs::symlink(home.join("Documents"), link).unwrap();
         let list = [
             uri(&home.join(".Goa trip.1a2b.pikko-part")),
+            uri(&home.join(".Report.zip.1a2b.pikko-part")),
             uri(&home.join("Documents")),
             uri(&home.join("mine.pikko-part")),
-            uri(&home.join(".file.pikko-part")),
+            uri(&home.join(".link.pikko-part")),
             uri(&root.join("media/GONE/.Goa trip.1a2b.pikko-part")),
             "nonsense".to_owned(),
         ];
@@ -698,17 +702,17 @@ fn what_a_crash_left_is_removed_and_nothing_else() {
         let list = serde_json::to_vec(&list).unwrap();
         fs::write(root.join("state/files-jobs.json"), list).unwrap();
     });
-    assert_eq!(desk.parts().len(), 6);
+    assert_eq!(desk.parts().len(), 7);
     desk.call::<Value>(AppCall::FilesPlaces).unwrap();
-    desk.until("the list is short", |d| d.parts().len() < 6);
-    // A file isn't a job's folder, and the disk of the last one isn't there.
+    desk.until("the list is short", |d| d.parts().len() < 7);
+    // A link is no job's, and the disk of the last one isn't there.
     let left = [
-        uri(&desk.home.join(".file.pikko-part")),
+        uri(&desk.home.join(".link.pikko-part")),
         uri(&desk.root.join("media/GONE/.Goa trip.1a2b.pikko-part")),
     ];
     assert_eq!(desk.parts(), left);
     let there = [
-        ".file.pikko-part",
+        ".link.pikko-part",
         ".mine.pikko-part",
         ".mine.pikko-part/a.txt",
         "Documents",

@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -385,6 +385,57 @@ pub enum UndoStep {
     Batch(Vec<UndoStep>),
 }
 
+impl UndoStep {
+    /// Whether the step still has something to take back when the thing at
+    /// `at` is gone. `at` is then where that was before the step, and none
+    /// before the step that made it.
+    fn outlives(&mut self, at: &mut Option<PathBuf>) -> bool {
+        let Some(now) = at else {
+            return true;
+        };
+        match self {
+            UndoStep::MoveBack { from, to } => {
+                let Some(before) = follow(now, from, to) else {
+                    return true;
+                };
+                // Or the folder around it was moved.
+                let itself = now == from;
+                *at = Some(before);
+                !itself
+            }
+            UndoStep::TrashCopies { paths } => {
+                let all = paths.len();
+                paths.retain(|p| p != now);
+                if paths.len() < all {
+                    *at = None;
+                }
+                !paths.is_empty()
+            }
+            UndoStep::Batch(steps) => {
+                // The last of them was done last.
+                for i in (0..steps.len()).rev() {
+                    if !steps[i].outlives(at) {
+                        steps.remove(i);
+                    }
+                }
+                !steps.is_empty()
+            }
+            UndoStep::Restore { .. } | UndoStep::RemoveEmptyFolder { .. } => true,
+        }
+    }
+}
+
+/// Where the thing at `at` is, now that what was at `from` is at `to`: that
+/// was the thing itself, or a folder around it. None if it was neither.
+pub fn follow(at: &Path, from: &Path, to: &Path) -> Option<PathBuf> {
+    let rest = at.strip_prefix(from).ok()?;
+    // Joining nothing would leave a slash at the end of a file's name.
+    Some(match rest.as_os_str().is_empty() {
+        true => to.to_path_buf(),
+        false => to.join(rest),
+    })
+}
+
 pub const UNDO_CAPACITY: usize = 20;
 
 /// Newest first; the oldest step is dropped past 20.
@@ -401,11 +452,12 @@ impl UndoStack {
     pub fn pop(&mut self) -> Option<UndoStep> {
         self.steps.pop_front()
     }
-    /// Takes the newest step that is `s` off, wherever it is.
-    pub fn remove(&mut self, s: &UndoStep) {
-        if let Some(at) = self.steps.iter().position(|step| step == s) {
-            self.steps.remove(at);
-        }
+    /// Takes off what is only about one thing that was made, and is at `now`:
+    /// the making of it, and every new name and place it got since.
+    pub fn forget(&mut self, now: &Path) {
+        let mut at = Some(now.to_path_buf());
+        // From the newest on, until it wasn't there yet.
+        self.steps.retain_mut(|step| step.outlives(&mut at));
     }
     pub fn len(&self) -> usize {
         self.steps.len()

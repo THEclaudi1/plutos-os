@@ -221,7 +221,7 @@ pub struct ZipView {
     pub names: Vec<String>,
 }
 
-/// The reply to `FilesZipExtract` and `FilesZipExtractTo`.
+/// The reply to `FilesZipExtract`, `FilesZipExtractTo` and `FilesCompress`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
@@ -250,9 +250,10 @@ pub enum JobState {
 pub struct JobView {
     pub job: u32,
     pub state: JobState,
-    /// "Extracting Goa trip.zip".
+    /// "Extracting Goa trip.zip", "Compressing 3 items".
     pub title: String,
-    /// Files that are done, of how many.
+    /// Files that are done, of how many. Of none, while what goes into a zip
+    /// is still being counted.
     pub files: u32,
     pub of: u32,
     /// By size, 0 to 100.
@@ -270,6 +271,8 @@ pub struct JobEnd {
     /// What it made, and the place that is in (a token `FilesList` takes).
     pub made: Option<Entry>,
     pub place: Option<String>,
+    /// It is a new zip, and its name is ready to be changed.
+    pub rename: bool,
 }
 
 /// The reply to `FilesJobs`.

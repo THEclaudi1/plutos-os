@@ -465,7 +465,9 @@ fn check_files(call: &AppCall) -> Result<(), AppError> {
             }
             Ok(())
         }
-        AppCall::FilesTrash { tokens } | AppCall::FilesDeleteForever { tokens } => {
+        AppCall::FilesTrash { tokens }
+        | AppCall::FilesDeleteForever { tokens }
+        | AppCall::FilesCompress { tokens } => {
             if tokens.len() > MAX_FILES_ITEMS {
                 return bad("too many items");
             }

@@ -19,7 +19,8 @@
 //
 // A zip's files come out when a person double-clicks it, presses Enter, or asks
 // with a button or the menu (zip.tsx). Opened by another program or the agent,
-// it is only shown.
+// it is only shown. Compress, in the side panel and the menu, makes a zip of
+// what is chosen; the new one is chosen then, with its name open for changing.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { AgentCard } from "../../gen/AgentCard";
@@ -257,6 +258,10 @@ function Files({ app }: { app: AppApi }) {
   const answering = useRef(false);
   const dragging = useRef<string[]>([]);
   const selectAfter = useRef<string | null>(null);
+  /** A new name that is on its way, and the token of what gets it. */
+  const naming = useRef<Promise<{ from: string; to: Entry } | null>>(Promise.resolve(null));
+  /** What was chosen when a zip was last asked for. */
+  const compressed = useRef<string | null>(null);
   const zips = useRef<Zips>(null);
   const kept = useRef<Kept>({});
   const latest = useRef({ view, rows: [] as Row[], selected, cursor, listToken, crumbs, filter, renaming: null as string | null });
@@ -291,6 +296,11 @@ function Files({ app }: { app: AppApi }) {
     setSelected([e.token]);
     setCursor(e.token);
     scrollTo(e.token);
+  };
+  /** Opens the name of `e`, which is in the list, for changing. */
+  const editName = (e: { token: string; name: string }) => {
+    renameDone.current = false;
+    setRenaming({ token: e.token, value: e.name });
   };
 
   // ---- loading ----------------------------------------------------------------
@@ -592,18 +602,60 @@ function Files({ app }: { app: AppApi }) {
     }
   };
 
+  /** Gives what `token` names another name. It has another token then. */
+  const rename = (token: string, name: string): Promise<Entry> => {
+    const named = appCall({ call: "files_rename", args: { token, name } }) as Promise<Entry>;
+    const onItsWay = named.then(
+      (to) => {
+        zips.current?.renamed(token, to);
+        return { from: token, to };
+      },
+      () => null,
+    );
+    naming.current = onItsWay;
+    // The list has it then. Something else may get the old name, and the old
+    // token with it.
+    void onItsWay.then(() => {
+      if (naming.current === onItsWay) naming.current = Promise.resolve(null);
+    });
+    return named;
+  };
+
   // What the lines of zip files need done (zip.tsx).
   const zipStarted = (token: string) => {
     if (token !== outside?.entry.token) return;
     setOutside(null);
     keep({ zip_done: true });
   };
-  const zipEnded = (end: JobEnd) => {
+  const zipEnded = (end: JobEnd, last: boolean) => {
     if (end.made === null || end.place !== here()) return;
     addRow(end.made);
     const { selected: s, filter: f, renaming: r } = latest.current;
+    // Nobody has chosen anything else since they pressed Compress.
+    const untouched = s.length === 0 || s.join("|") === compressed.current;
     // Not from under someone who is choosing several, or changing a name.
-    if (s.length < 2 && r === null && matches(end.made, f)) showEntry(end.made);
+    if ((s.length > 1 && !(end.rename && untouched)) || r !== null || !matches(end.made, f)) return;
+    showEntry(end.made);
+    if (!untouched) return;
+    compressed.current = end.made.token;
+    // The keyboard goes to its name from the list only, not out of a field
+    // or a question, and not while more results are to come.
+    const at = document.activeElement;
+    const free = at === null || at === document.body || listRef.current?.contains(at) === true;
+    if (end.rename && last && free) editName(end.made);
+  };
+  const zipOpen = async (end: JobEnd) => {
+    // If its name was being changed, that is done now.
+    focusList();
+    const named = await naming.current;
+    const made = named !== null && named.from === end.made?.token ? named.to : end.made;
+    if (made === null) return;
+    if (made.is_dir) return void nav(made.token);
+    // A new zip is shown where it is.
+    const placeId = placesRef.current.find((p) => p.token === end.place)?.id;
+    if (!(await nav(made.token, { placeId }))) return;
+    setShowPreview(true);
+    showEntry(made);
   };
   const zipUndone = (end: JobEnd, d: FilesDone) => {
     const inside = latest.current.crumbs.some((c) => c.token === end.made?.token);
@@ -611,6 +663,25 @@ function Files({ app }: { app: AppApi }) {
       say(d.message, d.undoable);
       void nav(end.place);
     } else done(d);
+  };
+
+  /** Makes one zip of everything that is chosen, beside the first of it in the
+   * list. Its line says how that goes. */
+  const compress = async () => {
+    const { selected: s, rows: r } = latest.current;
+    // If a name was being changed, that is done now.
+    focusList();
+    const named = await naming.current;
+    const now = (token: string) => (token === named?.from ? named.to.token : token);
+    compressed.current = s.map(now).join("|");
+    // What the filter hides is chosen too.
+    const chosenNow = new Set(s);
+    const inOrder = [...r.map((x) => x.token).filter((t) => chosenNow.has(t)), ...s];
+    try {
+      await appCall({ call: "files_compress", args: { tokens: [...new Set(inOrder)].map(now) } });
+    } catch (e) {
+      fail(e);
+    }
   };
 
   const goUp = () => {
@@ -733,8 +804,7 @@ function Files({ app }: { app: AppApi }) {
       setRows((r) => [...r, e]);
       setSelected([e.token]);
       setCursor(e.token);
-      renameDone.current = false;
-      setRenaming({ token: e.token, value: e.name });
+      editName(e);
     } catch (e) {
       fail(e);
     }
@@ -743,8 +813,7 @@ function Files({ app }: { app: AppApi }) {
   const startRename = () => {
     const r = chosen();
     if (r.length !== 1 || latest.current.view.kind === "bin") return;
-    renameDone.current = false;
-    setRenaming({ token: r[0]!.token, value: r[0]!.name });
+    editName(r[0]!);
   };
 
   const finishRename = async (commit: boolean) => {
@@ -757,7 +826,7 @@ function Files({ app }: { app: AppApi }) {
     const old = byToken(r.token);
     if (old === undefined || r.value === old.name || r.value.trim() === "") return;
     try {
-      const e = (await appCall({ call: "files_rename", args: { token: r.token, name: r.value } })) as Entry;
+      const e = await rename(r.token, r.value);
       setRows((all) => all.map((x) => (x.token === r.token ? e : x)));
       setSelected([e.token]);
       setCursor(e.token);
@@ -973,6 +1042,11 @@ function Files({ app }: { app: AppApi }) {
       case "file.extract_to":
         if (zip === null) say("Choose a zip file first.");
         else zips.current?.extract(zip.entry.token, item === "file.extract" ? "beside" : "pick");
+        break;
+      case "file.compress":
+        if (inBinNow) say("Things in the Bin can't be compressed.");
+        else if (latest.current.selected.length === 0) say("Choose a file or folder first.");
+        else void compress();
         break;
       case "edit.cut":
         void clipboard("move");
@@ -1224,7 +1298,7 @@ function Files({ app }: { app: AppApi }) {
     if (latest.current.renaming === token) return refused("That item is being renamed right now.");
     if (name === r.name) return { status: "done", message: `It is already called ${name}.` };
     try {
-      const e = (await appCall({ call: "files_rename", args: { token, name } })) as Entry;
+      const e = await rename(token, name);
       setRows((all) => all.map((x) => (x.token === token ? e : x)));
       setSelected((sel) => sel.map((t) => (t === token ? e.token : t)));
       setCursor((c) => (c === token ? e.token : c));
@@ -1281,6 +1355,20 @@ function Files({ app }: { app: AppApi }) {
    * chosen the one another program opened. */
   const zip: OpenedZip | null =
     only !== null ? (seen?.kind === "zip" ? { entry: only, into: null } : null) : selectedRows.length === 0 && !inBin && showPreview ? outside : null;
+
+  /** In the side panel. A zip that is chosen has its own buttons there. */
+  const compressButton = !inBin && (
+    <div class="z-do" data-pap-key="files.compress" data-pap-see-only="">
+      <Button
+        onClick={(e) => {
+          // The second click of a double-click is no second press.
+          if (e.detail < 2) void compress();
+        }}
+      >
+        Compress
+      </Button>
+    </div>
+  );
 
   const renderCard = () => {
     if (card === null) return null;
@@ -1818,7 +1906,10 @@ function Files({ app }: { app: AppApi }) {
                 />
               </>
             ) : only === null ? (
-              <p class="soft">{selectedRows.length > 1 ? `${selectedRows.length} items selected` : "Select a file to see it here."}</p>
+              <>
+                <p class="soft">{selectedRows.length > 1 ? `${selectedRows.length} items selected` : "Select a file to see it here."}</p>
+                {selectedRows.length > 1 && compressButton}
+              </>
             ) : (
               <>
                 <h2 class="p-name" title={only.name}>{only.name}</h2>
@@ -1833,6 +1924,7 @@ function Files({ app }: { app: AppApi }) {
                 {seen?.kind === "text" && <pre class="p-text">{seen.head}</pre>}
                 {seen?.kind === "image" && <img class="p-img" src={seen.thumb} alt="" />}
                 {seen?.kind === "none" && <p class="soft">{seen.reason}</p>}
+                {!only.link_outside && (only.kind !== "archive" || seen !== null) && compressButton}
               </>
             )}
           </aside>
@@ -1865,7 +1957,8 @@ function Files({ app }: { app: AppApi }) {
           focusList={focusList}
           onStarted={zipStarted}
           onEnded={zipEnded}
-          onOpen={(folder) => void nav(folder)}
+          onOpen={(end) => void zipOpen(end)}
+          named={() => naming.current}
           onUndone={zipUndone}
         />
 

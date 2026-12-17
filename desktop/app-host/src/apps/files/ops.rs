@@ -247,6 +247,7 @@ pub async fn rename(files: &Files, ctx: &AppCtx, token: &str, name: &str) -> Res
         .0
         .await
         .map_err(|e| gio_words(&e))?;
+    files.jobs.moved(&item, &dest);
     files.undo.borrow_mut().push(UndoStep::MoveBack {
         from: dest.clone(),
         to: item,
@@ -441,17 +442,23 @@ async fn one(
                 .0
                 .await;
             match moved {
-                Ok(()) => Ok(Some(UndoStep::MoveBack {
-                    from: target,
-                    to: src.to_path_buf(),
-                })),
+                Ok(()) => {
+                    files.jobs.moved(src, &target);
+                    Ok(Some(UndoStep::MoveBack {
+                        from: target,
+                        to: src.to_path_buf(),
+                    }))
+                }
                 // A folder across drives: GIO can't move it in one go. Copy
                 // it whole, then send the original to the Bin (never
                 // delete it), so nothing is lost if anything fails.
                 Err(e) if e.matches(gio::IOErrorEnum::WouldRecurse) && md.is_dir() => {
                     copy_any(src, &target, &md).await?;
                     match files.trash.trash(&[src.to_path_buf()]).await.pop() {
-                        Some(Ok(_)) => Ok(None),
+                        Some(Ok(_)) => {
+                            files.jobs.moved(src, &target);
+                            Ok(None)
+                        }
                         _ => Err("I copied it, but couldn't remove the original.".into()),
                     }
                 }
@@ -758,7 +765,9 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
                 )
                 .0
                 .await
-                .map_err(|e| gio_words(&e))
+                .map_err(|e| gio_words(&e))?;
+            files.jobs.moved(&from, &to);
+            Ok(())
         }
         UndoStep::Restore { bin_uri } => {
             let item = files
