@@ -40,6 +40,8 @@ A release is cut by creating `release/X.Y` from main (founder's rule, 2026-12-18
 4. Tag the green commit `vX.Y.Z` and push the tag. `release.yml` publishes nothing unless that commit has a green full run on a `release/**` (or `integration-*`) branch (`tools/ci-full-run.py green`), on top of the fidelity gate.
 5. Fixes for that release go on `release/X.Y` and get the next patch tag, `vX.Y.Z+1`, the same way.
 
+The gate lives in the tagged commit's own `release.yml` (and `sign-addons.yml`, which signs the Firefox add-ons): GitHub runs a tag's workflows from that commit. So a `v*` tag on a commit whose workflows predate the gate, or edit it out, would publish without a full run. Only the founder can push tags today; a tag ruleset that limits `v*` tags is the remaining protection to add.
+
 ## Mac caveat: permission grants
 
 Mac builds are ad-hoc signed. macOS ties Screen Recording and Accessibility grants to the code signature, so each upgrade resets them and people must grant them again. This stops once releases are signed with a Developer ID (and notarised). Until then, the computer-control features should explain the re-grant plainly after an update.

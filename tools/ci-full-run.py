@@ -79,11 +79,21 @@ def last_green_sha(branch):
     return None
 
 
+BOT = "github-actions[bot]"
+
+
 def open_issue(title):
-    for issue in api(f"/repos/{repo()}/issues?state=open&per_page=100"):
-        if issue["title"] == title and "pull_request" not in issue:
-            return issue
-    return None
+    """The open issue with this title that this job itself opened (never one a
+    person opened with the same title), looking through every page."""
+    page = 1
+    while True:
+        batch = api(f"/repos/{repo()}/issues?state=open&creator={urllib.parse.quote(BOT)}&per_page=100&page={page}")
+        for issue in batch:
+            if issue["title"] == title and "pull_request" not in issue and issue["user"]["login"] == BOT:
+                return issue
+        if len(batch) < 100:
+            return None
+        page += 1
 
 
 def cmd_report(result):

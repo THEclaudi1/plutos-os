@@ -4,7 +4,7 @@ description: >
   ui-run.sh, os/pikko-labwc/build-run.sh) would build, from GitHub's layer
   cache when the Dockerfile is unchanged, and labels it with the Dockerfile's
   hash so the script finds it current and does not build it again.
-  On the pikko-box runners (self-hosted) it does nothing: the scripts build the
+  On our own runners (self-hosted) it does nothing: the scripts build the
   image there once per computer, with Docker's own layer cache, and reuse it
   while the Dockerfile is unchanged (tools/box-ci-cache.sh env).
 inputs:

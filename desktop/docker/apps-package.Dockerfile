@@ -20,7 +20,7 @@ ENV PATH=/root/.cargo/bin:$PATH
 RUN cargo install cargo-deb --version ~2.12 --locked
 # sccache, a compiler cache, on the pikko-box runners only: ci.yml passes
 # PIKKO_SCCACHE=1 there, and the cache is a BuildKit cache mount that stays on
-# that computer (10 GB at most, shared by the package builds). Without it
+# that computer (10 GB at most, one per package, one build at a time). Without it
 # (GitHub's runners, a local build) nothing is installed and nothing changes.
 # The cache only skips compiling what was compiled before with the same
 # source, flags and paths, so the packages are the same either way.
@@ -48,7 +48,7 @@ COPY desktop/ desktop/
 # The shell reads the labwc protocol files; the app host links the os crates.
 COPY os/ os/
 # pikko (agentd and the pikko command), which pikko-desktop depends on.
-RUN --mount=type=cache,id=pikko-sccache,target=/sccache \
+RUN --mount=type=cache,id=pikko-sccache-apps,target=/sccache,sharing=locked \
     if [ -n "$PIKKO_SCCACHE" ]; then export RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=10G; fi \
  && if [ -n "$PIKKO_CARGO_JOBS" ]; then export CARGO_BUILD_JOBS="$PIKKO_CARGO_JOBS"; fi \
  && cargo build --release --locked --manifest-path core/Cargo.toml -p agentd -p pikko-link -p pikko-cli -p pikko-input-helper -p pikko-export -p pikko-appsrc-helper -p pikko-browser-host \
@@ -60,7 +60,7 @@ RUN --mount=type=cache,id=pikko-sccache,target=/sccache \
 # same folder at once.
 RUN cd desktop/ui && npm ci && node build.mjs
 ENV PIKKO_UI_DIST=/src/desktop/ui/dist
-RUN --mount=type=cache,id=pikko-sccache,target=/sccache \
+RUN --mount=type=cache,id=pikko-sccache-apps,target=/sccache,sharing=locked \
     if [ -n "$PIKKO_SCCACHE" ]; then export RUSTC_WRAPPER=sccache SCCACHE_DIR=/sccache SCCACHE_CACHE_SIZE=10G; fi \
  && if [ -n "$PIKKO_CARGO_JOBS" ]; then export CARGO_BUILD_JOBS="$PIKKO_CARGO_JOBS"; fi \
  && cargo build --release --locked --manifest-path desktop/Cargo.toml \

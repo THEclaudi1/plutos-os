@@ -16,7 +16,8 @@ name: Remote test
 # workflow says with Docker, which amounts to administrator rights there.
 # Never pull_request_target. This workflow stays dispatch-only, and never runs
 # on the integration runner (the home PC, kept for ci.yml's full runs): the
-# runner input must be one of GitHub's, pikko-box or hetzner.
+# runner input must be one of GitHub's, hetzner, or pikko-box, which means
+# hetzner here (the home PC's runners may still carry the pikko-box label).
 run-name: "remote-test ${{ inputs.ref }} ${{ inputs.label }}"
 on:
   workflow_dispatch:
@@ -30,9 +31,9 @@ on:
         required: true
         type: string
       runner:
-        description: Runner label (ubuntu-24.04, ubuntu-24.04-arm for arm64, pikko-box or hetzner)
+        description: Runner label (hetzner, the project's Hetzner computer, also as pikko-box; ubuntu-24.04; ubuntu-24.04-arm for arm64)
         required: false
-        default: ubuntu-24.04
+        default: hetzner
         type: string
       label:
         description: Free text shown in the run name
@@ -47,7 +48,7 @@ concurrency:
 jobs:
   run:
     if: contains(fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm", "pikko-box", "hetzner"]'), inputs.runner)
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ (inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('["self-hosted", "hetzner"]') || inputs.runner }}
     timeout-minutes: 300
     steps:
       # A kept workspace: the test containers write as other users, and checkout
@@ -55,7 +56,7 @@ jobs:
       - name: Take back the last run's files
         if: runner.environment == 'self-hosted'
         working-directory: ${{ runner.temp }}
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db chown -R "$(id -u):$(id -g)" /w
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -100,7 +101,7 @@ jobs:
           bash -euo pipefail -c "$CMD" 2>&1 | tee "$RUNNER_TEMP/remote-test.log"
       - name: Make the output readable
         if: always() && runner.environment == 'self-hosted'
-        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04 chown -R "$(id -u):$(id -g)" /w
+        run: docker run --rm --network none -v "$GITHUB_WORKSPACE:/w" ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db chown -R "$(id -u):$(id -g)" /w
       - name: Upload logs and artifacts
         if: always()
         uses: actions/upload-artifact@v4

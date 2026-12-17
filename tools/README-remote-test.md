@@ -17,14 +17,14 @@ The script prints the run URL, waits, prints the last 200 lines of the command's
 
 ## On our own computers
 
-`--runner pikko-box` (or `--runner hetzner`) runs the command on the project's Hetzner computer instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`.
+`--runner hetzner` (the default of remote-test.yml; `--runner pikko-box` means the same) runs the command on the project's Hetzner computer instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`.
 
 The project's computers have two kinds of runner:
 
-- `pikko-box` (the Hetzner computer, three slots, shared with another project's runners): remote tests started by hand, and ci.yml's light jobs (changes, no-attribution, core-appsrc, full-report) for this repository's own pull requests and branches, never a fork's. Each test container may use 9 GB.
-- `integration` (the home PC, three slots, with KVM): only ci.yml's full runs, on every push to a `release/**` or `integration-*` branch. Remote tests never run there: remote-test.yml accepts only `ubuntu-24.04`, `ubuntu-24.04-arm`, `pikko-box` and `hetzner`.
+- `hetzner` (three slots, shared with another project's runners): remote tests started by hand, and ci.yml's light jobs (changes, no-attribution, core-appsrc, desktop-lint) for this repository's own pull requests and branches, never a fork's. Each test container may use 9 GB.
+- `integration` (the home PC, three slots, with KVM): only ci.yml's full runs, on every push to a `release/**` or `integration-*` branch. Remote tests never run there: remote-test.yml accepts only `hetzner` (or `pikko-box`, sent to hetzner), `ubuntu-24.04` and `ubuntu-24.04-arm`. The home PC's runners lose the old `pikko-box` label once this setup is merged.
 
-Build output stays there between runs.
+Every CI job there starts from an empty workspace, but the build caches (cargo targets and registry, npm, sccache, images keyed by their Dockerfile) are shared between runs on one computer. That is acceptable only because nothing that signs or publishes runs there: releases, the testing channel and the add-on signing build and sign on GitHub's runners. What keeps a fork's pull request off these computers is the repository's rule that every outside contributor's run needs approval; never approve one that changes `.github/`.
 
 ## Limits
 
