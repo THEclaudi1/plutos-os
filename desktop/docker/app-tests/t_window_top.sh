@@ -495,13 +495,14 @@ hand "[${PART}[0], 41 + ${PART}[1], ${PART}[2], ${PART}[3]]" click
 soon count "$((before + 1))" "Add one, in the narrow window"
 rig_key Tab
 soon focused "['Stopwatch']" "Tab reaches the one button"
-before="$(heard 0)"
+before="$(heard 1)"
 rig_key space
 sleep 0.5
 rig_shot top-folded-keys
-a11y '[(x["role"], x["name"]) for x in n if x["focused"]]'
+is "$(a11y '[(x["name"], x["focused"]) for x in n if x["role"].endswith("menu item")]')" \
+  "[('Alarms', False), ('Stopwatch', True), ('World clock', False)]" "the menu's choices have names, and the shown tab's has the keyboard"
 rig_key Return
-soon 'heard 0' "$((before + 1))" "and the menu works with the keyboard"
+soon 'heard 1' "$((before + 1))" "and the menu works with the keyboard"
 soon focused "['Stopwatch']" "which then stays on the button"
 
 "$HAND" to $((X + W + 4)) $((Y + H + 4)) down wait 200 glide $((X + 40)) $((Y + 20)) up

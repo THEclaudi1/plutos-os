@@ -719,6 +719,7 @@ impl Top {
             }
         });
         let folded = fold(&menu);
+        on_menu_open(&folded, tabs, &choose);
 
         let minimise = Sign::new("Minimise", MINIMISE, |w| w.minimize());
         let fill = Sign::new("Maximise", MAXIMISE, |w| {
@@ -874,6 +875,55 @@ fn fold(menu: &gio::Menu) -> gtk4::MenuButton {
         button.set_focus_on_click(false);
     }
     folded
+}
+
+/// When the one button's menu opens, its choices get their tabs' names for
+/// a screen reader (GTK gave them none), and the shown tab's choice gets the
+/// keyboard: GTK left that on the menu's frame, so Enter chose nothing.
+fn on_menu_open(
+    folded: &gtk4::MenuButton,
+    names: &'static [&'static str],
+    choose: &gio::SimpleAction,
+) {
+    let Some(popover) = folded.popover() else {
+        return;
+    };
+    let choose = choose.clone();
+    popover.connect_map(move |p| {
+        let shown = choose
+            .state()
+            .and_then(|s| s.get::<u8>())
+            .map_or(0, usize::from);
+        let p = p.downgrade();
+        glib::idle_add_local_once(move || {
+            let Some(p) = p.upgrade() else {
+                return;
+            };
+            let mut items = Vec::new();
+            choices(p.upcast_ref(), &mut items);
+            for (item, name) in items.iter().zip(names) {
+                item.update_property(&[Property::Label(*name)]);
+            }
+            if let Some(item) = items.get(shown).or_else(|| items.first()) {
+                item.grab_focus();
+            }
+        });
+    });
+}
+
+/// The choices in a menu of GTK's (its model buttons), in their order.
+fn choices(w: &gtk4::Widget, into: &mut Vec<gtk4::Widget>) {
+    let mut child = w.first_child();
+    while let Some(c) = child {
+        if c.type_().name() == "GtkModelButton" {
+            if c.is_visible() {
+                into.push(c.clone());
+            }
+        } else {
+            choices(&c, into);
+        }
+        child = c.next_sibling();
+    }
 }
 
 /// As with the tabs, a click on the one button leaves the keyboard with the
