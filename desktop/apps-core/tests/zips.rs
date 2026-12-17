@@ -1018,7 +1018,7 @@ fn equal_names_cost_about_one_try_each() {
     // Kelvin the same small one: 1,024 names that are all one on a stick.
     for (a, b) in [('s', 'ſ'), ('k', '\u{212A}')] {
         let items = (0..1_024u32).map(|i| {
-            let letter = |bit| if i >> bit & 1 == 0 { a } else { b };
+            let letter = |bit: u32| if i >> bit & 1 == 0 { a } else { b };
             Item::stored((0..10).map(letter).collect::<String>(), b"")
         });
         let (place, stick) = (Place::new(), Stick::default());
