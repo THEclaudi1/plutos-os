@@ -9,16 +9,22 @@
 //! Opening a zip only shows it, whoever opens it. Files are taken out when
 //! the page asks for it, and the page asks when a person double-clicks the
 //! zip, presses Enter or presses a button.
+//!
+//! Other programs may write to the same folders, also ones that are locked in
+//! and may write nowhere else. So a job reaches everything it makes from a
+//! folder it holds open, and through no link ([`Place`]).
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
-use std::fs::{self, File};
+use std::ffi::OsStr;
+use std::fs::{self, File, FileTimes};
 use std::io;
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures_util::future::{Either, select};
 use gtk4::gio::{self, prelude::*};
@@ -28,7 +34,10 @@ use pikko_app_bridge::{ExtractReply, FilesDone, JobEnd, JobState, JobView, JobsV
 use pikko_apps_common::notify::banner;
 use pikko_apps_core::files::{UNDO_CAPACITY, UndoStack, UndoStep, display_name};
 use pikko_apps_core::zips::{self, Disk, LocalTime, PART, Plan, Progress, ZipError};
-use rustix::fs::{CWD, Mode, OFlags, RenameFlags};
+use rustix::fs::{
+    AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, ResolveFlags, StatVfs, fstat, openat2,
+    statat,
+};
 use rustix::io::Errno;
 use uuid::Uuid;
 
@@ -203,6 +212,8 @@ pub async fn extract(
     to: To,
     anyway: bool,
 ) -> Result<ExtractReply, String> {
+    // The window can close before its zip is read.
+    let _stay = stay();
     let zip = Source::of(ctx, token)?;
     let (plan, bytes) = read_list(&zip, Arc::default()).await?;
     let ask = plan
@@ -223,6 +234,7 @@ pub async fn extract(
         own_disk: !on_drive(&into),
         on_drive: on_drive(&zip.file) || on_drive(&into),
         home: into == ctx.roots.home,
+        anyway,
         file: zip.file,
         name: zip.name,
         into,
@@ -259,17 +271,22 @@ struct Task {
     own_disk: bool,
     /// `into` is the home folder itself.
     home: bool,
+    /// The person was asked about a zip that grows huge, and said yes.
+    anyway: bool,
     /// The zip or `into` is on a drive that can be pulled out.
     on_drive: bool,
 }
 
 /// What the worker thread and the window share: how far the job is, and
 /// whether it has to stop.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Far {
     stop: AtomicBool,
     files: AtomicU32,
     bytes: AtomicU64,
+    /// Tests do something here while the job is at work.
+    #[cfg(test)]
+    meanwhile: Mutex<Option<tests::Meanwhile>>,
 }
 
 /// A job that runs or waits.
@@ -457,8 +474,9 @@ impl Jobs {
                 far: Arc::default(),
             });
             if line.len() == 1 {
-                // It tells the page itself, when it takes a while.
-                glib::spawn_future_local(self.clone().run(hub.clone()));
+                // It tells the page itself, when it takes a while. Its window
+                // can close before it gets to its first step.
+                glib::spawn_future_local(self.clone().run(hub.clone(), stay()));
                 return Ok(());
             }
             drop(line);
@@ -468,8 +486,7 @@ impl Jobs {
     }
 
     /// One job after the other, until there are none.
-    async fn run(self: Rc<Self>, hub: Rc<Hub>) {
-        let _stay = stay();
+    async fn run(self: Rc<Self>, hub: Rc<Hub>, _stay: Option<gio::ApplicationHoldGuard>) {
         // No drive is ejected meanwhile.
         let _busy = hub.begin();
         loop {
@@ -639,29 +656,31 @@ fn work(task: &Task, far: &Far, parts: &Parts) -> Result<Done, ZipError> {
     // It may have waited a while: the zip is read again, and the folder has
     // to be where it was.
     let mut zip = open(&task.file).map_err(ZipError::Io)?;
-    if fs::canonicalize(&task.into).map_err(ZipError::Io)? != task.into {
-        return Err(ZipError::Io(io::ErrorKind::NotFound.into()));
-    }
+    let bytes = zip.metadata().map_err(ZipError::Io)?.len();
+    let disk = Place::open(&task.into).map_err(ZipError::Io)?;
     let go_on = || !far.stop.load(Relaxed);
     let plan = zips::look(&mut zip, zips::stem(&task.name), &go_on)?;
-    plan.fits(free(&task.into), task.own_disk)?;
+    if !task.anyway && plan.question(bytes).is_some() {
+        // Another zip is in its place, and nobody was asked about that one.
+        return Err(ZipError::Io(io::ErrorKind::NotFound.into()));
+    }
+    plan.fits(disk.free(&task.into), task.own_disk)?;
 
     let id = Uuid::new_v4().simple().to_string();
     let part = task.into.join(zips::part_name(plan.folder_name(), &id));
     parts.add(&part);
-    let disk = Place {
-        zone: glib::TimeZone::local(),
-    };
     let mut tick = |p: Progress| {
         far.files.store(p.files, Relaxed);
         far.bytes.store(p.bytes, Relaxed);
+        #[cfg(test)]
+        tests::meanwhile(far, p);
         go_on()
     };
     let done =
         zips::extract(&mut zip, &plan, &part, task.own_disk, &disk, &mut tick).and_then(|()| {
             let named = name_it(task, &plan, &part, &disk, &go_on);
             if named.is_err() {
-                let _ = fs::remove_dir_all(&part);
+                disk.remove_folder(&part);
             }
             named
         });
@@ -688,15 +707,17 @@ fn name_it(
     if task.own_disk {
         // Or a power cut could leave a folder that looks whole and is full of
         // empty files. (A stick is written out when it is ejected.)
-        let folder = File::open(part).map_err(ZipError::Io)?;
+        let folder = disk.folder.try_clone().map_err(ZipError::Io)?;
         let written = or_stop(move || rustix::fs::syncfs(folder), go_on)?;
         written.map_err(|e| ZipError::Io(e.into()))?;
     }
     if !go_on() {
         return Err(ZipError::Stopped);
     }
-    // Ubuntu runs programs from a folder called bin in the home folder.
-    let taken = |name: &str| task.home && name == "bin";
+    disk.still_there().map_err(ZipError::Io)?;
+    // Ubuntu runs programs from a folder called bin in the home folder, and
+    // programs from its store keep what they know in one called snap.
+    let taken = |name: &str| task.home && matches!(name, "bin" | "snap");
     zips::finish(part, plan.folder_name(), disk, &taken).map_err(ZipError::Io)
 }
 
@@ -718,31 +739,135 @@ fn or_stop<T: Send + 'static>(
 }
 
 fn free(at: &Path) -> Option<u64> {
-    let disk = rustix::fs::statvfs(at).ok()?;
+    room(rustix::fs::statvfs(at))
+}
+
+fn room(disk: rustix::io::Result<StatVfs>) -> Option<u64> {
+    let disk = disk.ok()?;
     // A network folder that can't say has no blocks at all.
     (disk.f_blocks > 0).then(|| disk.f_bavail.saturating_mul(disk.f_frsize))
 }
 
-/// The disk the new folder goes to.
+/// Through no link, wherever on the way it is.
+const NO_LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
+/// And only down from the folder it starts in.
+const BELOW: ResolveFlags = NO_LINKS.union(ResolveFlags::BENEATH);
+
+/// Opens a folder. Where a link or a file is in the place of it, or of one on
+/// the way, or it was moved out of the one it was in, it isn't there any more.
+fn open_folder(from: impl AsFd, at: &Path, how: OFlags, by: ResolveFlags) -> io::Result<OwnedFd> {
+    let how = how | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    match openat2(from, at, how, Mode::empty(), by) {
+        Err(Errno::LOOP | Errno::NOTDIR | Errno::XDEV) => Err(io::ErrorKind::NotFound.into()),
+        opened => Ok(opened?),
+    }
+}
+
+/// The folder the new one goes to, held open for as long as the job takes.
+/// All the job makes is reached from here and never by a whole path: another
+/// program that may write there can put a link in the place of any folder at
+/// any moment, and the files would land wherever that leads.
 struct Place {
+    folder: OwnedFd,
+    at: PathBuf,
     zone: glib::TimeZone,
 }
 
+impl Place {
+    /// `at` had no links in it when it was checked.
+    fn open(at: &Path) -> io::Result<Place> {
+        Ok(Place {
+            folder: open_folder(CWD, at, OFlags::RDONLY, NO_LINKS)?,
+            at: at.to_path_buf(),
+            zone: glib::TimeZone::local(),
+        })
+    }
+
+    /// Fails when the folder isn't where it was: someone renamed it meanwhile,
+    /// or put it in the Bin, and wouldn't find the new one in it.
+    fn still_there(&self) -> io::Result<()> {
+        let now = fstat(open_folder(CWD, &self.at, OFlags::PATH, NO_LINKS)?)?;
+        let then = fstat(&self.folder)?;
+        if (now.st_dev, now.st_ino) == (then.st_dev, then.st_ino) {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    /// The folder that `at` is in, and the name `at` has there.
+    fn around<'a>(&self, at: &'a Path) -> io::Result<(OwnedFd, &'a OsStr)> {
+        let below = at.strip_prefix(&self.at).ok();
+        let (folder, name) = below
+            .and_then(|at| Some((at.parent()?, at.file_name()?)))
+            .ok_or(io::ErrorKind::NotFound)?;
+        // The folder itself has no name of its own here.
+        let folder = Path::new(".").join(folder);
+        Ok((
+            open_folder(&self.folder, &folder, OFlags::PATH, BELOW)?,
+            name,
+        ))
+    }
+}
+
 impl Disk for Place {
-    fn free(&self, at: &Path) -> Option<u64> {
-        free(at)
+    fn free(&self, _: &Path) -> Option<u64> {
+        room(rustix::fs::fstatvfs(&self.folder))
+    }
+
+    fn make_file(&self, at: &Path, mode: u32) -> io::Result<File> {
+        let (folder, name) = self.around(at)?;
+        let new = OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mode = Mode::from_raw_mode(mode);
+        let file = rustix::fs::openat(folder, name, OFlags::WRONLY | new, mode)?;
+        Ok(file.into())
+    }
+
+    fn make_folder(&self, at: &Path, mode: u32) -> io::Result<()> {
+        let (folder, name) = self.around(at)?;
+        Ok(rustix::fs::mkdirat(
+            folder,
+            name,
+            Mode::from_raw_mode(mode),
+        )?)
+    }
+
+    fn date_folder(&self, at: &Path, when: SystemTime) -> io::Result<()> {
+        let below = at
+            .strip_prefix(&self.at)
+            .map_err(|_| io::ErrorKind::NotFound)?;
+        // A pipe in the folder's place isn't waited for.
+        let how = OFlags::RDONLY | OFlags::NONBLOCK;
+        let folder = open_folder(&self.folder, below, how, BELOW)?;
+        File::from(folder).set_times(FileTimes::new().set_modified(when))
+    }
+
+    fn remove_folder(&self, at: &Path) {
+        if let Ok((folder, name)) = self.around(at) {
+            // The system's own way to what is open here. From there on, std
+            // goes down from folder to folder and follows no link.
+            let open = PathBuf::from(format!("/proc/self/fd/{}", folder.as_raw_fd()));
+            let _ = fs::remove_dir_all(open.join(name));
+        }
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        match rustix::fs::renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+        let ((from, old), (to, new)) = (self.around(from)?, self.around(to)?);
+        let kind = |folder: &OwnedFd, name: &OsStr| {
+            let it = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW);
+            it.map(|it| FileType::from_raw_mode(it.st_mode))
+        };
+        match rustix::fs::renameat_with(&from, old, &to, new, RenameFlags::NOREPLACE) {
             // Network folders can't be told not to replace. What gets its
             // name here is a folder, and a folder takes the place of nothing
             // but an empty one.
-            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) if from.is_dir() => {
-                if exists(to) {
+            Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
+                if kind(&from, old) == Ok(FileType::Directory) =>
+            {
+                if kind(&to, new).is_ok() {
                     return Err(io::ErrorKind::AlreadyExists.into());
                 }
-                fs::rename(from, to)
+                Ok(rustix::fs::renameat(&from, old, &to, new)?)
             }
             done => Ok(done?),
         }
@@ -790,6 +915,12 @@ fn part_at(uri: &str) -> Option<PathBuf> {
     (name.starts_with('.') && name.ends_with(PART)).then_some(path)
 }
 
+/// Whether the disk `part` was on is there, and says that `part` isn't.
+fn is_gone(part: &Path) -> bool {
+    let no = |e: io::Error| e.kind() == io::ErrorKind::NotFound;
+    part.parent().is_some_and(Path::is_dir) && fs::symlink_metadata(part).is_err_and(no)
+}
+
 impl Parts {
     /// Changes the list and writes it. A disk that is full keeps nobody from
     /// using a stick: without the list, only the cleaning up is lost.
@@ -814,9 +945,10 @@ impl Parts {
         });
     }
 
-    /// Takes `part` off the list, when it has its real name or is removed.
+    /// Takes `part` off the list, when it has its real name or is removed. On
+    /// a stick that was pulled out meanwhile, nobody can say.
     fn forget(&self, part: &Path) {
-        if !exists(part) {
+        if is_gone(part) {
             self.change(|uris| uris.retain(|u| part_at(u).as_deref() != Some(part)));
         }
     }
@@ -827,14 +959,11 @@ impl Parts {
             let Some(part) = part_at(uri) else {
                 return true;
             };
-            // Its disk isn't there now. The next start looks again.
-            if !part.parent().is_some_and(Path::is_dir) {
-                return false;
-            }
             if fs::symlink_metadata(&part).is_ok_and(|m| m.is_dir()) {
                 let _ = fs::remove_dir_all(&part);
             }
-            !exists(&part)
+            // Or its disk isn't there now, and the next start looks again.
+            is_gone(&part)
         };
         let gone: Vec<&String> = left.iter().filter(|uri| done(uri)).collect();
         self.change(|uris| uris.retain(|u| !gone.contains(&u)));
