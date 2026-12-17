@@ -16,7 +16,7 @@ Say what you need in plain words. Plutos OS shows you what it will do, asks befo
 [![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04-E95420?logo=ubuntu&logoColor=white)](#ubuntu-2604)
 [![Pull requests welcome](https://img.shields.io/badge/PRs-welcome-3E7D5A)](CONTRIBUTING.md)
 
-[Website](https://plutos-operating-system.github.io) ·
+[Website](https://plutos-os.com) ·
 [Install](#install) ·
 [Agent Protocol](#the-plutos-agent-protocol) ·
 [Roadmap](#roadmap) ·
