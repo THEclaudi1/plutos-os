@@ -5,7 +5,7 @@ use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
-use crate::home::{HomeAssistantMode, HomeFile, HomeJob, HomeJobEventKind};
+use crate::home::{HomeAssistantMode, HomeClockRow, HomeFile, HomeJob, HomeJobEventKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -634,6 +634,14 @@ pub enum Event {
     HomeFiles {
         message: String,
         files: Vec<HomeFile>,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
+    /// The alarms and timers an ask is about (the answer to `home_ask`).
+    /// `message` is what to say with them, perhaps nothing.
+    HomeClock {
+        message: String,
+        rows: Vec<HomeClockRow>,
         #[ts(as = "Option<WhereTs>")]
         place: Option<Where>,
     },

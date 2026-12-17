@@ -23,8 +23,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
 
-use crate::event::MediaAction;
-use crate::home::{HomeConflict, HomeJobAct, HomeJobSpec, HomeOpenWith};
+use crate::event::{MediaAction, RingKind};
+use crate::home::{HomeClockAct, HomeConflict, HomeJobAct, HomeJobSpec, HomeOpenWith};
 use crate::surface::Namespace;
 
 /// One request from a surface: `{"id": 1, "body": {"call": "...", "args": {...}}}`.
@@ -150,7 +150,7 @@ pub enum Call {
     /// "Clear conversation": deletes the saved thread.
     HomeThreadClear,
     /// Asks the assistant from the composer. The answer comes as events
-    /// (`agent_card`, `home_files`), not as the reply.
+    /// (`agent_card`, `home_files`, `home_clock`), not as the reply.
     HomeAsk {
         text: String,
     },
@@ -159,6 +159,16 @@ pub enum Call {
     HomeOpenFile {
         token: String,
         with: HomeOpenWith,
+    },
+    /// A button on the row of an alarm or a timer. A row can be old and its
+    /// number another one's by now, so nothing is turned off that isn't
+    /// called `title` any more. The reply says whether there is still such a
+    /// one.
+    HomeClockAct {
+        id: u32,
+        kind: RingKind,
+        title: String,
+        act: HomeClockAct,
     },
     /// The standing jobs, as `Event::HomeJobs` (also the reply).
     HomeJobs,
@@ -835,6 +845,7 @@ impl Call {
             | Call::HomeThreadClear
             | Call::HomeAsk { .. }
             | Call::HomeOpenFile { .. }
+            | Call::HomeClockAct { .. }
             | Call::HomeJobs
             | Call::HomeJobCreate { .. }
             | Call::HomeJobAct { .. }

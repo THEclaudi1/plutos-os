@@ -9,6 +9,7 @@
 //!   of; files in it are tokens ([`pikko_shell_core::home`]);
 //! - asks that may answer with files (`home_ask`), each file a token;
 //! - opening a file card's file in the default app, Files or a terminal;
+//! - alarms and timers as rows (`home_clock`), and the two buttons on them;
 //! - the standing jobs: agentd's list and events, forwarded to the page and
 //!   counted for the menu bar's "N jobs running";
 //! - the side panel layout while an app opened from a card is in front.
@@ -21,13 +22,15 @@ use std::rc::Rc;
 
 use gtk4::glib;
 use pikko_bridge::{
-    AgentCard, Call, Event, HomeAssistantMode, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
-    HomeOpenWith, Surface,
+    AgentCard, Call, Event, HomeAssistantMode, HomeClockAct, HomeJob, HomeJobAct, HomeJobEventKind,
+    HomeJobSpec, HomeOpenWith, RingKind, Surface,
 };
 use pikko_ipc::{Request, Response};
+use pikko_ringer::client as ringer;
 use pikko_shell_core::agent::{AgentDown, AgentSignal};
+use pikko_shell_core::dock::{MAX_CARD_MESSAGE, card_text};
 use pikko_shell_core::home::{
-    ThreadStore, clean_text, home_file, home_job, home_review, jobs_running,
+    ThreadStore, clean_text, home_clock, home_file, home_job, home_review, jobs_running,
 };
 use serde_json::{Value, json};
 
@@ -302,14 +305,15 @@ impl Host {
         self.emit_to_window(window, &self.jobs_count(running, waiting));
     }
 
-    /// "Thinking…", then the answer: a card, or files. The same one-answer
-    /// rule as the dock's ask (a newer ask replaces an older one).
+    /// "Thinking…", then the answer: a card, files, or alarms and timers. The
+    /// same one-answer rule as the dock's ask (a newer ask replaces an older
+    /// one), but an alarm that is set is always shown.
     pub(super) async fn home_ask(self: Rc<Self>, text: String) {
         let seq = self.dock_agent.borrow_mut().begin();
         self.show_card(AgentCard::Working { place: None });
         let weak = Rc::downgrade(&self);
         let job = self.assistant.borrow().as_ref().map(|a| {
-            a.ask_files(text, move |place| {
+            a.ask_home(text, move |place| {
                 if let Some(host) = weak.upgrade()
                     && host.dock_agent.borrow().show_working(seq)
                 {
@@ -321,6 +325,30 @@ impl Host {
             Some(job) => job.await,
             None => Err(AgentDown),
         };
+        // For an answer that is shown here: the dock agent counts it as the
+        // ask's.
+        let shown_here = |place| {
+            Ok(Response::Done {
+                message: String::new(),
+                place,
+                change_id: None,
+                result: None,
+            })
+        };
+        if let Ok(Response::ClockRows {
+            message,
+            rows,
+            place,
+        }) = &r
+        {
+            let _ = self.dock_agent.borrow_mut().finish(seq, shown_here(*place));
+            self.emit_home(&Event::HomeClock {
+                message: card_text(message, MAX_CARD_MESSAGE),
+                rows: home_clock(rows),
+                place: *place,
+            });
+            return;
+        }
         if let Ok(Response::FileResults {
             message,
             files,
@@ -336,16 +364,7 @@ impl Host {
                         .map(|f| home_file(f, &mut tokens))
                         .collect::<Vec<_>>()
                 };
-                // The answer is shown: the dock agent counts it as the ask's.
-                let _ = self.dock_agent.borrow_mut().finish(
-                    seq,
-                    Ok(Response::Done {
-                        message: String::new(),
-                        place: *place,
-                        change_id: None,
-                        result: None,
-                    }),
-                );
+                let _ = self.dock_agent.borrow_mut().finish(seq, shown_here(*place));
                 self.emit_home(&Event::HomeFiles {
                     message: clean_text(message),
                     files: shown,
@@ -395,6 +414,29 @@ impl Host {
                 }),
         };
         r.map(|()| json!(true))
+    }
+
+    /// "Change" opens Clock, at the alarm of that row. "Turn off" goes to the
+    /// ringer, which has the words when it can't; the reply says whether
+    /// there still was one to turn off.
+    async fn home_clock_act(
+        id: u32,
+        kind: RingKind,
+        title: &str,
+        act: HomeClockAct,
+    ) -> Result<Value, String> {
+        match act {
+            HomeClockAct::Change => {
+                let alarm = (kind == RingKind::Alarm).then_some(id);
+                let opened = apps::open_clock(alarm).await;
+                opened.map_err(|e| e.words().to_owned())?;
+                Ok(json!(true))
+            }
+            HomeClockAct::TurnOff => {
+                let there = ringer::turn_off(kind, id, title).await?;
+                Ok(json!(there))
+            }
+        }
     }
 
     /// Full width or a side panel.
@@ -470,6 +512,12 @@ impl Host {
                 Ok(json!(true))
             }
             Call::HomeOpenFile { token, with } => self.home_open_file(token, with).await,
+            Call::HomeClockAct {
+                id,
+                kind,
+                title,
+                act,
+            } => Self::home_clock_act(id, kind, &title, act).await,
             Call::HomeJobs => {
                 self.home_refresh_jobs();
                 Ok(json!(true))

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
 use pikko_apps_core::clock::keeper::AlarmEdit;
-use pikko_bridge::{Call, RingAnswer, RingingView};
+use pikko_bridge::{Call, RingAnswer, RingKind, RingingView};
 use serde::de::DeserializeOwned;
 use zbus::{connection, fdo};
 
@@ -20,6 +20,8 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 const NOT_TAKEN: &str = "That didn't work. Try again.";
 /// What Clock says when there is no ringer to make a change.
 const NO_ANSWER: &str = "Alarms aren't working right now.";
+/// What a row says whose alarm was changed after it was drawn.
+const CHANGED: &str = "That one was changed. Choose “Change” to see it.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
@@ -32,6 +34,7 @@ const TRIES: u32 = 5;
     default_path = "/org/pikkoos/Ringer1"
 )]
 pub trait Ringer {
+    fn state(&self) -> zbus::Result<String>;
     fn say(&self, said: &str) -> zbus::Result<u32>;
     fn set_alarm(&self, edit: &str) -> zbus::Result<u32>;
     fn switch_alarm(&self, id: u32, on: bool) -> zbus::Result<()>;
@@ -170,6 +173,41 @@ pub async fn stop_timer(id: u32) -> Result<(), String> {
     change(async |r| r.stop_timer(id).await).await
 }
 
+/// Switches off the alarm, or stops the timer, that a row shows as `title` ("7:00", "10 minute
+/// timer"). The row can be old and its number another one's by now, so this looks first. False when
+/// there is no such one any more.
+pub async fn turn_off(kind: RingKind, id: u32, title: &str) -> Result<bool, String> {
+    let state = change(async |r| r.state().await).await?;
+    let state: State = serde_json::from_str(&state).map_err(|e| {
+        eprintln!("the ringer's state can't be read: {e}");
+        NO_ANSWER.to_owned()
+    })?;
+    match title_now(&state, kind, id) {
+        None => return Ok(false),
+        Some(now) if now != title => return Err(CHANGED.to_owned()),
+        Some(_) => {}
+    }
+    match kind {
+        RingKind::Alarm => switch_alarm(id, false).await?,
+        RingKind::Timer => stop_timer(id).await?,
+    }
+    Ok(true)
+}
+
+/// What the row of this alarm or timer says now.
+fn title_now(state: &State, kind: RingKind, id: u32) -> Option<&str> {
+    match kind {
+        RingKind::Alarm => {
+            let alarm = state.alarms.iter().find(|a| a.id == id)?;
+            Some(&alarm.time)
+        }
+        RingKind::Timer => {
+            let timer = state.timers.iter().find(|t| t.id == id)?;
+            Some(&timer.label)
+        }
+    }
+}
+
 /// Undo, for the alarm or timer that was deleted last.
 pub async fn put_back(id: u32) -> Result<(), String> {
     change(async |r| r.put_back(id).await).await
@@ -291,5 +329,23 @@ async fn ask<T: Said>(ringer: &RingerProxy<'_>) -> zbus::Result<Option<T>> {
         }
         // Nothing else runs on this thread.
         thread::sleep(SOON);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_row_is_known_by_its_number_its_kind_and_its_title() {
+        let state = include_str!("../../../core/pikko-agent/tests/data/ringer/state.json");
+        let state: State = serde_json::from_str(state).expect("a state");
+        let now = |kind, id| title_now(&state, kind, id);
+        assert_eq!(now(RingKind::Alarm, 3), Some("7:00"));
+        assert_eq!(now(RingKind::Alarm, 5), Some("9:30"));
+        assert_eq!(now(RingKind::Timer, 6), Some("10 minute timer"));
+        assert_eq!(now(RingKind::Timer, 3), None);
+        assert_eq!(now(RingKind::Alarm, 6), None);
+        assert_eq!(now(RingKind::Alarm, 99), None);
     }
 }

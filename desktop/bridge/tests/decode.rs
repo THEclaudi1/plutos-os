@@ -3205,8 +3205,8 @@ fn the_background_event_has_the_documented_shape() {
 mod home {
     use super::*;
     use pikko_bridge::{
-        HomeDay, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec, HomeJobState, HomeOpenWith,
-        HomeSchedule, HomeScope,
+        HomeClockAct, HomeClockRow, HomeDay, HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec,
+        HomeJobState, HomeOpenWith, HomeSchedule, HomeScope,
     };
 
     fn msg(call: serde_json::Value) -> String {
@@ -3221,6 +3221,7 @@ mod home {
             serde_json::json!({"call":"home_thread_clear"}),
             serde_json::json!({"call":"home_ask","args":{"text":"hi"}}),
             serde_json::json!({"call":"home_open_file","args":{"token":"f1","with":"default"}}),
+            serde_json::json!({"call":"home_clock_act","args":{"id":3,"kind":"alarm","title":"7:00","act":"turn_off"}}),
             serde_json::json!({"call":"home_jobs"}),
             serde_json::json!({"call":"home_job_act","args":{"id":Uuid::nil(),"act":"run_now"}}),
             serde_json::json!({"call":"home_side_panel","args":{"on":true}}),
@@ -3271,6 +3272,61 @@ mod home {
             "asks_first":[],"never":[],"command":"rm -rf ~"}}}));
         assert_eq!(decode(Surface::Home, &bad), Err(BridgeError::Malformed));
         let _ = (HomeJobAct::Pause, HomeOpenWith::Files);
+    }
+
+    #[test]
+    fn an_alarm_is_changed_or_turned_off_and_nothing_else() {
+        let act = |args: serde_json::Value| {
+            let raw = msg(serde_json::json!({ "call": "home_clock_act", "args": args }));
+            decode(Surface::Home, &raw).map(|e| e.body)
+        };
+        for (word, means) in [
+            ("change", HomeClockAct::Change),
+            ("turn_off", HomeClockAct::TurnOff),
+        ] {
+            let args =
+                serde_json::json!({"id":3,"kind":"timer","title":"10 minute timer","act":word});
+            let call = Call::HomeClockAct {
+                id: 3,
+                kind: RingKind::Timer,
+                title: "10 minute timer".into(),
+                act: means,
+            };
+            assert_eq!(act(args), Ok(call));
+        }
+        for bad in [
+            serde_json::json!({"id":3,"kind":"alarm","title":"7:00","act":"delete"}),
+            serde_json::json!({"id":3,"kind":"file","title":"7:00","act":"change"}),
+            serde_json::json!({"id":"3","kind":"alarm","title":"7:00","act":"change"}),
+            serde_json::json!({"id":-1,"kind":"alarm","title":"7:00","act":"change"}),
+            serde_json::json!({"id":3,"kind":"alarm","act":"turn_off"}),
+            serde_json::json!({"id":3,"kind":"alarm","title":"7:00","act":"change","args":["--x"]}),
+        ] {
+            assert_eq!(act(bad.clone()), Err(BridgeError::Malformed), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_alarms_in_an_answer_have_the_documented_shape() {
+        let ev = Event::HomeClock {
+            message: "Next alarm in 9 hours 12 minutes.".into(),
+            rows: vec![HomeClockRow {
+                id: 3,
+                kind: RingKind::Alarm,
+                title: "7:00".into(),
+                when: "Weekdays".into(),
+                on: true,
+                name: None,
+            }],
+            place: Some(pikko_ipc::Where::Device),
+        };
+        assert_eq!(
+            serde_json::to_value(ev).unwrap(),
+            serde_json::json!({"event":"home_clock","data":{
+                "message":"Next alarm in 9 hours 12 minutes.",
+                "rows":[{"id":3,"kind":"alarm","title":"7:00","when":"Weekdays","on":true,"name":null}],
+                "place":"device"}})
+        );
     }
 
     #[test]

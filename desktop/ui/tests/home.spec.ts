@@ -1,9 +1,12 @@
 // The conversation home (surface `home`): the rail of jobs, the thread, the
 // composer and each card. Goldens are of the real page at 1440x900.
+import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
+import type { HomeClockRow } from "../src/gen/HomeClockRow";
 import type { HomeJob } from "../src/gen/HomeJob";
+import { draftFrom } from "../src/surfaces/home/model";
 import { calls, clearCalls, emit, mount } from "./harness";
 
 const AP = "6f1c2b9e-3d4a-4f5b-8c7d-9e0f1a2b3c4d";
@@ -365,6 +368,136 @@ test("a populated home has no accessibility violations", async ({ page }) => {
   await expect(page.getByText("Physics revision plan.xlsx")).toBeVisible();
   const r = await new AxeBuilder({ page }).analyze();
   expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+});
+
+// ------------------------------------------------------------ alarms and timers
+
+const ALARM: HomeClockRow = { id: 3, kind: "alarm", title: "7:00", when: "Weekdays", on: true, name: null };
+const TIMER: HomeClockRow = { id: 6, kind: "timer", title: "10 minute timer", when: "Ready at 8:14", on: true, name: "rice" };
+const NEXT = "Next alarm in 1 day 22 hours. Keep the lid open.";
+
+const clockSays = (message: string, ...rows: HomeClockRow[]): Event => ({
+  event: "home_clock",
+  data: { message, rows, place: "device" },
+});
+const clockRow = (page: Page, title: string) => page.getByRole("list", { name: "Alarms and timers" }).getByRole("listitem").filter({ hasText: title });
+const acts = async (page: Page) => (await calls(page)).filter((c) => c.call === "home_clock_act" || c.call === "home_side_panel");
+
+async function say(page: Page, said: string) {
+  await page.getByPlaceholder(/Ask Plutos/).fill(said);
+  await page.keyboard.press("Enter");
+}
+
+test("an alarm, a timer and the list of them are rows in the conversation", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT, { event: "home_jobs", data: { jobs: [] } }]);
+  await say(page, "wake me at 7 every weekday");
+  await emit(page, { event: "agent_card", data: { kind: "working", place: null } });
+  await expect(page.getByText("Thinking…")).toBeVisible();
+  await emit(page, clockSays(NEXT, ALARM));
+  await expect(page.getByText("Thinking…")).toHaveCount(0);
+  await say(page, "set a timer for 10 minutes for rice");
+  await emit(page, clockSays("", TIMER));
+  await say(page, "what alarms do I have?");
+  await emit(
+    page,
+    clockSays(
+      NEXT,
+      ALARM,
+      { ...ALARM, id: 4, title: "8:30", when: "Saturday and Sunday", name: "Market" },
+      { ...ALARM, id: 5, title: "9:30", when: "Once", on: false },
+    ),
+  );
+  expect((await calls(page)).filter((c) => c.call === "home_ask")).toHaveLength(3); // and none is a job
+  await expect(page.locator(".clock-title")).toHaveText(["7:00, Weekdays", "10 minute timer", "7:00, Weekdays", "8:30, Saturday and Sunday", "9:30, Once"]);
+  await expect(page.locator(".clock-text .quiet")).toHaveText([NEXT, "rice. Ready at 8:14", "Market"]);
+  await expect(page.locator(".said")).toHaveText([NEXT]);
+  await expect(clockRow(page, "9:30").getByRole("button")).toHaveText(["Change"]);
+  await expect(page).toHaveScreenshot("home-clock.png");
+  const r = await new AxeBuilder({ page }).analyze();
+  expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target).join(" ")}`)).toEqual([]);
+  // "Change" opens Clock beside the conversation, which is narrow then.
+  await emit(page, { event: "home_layout", data: { panel: true } });
+  await page.setViewportSize({ width: 380, height: 900 });
+  await expect(page).toHaveScreenshot("home-clock-panel.png");
+});
+
+test("Change opens an alarm in Clock, and Turn off says when it is off", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT, clockSays(NEXT, ALARM), clockSays("", TIMER)]);
+  await page.getByRole("button", { name: "Change 7:00, Weekdays" }).click();
+  await expect.poll(() => acts(page)).toEqual([
+    { call: "home_clock_act", args: { id: 3, kind: "alarm", title: "7:00", act: "change" } },
+    { call: "home_side_panel", args: { on: true } },
+  ]);
+  await clearCalls(page);
+
+  // With keys only. What is pressed goes, so the keyboard goes on beside it.
+  await page.getByRole("button", { name: "Turn off 7:00, Weekdays" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(clockRow(page, "7:00").locator(".clock-acts")).toHaveText("OffChange");
+  await expect(page.getByRole("button", { name: "Change 7:00, Weekdays" })).toBeFocused();
+  await page.getByRole("button", { name: "Turn off 10 minute timer" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(clockRow(page, "10 minute timer").locator(".clock-acts")).toHaveText("Stopped");
+  await expect(page.getByPlaceholder(/Ask Plutos/)).toBeFocused();
+  expect(await acts(page)).toEqual([
+    { call: "home_clock_act", args: { id: 3, kind: "alarm", title: "7:00", act: "turn_off" } },
+    { call: "home_clock_act", args: { id: 6, kind: "timer", title: "10 minute timer", act: "turn_off" } },
+  ]);
+  // It is kept like that.
+  expect(JSON.stringify(await saved(page))).toContain('"title":"7:00","when":"Weekdays","on":false');
+});
+
+test("a row says when there is no such alarm any more, or why it can't be turned off", async ({ page }) => {
+  const answers = (reply: unknown) =>
+    page.evaluate((r) => {
+      window.__mockBridge!.replies.home_clock_act = r as never;
+    }, reply);
+  await mount(page, "home", [ASSISTANT, clockSays(NEXT, ALARM, TIMER)]);
+  const row = clockRow(page, "7:00");
+  const off = page.getByRole("button", { name: "Turn off 7:00, Weekdays" });
+
+  await answers({ err: "Alarms aren't working right now." });
+  await off.click();
+  await expect(page.getByLabel("Notice")).toHaveText("Alarms aren't working right now.");
+  await expect(row.getByRole("button")).toHaveText(["Change", "Turn off"]);
+
+  await clearCalls(page);
+  await answers({ ok: false, delayMs: 200 });
+  await off.dblclick();
+  await expect(row.locator(".clock-acts")).toHaveText("Not there any more");
+  expect(await acts(page)).toHaveLength(1);
+  await expect(clockRow(page, "10 minute timer").getByRole("button")).toHaveText(["Change", "Turn off"]);
+});
+
+test("an alarm that was set is shown while the next thing is being asked", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT], { replies: { home_ask: { delayMs: 60_000 } } });
+  await say(page, "wake me at 7");
+  await say(page, "find my physics notes");
+  await emit(page, clockSays(NEXT, ALARM));
+  await expect(clockRow(page, "7:00")).toBeVisible();
+  await expect(page.getByText("Thinking…")).toBeVisible();
+});
+
+test("rows come back with the conversation, and a name stays text", async ({ page }) => {
+  const name = '<img src=x onerror="window.__pwned = 1"><b>bold</b>';
+  const rows = [{ ...ALARM, on: false, name }, { ...TIMER, gone: true }];
+  await mount(page, "home", [ASSISTANT], { replies: seeded({ v: 1, items: [{ id: "c1", at: 1, kind: "clock", text: "", rows }] }) });
+  await expect(clockRow(page, "7:00").locator("bdi")).toHaveText(name);
+  await expect(page.locator(".clock-acts")).toHaveText(["OffChange", "Not there any more"]);
+  expect(await page.evaluate(() => "__pwned" in window)).toBe(false);
+});
+
+test("asking for an alarm never makes a job, and other things still do", () => {
+  const shared = new URL("../../../core/pikko-agent/tests/data/clock_sentences.json", import.meta.url);
+  const { about, not_for_clock, ...forClock } = JSON.parse(readFileSync(shared, "utf8")) as Record<string, (string | { said: string })[]>;
+  expect(about && not_for_clock).toBeTruthy();
+  for (const s of Object.values(forClock).flat()) {
+    const said = typeof s === "string" ? s : s.said;
+    expect(draftFrom(said), said).toBeNull();
+  }
+  for (const said of ["every weekday at 7, sort my downloads", "remind me every day at 9 to drink water", "Every morning, set up an alarming report"]) {
+    expect(draftFrom(said), said).not.toBeNull();
+  }
 });
 
 test("the menu bar says how many jobs run", async ({ page }) => {
