@@ -109,18 +109,22 @@ pub fn days(days: Days, date: Option<NaiveDate>, today: NaiveDate) -> String {
     }
 }
 
+/// A day in full: "Thursday 17 December".
+pub fn full_date(day: NaiveDate) -> String {
+    let name = DAY_NAMES[day.weekday().num_days_from_monday() as usize];
+    format!("{name} {}", day.format("%-d %B"))
+}
+
 /// A day, seen from `today`.
 pub fn one_day(day: NaiveDate, today: NaiveDate) -> String {
-    let name = DAY_NAMES[day.weekday().num_days_from_monday() as usize];
-    let full = day.format("%-d %B");
     match (day - today).num_days() {
         // One that has rung, and is kept to be switched on again.
         ..0 => "Once".to_owned(),
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
         // From a year on, the day and the month alone would mean an earlier one.
-        _ if today + Months::new(12) <= day => format!("{name} {full} {}", day.year()),
-        _ => format!("{name} {full}"),
+        _ if today + Months::new(12) <= day => format!("{} {}", full_date(day), day.year()),
+        _ => full_date(day),
     }
 }
 
@@ -266,6 +270,8 @@ mod tests {
         ] {
             assert_eq!(days(Days::ONCE, date, today), words);
         }
+        assert_eq!(full_date(today), "Thursday 17 December");
+        assert_eq!(full_date(d(2027, 8, 1)), "Sunday 1 August");
     }
 
     #[test]

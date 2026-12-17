@@ -4,15 +4,21 @@
 //! - this file: what an alarm and a timer are, and when an alarm is due;
 //! - [`keeper`]: what happens when someone looks at the clock, and every change a person can make;
 //! - [`phrases`]: what a typed sentence asks for;
-//! - [`cities`]: the cities of the world clock;
 //! - [`words`]: the sentences that Clock says.
 //!
-//! `pikko-ringer` is the only program that keeps them.
+//! `pikko-ringer` is the only program that keeps them. Clock's window has two things of its own:
+//!
+//! - [`stopwatch`];
+//! - [`cities`] and [`world`]: the world clock;
+//! - [`kept`]: what it keeps of both.
 
 pub mod cities;
 pub mod keeper;
+pub mod kept;
 pub mod phrases;
+pub mod stopwatch;
 pub mod words;
+pub mod world;
 
 use chrono::{
     DateTime, Datelike, Days as Later, LocalResult, NaiveDate, NaiveDateTime, TimeDelta, TimeZone,
