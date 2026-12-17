@@ -1298,6 +1298,30 @@ fn deflate64_comes_out() {
     assert!(got == one.repeat(3), "{} bytes", got.len());
 }
 
+/// The library that unpacks it is a small one: whatever it is given, it has to
+/// come back with an answer.
+#[test]
+fn damaged_deflate64_leaves_nothing() {
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/zips");
+    let whole = fs::read(data.join("deflate64.zip")).unwrap();
+    let mut dice = Dice(20_261_218);
+    let mut refused = 0;
+    for round in 0..600 {
+        let mut zip = whole.clone();
+        for _ in 0..=dice.below(4) {
+            let at = dice.below(zip.len());
+            zip[at] = dice.below(256) as u8;
+        }
+        let place = Place::new();
+        let mut bytes = Cursor::new(zip);
+        let done = take_from(&mut bytes, "x", &place, &Plain, &mut |_| true);
+        place.others_unchanged();
+        assert_eq!(done.is_err(), place.is_empty(), "{round}");
+        refused += usize::from(done.is_err());
+    }
+    assert!(refused > 400, "{refused}");
+}
+
 /// Numbers that look random and are the same every time.
 struct Dice(u64);
 
