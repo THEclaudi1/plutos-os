@@ -90,6 +90,9 @@ export interface MockApp {
    * refusal as `{ err: "words" }`. A call with none falls through to the
    * Calculator and Notes answers, else null. */
   replies: Record<string, unknown>;
+  /** How long the answer to a call takes to reach the page, by call name
+   * (ms): the host did it at once. */
+  delays: Record<string, number>;
   /** Sheets: the workbook every `sheets_*` call works on, when set. */
   book: MockBook | null;
   /** The files exports made beside their document, by name. */
@@ -241,6 +244,7 @@ const mock: MockApp = {
   grouping: "indian",
   history: [],
   replies: {},
+  delays: {},
   book: null,
   made: [],
   fs: null,
@@ -593,7 +597,7 @@ window.webkit = {
         mock.tabs.push(env.tab);
         try {
           const ok = answerDoc(env.body);
-          const delay = env.body.call === "sheets_window" ? (mock.book?.windowDelayMs ?? 0) : 0;
+          const delay = mock.delays[env.body.call] ?? (env.body.call === "sheets_window" ? (mock.book?.windowDelayMs ?? 0) : 0);
           if (delay > 0) return new Promise((resolve) => setTimeout(() => resolve({ id: env.id, ok, err: null }), delay));
           return Promise.resolve({ id: env.id, ok, err: null });
         } catch (e) {

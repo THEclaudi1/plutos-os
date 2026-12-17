@@ -131,10 +131,15 @@ async function verb(page: Page, tab: number, id: string): Promise<number> {
 
 let nextRequest = 1;
 
-/** Sends an invoke to the tab's editor, as the host does, and waits for its result. */
-async function invoke(page: Page, tab: number, action: number, params: Record<string, string | number | boolean>): Promise<PapPageResult> {
+/** Sends an invoke to the tab's editor, as the host does; returns its request id. */
+async function begin(page: Page, tab: number, action: number, params: Record<string, string | number | boolean>): Promise<number> {
   const requestId = nextRequest++;
   await emitApp(page, { event: "pap_invoke", tab, data: { requestId, action, params, deadlineUnixMs: String(Date.now() + 20_000) } });
+  return requestId;
+}
+
+/** Waits for the result of an invoke. */
+async function answered(page: Page, requestId: number): Promise<PapPageResult> {
   let result: PapPageResult | undefined;
   await expect
     .poll(async () => {
@@ -145,6 +150,11 @@ async function invoke(page: Page, tab: number, action: number, params: Record<st
     }, { timeout: 15_000 })
     .toBe(true);
   return result!;
+}
+
+/** Sends an invoke to the tab's editor, and waits for its result. */
+async function invoke(page: Page, tab: number, action: number, params: Record<string, string | number | boolean>): Promise<PapPageResult> {
+  return answered(page, await begin(page, tab, action, params));
 }
 
 const book = (page: Page) => page.evaluate(() => ({ ...window.__mockApp!.book!.cells }));
@@ -414,6 +424,28 @@ test("a_sheet_token_is_refused_once_another_workbook_is_shown", async ({ page })
   const u = await invoke(page, 0, undo, { token: r.undoToken! });
   expect(u.status).toBe("refused");
   expect(await book(page)).toEqual(before);
+});
+
+test("a_row_insert_that_finds_a_newer_file_says_what_the_student_typed_is_gone", async ({ page }) => {
+  await mount(page);
+  await openBook(page);
+  const insertRow = await verb(page, 0, "sheet.insert_row");
+  // The page's own look has been answered "off", so the next one is the verb's.
+  const looks = async () => (await appCalls(page)).filter((c) => c.call === "sheets_look").length;
+  await expect.poll(looks).toBe(1);
+  await page.evaluate(() => {
+    const m = window.__mockApp!;
+    m.replies.sheets_look = { state: "reloaded", open: true, book: 1, name: "Marks", saved: true, dirty: false, sheets: [{ name: "Sheet1", rows: 4, cols: 2 }] };
+    m.delays.sheets_look = 1500;
+  });
+  const asked = await begin(page, 0, insertRow, { above: 2 });
+  await expect.poll(looks).toBe(2);
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await frame.getByRole("grid").focus();
+  await page.keyboard.type("7");
+  await page.keyboard.press("Enter");
+  expect((await answered(page, asked)).status).toBe("refused");
+  await expect(frame.getByText("What you typed just now wasn't kept.")).toBeVisible();
 });
 
 /** Marks, plus `more`. */
