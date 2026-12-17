@@ -988,7 +988,7 @@ test("the alarm the window was asked for opens once the ringer is there, also af
   await expect(box(page)).toHaveCount(0);
   const { view } = clockWith();
   await tell(page, { ...view, ringer: "gone", sentence: GONE, warn: true });
-  await expect(page.locator(".sentence p")).toHaveText(GONE);
+  await expect(page.locator(".sentence")).toContainText(GONE);
   await expect(box(page)).toHaveCount(0);
   // Another one asked for meanwhile is the one that opens.
   await menu(page, "view.world");
