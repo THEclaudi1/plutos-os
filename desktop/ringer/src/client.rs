@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
 use pikko_bridge::{RingAnswer, RingingView};
-use zbus::{Connection, connection};
+use zbus::connection;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
