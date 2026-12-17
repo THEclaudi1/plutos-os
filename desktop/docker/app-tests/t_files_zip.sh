@@ -239,7 +239,7 @@ done
 
 r="$(zip_call files_zip_extract "$big" false)"
 rig_assert_eq "$(kind "$r")" ask "a zip that grows huge asks first"
-[[ "$(json_get "$r" 'j["ok"]["data"]["message"]')" =~ ^This\ [0-9.]+\ MB\ zip\ holds\ 1\.5\ GB\.\ Extract\ it\ anyway\?$ ]] ||
+[[ "$(json_get "$r" 'j["ok"]["message"]')" =~ ^This\ [0-9.]+\ MB\ zip\ holds\ 1\.5\ GB\.\ Extract\ it\ anyway\?$ ]] ||
   rig_assert_eq "$r" "This … MB zip holds 1.5 GB. Extract it anyway?" "the question"
 rig_assert_eq "$(theirs)$(parts)" "$before" "nothing so far wrote anything"
 
