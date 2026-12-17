@@ -3,7 +3,9 @@
 # workbook and a deck, opened as Files opens them (the first starts Office, the
 # next two join its window), each get a tab whose editor shows what the file
 # holds; nothing is refused (`refused_loads`); and what is then typed and saved
-# with Ctrl+S is in that file, and in no other.
+# with Ctrl+S is in that file, and in no other. Then each is closed with
+# unsaved changes that are given up, and once Office has gone round its tab
+# numbers the same numbers show the files as they are, and save them.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -179,5 +181,53 @@ rig_assert_eq "$(in_file "$DOC")" "Leaves make sugar from light" "the document h
 rig_assert_eq "$(in_file "$BOOK")" "Monsoon|Winter" "the workbook has its own cells"
 rig_assert_eq "$(in_file "$DECK")" "Volcanoes erupt|Magma rises" "the deck has its own slide"
 rig_assert_eq "$(app_json 's["refused_loads"]')" "[]" "nothing was refused"
+
+# ---- each tab is closed, and what was typed since is given up ("Don't save").
+give_up() {
+  local name="$1"
+  rig_type "$2"
+  rig_key Return
+  rig_wait 'app_title | grep -qF "(not saved)"' 20 || fail_seen "$(app_title)" "(not saved)" "$name has unsaved changes"
+  rig_key ctrl+w
+  rig_wait 'on_screen | grep -q "^\*[^:]*button:Save:"' 20 || fail_seen "no question" "Save changes?" "closing $name asks"
+  rig_key Tab
+  rig_key Return
+  rig_wait '! app_title | grep -qF "$name"' 20 || fail_seen "$(app_title)" "another tab" "Don't save closes $name"
+}
+give_up Talk " thrown"
+rig_wait 'has_keys Spreadsheet' 20 || fail_seen "no" "the grid" "the workbook has the keyboard again"
+give_up Rainfall "thrown"
+rig_wait 'has_keys Document' 20 || fail_seen "no" "the document" "the document has the keyboard again"
+give_up Essay " thrown"
+rig_assert_eq "$(app_title)" "Office" "Home shows once every tab is closed"
+
+# ---- round the tab numbers: 24 of them, and three are used.
+for n in $(seq 4 24); do
+  "$APP_BIN" docs >>"$RIG_OUT/app-office.log" 2>&1
+  rig_wait '[ "$(app_title)" = "Untitled - Office" ]' 30 || fail_seen "$(app_title)" "Untitled - Office" "blank document $n opens"
+  for _ in $(seq 1 40); do
+    [ "$(app_title)" != "Office" ] || break
+    rig_key ctrl+w
+    sleep 0.3
+  done
+  rig_assert_eq "$(app_title)" "Office" "blank document $n closes"
+done
+
+# ---- the numbers the first two had: the files as they were saved, and theirs alone.
+open_file "$DOC" "Leaves make sugar from light"
+! shows "thrown" || fail_seen "thrown" "not shown" "the document is the one in its file"
+rig_wait 'has_keys Document' 20 || fail_seen "no" "the document" "the document has the keyboard"
+rig_key ctrl+End
+rig_type " and air"
+save_file "$DOC" "Leaves make sugar from light and air"
+open_file "$BOOK" "Winter"
+! shows "thrown" || fail_seen "thrown" "not shown" "the workbook is the one in its file"
+rig_wait 'has_keys Spreadsheet' 20 || fail_seen "no" "the grid" "the workbook has the keyboard"
+rig_key Down
+rig_key Down
+rig_type "Spring"
+rig_key Return
+save_file "$BOOK" "Monsoon|Winter|Spring"
+rig_assert_eq "$(in_file "$DECK")" "Volcanoes erupt|Magma rises" "the deck has what was saved"
 
 echo "office ok"
