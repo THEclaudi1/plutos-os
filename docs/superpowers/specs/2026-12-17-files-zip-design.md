@@ -11,7 +11,7 @@ Downloads and email attachments often come as zip files, and Files can't open or
 
 **The first version was turned down.** A double-click opened a sheet with a table over a dark window, and the founder said it isn't good. This one has no sheet at all: a double-click gives you the files, and what is inside a zip shows in the side panel. The rules that keep a bad zip from doing harm are the same.
 
-The drawings show Files in the clean look it gets in step 2 of the blue design, which has a design of its own. Until then the same panel, line and words appear in Files as it looks today.
+The drawings show Files as on the founder's canvas "Plutos colour options", page "Every flow" (17 December 2026). It gets that look in step 2 of the blue design, which has a design of its own. Until then the same panel, line and words appear in Files as it looks today.
 
 ## What there is today
 
