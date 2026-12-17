@@ -33,18 +33,21 @@ Those of the other two plans hold here too. And for this part:
 
 ### Task 1: The ringer says what it would do
 
-**Files:** Modify `desktop/ringer/src/service.rs`. Create `core/pikko-agent/tests/data/{ringer_state,ringer_ringing,ringer_read}.json`.
+**Files:** Modify `desktop/ringer/src/service.rs`, `desktop/apps-core/src/clock/{keeper,phrases,words}.rs`. Create `core/pikko-agent/tests/data/ringer/{state,ringing,snoozed,reading}.json`.
 
-**Interfaces, produces:** on the bus `Read(s) -> s`, a `Reading { kind, title, when }` as JSON, for example `{"kind":"alarm","title":"7:00","when":"Weekdays"}`: what `Say` would do, without doing it and without the name. The same errors as `Say`.
+**Interfaces, produces:** on the bus
+- `Read(s) -> s`, a `Reading { alarm, title, when }` as JSON, for example `{"alarm":true,"title":"7:00","when":"Weekdays"}`: what `Say` would do, without doing it and without the name. The same errors as `Say`.
+- `Snoozed() -> s` and `StopSnooze(u)`: "stop the alarm" while it is snoozed. Switching a repeating alarm off would silence its next days too.
+- The sentences also know "for" before a day and "to" before a length: "set an alarm for Monday at 6", "set the timer to 5 minutes".
 
-- [ ] **Step 1: Failing tests.** Each kind of sentence is read and nothing is set by it; a name isn't in it; the errors of `Say`. What `State`, `Ringing` and `Read` say is the same JSON as in the three files, which the assistant's tests read too, so the two sides can't drift apart.
+- [ ] **Step 1: Failing tests.** Each kind of sentence is read and nothing is set by it; a name isn't in it; the errors of `Say`. What the ringer says is the same JSON as in the four files, which the assistant's tests read too, so the two sides can't drift apart.
 - [ ] **Step 2:** Write it. **Step 3:** Commit "The ringer can say what a sentence means without doing it".
 
 ### Task 2: Which sentences are for Clock
 
 **Files:** Create `core/pikko-agent/src/clock/{mod,gate}.rs`, `core/pikko-agent/tests/data/clock_sentences.json`.
 
-**Interfaces, produces:** `gate::asked(text) -> Option<Asked>`; `enum Asked { Set, Stop(What), TurnOff(What), Snooze { ten: bool }, List(Kind) }`.
+**Interfaces, produces:** `gate::asked(text) -> Option<Asked>`; `enum Asked { Set, Stop, StopIt, CancelIt, End { what, off }, Named { what, which }, Snooze { usual }, List(Option<ClockKind>) }`.
 
 - Setting: it begins with "wake me", "set an alarm", "start a timer" and the like, with "remind me to", "in" or "at", or with the thing itself ("10 minute timer"), and what stands behind "alarm" or "timer" belongs to it. A length or a time alone isn't enough here, as it is in Clock.
 - The rest are whole sentences: "stop the alarm", "snooze", "cancel it", "what alarms do I have".
@@ -54,11 +57,12 @@ Those of the other two plans hold here too. And for this part:
 
 ### Task 3: Doing it
 
-**Files:** Create `core/pikko-agent/src/clock/bus.rs`, `core/pikko-agent/src/tools/clock.rs`, `core/pikko-agent/tests/clock.rs`. Modify `service.rs`, `executor.rs`, `tool.rs`, `tier.rs`, `lock.rs`, `asker.rs`, `tests/invoke.rs`, `core/agentd/src/main.rs`.
+**Files:** Create `core/pikko-agent/src/clock/{bus,memory,which}.rs`, `core/pikko-agent/src/tools/clock.rs`, `core/pikko-agent/tests/clock.rs`. Modify `service.rs`, `executor.rs`, `tool.rs`, `tier.rs`, `lock.rs`, `asker.rs`, `tests/invoke.rs`, `core/agentd/src/main.rs`.
 
 **Interfaces, produces:** tools `clock.set {sentence}`, `clock.stop {}` and `clock.cancel {what, which}` for the model; `clock.snooze`, `clock.turn_off` and `clock.list` only for the fixed phrases (`Tool::for_model`). `Tool::own_undo`: a change that is taken back in its own place needs no restore point, so "Asks first" can ask and then do it. `Service::with_clock(Arc<Clock>)`. Hidden in debug builds: `agentd --fake-system --ringer`.
 
-- "It" is what the request before this one set, from the same asker, at most 10 minutes ago; on the lock screen only what was set there.
+- "It" (`memory.rs`) is what the request before this one set, from the same asker, at most 10 minutes ago; on the lock screen only what was set there. Requests that a screen makes by itself don't count as "before this one". Fixed phrases run one after the other, so "cancel it" waits for a slow "set".
+- Which one is meant (`which.rs`) is found by time, length, day or name, and never guessed: with several the answer is "Which one?" and their rows. One that rings or is snoozed is only stopped.
 - The ringer's words are passed on. Missing: "Alarms aren't working right now." An answer that got lost after `Say`: "I can't tell whether that was set. Open Clock to see."
 - [ ] **Step 1: Failing tests** with a pretend ringer: every sentence above, on this computer, from a phone and while locked; missing, slow, and lost in the middle; two at once; a tainted request and safe mode ask first; exactly what the model is sent while alarms have names, and that no name is in the history, the events or the words for a phone.
 - [ ] **Step 2:** Write it. **Step 3:** Commit "The assistant sets alarms and timers, and takes them back".

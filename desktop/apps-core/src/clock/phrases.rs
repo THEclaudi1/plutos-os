@@ -523,9 +523,9 @@ fn is_tomorrow(word: &str) -> bool {
 }
 
 /// "every day", "on Saturdays", "Monday to Friday", "tomorrow", "24 December", with a part of the
-/// day behind it ("tomorrow morning"), and the place after it.
+/// day behind it ("tomorrow morning") or "for" before it, and the place after it.
 fn when(t: Text<'_>, i: usize) -> Option<(When, Option<Part>, usize)> {
-    let (what, j) = on_days(t, i)?;
+    let (what, j) = on_days(t, t.skip(i, &["for"]))?;
     let part = Part::of(t.low(j));
     Some((what, part, j + usize::from(part.is_some())))
 }
@@ -669,7 +669,7 @@ impl Block {
         if empty && beside_the_hour(t, i).is_none() {
             // "A timer of 10 minutes", but not "a third of 10 minutes".
             let j = t.skip(i, &["in", "after", "for"]);
-            let j = if i == 0 { t.skip(j, &["of"]) } else { j };
+            let j = if i == 0 { t.skip(j, &["of", "to"]) } else { j };
             if let Some((seconds, j)) = length(t, j) {
                 self.length = Some(seconds);
                 return Some(t.after(j, "from now").unwrap_or(j));
@@ -1193,6 +1193,44 @@ mod tests {
             ("10 minutes for rice", "600 s, Rice"),
             ("Set a timer for 10 minutes", "600 s"),
             ("wake me at 7", "7:00 next, Wake up"),
+        ]);
+    }
+
+    /// The assistant hands these over, and has no other way to understand them without a network.
+    /// Its own test (`clock::gate` in `core/pikko-agent`) reads the same list.
+    #[test]
+    fn what_the_assistant_hands_over() {
+        #[derive(serde::Deserialize)]
+        struct Sentences {
+            set: Vec<String>,
+            set_unclear: Vec<String>,
+        }
+        let all: Sentences = serde_json::from_str(include_str!(
+            "../../../../core/pikko-agent/tests/data/clock_sentences.json"
+        ))
+        .expect("the list");
+        assert!(all.set.len() > 30 && !all.set_unclear.is_empty());
+        let mut wrong = Vec::new();
+        for h12 in [false, true] {
+            let clear = |said: &String| short(said, h12) != "?";
+            wrong.extend(all.set.iter().filter(|said| !clear(said)));
+            wrong.extend(all.set_unclear.iter().filter(|said| clear(said)));
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn for_a_day() {
+        all_mean(&[
+            ("set an alarm for tomorrow at 7", "7:00 Fri 18 Dec"),
+            ("set an alarm for monday at 6:30", "6:30 Mon 21 Dec"),
+            ("set an alarm for weekdays at 7", "7:00 MTWTF--"),
+            ("alarm for every day at 6", "6:00 MTWTFSS"),
+            ("alarm for tomorrow morning at 8", "8:00 Fri 18 Dec"),
+            ("8 am for friday prayers", "8:00 Fri 18 Dec, Prayers"),
+            ("set the timer to 10 minutes", "600 s"),
+            ("10 minutes for friday", "?"),
+            ("dinner for 8 for 2 days", "?"),
         ]);
     }
 

@@ -120,6 +120,17 @@ pub struct TimerState {
     pub left_ms: u64,
 }
 
+/// An alarm that will ring again in a few minutes. Without its name: the lock screen's assistant may
+/// ask for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SnoozedAlarm {
+    pub id: u32,
+    /// "7:00", or "7:00 AM".
+    pub title: String,
+    /// "Snoozed until 7:10".
+    pub when: String,
+}
+
 impl Desk {
     /// Reads what was kept in `dir`. `wake` ends the wait after a change.
     pub fn open(dir: PathBuf, wake: Sender<Wake>) -> Desk {
@@ -265,6 +276,17 @@ impl Desk {
         }
     }
 
+    fn snoozed(&self) -> Vec<SnoozedAlarm> {
+        let d = self.lock();
+        let (now, h12) = (now(self.boot), d.machine.h12);
+        let snoozed = d.keeper.snoozed(&now).map(|a| SnoozedAlarm {
+            id: a.id,
+            title: words::time(a.hour, a.minute, h12),
+            when: words::when(a, &now, h12, &Local),
+        });
+        snoozed.collect()
+    }
+
     /// What rings and what was missed. Never with a name.
     fn ringing(&self) -> RingingView {
         let d = self.lock();
@@ -311,6 +333,18 @@ fn now(boot: Uuid) -> Now {
         boot,
         up_ms: up.tv_sec as u64 * 1000 + up.tv_nsec as u64 / 1_000_000,
     }
+}
+
+/// What `said` asks for, or why it isn't clear: in words for the person, and as `InvalidArgs` when
+/// the sentence is for somebody else.
+fn understood(said: &str, now: &Now, h12: bool) -> fdo::Result<Asked> {
+    understand(said, h12, now.wall, &Local).map_err(|why| {
+        let words = why.words().to_owned();
+        match why {
+            NotClear::Unknown => fdo::Error::InvalidArgs(words),
+            NotClear::NoonOrMidnight => fdo::Error::Failed(words),
+        }
+    })
 }
 
 fn json(value: &impl Serialize) -> fdo::Result<String> {
@@ -379,17 +413,30 @@ impl Ringer {
     // is `InvalidArgs`, so the assistant can go on to something else.
     fn say(&self, said: &str) -> fdo::Result<u32> {
         let h12 = self.0.lock().machine.h12;
-        let asked = understand(said, h12, now(self.0.boot).wall, &Local).map_err(|why| {
-            let words = why.words().to_owned();
-            match why {
-                NotClear::Unknown => fdo::Error::InvalidArgs(words),
-                NotClear::NoonOrMidnight => fdo::Error::Failed(words),
-            }
-        })?;
+        let asked = understood(said, &now(self.0.boot), h12)?;
         self.0.change(|k, now| match asked {
             Asked::Alarm(edit) => k.set_alarm(edit, now, &Local),
             Asked::Timer { seconds, name } => k.start_timer(seconds, &name, now),
         })
+    }
+
+    // What `Say` would do with a sentence, a [`words::Reading`] as JSON. Nothing is done, and a name
+    // in the sentence isn't repeated.
+    fn read(&self, said: &str) -> fdo::Result<String> {
+        let h12 = self.0.lock().machine.h12;
+        let now = now(self.0.boot);
+        let asked = understood(said, &now, h12)?;
+        json(&words::reading(&asked, &now, h12, &Local))
+    }
+
+    // The alarms that were snoozed and will ring again, [`SnoozedAlarm`]s as JSON.
+    fn snoozed(&self) -> fdo::Result<String> {
+        json(&self.0.snoozed())
+    }
+
+    // Stop, for an alarm that is snoozed.
+    fn stop_snooze(&self, id: u32) -> fdo::Result<()> {
+        self.0.quieten(|k, now| k.stop_snooze(id, now))
     }
 
     // Plays the chime once, as loud as an alarm gets.
@@ -448,4 +495,127 @@ pub async fn serve(desk: Arc<Desk>) -> zbus::Result<SignalEmitter<'static>> {
         .build()
         .await?;
     SignalEmitter::new(&conn, PATH).map(SignalEmitter::into_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::collections::BTreeSet;
+    use std::sync::mpsc::channel;
+    use std::thread::sleep;
+
+    /// A ringer with nothing in it, without a bus.
+    fn ringer() -> (tempfile::TempDir, Ringer) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let (wake, _) = channel();
+        let desk = Desk::open(dir.path().to_path_buf(), wake);
+        (dir, Ringer(Arc::new(desk)))
+    }
+
+    fn value(json: fdo::Result<String>) -> Value {
+        serde_json::from_str(&json.expect("an answer")).expect("JSON")
+    }
+
+    #[test]
+    fn a_sentence_is_read_without_doing_it() {
+        let (_dir, r) = ringer();
+        let read = |said| value(r.read(said));
+        let weekdays = read("wake me at 7 every weekday for Dr Rao");
+        assert_eq!(weekdays["alarm"], true);
+        assert_eq!(weekdays["title"], "7:00");
+        assert_eq!(weekdays["when"], "Weekdays");
+        assert!(!weekdays.to_string().contains("Rao"));
+        assert_eq!(read("10 minutes for Dr Rao")["title"], "10 minute timer");
+        assert!(r.0.state().alarms.is_empty() && r.0.state().timers.is_empty());
+
+        // It refuses what `Say` refuses, in the same way.
+        r.set_machine(true, false, false);
+        assert_eq!(read("wake me at 7")["title"], "7:00 AM");
+        for said in ["yoga", "wake me at 12", "wake me every other monday at 7"] {
+            let (read, say) = (r.read(said).unwrap_err(), r.say(said).unwrap_err());
+            assert_eq!(read.to_string(), say.to_string(), "{said}");
+            let for_others = matches!(read, fdo::Error::InvalidArgs(_));
+            assert_eq!(for_others, said != "wake me at 12", "{said}");
+            assert_eq!(for_others, matches!(say, fdo::Error::InvalidArgs(_)));
+        }
+    }
+
+    /// The same fields with the same kinds of values. Null may stand for anything.
+    fn same_shape(at: &str, ours: &Value, theirs: &Value) {
+        match (ours, theirs) {
+            (Value::Null, _) | (_, Value::Null) => {}
+            (Value::Object(a), Value::Object(b)) => {
+                let fields = |v: &serde_json::Map<String, Value>| -> BTreeSet<String> {
+                    v.keys().cloned().collect()
+                };
+                assert_eq!(fields(a), fields(b), "the fields of {at}");
+                for (key, value) in a {
+                    same_shape(&format!("{at}.{key}"), value, &b[key]);
+                }
+            }
+            (Value::Array(a), Value::Array(b)) => {
+                assert!(!a.is_empty() && !b.is_empty(), "nothing to compare in {at}");
+                for value in b {
+                    same_shape(at, &a[0], value);
+                }
+            }
+            (a, b) => assert_eq!(
+                std::mem::discriminant(a),
+                std::mem::discriminant(b),
+                "{at}: {a} and {b}"
+            ),
+        }
+    }
+
+    /// The assistant is built apart from this and reads the JSON by itself. Its tests
+    /// (`core/pikko-agent/tests/clock.rs`) use these same files.
+    #[test]
+    fn the_assistant_reads_what_is_said_here() {
+        let file = |text: &str| serde_json::from_str::<Value>(text).expect("JSON");
+        let (_dir, r) = ringer();
+        r.say("wake me at 7 every weekday for Dr Rao").unwrap();
+        let timer = r.start_timer(1, "Rice").unwrap();
+        same_shape(
+            "state",
+            &value(r.state()),
+            &file(include_str!(
+                "../../../core/pikko-agent/tests/data/ringer/state.json"
+            )),
+        );
+        same_shape(
+            "reading",
+            &value(r.read("wake me at 7")),
+            &file(include_str!(
+                "../../../core/pikko-agent/tests/data/ringer/reading.json"
+            )),
+        );
+        let snoozed = SnoozedAlarm {
+            id: 3,
+            title: "7:00".to_owned(),
+            when: "Snoozed until 7:10".to_owned(),
+        };
+        same_shape(
+            "snoozed",
+            &value(json(&[snoozed])),
+            &file(include_str!(
+                "../../../core/pikko-agent/tests/data/ringer/snoozed.json"
+            )),
+        );
+        assert_eq!(value(r.snoozed()), Value::Array(vec![]));
+
+        sleep(Duration::from_millis(1100));
+        assert!(r.0.look().changed);
+        let ringing = value(r.ringing());
+        let theirs = file(include_str!(
+            "../../../core/pikko-agent/tests/data/ringer/ringing.json"
+        ));
+        same_shape("rings", &ringing["rings"], &theirs["rings"]);
+        assert_eq!(ringing["rings"][0]["kind"], "timer");
+        assert_eq!(theirs["rings"][0]["kind"], "alarm");
+        r.stop_timer(timer).unwrap();
+        assert_eq!(value(r.ringing())["rings"], Value::Array(vec![]));
+        // Nothing to stop is no error: the card may have been quicker.
+        assert!(r.stop_snooze(99).is_ok());
+    }
 }
