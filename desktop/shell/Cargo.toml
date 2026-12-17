@@ -104,6 +104,7 @@ assets = [
   ["../session/data/units/skip/evolution-addressbook-factory.service.d/pikko-skip.conf", "usr/lib/systemd/user/evolution-addressbook-factory.service.d/", "644"],
   ["../session/data/schemas/org.pikkoos.shell.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/schemas/org.pikkoos.privacy.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
+  ["../session/data/schemas/org.pikkoos.settings.gschema.xml", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/schema-overrides/90_pikko.gschema.override", "usr/share/glib-2.0/schemas/", "644"],
   ["../session/data/fontconfig/52-pikko-rendering.conf", "etc/fonts/conf.d/", "644"],
   ["../session/data/journald/50-pikko.conf", "usr/lib/systemd/journald.conf.d/", "644"],
