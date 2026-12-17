@@ -1,6 +1,6 @@
 # Plutos for Mac: design
 
-Status: waiting for the founder's approval. Nothing is built yet.
+Status: approved by the founder on 17 December 2026. Nothing is built yet.
 Drawings: [screens.png](2026-12-17-plutos-for-mac/screens.png), numbered 1 to 8 below.
 
 ## Why
