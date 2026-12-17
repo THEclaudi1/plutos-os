@@ -337,8 +337,10 @@ function Office({ app }: { app: AppApi }) {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
     arrowing.current = true;
-    change((s) => M.cycle(s, e.key === "ArrowRight" ? 1 : -1));
-    requestAnimationFrame(() => document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus());
+    const next = change((s) => M.cycle(s, e.key === "ArrowRight" ? 1 : -1));
+    // The keyboard moves with the selection now, not at the next frame: a busy
+    // computer can take seconds to draw one, and until then keys would go to the old tab.
+    document.getElementById(`office-tab-${next.active}`)?.focus();
   };
 
   const asking = ask !== null;
