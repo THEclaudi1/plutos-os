@@ -176,12 +176,15 @@ test("a name is text, however odd, and a long one is all there", async ({ page }
     await emit(page, ringing([{ ...BANK, name }]));
     const cut = await card(page).evaluate((c) => {
       const box = c.getBoundingClientRect();
-      return Array.from(c.querySelectorAll("*")).some((el) => {
-        const r = el.getBoundingClientRect();
-        return r.left < box.left || r.right > box.right || el.scrollWidth > el.clientWidth + 1;
-      });
+      return Array.from(c.querySelectorAll("*"))
+        .filter((el) => el.getClientRects().length > 0)
+        .filter((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left < box.left || r.right > box.right || el.scrollWidth > el.clientWidth + 1;
+        })
+        .map((el) => `${el.tagName} ${el.className} ${el.scrollWidth} in ${el.clientWidth}`);
     });
-    expect(cut).toBe(false);
+    expect(cut).toEqual([]);
   }
 });
 

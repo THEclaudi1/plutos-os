@@ -30,8 +30,6 @@ use crate::surfaces::{menubar, ringing};
 
 /// An answer from anywhere but the card.
 const NOT_THE_CARD: &str = "Nothing rings there.";
-/// The ringer didn't take an answer.
-const NOT_ANSWERED: &str = "That didn't work. Try again.";
 
 #[derive(Default)]
 pub struct RingState {
@@ -251,14 +249,7 @@ impl Host {
         if card.is_none() || card.as_ref() != window {
             return Err(NOT_THE_CARD.to_owned());
         }
-        let taken = match call {
-            Call::RingerAnswer { id, answer } => client::answer(id, answer).await,
-            Call::RingerDismiss { ids } => client::dismiss(&ids).await,
-            _ => return Err(NOT_THE_CARD.to_owned()),
-        };
-        taken.map(|()| json!(true)).map_err(|e| {
-            eprintln!("pikko-shell: the ringer didn't take an answer: {e}");
-            NOT_ANSWERED.to_owned()
-        })
+        client::take("pikko-shell", call).await?;
+        Ok(json!(true))
     }
 }

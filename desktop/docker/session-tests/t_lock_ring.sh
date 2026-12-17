@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Session test: the lock screen while something rings
+# (docs/superpowers/specs/2026-12-17-clock-design.md), with the real pikko-ringer. Its sound is the
+# rig's stand-ins.
+#   desktop/docker/rig-run.sh desktop/docker/session-tests/run.sh t_lock_ring
+# - The screen turns blue. The page says what it is and when, and never its name.
+# - The password field keeps the keyboard. Tab reaches Stop, Enter stops it, and the keyboard is
+#   back in the password field.
+# - What was missed is a quiet card, and the screen stays dark.
+# - A ringer that dies takes nothing with it, and what rings is back with the next one.
+# - The password works while it rings, and what rings goes on after it.
+# rig_wait takes its command in single quotes on purpose; it is eval'd later.
+# shellcheck disable=SC2016
+# shellcheck source-path=SCRIPTDIR
+set -uo pipefail
+cd "$(dirname "$0")/../../.." || exit 2
+# shellcheck source=../rig/rig.sh
+. desktop/docker/rig/rig.sh
+# shellcheck source=../rig/ringer.sh
+. desktop/docker/rig/ringer.sh
+# shellcheck source=shell.sh
+. desktop/docker/session-tests/shell.sh
+# shellcheck source=lock.sh
+. desktop/docker/session-tests/lock.sh
+trap rig_down EXIT
+
+INK="#16141A"
+BLUE="#1F4FC4"
+
+lock_build || exit 1
+ringer_build || exit 1
+lock_passphrase
+rm -f /etc/pikko-test/slow
+lock_rig_up
+rm -f "$RIG_OUT"/wpctl.* "$RIG_OUT"/pw-play.*
+ringer_start
+lock_start
+lock_wait_covered
+
+page_says() { [[ "$(lock_json 's["dom_text"]')" == *"$1"* ]]; }
+ground_is() { rig_shot ground && [ "$(rig_pixel ground 5 5)" = "$1" ]; }
+expect_ground() { # COLOUR WHAT
+  rig_wait "ground_is '$1'" 10 || {
+    cat "$LOCK_LOG" >&2
+    rig_assert_eq "$(rig_pixel ground 5 5)" "$1" "$2"
+  }
+}
+expect_page() { # TEXT WHAT
+  rig_wait "page_says $(printf %q "$1")" 10 || rig_assert_eq "$(lock_json 's["dom_text"]')" "$1" "$2"
+}
+expect_password() { # WHAT
+  rig_wait '[ "$(lock_atspi focused)" = yes ]' 5 || rig_assert_eq "the keyboard is elsewhere" "in the password field" "$1"
+}
+
+expect_ground "$INK" "a quiet lock screen is dark"
+expect_password "the keyboard to begin with"
+
+# --- a timer with a name
+tell StartTimer 1 Rice
+expect_ground "$BLUE" "the screen turns blue"
+expect_page "1 second timer" "what rings"
+rig_assert_eq "$(page_says Rice && echo shown || echo hidden)" hidden "its name"
+rig_assert_eq "$(page_says "Ask without unlocking" && echo shown || echo hidden)" hidden "the line about asking"
+expect_password "the keyboard stays in the password field"
+rig_shot lock-ringing
+
+# --- with keys only
+sleep 1
+rig_key Tab
+rig_wait '[ "$(lock_atspi focused)" = no ]' 5 || rig_assert_eq "in the password field" "on Stop" "Tab"
+rig_key Return
+rig_wait '[ "$(ringing)" = 0 ]' 5 || {
+  rig_shot lock-tab
+  rig_assert_eq "$(ringing) ring(s)" "0" "Tab, then Enter, stops it"
+}
+expect_ground "$INK" "answered, it is dark again"
+expect_password "the keyboard is back in the password field"
+
+# --- missed
+ringer_end TERM
+printf 'nonsense' >"$XDG_DATA_HOME/pikko/clock/clock.json"
+ringer_start
+expect_page "Your alarms couldn't be read. Please set them again." "the quiet card"
+expect_ground "$INK" "nothing rings, so it stays dark"
+rig_shot lock-missed
+sleep 1
+rig_key Tab
+rig_wait '[ "$(lock_atspi focused)" = no ]' 5 || rig_assert_eq "in the password field" "on OK" "Tab"
+rig_key Return
+rig_wait '[ "$(missed)" = "[]" ]' 5 || rig_assert_eq "$(missed)" "[]" "Tab, then Enter, is OK"
+rig_wait '! page_says "Your alarms"' 10 || rig_assert_eq "$(lock_json 's["dom_text"]')" "no card" "OK closes it"
+
+# --- a ringer that dies
+tell StartTimer 1 Rice
+expect_ground "$BLUE" "another timer"
+ringer_end KILL
+expect_ground "$INK" "nobody rings"
+ringer_start
+expect_ground "$BLUE" "the next ringer rings on"
+
+# --- the password works meanwhile
+lock_type_and_enter "$PASSPHRASE"
+lock_wait_exit 20
+rig_assert_eq "$?" 0 "the password unlocks while it rings"
+rig_assert_eq "$(ringing)" 1 "and it rings on"
+echo "lock_ring ok"

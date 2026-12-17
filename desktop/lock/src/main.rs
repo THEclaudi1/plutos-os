@@ -4,6 +4,7 @@
 //! (a signal, a crash) is non-zero and leaves the screen covered.
 
 mod dbus;
+mod ring;
 mod session;
 #[cfg(feature = "test-hooks")]
 mod test_hooks;
@@ -26,9 +27,10 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_session_lock::Instance;
 use pikko_auth::{AuthOutcome, Authenticator, PamAuth};
-use pikko_bridge::{Call, Event, LockAuthState, LockCard, NativeSlot, Rect, Surface};
+use pikko_bridge::{Call, Event, LockAuthState, LockCard, NativeSlot, Rect, RingingView, Surface};
 use pikko_lock::{ask, shellinfo, since, slept};
 use pikko_login::session::{SessionRef, own_session, set_locked_hint};
+use pikko_ringer::client;
 use pikko_shell_core::agent::AgentClient;
 use pikko_signin_core::slept::held_text;
 use pikko_web_host::password::PasswordField;
@@ -85,6 +87,8 @@ pub struct Lock {
     refreshing: Cell<bool>,
     /// The newest answer to an ask, for a window made later.
     last_reply: RefCell<Option<LockCard>>,
+    /// What rings now, for a window made later.
+    ringing: RefCell<RingingView>,
     /// Every card sent for an ask (test hooks only).
     #[cfg(feature = "test-hooks")]
     pub replies: RefCell<Vec<LockCard>>,
@@ -141,6 +145,11 @@ impl Lock {
             *lock.last_view.borrow_mut() = Some(ev);
             lock.refreshing.set(false);
         });
+    }
+
+    fn show_ringing(&self, view: RingingView) {
+        self.ringing.replace(view.clone());
+        self.emit_all(&Event::Ringing(view));
     }
 
     fn show_reply(&self, card: LockCard) {
@@ -321,6 +330,7 @@ impl Lock {
             if let Some(card) = lock.last_reply.borrow().clone() {
                 view::emit(v, &Event::LockReply(card));
             }
+            view::emit(v, &Event::Ringing(lock.ringing.borrow().clone()));
             lock.refresh_view();
             let lock2 = lock.clone();
             v.call_async_javascript_function(
@@ -492,6 +502,10 @@ fn make_handler(field: PasswordField, slots: NativeSlots, lock: Weak<Lock>) -> H
                     }
                     Ok(json!(true))
                 }
+                call @ (Call::RingerAnswer { .. } | Call::RingerDismiss { .. }) => {
+                    client::take("pikko-lock", call).await?;
+                    Ok(json!(true))
+                }
                 // The lock screen never closes itself: only a correct password ends it.
                 _ => Err("Not available on the lock screen.".into()),
             }
@@ -584,6 +598,7 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
         last_view: RefCell::default(),
         refreshing: Cell::new(false),
         last_reply: RefCell::default(),
+        ringing: RefCell::default(),
         #[cfg(feature = "test-hooks")]
         replies: RefCell::default(),
         #[cfg(feature = "test-hooks")]
@@ -698,6 +713,7 @@ fn start(app: &gtk4::Application, exit: Rc<Cell<u8>>) -> Option<Rc<Lock>> {
 
     // The clock and cards are read again at the top of every minute.
     schedule_views(Rc::downgrade(&lock));
+    ring::follow(Rc::downgrade(&lock));
 
     // The lock lives until unlocked or killed.
     std::mem::forget(app.hold());

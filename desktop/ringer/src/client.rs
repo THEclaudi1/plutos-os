@@ -7,10 +7,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
-use pikko_bridge::{RingAnswer, RingingView};
+use pikko_bridge::{Call, RingAnswer, RingingView};
 use zbus::connection;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+/// What a page says when the ringer didn't take its answer.
+const NOT_TAKEN: &str = "That didn't work. Try again.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
@@ -39,8 +41,22 @@ async fn ringer() -> zbus::Result<RingerProxy<'static>> {
     RingerProxy::new(&conn).await
 }
 
+/// Passes on what a page answered: Stop, Snooze, Add a minute or OK. The error is in words for
+/// that page; `who` is for the log.
+pub async fn take(who: &str, call: Call) -> Result<(), &'static str> {
+    let taken = match call {
+        Call::RingerAnswer { id, answer: how } => answer(id, how).await,
+        Call::RingerDismiss { ids } => dismiss(&ids).await,
+        _ => return Err(NOT_TAKEN),
+    };
+    taken.map_err(|e| {
+        eprintln!("{who}: the ringer didn't take an answer: {e}");
+        NOT_TAKEN
+    })
+}
+
 /// Stop, Snooze or Add a minute. One that has stopped already is no error.
-pub async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
+async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
     let how = match answer {
         RingAnswer::Stop => "stop",
         RingAnswer::Snooze => "snooze",
@@ -50,7 +66,7 @@ pub async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
 }
 
 /// OK on the quiet card, for the ones it showed.
-pub async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
+async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
     ringer().await?.dismiss(missed).await
 }
 

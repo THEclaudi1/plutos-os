@@ -2342,6 +2342,7 @@ dependencies = [
  "pikko-bridge",
  "pikko-ipc",
  "pikko-login",
+ "pikko-ringer",
  "pikko-shell-core",
  "pikko-signin-core",
  "pikko-web-host",

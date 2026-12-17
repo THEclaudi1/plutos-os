@@ -208,3 +208,119 @@
   translate: -50% 0;
   color: var(--mist);
 }
+
+/* Something rings: the screen is blue, and the planet of the Sunrise wallpaper
+   rises while the sound grows. Stop and Snooze stand where "While you slept"
+   does. What can wait keeps its place, unseen, so nothing moves. */
+.ringing {
+  --focus-ring: 2px solid var(--page);
+  background: var(--brand);
+  color: var(--page);
+}
+.ringing :is(.date, .say, .caps) {
+  color: var(--page);
+}
+.ringing :is(.brand, .ask-box, .reply, .status) {
+  visibility: hidden;
+}
+.ringing .pw-slot {
+  background: none;
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.planet {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+}
+.planet circle {
+  fill: var(--planet);
+}
+.planet path {
+  fill: var(--planet-heart);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .planet g {
+    /* A step moves it one unit, so a slow computer draws it 8 times a second, not 60. */
+    animation: planet-rise 30s steps(240, end); /* motion-exception: as slow as the sound grows */
+  }
+}
+@keyframes planet-rise {
+  from {
+    transform: translateY(240px);
+  }
+}
+
+.ring {
+  align-self: center;
+  width: 340px;
+  margin: 2px 0 auto;
+  display: grid;
+  gap: 4px;
+}
+.ring .btn,
+.missed .btn {
+  border: 0;
+  font-family: inherit;
+  font-weight: var(--fw-semibold);
+  cursor: default;
+}
+.ring .btn {
+  min-height: 48px;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font-size: var(--fs-headline);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+}
+.ring .later:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.ring .stop {
+  min-height: 56px;
+  background: var(--page);
+  color: var(--brand);
+}
+.ring-error {
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-body);
+  line-height: 24px;
+}
+
+/* The quiet card: what was missed, until OK. The screen stays dark. */
+.missed {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 14px 12px 20px;
+  border-radius: 18px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: var(--fs-body);
+  line-height: 22px;
+  letter-spacing: var(--ls-body);
+}
+.missed p {
+  flex: 1;
+  margin: 0;
+  font-weight: var(--fw-medium);
+}
+.missed .more {
+  color: var(--quiet);
+  white-space: nowrap;
+}
+.missed .btn {
+  --focus-ring: 2px solid var(--brand);
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--soft-fill);
+  color: var(--ink);
+  font-size: var(--fs-body);
+}
+.missed .btn:hover {
+  background: var(--hairline);
+}

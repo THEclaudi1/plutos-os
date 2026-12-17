@@ -14,8 +14,7 @@ import { startMotion } from "../../lib/motion";
 import "./ringing.css";
 import { call, on } from "../../lib/bridge";
 import { Button } from "../../lib/components/Button";
-import { ARM_MS, LATER } from "../../lib/ringing";
-import type { Call } from "../../gen/Call";
+import { LATER, useAnswers } from "../../lib/ringing";
 import type { RingingView } from "../../gen/RingingView";
 import type { RingView } from "../../gen/RingView";
 
@@ -27,13 +26,12 @@ const aloud = (r: RingView) => `${[r.label, r.time, r.name].filter(Boolean).join
 
 function Ringing() {
   const [{ rings, missed }, setView] = useState<RingingView>({ rings: [], missed: [] });
-  const [armed, setArmed] = useState(false);
-  const [error, setError] = useState("");
   const cardRef = useRef<HTMLDivElement>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   /** Whether the host gave the card the keyboard. */
   const held = useRef(false);
   const shown = JSON.stringify([rings, missed]);
+  const { armed, error, send } = useAnswers(shown);
   const empty = rings.length + missed.length === 0;
 
   useEffect(() => {
@@ -67,13 +65,9 @@ function Ringing() {
     };
   }, []);
 
+  // The button that had the keyboard went with its row.
   useLayoutEffect(() => {
-    setError("");
-    setArmed(false);
-    const t = window.setTimeout(() => setArmed(true), ARM_MS);
-    // The button that had the keyboard went with its row.
     if (held.current && !cardRef.current?.contains(document.activeElement)) firstRef.current?.focus();
-    return () => window.clearTimeout(t);
   }, [shown]);
 
   // Where the card takes clicks (where it rests, not where its way in has it now), and the height
@@ -91,10 +85,6 @@ function Ringing() {
     return () => sizes.disconnect();
   }, [empty]);
 
-  const send = (c: Call) => {
-    setError("");
-    call(c).catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  };
   const answer = (id: number, how: (typeof LATER)["alarm"]["answer"]) =>
     send({ call: "ringer_answer", args: { id, answer: how } });
 
