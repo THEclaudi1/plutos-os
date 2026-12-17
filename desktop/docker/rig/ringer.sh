@@ -15,6 +15,8 @@
 #   ringing              how many ring
 #   ring_id              the id of the first one
 #   missed               the sentences about those that were missed
+#   laptop_start         a UPower stand-in: a laptop, plugged in, 82% charged, its lid open
+#   laptop_set PROPERTY true|false
 
 RINGER_BIN=""
 RINGER_PID=""
@@ -79,3 +81,30 @@ json() { python3 -c 'import json, sys; v = json.load(sys.stdin); print(eval(sys.
 ringing() { ringer Ringing | json 'len(v["rings"])'; }
 ring_id() { ringer Ringing | json 'v["rings"][0]["id"]'; }
 missed() { ringer Ringing | json '[m["text"] for m in v["missed"]]'; }
+
+laptop_start() {
+  rig_mock_start upower
+  python3 - <<'PY'
+import dbus
+
+up = dbus.SystemBus().get_object("org.freedesktop.UPower", "/org/freedesktop/UPower")
+dbus.Interface(up, "org.freedesktop.DBus.Mock").SetupDisplayDevice(
+    dbus.UInt32(2), dbus.UInt32(2), dbus.Double(82.0), dbus.Double(41.0), dbus.Double(50.0),
+    dbus.Double(5.0), dbus.Int64(3600), dbus.Int64(0), True, "battery-good-symbolic", dbus.UInt32(1),
+)
+PY
+  laptop_set OnBattery false
+  laptop_set LidIsPresent true
+}
+
+laptop_set() {
+  python3 - "$@" <<'PY'
+import sys
+
+import dbus
+
+up = dbus.SystemBus().get_object("org.freedesktop.UPower", "/org/freedesktop/UPower")
+change = {sys.argv[1]: dbus.Boolean(sys.argv[2] == "true", variant_level=1)}
+dbus.Interface(up, "org.freedesktop.DBus.Mock").UpdateProperties("org.freedesktop.UPower", change)
+PY
+}

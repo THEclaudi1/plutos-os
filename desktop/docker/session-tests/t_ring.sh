@@ -39,32 +39,7 @@ export XDG_DATA_HOME="$RIG_RUNTIME/data"
 CLOCK="$XDG_DATA_HOME/pikko/clock"
 rm -f "$RIG_OUT"/wpctl.* "$RIG_OUT"/pw-play.*
 
-# A laptop with its lid open, plugged in.
-rig_mock_start upower
-upower() { # PROPERTY true|false
-  python3 - "$@" <<'PY'
-import sys
-
-import dbus
-
-up = dbus.SystemBus().get_object("org.freedesktop.UPower", "/org/freedesktop/UPower")
-mock = dbus.Interface(up, "org.freedesktop.DBus.Mock")
-change = {sys.argv[1]: dbus.Boolean(sys.argv[2] == "true", variant_level=1)}
-mock.UpdateProperties("org.freedesktop.UPower", change)
-PY
-}
-python3 - <<'PY'
-import dbus
-
-up = dbus.SystemBus().get_object("org.freedesktop.UPower", "/org/freedesktop/UPower")
-dbus.Interface(up, "org.freedesktop.DBus.Mock").SetupDisplayDevice(
-    dbus.UInt32(2), dbus.UInt32(2), dbus.Double(82.0), dbus.Double(41.0), dbus.Double(50.0),
-    dbus.Double(5.0), dbus.Int64(3600), dbus.Int64(0), True, "battery-good-symbolic", dbus.UInt32(1),
-)
-PY
-upower OnBattery false
-upower LidIsPresent true
-
+laptop_start
 ringer_start
 shell_start
 
@@ -219,6 +194,6 @@ rig_wait '! sentence | grep -q lid' 10 || rig_assert_eq "$(sentence)" "nothing a
 gsettings set org.pikkoos.power lid-close-action sleep
 expect_sentence 'lid open\.$' "it sleeps again"
 gsettings set org.gnome.desktop.interface clock-format 12h
-upower OnBattery true
+laptop_set OnBattery true
 expect_sentence '^Plug this computer in, or it may be asleep at [0-9]+:[0-9]{2} [AP]M\.$' "on battery, in 12 hours"
 echo "ring ok"

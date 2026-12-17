@@ -91,3 +91,77 @@ fn lock_fires_once() {
     assert_eq!(m.step(IdleInput::Tick, t + s(61)), vec![]);
     assert_eq!(m.step(IdleInput::Tick, t + s(500)), vec![]);
 }
+
+// When something rings, the screens come on. It never keeps the computer open longer than it
+// would have been: the lock that goes with dark screens covers them first.
+
+#[test]
+fn a_ring_with_the_screens_on_changes_nothing() {
+    let mut m = IdleMachine::new(IdlePolicy::default());
+    let t = Instant::now();
+    assert_eq!(m.step(IdleInput::Ring, t), vec![]);
+    assert_eq!(
+        m.step(IdleInput::ScreenIdle, t + s(1)),
+        vec![IdleAction::ScreenOff]
+    );
+    assert_eq!(m.step(IdleInput::Tick, t + s(61)), vec![IdleAction::Lock]);
+}
+
+#[test]
+fn a_ring_locks_first_when_a_lock_was_due() {
+    let mut m = IdleMachine::new(IdlePolicy::default());
+    let t = Instant::now();
+    m.step(IdleInput::ScreenIdle, t);
+    assert_eq!(
+        m.step(IdleInput::Ring, t + s(10)),
+        vec![IdleAction::LockThenScreenOn]
+    );
+    // That was the lock: no other one comes, and a second ring finds the screens coming on.
+    assert_eq!(m.step(IdleInput::Ring, t + s(11)), vec![]);
+    assert_eq!(m.step(IdleInput::Tick, t + s(120)), vec![]);
+}
+
+#[test]
+fn a_ring_waits_for_a_lock_that_was_only_just_asked_for() {
+    let mut m = IdleMachine::new(IdlePolicy::default());
+    let t = Instant::now();
+    m.step(IdleInput::ScreenIdle, t);
+    assert_eq!(m.step(IdleInput::Tick, t + s(60)), vec![IdleAction::Lock]);
+    assert_eq!(
+        m.step(IdleInput::Ring, t + s(60)),
+        vec![IdleAction::LockThenScreenOn]
+    );
+}
+
+#[test]
+fn a_ring_on_a_locked_computer_shows_the_lock() {
+    let mut m = IdleMachine::new(IdlePolicy::default());
+    let t = Instant::now();
+    m.step(IdleInput::ScreenIdle, t);
+    m.step(IdleInput::Tick, t + s(60));
+    m.step(IdleInput::Locked(true), t + s(61));
+    assert_eq!(
+        m.step(IdleInput::Ring, t + s(600)),
+        vec![IdleAction::LockThenScreenOn]
+    );
+    // The screens go off again as ever, and there is nothing left to lock.
+    assert_eq!(
+        m.step(IdleInput::ScreenIdle, t + s(1200)),
+        vec![IdleAction::ScreenOff]
+    );
+    assert_eq!(m.step(IdleInput::Tick, t + s(1300)), vec![]);
+}
+
+#[test]
+fn a_ring_does_not_lock_a_computer_that_never_locks() {
+    let mut m = IdleMachine::new(IdlePolicy {
+        lock_after_off: Duration::ZERO,
+        ..IdlePolicy::default()
+    });
+    let t = Instant::now();
+    m.step(IdleInput::ScreenIdle, t);
+    assert_eq!(
+        m.step(IdleInput::Ring, t + s(600)),
+        vec![IdleAction::ScreenOn]
+    );
+}

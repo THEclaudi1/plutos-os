@@ -13,7 +13,9 @@
 //! as for any sleep. What stops it: a Wayland idle inhibitor (the
 //! compositor never fires the watch), presenting, an
 //! `org.freedesktop.ScreenSaver` cookie and a logind `idle` inhibitor in block
-//! mode ([`idle::inhibited`], [`idle::logind_idle_blocked`]). While one
+//! mode ([`idle::inhibited`], [`idle::logind_idle_blocked`]), and an alarm or a
+//! timer that could not ring from a sleeping computer (`pikko_ringer::client::keep_awake`:
+//! plugged in, any that is on; on battery, one within the hour). While one
 //! blocks and the user stays idle, it is looked at again every [`RETRY`].
 //! Input (`Resumed`) cancels all of it.
 //!
@@ -29,6 +31,7 @@ use std::time::Duration;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
+use pikko_ringer::client;
 use pikko_syscore::schedule::sleep_after;
 
 use crate::services::{idle, logind, upower};
@@ -135,7 +138,10 @@ pub fn on_idled(id: u32) {
     };
     glib::MainContext::default().spawn_local(async move {
         loop {
-            let blocked = idle::inhibited() || idle::logind_idle_blocked().await;
+            let on_battery = with(|d| d.on_battery).unwrap_or(false);
+            let blocked = idle::inhibited()
+                || idle::logind_idle_blocked().await
+                || client::keep_awake(on_battery).await;
             let go = with(|d| {
                 if d.generation != generation || !d.idle || d.suspended {
                     return None;

@@ -9,6 +9,7 @@
 //!   screen (presenting, a slideshow).
 //! - **It never takes the keyboard.** Super+P puts it on the card, and Super+P or Esc (seen here
 //!   first, in case the page is stuck) gives it back.
+//! - **Dark screens come on** when something begins to ring (`services::idle`).
 //! - **Its answers** are taken from its own window only.
 
 use std::collections::HashMap;
@@ -23,6 +24,7 @@ use pikko_shell_core::notify::HoldReason;
 use serde_json::{Value, json};
 
 use super::{Host, release_keyboard};
+use crate::services::idle;
 use crate::services::ringer::{self, Machine};
 use crate::surfaces::{menubar, ringing};
 
@@ -94,6 +96,14 @@ impl Host {
     }
 
     async fn ring_changed(self: &Rc<Self>, view: RingingView) {
+        let new = {
+            let ring = self.ring.borrow();
+            let known = |id| ring.view.rings.iter().any(|r| r.id == id);
+            view.rings.iter().any(|r| !known(r.id))
+        };
+        if new {
+            idle::ring();
+        }
         for id in view.rings.iter().map(|r| r.id) {
             if !self.ring.borrow().names.contains_key(&id) {
                 let name = client::name(id).await;

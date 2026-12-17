@@ -26,6 +26,8 @@ pub enum IdleInput {
     Inhibited(bool),
     Locked(bool),
     OnBattery(bool),
+    /// An alarm or a timer rings.
+    Ring,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub enum IdleAction {
     ScreenOff,
     ScreenOn,
     Lock,
+    /// The lock first, and the screens once it covers them.
+    LockThenScreenOn,
 }
 
 #[derive(Debug, Clone)]
@@ -92,6 +96,19 @@ impl IdleMachine {
                 if self.screen_off {
                     self.screen_off = false;
                     return vec![IdleAction::ScreenOn];
+                }
+            }
+            IdleInput::Ring => {
+                if self.screen_off {
+                    self.screen_off = false;
+                    self.lock_at = None;
+                    // Dark screens mean that the lock is due, asked for or in place, unless the
+                    // policy never locks.
+                    return if self.locked || !self.policy.lock_after_off.is_zero() {
+                        vec![IdleAction::LockThenScreenOn]
+                    } else {
+                        vec![IdleAction::ScreenOn]
+                    };
                 }
             }
             IdleInput::Tick => {
