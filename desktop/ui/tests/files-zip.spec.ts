@@ -692,6 +692,12 @@ test("the name opens only for someone who is still waiting for the zip", async (
   await expect(newName(page)).toHaveValue("Electricity bill.zip");
   await page.keyboard.press("Escape");
 
+  // Two are ready at once: it is the last one's.
+  await menu(page, "file.compress");
+  await news(page, [], [zip(7, "Seven.zip"), zip(8, "Eight.zip")]);
+  await expect(newName(page)).toHaveValue("Eight.zip");
+  await page.keyboard.press("Escape");
+
   // Another folder is shown.
   await row(page, "Electricity bill.pdf").click();
   await compress(page).click();

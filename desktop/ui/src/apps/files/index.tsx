@@ -295,6 +295,8 @@ function Files({ app }: { app: AppApi }) {
     setShowHidden((s) => s || e.hidden);
     setSelected([e.token]);
     setCursor(e.token);
+    // Two results can come at once, before this is drawn.
+    latest.current = { ...latest.current, selected: [e.token], cursor: e.token };
     scrollTo(e.token);
   };
   /** Opens the name of `e`, which is in the list, for changing. */
