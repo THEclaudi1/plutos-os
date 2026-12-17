@@ -1,13 +1,17 @@
 # Files: open and make zip files: design
 
-Status: waiting for the founder's OK. 17 December 2026. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
-Drawings: [a zip, selected](2026-12-17-files-zip/zip-selected.png), [opened](2026-12-17-files-zip/zip-open.png), [while it extracts](2026-12-17-files-zip/zip-working.png).
+Status: second version, waiting for the founder's OK. 17 December 2026. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
+Drawings: [click a zip](2026-12-17-files-zip/zip-look.png), [double-click it](2026-12-17-files-zip/zip-extracting.png), [done](2026-12-17-files-zip/zip-done.png).
 
 ## Why
 
 Downloads and email attachments often come as zip files, and Files can't open or make them.
 
 **Decided by the founder, 17 December 2026:** zip files are built alongside Clock, with a short design first. What they must do comes from issue #78. The rest is my call, and the calls most worth a second look are listed at the end.
+
+**The first version was turned down.** A double-click opened a sheet with a table over a dark window, and the founder said it isn't good. This one has no sheet at all: a double-click gives you the files, and what is inside a zip shows in the side panel. The rules that keep a bad zip from doing harm are the same.
+
+The drawings show Files in the clean look it gets in step 2 of the blue design, which has a design of its own. Until then the same panel, line and words appear in Files as it looks today.
 
 ## What there is today
 
@@ -22,7 +26,7 @@ Checked in the code on `main` (f468d3e3).
 
 ## Goals
 
-1. Someone who gets a zip by email has its files in two steps: open it, press "Extract here".
+1. Someone who gets a zip has its files with one double-click, and can put everything back with one press.
 2. Whatever the zip holds, nothing is written outside the new folder, nothing is replaced, and nothing is left half done.
 3. The window stays usable during a long job, and Cancel works within a second.
 
@@ -31,24 +35,25 @@ Checked in the code on `main` (f468d3e3).
 ## Not included
 
 - Passwords, other formats (`.7z`, `.rar`, `.tar.gz`), changing a zip after it is made, and opening a file straight from inside one.
-- Extracting or compressing by asking the assistant. An assistant action in an app has two seconds to answer, and its undo can't follow a job that takes longer. It can already open a file in Files, and for a zip that shows the sheet below.
+- Extracting or compressing by asking the assistant. An assistant action in an app has two seconds to answer, and its undo can't follow a job that takes longer. The assistant can already open a file in Files. Opening a zip that way only shows what is inside and never extracts it.
 
 ## What people see
 
-**Opening a zip.** Double-click, Enter, or opening it from Firefox shows a sheet in Files: the name, "120 files, 486 MB when extracted", and the list of what is inside, each with its folder and size. The buttons are **Extract here** (Enter), **Extract to…** and **Close** (Esc). Nothing has been written yet. A long list shows the first 500 files and "and 1,204 more".
+**Click a zip** and the side panel shows what is inside: "120 files, 486 MB", the first names, "and 113 more", and two buttons, **Extract** and **Extract to…**. Nothing has been written yet.
 
-- Only real zip files get the sheet. Word files and e-books are zips inside too, and they keep opening as they do today.
-- A zip opened from somewhere Files can't show, such as a mail program's temporary folder, gets the same sheet. Its first button is then "Extract to Downloads".
+**Double-click it,** or press Enter, and the files come out beside it. There is no question and no extra window.
 
-**Without opening it.** With a zip selected, the preview panel shows the same numbers and the same two buttons. They are also in the File menu.
+**A zip opened from another program,** such as Firefox or the assistant, isn't extracted by itself. Files shows its folder with the zip chosen and the side panel open, also when the panel was switched off, so a file from outside is looked at first. Enter extracts it. A zip in a place Files can't show, such as a mail program's temporary folder, gets the same panel, and its first button is "Extract to Downloads".
+
+Only real zip files work this way. Word files and e-books are zips inside too, and they keep opening as they do today. Both buttons are also in the File menu.
 
 **Where the files land.** In one new folder named after the zip, beside it. If everything in the zip is already in one folder, that folder is used as it is, so there is never a folder inside a folder of the same name. A single file gets a folder too, and so does a folder whose name starts with a dot: those names can change how programs start, so they never land straight in someone's home. "Extract to…" asks for the folder with the system's own dialog, and takes any place Files can show.
 
 **Making a zip.** With files or folders selected, "Compress" is in the File menu and the preview panel. One item gives `Report.zip`, several give `Archive.zip`, beside the first one. The new zip is selected with its name ready to change.
 
-**While it runs.** At the bottom, where messages already show: "Extracting Goa trip.zip", a bar, the percentage and Cancel. A second job waits its turn and says so. If the window is closed, the job finishes and a notification says "Goa trip.zip is extracted."
+**While it runs,** one line at the bottom, where messages already show: "Extracting Goa trip.zip", a thin line for how far it is, "42 of 120 files" and Cancel. A second job waits its turn and says so. If the window is closed, the job finishes and a notification says "Goa trip is ready."
 
-**After.** "Extracted Goa trip.zip." with Undo, which moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it. Closing Files ends Undo, as it does today.
+**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it. Closing Files ends Undo, as it does today.
 
 ## Zips that want to do harm
 
@@ -59,7 +64,7 @@ Each row has a test that uses a zip made for it.
 | A path that climbs out with `..` | Nothing is extracted. "This zip tries to put files outside its own folder, so Plutos won't extract it." |
 | A path from the root (`/etc/…`, `C:\…`) or with `\` between folders | It becomes an ordinary path inside the new folder |
 | Links, devices and other special files | They are left out, and the message says so: "2 links were left out." |
-| A small zip that grows huge | The sheet shows the real size. If it doesn't fit, it can't start. If it is over 1 GB and over 100 times the zip's own size, Plutos asks first, with "Don't extract" as the main button |
+| A small zip that grows huge | The panel shows the real size. If it doesn't fit, it can't start, and the line at the bottom says why. If it is over 1 GB and over 100 times the zip's own size, that line asks first: "This 2 MB zip holds 40 GB. Extract it anyway?", with "Don't extract" as the blue button |
 | Sizes made up so that their sum comes out small | The sum is checked as it is added, and a sum too large to count doesn't fit either |
 | A file that turns out longer than the zip said | It stops, and what it wrote is removed |
 | More than 100,000 files and folders together, counting the folders that only appear in paths, or a list over 64 MB | "This zip has too many files for Plutos to open." It is refused before the list is kept in memory |
@@ -71,7 +76,7 @@ Each row has a test that uses a zip made for it.
 | A password | "This zip has a password. Plutos can't open those yet." |
 | Damage, or a file that only says it is a zip | "This zip is damaged, so nothing was extracted." Plutos looks for the list only where it belongs, in the last 64 KB, so a 50 GB file with the wrong name costs nothing |
 
-Only the list is read when a zip is selected or opened. Nothing inside is unpacked until the person presses a button. A zip that is only selected is looked at after a short pause, and moving on stops the look.
+Only the list is read when a zip is selected or opened. Nothing inside is unpacked until the person double-clicks it, presses Enter or presses a button. A zip that is only selected is looked at after a short pause, and moving on stops the look.
 
 **Enough room.** The files have to fit on the disk they go to. On the computer's own disk, anything over 100 MB also has to leave 1 GB free, since a full disk stops the desktop. The room is checked again while writing, as other programs use it too.
 
@@ -92,7 +97,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 | Its reader | Our own, about 300 lines, for the zip's list only, so the limits hold while it reads. Unpacking uses the same decompression library as today. Making zips uses `zip` 2.6 |
 | `desktop/app-host/src/apps/files/zip.rs` | Runs one job at a time on a worker thread, keeps the app alive until it ends, sends progress to the page at most five times a second, keeps the list of running jobs, and adds the undo step |
 | `desktop/app-bridge` | Calls to look, extract, extract to, compress, cancel, undo one job, and list running jobs, and one progress event. The page still only holds tokens, never paths |
-| `desktop/ui/src/apps/files` | The sheet, the buttons and the progress line. A page that comes back after Files was hidden asks which jobs are running |
+| `desktop/ui/src/apps/files` | What the side panel shows for a zip, its buttons, and the progress line. A page that comes back after Files was hidden asks which jobs are running |
 | `desktop/apps/data` | Files becomes the program that opens `.zip`, and only that |
 
 ## Approaches considered
@@ -101,9 +106,9 @@ What a double-click does:
 
 | | What | Trade-off |
 |---|---|---|
-| **A, recommended** | Show the sheet, with Extract here one key away | One more press than C |
+| **A, recommended** | Extract at once, as a Mac does. One click shows what is inside in the side panel | The fewest steps and nothing new on the screen. A huge or hostile zip starts before anyone has looked, so the limits above have to hold by themselves |
 | B | Open the zip like a folder, as Windows does | People change a file in there and lose the change. Nearly every action in Files would have to be switched off inside a zip |
-| C | Extract at once, as a Mac does | Fast, but a huge or hostile zip is unpacked before anyone has seen it, and looking inside needs another place |
+| C | The first version: a sheet with the list and the buttons | Everyone looks first, but it is one more thing on the screen every single time |
 
 How it is unpacked:
 
@@ -116,7 +121,7 @@ How it is unpacked:
 
 ## Two pull requests
 
-1. **Open and extract:** the reader, the sheet, the progress line, Cancel and Undo.
+1. **Look and extract:** the reader, the side panel, the progress line, Cancel and Undo.
 2. **Compress.**
 
 Each is merged on its own once CI is green.
@@ -128,11 +133,12 @@ Each is merged on its own once CI is green.
 - **There and back:** a folder is compressed, extracted and compared, with hidden files, empty folders, names in Tamil and emoji, and a file over 4 GB.
 - **Zips made elsewhere:** by Windows, a Mac and `zip` on Linux.
 - **Undo:** two jobs, then the first one's own Undo.
-- **Page tests** with the keyboard alone and the accessibility checks, and `t_files_zip.sh` in the real app: open, extract, undo, compress, and close the window halfway.
+- **Page tests** with the keyboard alone and the accessibility checks, and `t_files_zip.sh` in the real app: look, extract, undo, compress, and close the window halfway.
+- **Nobody else extracts:** a zip opened by Firefox or by the assistant is shown, and nothing is written until a person says so.
 
 ## Calls worth a second look
 
-1. A double-click shows what is inside first; it doesn't extract at once.
+1. A double-click extracts at once. Only a zip from another program is shown first.
 2. The files always arrive in a folder, even a single one.
 3. A zip with a `..` path is refused as a whole, rather than extracted without that file.
 
