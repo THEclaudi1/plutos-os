@@ -11,7 +11,7 @@ import { type Clock, withGone } from "./state";
 function CityRow({ clock, city }: { clock: Clock; city: ClockCity }) {
   const { id, name, time, apart } = city;
   const at = `city-${id}`;
-  const { row, added } = useAdded(clock, "city", id, `${name}, ${time}, ${apart}`);
+  const { row, added } = useAdded(clock, "city", id, [name, time, apart].filter(Boolean).join(", "));
   const call = { call: "clock_remove_city", args: { id } } as const;
   const remove = () => {
     const place = clock.view.cities.indexOf(city);
@@ -47,12 +47,21 @@ function AddCity({ clock }: { clock: Clock }) {
   const list = useRef<HTMLUListElement>(null);
 
   const has = (city: ClockFound) => clock.view.cities.some((c) => c.id === city.id);
+  // The answer comes once the host has written its file, which can take seconds: another city can be
+  // found and added meanwhile, and what is typed by then stays.
   const add = (city: ClockFound | undefined) => {
     if (!city || has(city)) return;
-    clock.ask("city", { call: "clock_add_city", args: { id: city.id, at: null } }, () => {
-      clock.keep({ city: "" });
-      clock.added("city", city.id);
-    });
+    const typed = clock.kept.city;
+    const call = { call: "clock_add_city", args: { id: city.id, at: null } } as const;
+    clock.ask(
+      "city",
+      call,
+      () => {
+        clock.keep((k) => (k.city === typed ? { city: "" } : {}));
+        clock.added("city", city.id);
+      },
+      `city-add-${city.id}`,
+    );
   };
 
   useEffect(() => {

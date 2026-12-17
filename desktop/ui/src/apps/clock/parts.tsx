@@ -99,14 +99,13 @@ export function Figures({ text, timer }: { text: string; timer?: boolean }) {
   );
 }
 
-/** What a row says: its time, if it has one, its name, and what there is to say under that. */
+/** What a row says: its time, if it has one, its name, and what there is to say under that. A city
+ * whose time this computer doesn't know has a dash, and the words under its name say why. */
 export function RowText({ time, name, more }: { time?: string; name: string; more?: string }) {
   return (
     <>
       {time !== undefined && (
-        <span class="row-time">
-          <Time text={time} />
-        </span>
+        <span class="row-time">{time === "" ? <span aria-hidden="true">—</span> : <Time text={time} />}</span>
       )}{" "}
       <span class="row-words">
         <span class="row-name" dir="auto">

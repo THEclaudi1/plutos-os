@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { ClockPress } from "../../gen/apps/ClockPress";
 import { Button } from "../../lib/components/Button";
-import { MAX_LAPS, watchText } from "./entry";
+import { watchText } from "./entry";
 import { Figures, Page, RowText, useNext, Words } from "./parts";
 import type { Clock } from "./state";
 
@@ -34,7 +34,7 @@ export function Stopwatch({ clock }: { clock: Clock }) {
               {runs ? "Stop" : "Start"}
             </Button>
             {runs ? (
-              <Button busy={laps.length >= MAX_LAPS} data-pap-key="clock.stopwatch.lap" onClick={() => press("lap")}>
+              <Button data-pap-key="clock.stopwatch.lap" onClick={() => press("lap")}>
                 Lap
               </Button>
             ) : (

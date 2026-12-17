@@ -137,10 +137,15 @@ export function withGone<T extends { id: number }>(list: T[], kind: Gone["kind"]
 
 export function useClock(app: AppApi) {
   const [seen, setSeen] = useState<{ view: ClockView; since: number } | null>(null);
-  const [kept, setKept] = useState(() => restore(app.restored));
+  /** The alarm the window was opened for. The host gives it once, so it is kept until it can be opened. */
+  const launched = (app.launch as { alarm?: number | null } | null)?.alarm ?? null;
+  const [kept, setKept] = useState(() => {
+    const k = restore(app.restored);
+    return launched === null ? k : { ...k, page: ALARMS };
+  });
   const [undo, setUndo] = useState<Undo>({});
   const [refusal, setRefusal] = useState<{ at: string; words: string } | null>(null);
-  const [toOpen, setToOpen] = useState((app.launch as { alarm?: number | null } | null)?.alarm ?? null);
+  const [toOpen, setToOpen] = useState(launched);
   const [spoken, setSpoken] = useState({ count: 0, words: "" });
   /** Where a call is on its way from. */
   const asking = useRef(new Set<string>());
@@ -154,7 +159,8 @@ export function useClock(app: AppApi) {
   const now = useRef({ kept, view: seen?.view });
   now.current = { kept, view: seen?.view };
 
-  const keep = (change: Partial<Kept>) => setKept((k) => ({ ...k, ...change }));
+  const keep = (change: Partial<Kept> | ((k: Kept) => Partial<Kept>)) =>
+    setKept((k) => ({ ...k, ...(typeof change === "function" ? change(k) : change) }));
   const setBox = (box: Box | null) => {
     boxes.current += 1;
     keep({ box });
@@ -177,11 +183,12 @@ export function useClock(app: AppApi) {
   };
 
   /** Asks the host for a change. What it refuses with is said at `at`, and a second press there waits
-   * for the first one's answer. `then` gets the answer, which can come seconds later, and `move`, which
-   * gives the keyboard to a `data-at` unless the person has taken it somewhere else meanwhile. */
-  const ask = (at: string, call: AppCall, then: (reply: unknown, move: (to: string) => void) => void = () => undefined) => {
-    if (asking.current.has(at)) return;
-    asking.current.add(at);
+   * for the first one's answer (`key`, when another thing asked from there needn't wait). `then` gets
+   * the answer, which can come seconds later, and `move`, which gives the keyboard to a `data-at`
+   * unless the person has taken it somewhere else meanwhile. */
+  const ask = (at: string, call: AppCall, then: (reply: unknown, move: (to: string) => void) => void = () => undefined, key = at) => {
+    if (asking.current.has(key)) return;
+    asking.current.add(key);
     setRefusal(null);
     const from = document.activeElement;
     const move = (to: string) => {
@@ -197,7 +204,7 @@ export function useClock(app: AppApi) {
         },
         (e: unknown) => setRefusal({ at, words: wordsOf(e) }),
       )
-      .finally(() => asking.current.delete(at));
+      .finally(() => asking.current.delete(key));
   };
 
   const show = (page: number) => {
@@ -298,8 +305,10 @@ export function useClock(app: AppApi) {
     const offHost = onHostEvent((e) => {
       const event = e as ClockEvent | { event: "tab"; data: { tab: number } } | null;
       if (event?.event === "clock") take(event.data);
-      else if (event?.event === "open_alarm") setToOpen(event.data.id);
-      else if (event?.event === "tab") show(event.data.tab);
+      else if (event?.event === "open_alarm") {
+        setToOpen(event.data.id);
+        show(ALARMS);
+      } else if (event?.event === "tab") show(event.data.tab);
     });
     const first = (view: ClockView) => {
       // What came as an event meanwhile is newer.
@@ -315,16 +324,19 @@ export function useClock(app: AppApi) {
     };
   }, []);
 
-  // The alarm the window was asked to open, once it is known which there are.
+  // The alarm the window was asked to open, once the ringer has said which there are: until then the
+  // lists are the last ones it told, or none.
   const view = seen?.view;
   useEffect(() => {
-    if (toOpen === null || !view || view.ringer === "asked") return;
+    if (toOpen === null || view?.ringer !== "here") return;
     setToOpen(null);
     const alarm = view.alarms.find((a) => a.id === toOpen);
-    show(ALARMS);
     if (alarm) openAlarm(alarm);
-    // Said where it can be seen: the line is gone while a box is open.
-    else if (view.ringer === "here") setRefusal({ at: now.current.kept.box ? "box" : "line", words: "That alarm isn't there any more." });
+    else {
+      show(ALARMS);
+      // Said where it can be seen: the line is gone while a box is open.
+      setRefusal({ at: now.current.kept.box ? "box" : "line", words: "That alarm isn't there any more." });
+    }
   }, [toOpen, view]);
 
   useEffect(() => {

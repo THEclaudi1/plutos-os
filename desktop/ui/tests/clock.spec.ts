@@ -749,7 +749,7 @@ test("the stopwatch counts on from the host, with the lap that runs first", asyn
   expect((await asked(page, "clock_stopwatch")).map((a) => (a as { press: string }).press)).toEqual(["lap", "stop", "start", "stop", "reset"]);
 });
 
-test("after 99 laps there is no other, and the keyboard scrolls through them", async ({ page }) => {
+test("the 100th lap is refused in the host's words, and the keyboard scrolls through the laps", async ({ page }) => {
   await open(page, clockWith({ stopwatch: { runs: false, elapsed_ms: 990_000, laps: Array.from({ length: 99 }, () => 10_000) } }));
   await menu(page, "view.stopwatch");
   await expect(items(page, "Laps")).toHaveCount(100);
@@ -759,7 +759,9 @@ test("after 99 laps there is no other, and the keyboard scrolls through them", a
   await page.keyboard.press("End");
   await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(1000);
   await button(page, "Start").click();
-  await expect(button(page, "Lap")).toHaveAttribute("aria-disabled", "true");
+  await button(page, "Lap").click();
+  await expect(words(page)).toHaveText("That's 99 laps, the most Clock can keep.");
+  await expect(items(page, "Laps")).toHaveCount(100);
 });
 
 // ---- the world clock --------------------------------------------------------------------------
@@ -836,6 +838,85 @@ test("only the answer for what is typed now counts", async ({ page }) => {
   await expect(words(page)).toHaveCount(0);
 });
 
+test("a city is added while the host still writes down another, and what it couldn't save is said where it was asked", async ({ page }) => {
+  const NOT_SAVED = "Plutos couldn't save that. The disk may be full.";
+  await open(page);
+  await menu(page, "view.world");
+  await page.evaluate(() => void (window.__mockApp!.delays.clock_add_city = 2000));
+  const found = page.getByRole("option");
+  await search(page).focus();
+  await page.keyboard.type("Lis");
+  await expect(found).toHaveText(["Lisbon Portugal"]);
+  await page.keyboard.press("Enter");
+  await search(page).fill("Lim");
+  await expect(found).toHaveText(["Lima Peru"]);
+  await page.keyboard.press("Enter");
+  // Neither answer is there yet.
+  expect(await asked(page, "clock_add_city")).toEqual([
+    { id: 15, at: null },
+    { id: 16, at: null },
+  ]);
+  expect(await page.locator(".added").count()).toBe(0);
+  // What is typed when they come stays.
+  await search(page).fill("Lo");
+  await expect(items(page, "Cities").last()).toHaveClass(/added/);
+  await expect(page.getByRole("status")).toHaveText("Added: Lima, 21:48, The same time as you");
+  await expect(search(page)).toHaveValue("Lo");
+  await expect(items(page, "Cities")).toHaveCount(5);
+
+  await setReply(page, "clock_add_city", { err: NOT_SAVED });
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".foot").getByRole("alert")).toHaveText(NOT_SAVED);
+  await tell(page, await page.evaluate(() => window.__mockApp!.clock!.view));
+  await expect(search(page)).toHaveValue("Lo");
+  await expect(search(page)).toBeFocused();
+
+  await setReply(page, "clock_remove_city", { err: NOT_SAVED });
+  await button(page, "Remove London").focus();
+  await page.keyboard.press("Enter");
+  await expect(items(page, "Cities").first().getByRole("alert")).toHaveText(NOT_SAVED);
+  await expect(button(page, "Remove London")).toBeFocused();
+  await expect(items(page, "Cities")).toHaveCount(5);
+});
+
+test("the 31st city is refused in the host's words", async ({ page }) => {
+  const cities = Array.from({ length: 30 }, (_, i) => ({ id: 100 + i, name: `Town ${i + 1}`, time: "21:48", apart: "The same time as you" }));
+  await open(page, clockWith({ cities }));
+  await menu(page, "view.world");
+  await search(page).focus();
+  await page.keyboard.type("Lis");
+  await expect(page.getByRole("option")).toHaveText(["Lisbon Portugal"]);
+  await page.keyboard.press("Enter");
+  await expect(words(page)).toHaveText("That's 30 cities, the most Clock can keep. Remove one first.");
+  await expect(search(page)).toHaveValue("Lis");
+  await expect(items(page, "Cities")).toHaveCount(30);
+});
+
+test("a city whose time this computer doesn't know has a dash where its time would be", async ({ page }) => {
+  const NO_ZONE = "This computer doesn't know the time there.";
+  await open(page);
+  await menu(page, "view.world");
+  // The host tells the new city before its answer comes.
+  await page.evaluate(() => {
+    window.__mockApp!.replies.clock_add_city = null;
+    window.__mockApp!.delays.clock_add_city = 300;
+  });
+  await search(page).focus();
+  await page.keyboard.type("Lim");
+  await expect(page.getByRole("option")).toHaveText(["Lima Peru"]);
+  await page.keyboard.press("Enter");
+  const { view } = clockWith();
+  await tell(page, { ...view, cities: [...view.cities, { id: 16, name: "Lima", time: "", apart: NO_ZONE }] });
+  const lima = items(page, "Cities").last();
+  await expect(lima).toHaveClass(/added/);
+  await expect(page.getByRole("status")).toHaveText(`Added: Lima, ${NO_ZONE}`);
+  await expect(lima.locator(".row-time")).toHaveText("—");
+  await expect(lima.locator(".row-time > span")).toHaveAttribute("aria-hidden", "true");
+  const left = (row: Locator) => row.locator(".row-name").evaluate((el) => el.getBoundingClientRect().left);
+  expect(await left(lima)).toBe(await left(items(page, "Cities").first()));
+});
+
 // ---- what is kept, and how pages are reached --------------------------------------------------
 
 test("the window's bar and its menu choose the page, and the host knows which one shows", async ({ page }) => {
@@ -897,6 +978,26 @@ test("the window opens on the alarm it was asked for", async ({ page }) => {
   await button(page, "New alarm").click();
   await emitApp(page, { event: "open_alarm", data: { id: 98 } });
   await expect(box(page).getByRole("alert")).toHaveText("That alarm isn't there any more.");
+});
+
+test("the alarm the window was asked for opens once the ringer is there, also after it was gone", async ({ page }) => {
+  const stopwatch = JSON.stringify({ shape: 1, page: 1, line: "", box: null, city: "" });
+  await open(page, clockWith({ ringer: "asked", sentence: "" }), { replies: { app_ready: { state: stopwatch, launch: { alarm: 3 } } } });
+  // Its page shows at once, its box once the ringer has said which alarms there are.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alarms");
+  await expect(box(page)).toHaveCount(0);
+  const { view } = clockWith();
+  await tell(page, { ...view, ringer: "gone", sentence: GONE, warn: true });
+  await expect(page.locator(".sentence p")).toHaveText(GONE);
+  await expect(box(page)).toHaveCount(0);
+  // Another one asked for meanwhile is the one that opens.
+  await menu(page, "view.world");
+  await emitApp(page, { event: "open_alarm", data: { id: 1 } });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alarms");
+  await expect(box(page)).toHaveCount(0);
+  await tell(page, view);
+  await expect(field(page, "Name")).toHaveValue("Wake up");
+  await expect(field(page, "Time")).toBeFocused();
 });
 
 test("high contrast comes from the host, as the system's setting doesn't reach the page", async ({ page }) => {

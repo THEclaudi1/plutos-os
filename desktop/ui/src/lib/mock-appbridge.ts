@@ -478,6 +478,9 @@ const NO_RINGER = "Alarms aren't working right now.";
 const NOT_THERE = "That one isn't there any more.";
 const NOT_CLEAR = "I didn't get that. Try “Wake me at 8 tomorrow” or “10 minutes for rice”.";
 const NEXT = "Next alarm in 9 hours 12 minutes. Keep the lid open.";
+/** As the host says them (desktop/apps-core/src/clock/stopwatch.rs, kept.rs). */
+const TOO_MANY_LAPS = "That's 99 laps, the most Clock can keep.";
+const TOO_MANY_CITIES = "That's 30 cities, the most Clock can keep. Remove one first.";
 
 /** When `view` was last brought up to now. */
 let clockAt: number | null = null;
@@ -598,8 +601,10 @@ function answerClock({ view, places, back }: MockClock, body: AppCall): { ok: un
     case "clock_stopwatch": {
       const w = view.stopwatch;
       const { press } = body.args;
-      if (press === "lap") w.laps.push(w.elapsed_ms - w.laps.reduce((sum, ms) => sum + ms, 0));
-      else if (press === "reset") view.stopwatch = { runs: false, elapsed_ms: 0, laps: [] };
+      if (press === "lap") {
+        if (w.laps.length >= 99) throw new HostErr(TOO_MANY_LAPS);
+        w.laps.push(w.elapsed_ms - w.laps.reduce((sum, ms) => sum + ms, 0));
+      } else if (press === "reset") view.stopwatch = { runs: false, elapsed_ms: 0, laps: [] };
       else w.runs = press === "start";
       return tell();
     }
@@ -610,6 +615,7 @@ function answerClock({ view, places, back }: MockClock, body: AppCall): { ok: un
     case "clock_add_city": {
       const { id, at } = body.args;
       if (!view.cities.some((c) => c.id === id)) {
+        if (view.cities.length >= 30) throw new HostErr(TOO_MANY_CITIES);
         view.cities.splice(at ?? view.cities.length, 0, { id, name: inList(places, id).name, time: view.time, apart: "The same time as you" });
       }
       return tell();
