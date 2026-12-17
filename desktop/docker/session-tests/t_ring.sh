@@ -97,7 +97,9 @@ expect_typed "one two" "the window still has the keyboard"
 rect() { shell_json 'next((" ".join(str(round(n)) for n in p["rect"]) for p in s["protected"] if p["surface"] == "ringing"), "")'; }
 rig_wait '[ -n "$(rect)" ]' 5 || rig_assert_eq "$(shell_json 's["protected"]')" "the card" "the assistant can't press it"
 read -r x y w h < <(rect)
-rig_assert_eq "$(shell_json '[p["what"] for p in s["protected"] if p["surface"] == "ringing"]') $w $y" "['card'] 580 44" "where the card is"
+rig_assert_eq "$(shell_json '[p["what"] for p in s["protected"] if p["surface"] == "ringing"]') $h $y" "['card'] 52 44" "where the card is"
+middle=$((2 * x + w - 1440))
+[ "${middle#-}" -le 4 ] || rig_assert_eq "from $x, $w wide" "in the middle of 1440" "where the card is"
 rig_shot ring
 rig_assert_eq "$(rig_pixel ring $((x + w / 2)) $((y + 6)))" "#FFFFFF" "it is over the full-screen window"
 rig_assert_eq "$(rig_pixel ring $((x + w / 2)) $((y + h + 120)))" "#13579B" "which is still there below it"

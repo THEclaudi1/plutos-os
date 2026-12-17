@@ -64,7 +64,7 @@ pub struct Now { pub wall: DateTime<Utc>, pub boot: Uuid, pub up_ms: u64 }
 pub struct Moment { pub at: DateTime<Utc>, pub boot: Uuid, pub up_ms: u64 }
 impl Moment { pub fn after(now: &Now, ms: u64) -> Moment; pub fn left_ms(&self, now: &Now) -> i64; }
 pub struct Alarm { pub id: u32, pub hour: u8, pub minute: u8, pub days: Days, pub date: Option<NaiveDate>,
-                   pub name: String, pub on: bool, pub after: DateTime<Utc>, pub snoozed: Option<Moment> }
+                   pub name: String, pub on: bool, pub done: bool, pub after: DateTime<Utc>, pub snoozed: Option<Moment> }
 impl Alarm {
     pub fn next<Z: TimeZone>(&self, now: DateTime<Utc>, zone: &Z) -> Option<DateTime<Utc>>;   // first one after now
     pub fn latest<Z: TimeZone>(&self, now: DateTime<Utc>, zone: &Z) -> Option<DateTime<Utc>>; // last one in (after, now]
@@ -103,8 +103,8 @@ pub struct Book { pub version: u32, pub next_id: u32, pub alarms: Vec<Alarm>, pu
 impl Book { pub fn sound(&self) -> bool }        // within every limit, ids unique
 pub enum Source { Alarm(u32), Timer(u32), File }
 pub enum What { Alarm { hour: u8, minute: u8 }, Timer { length_s: u32 }, File }
-pub enum Why { Off, NoAnswer, Lost }
-pub struct Missed { pub id: u32, pub source: Source, pub what: What, pub due: DateTime<Utc>, pub why: Why, pub switched_off: bool }
+pub enum Why { Off, Moved, NoAnswer, Lost }
+pub struct Missed { pub id: u32, pub source: Source, pub what: What, pub due: DateTime<Utc>, pub why: Why }
 pub struct Ring { pub id: u32, pub source: Source, pub what: What, pub due: DateTime<Utc>, pub began_ms: u64 }
 pub struct Machine { pub h12: bool, pub battery_sleeps: bool, pub lid_sleeps: bool }
 pub struct AlarmEdit { pub id: Option<u32>, pub hour: u8, pub minute: u8, pub days: Days, pub date: Option<NaiveDate>, pub name: String, pub on: bool }
@@ -214,7 +214,7 @@ New tokens, with the names and values of the blue design: `--page`, `--quiet`, `
 
 - [ ] **Step 1: Failing tests.** Bridge: only `ringing` and `lock` may call `ringer`; unknown answers and 121 ids are refused. Shell core: `web_what("ringing") == Some("card")`. Page: an alarm shows time, name, "Snooze 10 minutes" and "Stop"; a timer shows "Add a minute"; without a name the label is there; two rings are two rows, alarms first; the quiet card has its text and "OK" and sends exactly the ids it showed; names with markup stay text; nothing has focus on opening; after `keyboard_focus` Stop has it and Esc gives the keyboard back; the live text ends with "Press Super and P to answer."; buttons count only after 600 ms; axe finds nothing; a picture for CI.
 - [ ] **Step 2:** `bash desktop/bridge/run-tests.sh` and `npx playwright test ringing`, fail.
-- [ ] **Step 3:** Write it. The card is 580 px wide in the middle of the main screen's top, in the overlay layer, with no keyboard. It opens when something rings or was missed and the screen isn't locked. While presenting or in a slideshow the host leaves `name` out. Super+P goes to this card first (`focus_card`).
+- [ ] **Step 3:** Write it. One thing alone is a bar, 52 px high and as wide as its words; more are a card, 520 px wide with rows of 60 px. It is in the middle of the main screen's top, in the overlay layer, with no keyboard. It opens when something rings or was missed and the screen isn't locked. While presenting or in a slideshow the host leaves `name` out. Super+P goes to this card first (`focus_card`).
 - [ ] **Step 4:** `t_ring.sh` in the rig: a 2 second timer brings the surface up over a full-screen window; the typed keys still reach that window; Super+P then Enter stops it; it is in `State().protected`; Focus on and presenting on still show it, presenting without the name.
 - [ ] **Step 5:** Commit "The card when something rings".
 
@@ -236,9 +236,9 @@ New tokens, with the names and values of the blue design: `--page`, `--quiet`, `
 
 **Interfaces, consumes:** `pikko_ringer::client`, `Event::Ringing`, `Call::RingerAnswer`, `Call::RingerDismiss`.
 
-- [ ] **Step 1: Failing tests.** Page: the ground is `--brand`, "Stop" and "Snooze 10 minutes" stand between the time and the password; the password slot's box is the same before, during and after; a timer's label stands where the date was; a view that carries a name by mistake still shows none; the ask box and "While you slept" can't be seen or tabbed to; Tab from Snooze asks for the password field; with two rings the alarm is first and the other follows after Stop; the planet takes 30 s to rise, and with Reduce motion it is simply there; the quiet card stands in the zone above the password with "OK" and the ground stays dark; axe finds nothing; two pictures for CI. In the rig: `pikko-lock` with a ringing timer named "Rice" has "2 second timer" and not "Rice" in its page, the pixel at (5,5) is `#1F4FC4`, Tab from the password reaches Stop and Enter stops it, and the passphrase still unlocks while it rings.
+- [ ] **Step 1: Failing tests.** Page: the ground is `--brand`, "Stop" and "Snooze 10 minutes" stand between the time and the password; the password slot keeps its place and its height; a timer's label stands where the date was; a view that carries a name by mistake still shows none; the ask box and "While you slept" can't be seen or tabbed to; Tab from Snooze asks for the password field; with two rings the alarm is first and the other follows after Stop; the planet takes 30 s to rise, and with Reduce motion it is simply there; the quiet card stands in the zone above the password with "OK" and the ground stays dark; axe finds nothing; two pictures for CI. In the rig: `pikko-lock` with a ringing timer named "Rice" has "2 second timer" and not "Rice" in its page, the pixel at (5,5) is `#1F4FC4`, Tab from the password reaches Stop and Enter stops it, and the passphrase still unlocks while it rings.
 - [ ] **Step 2:** Run, fail.
-- [ ] **Step 3:** Write it. The planet is drawn in the page: a circle of radius 540 at (600, 1110) and the heart of `sunrise.svg` at (600, 850), scale 17, in a 1200 × 800 box that covers the screen from the bottom.
+- [ ] **Step 3:** Write it. The planet is drawn in the page as the canvas has it: a circle of radius 560 at (1060, 900) and the heart at (1110, 850), turned by 10 degrees, scale 24, in a 1440 × 900 box that covers the screen.
 - [ ] **Step 4:** Passes.
 - [ ] **Step 5:** Commit "The lock screen turns blue when something rings".
 

@@ -4,7 +4,8 @@
 # rig's stand-ins.
 #   desktop/docker/rig-run.sh desktop/docker/session-tests/run.sh t_lock_ring
 # - The screen turns blue, also when it is locked while something rings already, and when the
-#   ringer is slow to answer. The page says what it is and when, and never its name.
+#   ringer is slow to answer. The page says what it is and when, and never its name. The password
+#   field, which the page doesn't draw, is white and round.
 # - The password field keeps the keyboard. Tab reaches Stop, Enter stops it, and the keyboard is
 #   back in the password field.
 # - What was missed is a quiet card, and the screen stays dark.
@@ -65,7 +66,6 @@ for n in 1 2 3 4 5; do
   lock_type_and_enter "$PASSPHRASE"
   lock_wait_exit 20 || rig_assert_eq "$?" 0 "lock $n ends"
 done
-
 tell Answer "$(ring_id)" stop
 
 # --- and the ringer is slow to answer
@@ -89,6 +89,9 @@ rig_assert_eq "$(page_says Rice && echo shown || echo hidden)" hidden "its name"
 rig_assert_eq "$(page_says "Ask without unlocking" && echo shown || echo hidden)" hidden "the line about asking"
 expect_password "the keyboard stays in the password field"
 rig_shot lock-ringing
+# 320 by 48, in the middle of the screen, 472 from the top.
+at() { rig_pixel lock-ringing "$1" "$2"; }
+rig_assert_eq "$(at 720 496) $(at 563 475) $(at 556 496)" "#FFFFFF $BLUE $BLUE" "the password field, its corner, and beside it"
 
 # --- with keys only
 sleep 1

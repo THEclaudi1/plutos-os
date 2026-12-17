@@ -1,9 +1,11 @@
-// What rings (docs/superpowers/specs/2026-12-17-clock-design.md): the white card at the top of the
-// main screen, with a row for each alarm and timer, and the quiet one about those that were missed.
+// What rings (docs/superpowers/specs/2026-12-17-clock-design.md): a white bar at the top of the main
+// screen. More than one thing makes it a card with a row for each alarm and timer, and one for those
+// that were missed.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { MissedView } from "../src/gen/MissedView";
+import type { Rect } from "../src/gen/Rect";
 import type { RingView } from "../src/gen/RingView";
 import { calls, emit, mount, rawCalls } from "./harness";
 
@@ -21,6 +23,10 @@ const MISSED: MissedView = { id: 9, text: "You missed the 8:30 alarm." };
 const card = (page: Page) => page.getByRole("region", { name: "Alarms and timers" });
 const rows = (page: Page) => card(page).locator(".rings > li");
 const button = (page: Page, name: string) => card(page).getByRole("button", { name, exact: true });
+const a11y = (high_contrast: boolean, text_scale: number): Event => ({
+  event: "a11y",
+  data: { high_contrast, reduce_motion: false, text_scale },
+});
 
 async function open(page: Page, ...events: Event[]) {
   await mount(page, "ringing", events);
@@ -37,6 +43,19 @@ async function answers(page: Page) {
   return (await calls(page)).filter((c) => c.call.startsWith("ringer_") || c.call === "surface_release_keyboard");
 }
 
+/** What sticks out of the card, or is cut off in it. */
+const cutOff = (page: Page) =>
+  card(page).evaluate((c) => {
+    const box = c.getBoundingClientRect();
+    return Array.from(c.querySelectorAll("*"))
+      .filter((el) => el.getClientRects().length > 0)
+      .filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.left < box.left || r.right > box.right || el.scrollWidth > el.clientWidth + 1;
+      })
+      .map((el) => `${el.tagName} ${el.className} ${el.scrollWidth} in ${el.clientWidth}`);
+  });
+
 async function serious(page: Page) {
   const r = await new AxeBuilder({ page }).analyze();
   return r.violations
@@ -44,10 +63,10 @@ async function serious(page: Page) {
     .map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
 }
 
-test("an alarm has its time, its name, Snooze and Stop", async ({ page }) => {
+test("an alarm has its name, its time, Snooze and Stop", async ({ page }) => {
   await open(page, ringing([BANK]));
   await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).locator(".what")).toHaveText("13:45 Call the bank");
+  await expect(rows(page).locator(".what")).toHaveText("Call the bank 13:45");
   await armed(page);
   await button(page, "Snooze 10 minutes").click();
   await button(page, "Stop").click();
@@ -59,7 +78,7 @@ test("an alarm has its time, its name, Snooze and Stop", async ({ page }) => {
 
 test("a timer has Add a minute in place of Snooze", async ({ page }) => {
   await open(page, ringing([RICE]));
-  await expect(rows(page).locator(".what")).toHaveText("13:44 Rice");
+  await expect(rows(page).locator(".what")).toHaveText("Rice 13:44");
   await expect(button(page, "Snooze 10 minutes")).toHaveCount(0);
   await armed(page);
   await button(page, "Add a minute").click();
@@ -68,7 +87,27 @@ test("a timer has Add a minute in place of Snooze", async ({ page }) => {
 
 test("without a name it says what it is", async ({ page }) => {
   await open(page, ringing([ALARM, TIMER]));
-  await expect(rows(page).locator(".what")).toHaveText(["7:00 Alarm", "13:44 10 minute timer"]);
+  await expect(rows(page).locator(".what")).toHaveText(["Alarm 7:00", "10 minute timer 13:44"]);
+});
+
+test("one thing alone is a bar with Clock's icon, more are a card with rows", async ({ page }) => {
+  const looks = () =>
+    card(page).evaluate((c: HTMLElement) => [
+      c.offsetTop,
+      c.offsetHeight,
+      getComputedStyle(c).borderTopLeftRadius,
+      c.querySelectorAll("svg").length,
+    ]);
+  await open(page, ringing([BANK]));
+  expect(await looks()).toEqual([44, 52, "26px", 1]);
+  await emit(page, ringing([], [MISSED]));
+  expect(await looks()).toEqual([44, 52, "26px", 1]);
+  await emit(page, ringing([BANK, RICE], [MISSED]));
+  expect(await looks()).toEqual([44, 190, "18px", 0]);
+  expect(await card(page).evaluate((c: HTMLElement) => c.offsetWidth)).toBe(520);
+  // In the middle, all three.
+  const box = (await card(page).boundingBox())!;
+  expect(box.x + box.width / 2).toBeCloseTo(720, 0);
 });
 
 test("two at once are two rows, and only the first Stop is blue", async ({ page }) => {
@@ -77,7 +116,7 @@ test("two at once are two rows, and only the first Stop is blue", async ({ page 
   await expect(card(page).locator(".btn.go")).toHaveCount(1);
   await expect(rows(page).nth(0).locator(".btn.go")).toHaveText("Stop");
   // Each button says which one it is for.
-  await expect(rows(page).nth(1).getByRole("button", { name: "Stop" })).toHaveAccessibleDescription("13:44 Rice");
+  await expect(rows(page).nth(1).getByRole("button", { name: "Stop" })).toHaveAccessibleDescription("Rice 13:44");
   await armed(page);
   await rows(page).nth(1).getByRole("button", { name: "Stop" }).click();
   expect(await answers(page)).toEqual([{ call: "ringer_answer", args: { id: 5, answer: "stop" } }]);
@@ -170,21 +209,42 @@ test("a screen reader says what rings, and how to answer", async ({ page }) => {
 test("a name is text, however odd, and a long one is all there", async ({ page }) => {
   const odd = '<img src=x onerror="alert(1)"><b>Yoga</b> ' + "x".repeat(18);
   await open(page, ringing([{ ...BANK, name: odd }]));
-  await expect(rows(page).locator(".what span").nth(1)).toHaveText(odd);
+  await expect(rows(page).locator(".name")).toHaveText(odd);
   await expect(card(page).locator("img, b")).toHaveCount(0);
   for (const name of ["w".repeat(60), "Call the bank about the card that was lost on the way home"]) {
     await emit(page, ringing([{ ...BANK, name }]));
-    const cut = await card(page).evaluate((c) => {
-      const box = c.getBoundingClientRect();
-      return Array.from(c.querySelectorAll("*"))
-        .filter((el) => el.getClientRects().length > 0)
-        .filter((el) => {
-          const r = el.getBoundingClientRect();
-          return r.left < box.left || r.right > box.right || el.scrollWidth > el.clientWidth + 1;
-        })
-        .map((el) => `${el.tagName} ${el.className} ${el.scrollWidth} in ${el.clientWidth}`);
-    });
-    expect(cut).toEqual([]);
+    expect(await cutOff(page)).toEqual([]);
+    await emit(page, ringing([{ ...BANK, name }, RICE]));
+    expect(await cutOff(page)).toEqual([]);
+  }
+});
+
+test("with the largest text everything is still there", async ({ page }) => {
+  await open(page, ringing([BANK]), a11y(false, 3));
+  expect(await cutOff(page)).toEqual([]);
+  await emit(page, ringing([BANK, RICE], [SLEPT]));
+  expect(await cutOff(page)).toEqual([]);
+});
+
+test("in high contrast a button under the pointer can be read", async ({ page }) => {
+  await open(page, ringing([BANK, RICE], [MISSED]), a11y(true, 1));
+  const contrast = (el: Element) => {
+    const light = (colour: string) => {
+      const [r, g, b] = colour.match(/[\d.]+/g)!.map((v) => {
+        const c = Number(v) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b! + 0.05;
+    };
+    const style = getComputedStyle(el);
+    const behind = style.backgroundColor === "rgba(0, 0, 0, 0)" ? "rgb(255, 255, 255)" : style.backgroundColor;
+    const [a, b] = [light(style.color), light(behind)];
+    return Math.max(a, b) / Math.min(a, b);
+  };
+  for (const b of await card(page).getByRole("button").all()) {
+    await b.hover();
+    await b.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
+    expect(await b.evaluate(contrast), (await b.textContent())!).toBeGreaterThan(7);
   }
 });
 
@@ -196,23 +256,24 @@ test("only the card takes clicks, the host knows its height, and the assistant c
   });
   await emit(page, ringing([BANK]));
   const box = (await card(page).boundingBox())!;
-  expect([box.width, box.height]).toEqual([580, 80]);
   const last = async (name: string) => (await rawCalls(page)).filter((c) => c.call === name).at(-1);
-  await expect
-    .poll(() => last("surface_set_input_rects"))
-    .toEqual({ call: "surface_set_input_rects", args: { rects: [box] } });
-  await expect
-    .poll(() => last("surface_request_height"))
-    .toEqual({ call: "surface_request_height", args: { px: box.y + box.height + 94 } });
-  await expect
-    .poll(() => last("surface_set_protected_rects"))
-    .toEqual({ call: "surface_set_protected_rects", args: { rects: [box] } });
+  // It is as wide as its words, so its sides are between two pixels.
+  const fits = async (name: string) => {
+    const [r] = ((await last(name)) as { args: { rects: Rect[] } }).args.rects;
+    return r && [r.y, r.height, Math.abs(r.x - box.x) <= 1, Math.abs(r.x + r.width - box.x - box.width) <= 1];
+  };
+  await expect.poll(() => fits("surface_set_input_rects")).toEqual([44, 52, true, true]);
+  await expect.poll(() => fits("surface_set_protected_rects")).toEqual([44, 52, true, true]);
+  expect(await last("surface_request_height")).toEqual({
+    call: "surface_request_height",
+    args: { px: 44 + 52 + 94 },
+  });
 });
 
 test("when nothing is left the card stays as it was while its window goes", async ({ page }) => {
   await open(page, ringing([BANK]));
   await emit(page, ringing([]));
-  await expect(rows(page).locator(".what")).toHaveText("13:45 Call the bank");
+  await expect(rows(page).locator(".what")).toHaveText("Call the bank 13:45");
 });
 
 test("when an answer doesn't arrive it says so, and can be tried again", async ({ page }) => {
@@ -237,5 +298,8 @@ test("golden ringing", async ({ page }) => {
   await expect(page).toHaveScreenshot("ringing.png", { clip: { x: 360, y: 0, width: 720, height: 220 } });
   await emit(page, ringing([BANK, RICE], [SLEPT]));
   await armed(page);
-  await expect(page).toHaveScreenshot("ringing-all.png", { clip: { x: 360, y: 0, width: 720, height: 400 } });
+  await expect(page).toHaveScreenshot("ringing-all.png", { clip: { x: 360, y: 0, width: 720, height: 340 } });
+  await emit(page, ringing([], [SLEPT]));
+  await armed(page);
+  await expect(page).toHaveScreenshot("ringing-missed.png", { clip: { x: 360, y: 0, width: 720, height: 220 } });
 });

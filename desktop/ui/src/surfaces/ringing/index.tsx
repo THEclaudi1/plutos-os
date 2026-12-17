@@ -1,7 +1,8 @@
-// What rings, and what was missed: a white card at the top of the main screen, over everything,
+// What rings, and what was missed: a white bar at the top of the main screen, over everything,
 // full-screen windows too (docs/superpowers/specs/2026-12-17-clock-design.md). The host sends
-// `ringing`: a row for each alarm and timer, alarms first, and a sentence for each one that was
-// missed, which makes no sound and stays until OK. With nothing left the host closes the window.
+// `ringing`: the alarms and timers that ring, alarms first, and a sentence for each one that was
+// missed, which makes no sound and stays until OK. More than one thing makes it a card with rows.
+// With nothing left the host closes the window.
 //
 // - The card never takes the keyboard. Super+P puts it here (`keyboard_focus`), on the first Stop;
 //   Esc gives it back and stops nothing (the host sees Esc first, in case this page is stuck).
@@ -13,6 +14,7 @@ import "../../lib/base.css";
 import { startMotion } from "../../lib/motion";
 import "./ringing.css";
 import { call, on } from "../../lib/bridge";
+import { AppIcon } from "../../lib/components/AppIcon";
 import { Button } from "../../lib/components/Button";
 import { LATER, useAnswers } from "../../lib/ringing";
 import type { RingingView } from "../../gen/RingingView";
@@ -32,7 +34,8 @@ function Ringing() {
   const held = useRef(false);
   const shown = JSON.stringify([rings, missed]);
   const { armed, error, send } = useAnswers(shown);
-  const empty = rings.length + missed.length === 0;
+  const count = rings.length + missed.length;
+  const empty = count === 0;
 
   useEffect(() => {
     const letGo = () => {
@@ -87,46 +90,62 @@ function Ringing() {
 
   const answer = (id: number, how: (typeof LATER)["alarm"]["answer"]) =>
     send({ call: "ringer_answer", args: { id, answer: how } });
+  const icon = count === 1 && <AppIcon class="icon" name="Clock" icon="org.pikkoos.Clock" />;
 
   return (
     <>
       {!empty && (
-        <div class="card" ref={cardRef} data-pikko-protected="" role="region" aria-label="Alarms and timers">
+        <div
+          class={count === 1 ? "card one" : "card"}
+          ref={cardRef}
+          data-pikko-protected=""
+          role="region"
+          aria-label="Alarms and timers"
+        >
           {rings.length > 0 && (
             <ul class="rings">
               {rings.map((r, i) => (
-                <li key={r.id}>
+                <li class="row" key={r.id}>
                   <p class="what" id={`ring-${r.id}`}>
-                    <span class="time">{r.time}</span> <span dir="auto">{r.name ?? r.label}</span>
+                    {icon}
+                    <span class="name" dir="auto">
+                      {r.name ?? r.label}
+                    </span>{" "}
+                    <span class="time">{r.time}</span>
                   </p>
-                  <Button
-                    busy={!armed}
-                    aria-describedby={`ring-${r.id}`}
-                    onClick={() => answer(r.id, LATER[r.kind].answer)}
-                  >
-                    {LATER[r.kind].words}
-                  </Button>
-                  <Button
-                    primary={i === 0}
-                    class={i === 0 ? undefined : "soft"}
-                    btnRef={i === 0 ? firstRef : undefined}
-                    busy={!armed}
-                    aria-describedby={`ring-${r.id}`}
-                    onClick={() => answer(r.id, "stop")}
-                  >
-                    Stop
-                  </Button>
+                  <div class="answers">
+                    <Button
+                      busy={!armed}
+                      aria-describedby={`ring-${r.id}`}
+                      onClick={() => answer(r.id, LATER[r.kind].answer)}
+                    >
+                      {LATER[r.kind].words}
+                    </Button>
+                    <Button
+                      primary={i === 0}
+                      class={i === 0 ? undefined : "soft"}
+                      btnRef={i === 0 ? firstRef : undefined}
+                      busy={!armed}
+                      aria-describedby={`ring-${r.id}`}
+                      onClick={() => answer(r.id, "stop")}
+                    >
+                      Stop
+                    </Button>
+                  </div>
                 </li>
               ))}
             </ul>
           )}
           {missed.length > 0 && (
-            <div class="missed">
-              <ul>
-                {missed.map((m) => (
-                  <li key={m.id}>{m.text}</li>
-                ))}
-              </ul>
+            <div class="row missed">
+              <div class="what">
+                {icon}
+                <ul>
+                  {missed.map((m) => (
+                    <li key={m.id}>{m.text}</li>
+                  ))}
+                </ul>
+              </div>
               <Button
                 class="soft"
                 btnRef={rings.length === 0 ? firstRef : undefined}

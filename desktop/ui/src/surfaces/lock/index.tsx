@@ -11,9 +11,11 @@
 //
 // Tab from the ask box goes to the password field: it is a native widget, so
 // the page asks the host to move the keyboard there (`lock_focus_password`).
+// Tab from there brings the keyboard to this page, and the first thing to press
+// takes it.
 //
 // While an alarm or a timer rings the screen is blue, with Stop and Snooze
-// above the password field, which stays where it is and keeps the keyboard.
+// above the password field, which stays in its place and keeps the keyboard.
 // What can wait steps aside until it is answered (Ring.tsx).
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
@@ -41,6 +43,8 @@ const PLACEHOLDER = "Ask without unlocking: “pause the music”";
 const STATUS = "Locked: you can ask for music here. Alarms, timers and weather are coming.";
 const MIC = "Voice is coming soon";
 const SLOT_WIDTH = 440;
+/** While it rings: as wide as Stop and Snooze. */
+const RING_WIDTH = 320;
 const SLOT_HEIGHT = 48;
 const MAX_ASK = 500;
 
@@ -113,6 +117,14 @@ function LockPage() {
     };
     call({ call: "surface_ready" }).then(place, () => undefined);
     window.addEventListener("resize", place);
+    const comes = () => {
+      if (document.activeElement !== document.body) return;
+      document.querySelector<HTMLElement>(".ring button, .missed button, .ask")?.focus();
+    };
+    // So that Tab, then Enter, always stops it, and never snoozes.
+    const goes = () => (document.activeElement as HTMLElement | null)?.blur();
+    window.addEventListener("focus", comes);
+    window.addEventListener("blur", goes);
     const ro = new ResizeObserver(place);
     ro.observe(document.body);
     if (slot.current) ro.observe(slot.current);
@@ -123,6 +135,8 @@ function LockPage() {
       offReply();
       offRinging();
       window.removeEventListener("resize", place);
+      window.removeEventListener("focus", comes);
+      window.removeEventListener("blur", goes);
       ro.disconnect();
     };
   }, []);
@@ -208,7 +222,7 @@ function LockPage() {
         class="pw-slot glass"
         data-part="password-slot"
         ref={slot}
-        style={{ width: `${SLOT_WIDTH}px`, height: `${SLOT_HEIGHT}px` }}
+        style={{ width: `${ring ? RING_WIDTH : SLOT_WIDTH}px`, height: `${SLOT_HEIGHT}px` }}
       />
       <p class="say" data-part="auth-say" role="status">
         {say(auth)}

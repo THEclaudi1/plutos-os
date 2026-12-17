@@ -1,7 +1,7 @@
 # Clock, and the part that makes things ring: design
 
-Status: approved by the founder on 17 December 2026 (Clock as A). Nothing is built yet. Issue [#75](https://github.com/plutos-operating-system/plutos-os/issues/75).
-Drawings: [Clock](2026-12-17-clock/clock.png), [changing an alarm](2026-12-17-clock/change.png), [stopwatch](2026-12-17-clock/stopwatch.png), [world clock](2026-12-17-clock/world-clock.png), [ringing on the lock screen](2026-12-17-clock/ringing-locked.png), [ringing while you use the computer](2026-12-17-clock/ringing.png). The other two ways: [B, on the home screen](2026-12-17-clock/option-b.png), [C, four pages](2026-12-17-clock/option-c.png).
+Status: approved by the founder on 17 December 2026 (Clock as A). The ringing part is built first, the window after it. Issue [#75](https://github.com/plutos-operating-system/plutos-os/issues/75).
+Drawings: [Clock](2026-12-17-clock/clock.png), [changing an alarm](2026-12-17-clock/change.png), [stopwatch and world clock](2026-12-17-clock/other-pages.png), [ringing while you use the computer](2026-12-17-clock/ringing.png), [two at once](2026-12-17-clock/ringing-two.png), [ringing on the lock screen](2026-12-17-clock/ringing-locked.png). The other two ways, drawn before: [B, on the home screen](2026-12-17-clock/option-b.png), [C, four pages](2026-12-17-clock/option-c.png).
 
 ## Why
 
@@ -10,6 +10,8 @@ Plutos has no way to set an alarm or a timer, and the lock screen already says "
 **Decided by the founder, 17 December 2026:** Clock comes first, then Calendar, and each app gets a short design before it is built. Clock is way A below, one quiet page. What it does comes from issue #75. The rest is my call, approved with the design; the calls most worth a second look are listed at the end.
 
 **The first version was turned down.** It was a dark window with four tabs, and the founder said it isn't good. This one follows the clean look they approved the same day: a white page, thin lines, one blue button. How Clock looks and is used is new. How an alarm manages to ring on time is the same.
+
+**Every app follows the founder's design canvas.** They asked for that after the approval, so the drawings were made again with the canvas's own parts: the top of the window, rows, switches, buttons, the bar at the top of the screen and the lock screen. What Clock does didn't change.
 
 ## What an alarm runs into today
 
@@ -45,7 +47,7 @@ Checked in the code on `main` (f468d3e3).
 
 ### Clock
 
-One white page. From top to bottom:
+The top of the window is the one every app gets: the icon and the name, then the pages **Alarms**, **Stopwatch** and **World clock**, then the three window buttons. Below it is one white page. From top to bottom:
 
 - **The time now,** large, and one sentence about the next alarm.
 - **Running timers.** The name, when it is ready, how much is left and a thin line, with Pause and Stop.
@@ -53,10 +55,9 @@ One white page. From top to bottom:
 - **"New alarm" and "New timer"** open the same way. A timer offers 1, 5, 10, 15, 30 and 60 minutes, or your own up to 24 hours, with a name.
 - **A line to type in.** "Wake me at 8 tomorrow", "yoga on Saturdays at 8:30", "10 minutes for rice". It works on this computer, without a model and with the assistant off. The new alarm shows at once, with Undo. If the sentence isn't understood, Clock says so with an example and keeps what was typed. It never guesses.
 
-**Stopwatch** and **World clock** are two words at the top.
+**Stopwatch** has Start, Stop, Lap and Reset. It keeps counting while the window is closed.
 
-- Stopwatch has Start, Stop, Lap and Reset. It keeps counting while the window is closed.
-- World clock has the time here, then your cities: the time there, the day when it differs, and "5 hours 30 minutes behind you". The line at the bottom adds a city.
+**World clock** has the time here, then your cities: the time there, the day when it differs, and "5 hours 30 minutes behind you". The line at the bottom adds a city.
 
 Times follow the 12 or 24 hour setting. An hour typed without am or pm means that hour on a 24-hour clock. With 12-hour time it means whichever of the two comes next, and after "wake me" always the morning. Deleting an alarm, a timer or a city offers Undo. An app menu has the three pages, New alarm and New timer.
 
@@ -74,19 +75,20 @@ An open alarm adds "Rings while you're signed in, even when the screen is locked
 
 ### When something rings
 
-- **While you use the computer,** a white card at the top of the main screen, over everything, full-screen windows too: the time, the name, "Snooze 10 minutes" and "Stop". A timer has "Add a minute" in place of Snooze.
+- **While you use the computer,** a white bar at the top of the main screen, over everything, full-screen windows too. It has the shape of the bar that shows when the assistant works: the name, the time, "Snooze 10 minutes" and a blue "Stop". A timer has "Add a minute" in place of Snooze.
   - Focus, quiet hours, presenting and slideshows don't hold it back: the person set it for that moment. While presenting or in a slideshow it leaves the name out.
   - It never takes the keyboard from what is being typed. Super+P puts the keyboard in it, with Stop chosen. That key goes to the card about a new screen today; while something rings, it goes to the alarm first. A screen reader says the alarm and that key.
-  - The assistant can't press it. The card joins the list of protected ones (`desktop/shell-core/src/protected.rs`), which a new card isn't on by itself.
-- **On the lock screen,** the whole screen turns Plutos blue. The planet from the Sunrise wallpaper rises while the sound grows. There is the time, a large "Stop" and "Snooze 10 minutes", and never the name. A timer says "10 minute timer" where the date is. The password field doesn't move and keeps the keyboard, and Tab reaches both buttons. The ask line and "While you slept" step aside until it is answered. With Reduce motion on, the planet is simply there.
+  - The assistant can't press it. It joins the list of protected ones (`desktop/shell-core/src/protected.rs`), which a new one isn't on by itself.
+- **On the lock screen,** the whole screen turns Plutos blue. The wallpaper's planet, low at the right, rises while the sound grows. There is the time, a large "Stop" and "Snooze 10 minutes", and never the name. A timer says "10 minute timer" where the date is. The password field is white and as wide as the buttons. It stays in its place and keeps the keyboard, and Tab goes to Stop first, every time. The ask line and "While you slept" step aside until it is answered. With Reduce motion on, the planet is simply there.
+  - The canvas has a round arrow in the password field. It isn't built here: the field is the lock screen's own and not its page's, so the arrow comes with the new lock screen.
 - **The screen turns on** if it was off, and goes off again later as usual. Ringing never keeps the computer open longer: if it was about to lock, it locks first, and then the screen comes on.
-- **Two at once:** on the desktop one card with a row for each, on the lock screen one after the other, alarms first. One sound.
+- **Two at once:** on the desktop the bar becomes a card with a row for each, on the lock screen one after the other, alarms first. One sound.
 
 ### The sound
 
 One soft chime, made by a script in the repository, so there is no licence to check. It starts quiet and grows for 30 seconds.
 
-**An alarm is heard even when the sound is off.** If the sound is off or very low, Plutos turns it up to a middle level while the alarm rings and puts it back after, unless the person changed it meanwhile. **A timer follows the sound setting** and always shows its card. An alarm that stays silent because the sound was off yesterday makes people oversleep.
+**An alarm is heard even when the sound is off.** If the sound is off or very low, Plutos turns it up to a middle level while the alarm rings and puts it back after, unless the person changed it meanwhile. When headphones are taken off while it rings, the speakers are turned up the same way. **A timer follows the sound setting** and always shows its card. An alarm that stays silent because the sound was off yesterday makes people oversleep.
 
 ### Staying awake
 
@@ -100,9 +102,11 @@ The screen still turns off and locks as usual, and closing the lid or choosing S
 | What | What happens |
 |---|---|
 | Up to 10 minutes late (the computer just woke, or someone just signed in) | It rings at once |
-| Later than that | It doesn't ring. A quiet card says "Your 7:00 alarm didn't ring. The computer was asleep or off." |
-| Nobody answers an alarm | It rings for 10 minutes, then the card says "You missed the 7:00 alarm." |
-| Nobody answers a timer | It rings for 2 minutes, then the card says "Your 10 minute timer ended at 15:20." |
+| Later than that | It doesn't ring. A quiet line says "Your 7:00 alarm didn't ring. The computer was asleep or off." |
+| The clock or the time zone is set past it | It doesn't ring. The line says "Your 7:00 alarm didn't ring. The clock was moved past it." |
+| The computer starts with the wrong time, and is put right a minute later | What was said about a time that is still to come is taken back, and what was stopped stays stopped |
+| Nobody answers an alarm | It rings for 10 minutes, then the line says "You missed the 7:00 alarm." |
+| Nobody answers a timer | It rings for 2 minutes, then the line says "Your 10 minute timer ended at 15:20." |
 | A one-time alarm that rang or was missed | It is switched off and stays in the list |
 | Snooze | 10 minutes, as often as you like. It survives a restart, and Clock shows "Snoozed until 7:10" |
 | The time zone changes | An alarm follows the time on the wall. A timer counts real time |
@@ -110,7 +114,7 @@ The screen still turns off and locks as usual, and closing the lid or choosing S
 | The alarm's time comes twice that night | It rings the first time only |
 | The computer sleeps during a timer | The timer goes on, so it rings on waking if it ended in the last 10 minutes |
 
-**The quiet card** is the white card without sound. It stays until "OK", on the lock screen and on the desktop, and shows the latest miss for each alarm, not one per day away. On the lock screen it sits above the password field, has the kind and the time only, and the screen stays dark.
+**The quiet line** is the same white bar, or a row in the card, without sound. It stays until "OK", on the lock screen and on the desktop, and shows the latest miss for each alarm, not one per day away. On the lock screen it sits above the password field, has the kind and the time only, and the screen stays dark.
 
 ### The assistant
 
@@ -127,20 +131,20 @@ The screen still turns off and locks as usual, and closing the lid or choosing S
 |---|---|
 | The rules: `desktop/apps-core/src/clock.rs` | What is due, late and next, and what a typed sentence means, with the time and the time zone passed in. No disk and no clock of its own, so tests use a pretend time |
 | **`pikko-ringer`**, a new small program without GTK, beside `pikko-drafts` | Owns the alarms and timers, waits, plays the sound with `pw-play`, and answers on the session bus as `org.pikkoos.Ringer1`. Nobody else writes its file. It starts with the session and starts again if it stops. It has no network access |
-| The shell | Shows the cards, turns the screen on, and asks the ringer whether it has to stay awake before it sleeps, beside the checks `sleep_timer.rs` already makes |
-| `pikko-lock` | Shows the blue page and the quiet card, and passes on Stop, Snooze and OK |
+| The shell | Shows the bar, turns the screen on, and asks the ringer whether it has to stay awake before it sleeps, beside the checks `sleep_timer.rs` already makes |
+| `pikko-lock` | Shows the blue page and the quiet line, and passes on Stop, Snooze and OK |
 | Clock: `pikko-app clock` | The window. It keeps only the stopwatch and the cities |
 | agentd | `clock.*` tools that call the ringer, the way `music.play_mix` calls Music. They belong to the group that doesn't ask first, like volume |
 
 - **One place knows the phrases.** Clock's line and the assistant hand the sentence to the ringer. If it doesn't understand it, Clock says so, and the assistant goes on to the model as it does today.
 - **The file** is `~/.local/share/pikko/clock/clock.json`: private to the person, written beside and renamed into place. One that can't be read is set aside, never deleted, and Clock says so. At most 100 alarms and 20 timers, names up to 60 characters.
 - **What is ringing** is published as an id, a kind and a time. A name is only given to a caller that asks for it, and the lock screen never asks.
-- **Time.** It looks at the clock at least once a minute and right after the computer wakes, so a changed clock, zone or summer time is noticed. A jump of more than a day (a computer that starts with the wrong date) makes nothing ring and nothing missed.
+- **Time.** It looks at the clock at least once a minute and right after the computer wakes, so a changed clock, zone or summer time is noticed. After a jump of more than a day forward, repeating alarms go on from the new time, and a one-time alarm that was skipped is said to be missed.
 - **Sound that must be put back** is written down before it is changed, so a crash can't leave the computer loud.
 - **If the shell is down,** the sound still plays and ends by itself.
 - **Cities.** A list of Clock's own: the 6,374 cities that have 100,000 people or are a capital, each with its country, time zone and older names, so "Bombay" and "Bangalore" find the city. A script makes it from GeoNames (CC BY 4.0, which the notices already credit for Photos). It is under 1 MB. The zone rules come from the system, so they stay right when a country changes them.
 - **Colours** come only from the shared tokens. Clock uses the light ones of the home screen from the start, so it isn't drawn twice. The other apps get the clean layout in step 2 of the blue design.
-- **The top of the window.** Today the compositor draws the same dark 40 px bar on every app. Clock draws its own top: the three words, and the three window buttons. Nothing in Plutos does this yet, so it is tried first in the real desktop: moving, resizing, filling the screen, and the keyboard. If it doesn't hold up, Clock keeps the shared bar until step 2, and the founder sees a picture of that before it is merged.
+- **The top of the window.** Today the compositor draws the same dark 40 px bar on every app. Clock is the first to draw the new one itself, as a part that every app can use in step 2. Nothing in Plutos does this yet, so it is tried first in the real desktop: moving, resizing, filling the screen, and the keyboard. If it doesn't hold up, Clock keeps the shared bar until step 2, and the founder sees a picture of that before it is merged.
 - **Names** start with `org.pikkoos.` like everything else, and join the table in the code-rename design.
 - **Calendar** later adds reminders as a third kind. Whether a reminder keeps the computer awake is for its own design.
 

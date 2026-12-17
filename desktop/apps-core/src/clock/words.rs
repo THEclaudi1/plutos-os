@@ -74,6 +74,10 @@ pub fn missed<Z: TimeZone>(m: &Missed, h12: bool, zone: &Z) -> String {
         (What::Alarm { hour, minute }, Why::NoAnswer) => {
             format!("You missed the {} alarm.", time(*hour, *minute, h12))
         }
+        (What::Alarm { hour, minute }, Why::Moved) => format!(
+            "Your {} alarm didn't ring. The clock was moved past it.",
+            time(*hour, *minute, h12)
+        ),
         (What::Alarm { hour, minute }, _) => format!(
             "Your {} alarm didn't ring. The computer was asleep or off.",
             time(*hour, *minute, h12)
@@ -148,7 +152,6 @@ mod tests {
             // 15:20 in Kolkata.
             due: Utc.with_ymd_and_hms(2026, 12, 17, 9, 50, 0).unwrap(),
             why,
-            switched_off: false,
         };
         let alarm = What::Alarm { hour: 7, minute: 0 };
         let timer = What::Timer { length_s: 600 };

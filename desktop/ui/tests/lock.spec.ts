@@ -245,7 +245,7 @@ test("an alarm turns the screen blue, with Stop and Snooze above the password", 
   expect(stop!.y).toBeGreaterThanOrEqual(time!.y + time!.height);
   expect(later!.y).toBeGreaterThanOrEqual(stop!.y + stop!.height);
   expect(password!.y).toBeGreaterThanOrEqual(later!.y + later!.height);
-  expect([stop!.width, stop!.height, later!.width, later!.height]).toEqual([340, 56, 340, 48]);
+  expect([stop!.width, stop!.height, later!.width, later!.height, password!.width]).toEqual([320, 50, 320, 50, 320]);
   await armed(page);
   await button(page, "Snooze 10 minutes").click();
   await button(page, "Stop").click();
@@ -280,7 +280,14 @@ test("a name never shows, even when one comes by mistake", async ({ page }) => {
 
 test("while it rings nothing moves, and what can wait can't be seen or reached", async ({ page }) => {
   await open(page, WITH_CARDS);
-  const boxes = () => Promise.all(["password-slot", "time", "date", "ask-box"].map((p) => part(page, p).boundingBox()));
+  // The time is drawn heavier and the password field narrower, each in the middle of where it was.
+  const boxes = () =>
+    Promise.all(
+      ["password-slot", "time", "date", "ask-box"].map(async (p) => {
+        const b = (await part(page, p).boundingBox())!;
+        return [p, b.y, b.height, Math.round(b.x + b.width / 2)];
+      }),
+    );
   const before = await boxes();
   await emit(page, ringing([ALARM]), auth({ kind: "wrong", attempts: 1 }));
   expect(await boxes()).toEqual(before);
@@ -317,6 +324,34 @@ test("with keys only: Tab goes from Snooze to the password, and Shift and Tab fr
     { call: "ringer_answer", args: { id: 3, answer: "stop" } },
     { call: "lock_focus_password" },
   ]);
+});
+
+test("the keyboard comes from the password to the first thing to press, every time", async ({ page }) => {
+  await open(page, view());
+  // What the page hears when Tab brings the keyboard here from the host's field, and takes it back.
+  const comes = () => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const goes = () => page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await comes();
+  await expect(ask(page)).toBeFocused();
+  await goes();
+  await expect(page.locator(":focus")).toHaveCount(0);
+  await emit(page, ringing([], [MISSED]));
+  await comes();
+  await expect(button(page, "OK")).toBeFocused();
+  await goes();
+  await emit(page, ringing([ALARM]));
+  await comes();
+  await expect(button(page, "Stop")).toBeFocused();
+  // Left from Snooze, it doesn't come back there: Tab, then Enter, stops it.
+  await page.keyboard.press("Tab");
+  await expect(button(page, "Snooze 10 minutes")).toBeFocused();
+  await goes();
+  await comes();
+  await expect(button(page, "Stop")).toBeFocused();
+  // What was pressed with the mouse keeps it.
+  await button(page, "Snooze 10 minutes").focus();
+  await comes();
+  await expect(button(page, "Snooze 10 minutes")).toBeFocused();
 });
 
 test("the keyboard is never left with something that went", async ({ page }) => {
@@ -360,11 +395,14 @@ test("the planet rises for half a minute, and with Reduce motion it is simply th
   expect(await rises()).toEqual([30_000]);
   await page.emulateMedia({ reducedMotion: "reduce" });
   expect(await rises()).toEqual([]);
-  // Its top is above the lower edge of the screen, and it stays off the words under the password.
-  const planet = (await page.locator(".planet circle").boundingBox())!;
-  const words = (await part(page, "caps").boundingBox())!;
-  expect(planet.y).toBeLessThan(900);
-  expect(planet.y).toBeGreaterThanOrEqual(words.y + words.height);
+  // It is the wallpaper's planet: low at the right, as large as the screen, whatever its shape.
+  const planet = async () => {
+    const b = (await page.locator(".planet circle").boundingBox())!;
+    return [b.x, b.y, b.width].map(Math.round);
+  };
+  expect(await planet()).toEqual([500, 340, 1120]);
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  expect(await planet()).toEqual([667, 393, 1493]);
 });
 
 test("what was missed is a quiet card on the dark screen, one at a time", async ({ page }) => {

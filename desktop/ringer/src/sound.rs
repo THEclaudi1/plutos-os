@@ -7,6 +7,10 @@
 //! - `wpctl inspect @DEFAULT_AUDIO_SINK@`, whose first line has the output's number, and
 //!   `wpctl get-volume | set-volume | set-mute <number>`.
 //!
+//! Before each chime of an alarm it looks which output that is. One it hasn't seen yet is turned
+//! up once, so headphones that are taken off don't leave the alarm to a muted speaker; what a
+//! person then does to the level is theirs.
+//!
 //! What the level was is written to `sound.json` before it is changed. So a ringer that dies in
 //! the middle finds the note when it starts again and puts the level back.
 
@@ -28,6 +32,8 @@ const QUIETEST_DB: f64 = -24.0;
 /// Below this an alarm isn't heard, and this is what it is turned up to.
 const TOO_LOW: u8 = 35;
 const MIDDLE: u8 = 50;
+/// Some sound cards know only steps: a level that is this close to the one it was set to is that.
+const STEP: u8 = 2;
 const DEFAULT_OUTPUT: &str = "@DEFAULT_AUDIO_SINK@";
 const NOTE: &str = "sound.json";
 
@@ -65,6 +71,11 @@ pub fn raised(now: Level) -> Option<Level> {
         percent: MIDDLE,
         muted: false,
     })
+}
+
+/// Whether a level that was set to `to` is still that.
+fn same(now: Level, to: Level) -> bool {
+    now.muted == to.muted && now.percent.abs_diff(to.percent) <= STEP
 }
 
 /// The level in what `wpctl get-volume` says ("Volume: 0.40 [MUTED]").
@@ -121,6 +132,7 @@ impl Sound {
             dir,
             boot,
             tries: 0,
+            heard: None,
             playing: None,
             started: None,
         };
@@ -158,6 +170,8 @@ struct Player {
     note: Option<Note>,
     /// How often putting the level back has failed.
     tries: u32,
+    /// The output this alarm is heard from: nothing more is done to its level.
+    heard: Option<String>,
     playing: Option<Child>,
     started: Option<Instant>,
 }
@@ -185,7 +199,7 @@ impl Player {
                         self.hush();
                     }
                     match new {
-                        Want::Alarm => self.turn_up(),
+                        Want::Alarm => self.heard = None,
                         Want::Timer => self.put_back(),
                         Want::Nothing => {
                             self.hush();
@@ -203,13 +217,13 @@ impl Player {
                 }
             }
             if want != Want::Nothing {
-                self.keep_playing(since);
+                self.keep_playing(want, since);
             }
         }
     }
 
     /// Starts the chime when none is playing.
-    fn keep_playing(&mut self, since: Instant) {
+    fn keep_playing(&mut self, want: Want, since: Instant) {
         if let Some(child) = &mut self.playing {
             if matches!(child.try_wait(), Ok(None)) {
                 return;
@@ -221,6 +235,9 @@ impl Player {
         }
         self.started = Some(Instant::now());
         let gain = gain(since.elapsed().as_millis() as u64);
+        if want == Want::Alarm {
+            self.turn_up();
+        }
         self.playing = Command::new(&self.tools.play)
             .arg("--volume")
             .arg(format!("{gain:.3}"))
@@ -243,17 +260,20 @@ impl Player {
 
     /// Turns the sound up when an alarm wouldn't be heard, and notes what it was.
     fn turn_up(&mut self) {
-        self.put_back();
-        if self.note.is_some() {
-            return; // The sound system doesn't answer.
-        }
         let output = self
             .ctl(&["inspect", DEFAULT_OUTPUT])
             .and_then(|said| number_in(&said))
             .unwrap_or_else(|| DEFAULT_OUTPUT.to_owned());
+        if self.heard.as_ref() == Some(&output) || self.level(&output).is_none() {
+            return; // Nothing to do, or the sound system doesn't answer yet.
+        }
+        // What was turned up before isn't used any more. If it is gone it can't be put back.
+        self.put_back();
+        self.forget();
         let Some(was) = self.level(&output) else {
             return;
         };
+        self.heard = Some(output.clone());
         let Some(to) = raised(was) else {
             return;
         };
@@ -271,7 +291,6 @@ impl Player {
         }
         self.set(&note.output, to);
         self.note = Some(note);
-        self.tries = 0;
     }
 
     /// Puts the level back, unless someone has changed it since.
@@ -286,7 +305,7 @@ impl Player {
         };
         let was = note.was;
         match self.level(&output) {
-            Some(now) if Some(now) == raised(was) => self.set(&output, was),
+            Some(now) if raised(was).is_some_and(|to| same(now, to)) => self.set(&output, was),
             Some(_) => {}
             // The sound system isn't there yet, or the output is gone for good.
             None if self.tries < TRIES => {
@@ -295,9 +314,14 @@ impl Player {
             }
             None => {}
         }
-        self.note = None;
+        self.forget();
+    }
+
+    fn forget(&mut self) {
         self.tries = 0;
-        let _ = fs::remove_file(self.dir.join(NOTE));
+        if self.note.take().is_some() {
+            let _ = fs::remove_file(self.dir.join(NOTE));
+        }
     }
 
     fn level(&self, output: &str) -> Option<Level> {
