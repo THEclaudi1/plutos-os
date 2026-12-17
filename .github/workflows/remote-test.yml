@@ -83,9 +83,10 @@ jobs:
         env:
           CMD: ${{ inputs.command }}
           # On pikko-box: the rig's own AppArmor profile (tools/box-apparmor.sh), and
-          # some memory left for the computer's owner.
+          # 9 GB a test container: three runners share that 32 GB computer
+          # (tools/box-setup.sh), and its owner keeps the rest.
           PIKKO_RIG_APPARMOR: ${{ runner.environment == 'self-hosted' && 'pikko-rig' || '' }}
-          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '24g' || '' }}
+          PIKKO_DOCKER_MEMORY: ${{ runner.environment == 'self-hosted' && '9g' || '' }}
         run: |
           set -o pipefail
           bash -euo pipefail -c "$CMD" 2>&1 | tee "$RUNNER_TEMP/remote-test.log"
