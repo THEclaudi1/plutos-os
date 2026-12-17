@@ -17,7 +17,8 @@ import type { Event } from "../src/gen/Event";
 import type { NotificationView } from "../src/gen/NotificationView";
 import type { PowerView } from "../src/gen/PowerView";
 import type { ResultGroup } from "../src/gen/ResultGroup";
-import { calls, clearCalls, emit, mount, type MountOptions } from "./harness";
+import { clockWith } from "./clock-view";
+import { calls, clearCalls, emit, emitApp, mount, mountApp, type MountOptions } from "./harness";
 
 // ---------------------------------------------------------------- fixtures
 
@@ -647,3 +648,42 @@ test("screen readers hear a combo box, menu buttons and the history's name", asy
   await mount(page, "history", [{ event: "history", data: HISTORY }]);
   await expect(page.getByRole("heading", { name: "Notifications" })).toBeFocused();
 });
+
+// ---------------------------------------------------------- an app's page
+
+const CLOCK = {
+  alarms: {},
+  "a new alarm": { item: "file.new_alarm" },
+  "a new timer": { item: "file.new_timer" },
+  stopwatch: { item: "view.stopwatch" },
+  "world clock": { item: "view.world" },
+  "no ringer": { view: { ringer: "gone", warn: true, sentence: "Alarms aren't working right now." } },
+} as const;
+
+for (const [name, shown] of Object.entries(CLOCK)) {
+  // An app's page is sent no a11y event: it reads the system's settings itself.
+  test(`Clock, ${name}: axe, high contrast, no motion`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountApp(page, "clock", { clock: clockWith("view" in shown ? shown.view : {}) });
+    if ("item" in shown) await emitApp(page, { event: "menu", data: { item: shown.item } });
+    if (name === "alarms") {
+      // With one that was just added.
+      await page.getByPlaceholder("Wake me at 8 tomorrow").fill("Wake me at 8 tomorrow");
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".added")).toBeVisible();
+    }
+    if (name === "world clock") {
+      await page.getByRole("combobox").fill("L");
+      await expect(page.getByRole("option")).toHaveCount(4);
+    }
+    expect(await serious(page)).toEqual([]);
+    expect(await faintText(page, 4.5)).toEqual([]);
+    expect(await moving(page)).toEqual([]);
+    await page.emulateMedia({ contrast: "more" });
+    await expect(page.locator("html")).toHaveAttribute("data-hc", "");
+    expect(await serious(page)).toEqual([]);
+    expect(await faintText(page, 7)).toEqual([]);
+    await page.emulateMedia({ contrast: "no-preference" });
+    await expect(page.locator("html")).not.toHaveAttribute("data-hc");
+  });
+}

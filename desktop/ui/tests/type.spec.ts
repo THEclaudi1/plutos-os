@@ -10,7 +10,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { FirstRunView } from "../src/gen/FirstRunView";
-import { mount, mountApp } from "./harness";
+import { clockWith } from "./clock-view";
+import { emitApp, mount, mountApp } from "./harness";
 
 const STEPS_PX = [12, 13, 14, 17, 20, 28, 34];
 const WEIGHTS = [300, 400, 500, 600, 700, 800];
@@ -22,8 +23,9 @@ interface Offender {
   why: string;
 }
 
-/** Every element that draws text, checked against the rules. */
-function audit(page: Page, scale = 1): Promise<Offender[]> {
+/** Every element that draws text, checked against the rules. `also` has the sizes a page has for a
+ * reason of its own. */
+function audit(page: Page, scale = 1, also: number[] = []): Promise<Offender[]> {
   return page.evaluate(
     ({ steps, weights, code, scale }) => {
       const out: { where: string; why: string }[] = [];
@@ -42,7 +44,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
       }
       return out;
     },
-    { steps: STEPS_PX, weights: WEIGHTS, code: CODE, scale },
+    { steps: [...STEPS_PX, ...also], weights: WEIGHTS, code: CODE, scale },
   );
 }
 
@@ -108,6 +110,18 @@ test("settings: sizes, weights, fonts", async ({ page }) => {
   await mountApp(page, "settings", { page: "wifi", replies: SETTINGS });
   await expect(page.getByRole("list", { name: "Wi-Fi networks" })).toBeVisible();
   expect(await audit(page)).toEqual([]);
+});
+
+test("clock: sizes, weights, fonts", async ({ page }) => {
+  await mountApp(page, "clock", { clock: clockWith() });
+  // The time itself, and the one that is being set.
+  const own = [72, 40];
+  expect(await audit(page, 1, own)).toEqual([]);
+  for (const item of ["file.new_alarm", "view.stopwatch", "view.world"]) {
+    await emitApp(page, { event: "menu", data: { item } });
+    await expect(page.getByRole(item === "file.new_alarm" ? "form" : "list").first()).toBeVisible();
+    expect(await audit(page, 1, own)).toEqual([]);
+  }
 });
 
 test("Apps grid and command bar: sizes, weights, fonts", async ({ page }) => {
