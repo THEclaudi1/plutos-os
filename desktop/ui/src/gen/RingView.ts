@@ -4,6 +4,7 @@ import type { RingKind } from "./RingKind";
 /**
  * One alarm or timer that rings. `time` is when it was due, `label` what it
  * is called without its name ("Alarm", "10 minute timer"); `name` is the
- * person's own text, shown as a text node only.
+ * person's own text, shown as a text node only. `alarm` is the number of the
+ * alarm that rings, for the assistant: two alarms can have the same time.
  */
-export type RingView = { id: number, kind: RingKind, time: string, label: string, name: string | null, };
+export type RingView = { id: number, kind: RingKind, time: string, label: string, name: string | null, alarm?: number | null, };

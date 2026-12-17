@@ -2310,7 +2310,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 114, "{call_inline}");
+    assert_eq!(variants, 115, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -3777,6 +3777,7 @@ fn the_ringing_event_has_the_documented_shape() {
                 time: "7:00".into(),
                 label: "Alarm".into(),
                 name: Some("Wake up".into()),
+                alarm: Some(4),
             },
             RingView {
                 id: 2,
@@ -3784,6 +3785,7 @@ fn the_ringing_event_has_the_documented_shape() {
                 time: "7:00".into(),
                 label: "10 minute timer".into(),
                 name: None,
+                alarm: None,
             },
         ],
         missed: vec![MissedView {
@@ -3795,8 +3797,8 @@ fn the_ringing_event_has_the_documented_shape() {
         serde_json::to_value(Event::Ringing(view)).unwrap(),
         serde_json::json!({"event":"ringing","data":{
             "rings":[
-                {"id":1,"kind":"alarm","time":"7:00","label":"Alarm","name":"Wake up"},
-                {"id":2,"kind":"timer","time":"7:00","label":"10 minute timer","name":null}],
+                {"id":1,"kind":"alarm","time":"7:00","label":"Alarm","name":"Wake up","alarm":4},
+                {"id":2,"kind":"timer","time":"7:00","label":"10 minute timer","name":null,"alarm":null}],
             "missed":[{"id":3,"text":"You missed the 6:30 alarm."}]}})
     );
 }

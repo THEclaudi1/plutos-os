@@ -14,7 +14,8 @@ pub const MAX_NAME_CHARS: usize = 40;
 
 tokio::task_local! {
     static ASKER: Option<String>;
-    static REMOTE: ();
+    /// The phone's own id, when its link says it.
+    static REMOTE: Option<String>;
 }
 
 /// Makes a name safe to show: control characters and direction marks go,
@@ -40,13 +41,20 @@ pub fn current() -> Option<String> {
     ASKER.try_with(|a| a.clone()).ok().flatten()
 }
 
-/// Runs `fut` as a request from another device, called `name`.
-pub async fn remote<F: Future>(name: Option<String>, fut: F) -> F::Output {
-    REMOTE.scope((), scope(name, fut)).await
+/// Runs `fut` as a request from another device, called `name`. `phone` is its own id at the link,
+/// which an older link doesn't send.
+pub async fn remote<F: Future>(name: Option<String>, phone: Option<String>, fut: F) -> F::Output {
+    REMOTE.scope(phone, scope(name, fut)).await
 }
 
 /// Whether the request being served came from another device, even one without a readable name.
 /// Such an answer leaves this computer.
 pub fn is_remote() -> bool {
     REMOTE.try_with(|_| ()).is_ok()
+}
+
+/// The id of the phone that asks, which stays when the phone is given another name. `None` here,
+/// and from an older link.
+pub fn phone() -> Option<String> {
+    REMOTE.try_with(Clone::clone).ok().flatten()
 }

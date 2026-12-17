@@ -487,6 +487,7 @@ fn every_request() -> Vec<Request> {
             from: "Pixel 8".into(),
             // Wrapped, the request is judged as itself.
             request: Box::new(Request::History),
+            phone: None,
         },
     ]
 }

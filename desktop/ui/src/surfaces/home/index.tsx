@@ -103,7 +103,8 @@ function Home() {
   const approvalJob = useRef(new Map<string, string>());
   const runWhenListed = useRef<string | null>(null);
   const lastAsk = useRef<string | null>(null);
-  const asking = useRef(0);
+  // Each ask's number: the newest one decides when "Thinking…" goes.
+  const latest = useRef(0);
   const loadedRef = useRef(false);
 
   const add = (...more: Item[]) =>
@@ -145,7 +146,6 @@ function Home() {
       }),
       on("home_clock", (d) => {
         // What was set is always shown, also when the person has asked something else since.
-        if (asking.current < 2) setWorking(null);
         add({ id: newId("c"), at: nowSecs(), kind: "clock", text: d.message, rows: d.rows });
       }),
       on("home_jobs", (d) => {
@@ -306,15 +306,15 @@ function Home() {
 
   async function ask(t: string) {
     lastAsk.current = t;
+    const mine = ++latest.current;
     setWorking({ place: null });
-    asking.current += 1;
     try {
       await call({ call: "home_ask", args: { text: t } });
     } catch (e) {
-      setWorking(null);
       notice(message(e), "retry");
     }
-    asking.current -= 1;
+    // An older ask that ends later leaves the newest one's "Thinking…" alone.
+    if (mine === latest.current) setWorking(null);
   }
 
   function send(raw?: string) {
@@ -385,11 +385,14 @@ function Home() {
     if (busy[key]) return;
     setBusyFor(key, act);
     try {
-      const there = await call({ call: "home_clock_act", args: { id: row.id, kind: row.kind, title: row.title, act } });
-      if (act === "change") {
+      // "opened"; "off"; "stopped": a timer, or an alarm that rang and still counts for its next
+      // days; "gone": there is no such one any more.
+      const did = await call({ call: "home_clock_act", args: { id: row.id, kind: row.kind, title: row.title, act } });
+      if (act === "change" && did !== "gone") {
         await call({ call: "home_side_panel", args: { on: true } }).catch(() => undefined);
       } else {
-        const now: Partial<ClockRow> = there === true ? { on: false } : { gone: true };
+        const now: Partial<ClockRow> =
+          did === "gone" ? { gone: true } : did === "stopped" && row.kind === "alarm" ? { stopped: true } : { on: false };
         patch(i.id, (x) => (x.kind === "clock" ? { ...x, rows: x.rows.map((r) => (r === row ? { ...r, ...now } : r)) } : x));
       }
     } catch (e) {

@@ -8,6 +8,7 @@
 mod bus;
 pub mod gate;
 mod memory;
+mod patient;
 mod which;
 
 use std::collections::HashMap;
@@ -139,6 +140,9 @@ pub struct Ring {
     pub time: String,
     /// "Alarm", or "10 minute timer".
     pub label: String,
+    /// The number of the alarm that rings. Two alarms can have the same time.
+    #[serde(default)]
+    pub alarm: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -204,6 +208,20 @@ impl One {
     pub fn called(&self) -> String {
         called(self.kind, &self.title)
     }
+}
+
+/// What `clock.turn_off` is given. `stop_only`: an alarm that neither rings nor is snoozed is left
+/// as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnOff {
+    #[serde(flatten)]
+    pub one: One,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stop_only: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn called(kind: ClockKind, title: &str) -> String {
@@ -302,7 +320,7 @@ pub struct Clock {
 impl Clock {
     pub fn new(ringer: Arc<dyn Ringer>) -> Arc<Clock> {
         Arc::new(Clock {
-            ringer,
+            ringer: Arc::new(patient::Patient(ringer)),
             memory: Memory::default(),
             in_turn: Mutex::new(()),
         })
@@ -316,16 +334,20 @@ impl Clock {
     /// What to do about `said`, which [`gate::asked`] took for Clock. While the screen is `locked`
     /// nothing is listed, and nothing that was set before is switched off.
     pub async fn next(&self, asked: Asked, said: &str, locked: bool) -> Next<'_> {
-        let in_turn = self.in_turn.lock().await;
-        match self.step(asked, said, locked).await {
-            Ok(Step::Run(tool, args)) => {
+        // The one before waits for the ringer too, so this wait counts. Without the turn, all the
+        // time is gone, and the ringer counts as not there.
+        let turn = async { Ok::<_, RingerError>(self.in_turn.lock().await) };
+        let in_turn = patient::waits(false, turn).await;
+        match (self.step(asked, said, locked).await, in_turn) {
+            (Ok(Step::Run(tool, args)), Ok(in_turn)) => {
                 let tool = tool.to_owned();
                 Next::Run(ToolCall { tool, args }, in_turn)
             }
-            Ok(Step::Say(words)) => Next::Say(words.to_owned()),
-            Ok(Step::GoOn) => Next::GoOn(None),
-            Err(RingerError::NotUnderstood(words)) => Next::GoOn(Some(words)),
-            Err(e) => Next::Say(e.to_string()),
+            (Ok(Step::Run(..)), Err(e)) => Next::Say(e.to_string()),
+            (Ok(Step::Say(words)), _) => Next::Say(words.to_owned()),
+            (Ok(Step::GoOn), _) => Next::GoOn(None),
+            (Err(RingerError::NotUnderstood(words)), _) => Next::GoOn(Some(words)),
+            (Err(e), _) => Next::Say(e.to_string()),
         }
     }
 
@@ -334,10 +356,15 @@ impl Clock {
             Some(what) => Step::Run("clock.stop", json!({ "what": what })),
             None => Step::Run("clock.stop", json!({})),
         };
-        let off = |one: &One| Step::Run("clock.turn_off", json!(one));
-        let which = |what: ClockKind, which: &str| {
-            Step::Run("clock.list", json!({ "what": what, "which": which }))
+        let off = |one: &One, stop_only: bool| {
+            let args = TurnOff {
+                one: one.clone(),
+                stop_only,
+            };
+            Step::Run("clock.turn_off", json!(args))
         };
+        // "Which one?", about exactly these.
+        let these = |these: Vec<One>| Step::Run("clock.list", json!({ "these": these }));
         Ok(match asked {
             Asked::Set => {
                 self.ringer.read(said).await?;
@@ -356,8 +383,8 @@ impl Clock {
                 match it.as_slice() {
                     [] if rings => stop(None),
                     [] => Step::GoOn,
-                    [one] => off(one),
-                    [first, ..] => which(first.kind, ""),
+                    [one] => off(one, false),
+                    [_, ..] => these(it),
                 }
             }
             Asked::End {
@@ -375,30 +402,49 @@ impl Clock {
                 if rings_so {
                     return Ok(stop(Some(what)));
                 }
-                let only_ringing = what == ClockKind::Alarm && !turn_off;
+                // "Stop the alarm" is about one that rings, never about one that waits for its day.
+                if what == ClockKind::Alarm && !turn_off {
+                    return Ok(Step::Say(NOTHING_RINGS));
+                }
                 let mut on = self.just_set().await?;
                 on.retain(|one| one.kind == what);
-                if on.is_empty() && !locked && !only_ringing {
+                if on.is_empty() && !locked {
                     let state = self.ringer.state().await?;
                     let all = state.rows().filter(|r| r.kind == what && r.on);
                     on = all.map(|r| One::of(&r)).collect();
                 }
                 match (on.as_slice(), what) {
-                    ([one], _) => off(one),
-                    ([_, ..], _) => which(what, ""),
+                    ([one], _) => off(one, false),
+                    ([_, ..], _) => these(on),
                     ([], _) if !rings.is_empty() => stop(None),
-                    ([], _) if only_ringing => Step::Say(NOTHING_RINGS),
                     ([], _) if locked => Step::GoOn,
                     ([], ClockKind::Alarm) => Step::Say(NO_ALARM),
                     ([], ClockKind::Timer) => Step::Say(NO_TIMER),
                 }
             }
             Asked::Named { .. } | Asked::List(_) if locked => Step::GoOn,
-            Asked::Named { what, which: said } => match self.find(what, &said).await?.as_slice() {
-                [] => Step::GoOn,
-                [one] => off(&One::of(one)),
-                _ => which(what, &said),
-            },
+            Asked::Named {
+                what,
+                which: said,
+                off: turn_off,
+            } => {
+                let mut found = self.find(what, &said).await?;
+                if found.is_empty() {
+                    // None is called that: perhaps it means something else.
+                    return Ok(Step::GoOn);
+                }
+                // As for "stop the alarm": only one that rings or is snoozed.
+                let stop_only = what == ClockKind::Alarm && !turn_off;
+                if stop_only {
+                    let noisy = self.noisy().await?;
+                    found.retain(|r| noisy.contains(&r.id));
+                }
+                match found.as_slice() {
+                    [] => Step::Say(NOTHING_RINGS),
+                    [one] => off(&One::of(one), stop_only),
+                    _ => these(found.iter().map(One::of).collect()),
+                }
+            }
             Asked::List(Some(what)) => Step::Run("clock.list", json!({ "what": what })),
             Asked::List(None) => Step::Run("clock.list", json!({})),
             Asked::Snooze { usual } => {
@@ -414,6 +460,14 @@ impl Clock {
                 }
             }
         })
+    }
+
+    /// The numbers of the alarms that ring now or are snoozed.
+    async fn noisy(&self) -> Result<Vec<u32>, RingerError> {
+        let rings = self.ringer.ringing().await?;
+        let mut noisy: Vec<u32> = rings.iter().filter_map(|r| r.alarm).collect();
+        noisy.extend(self.ringer.snoozed().await?.iter().map(|s| s.id));
+        Ok(noisy)
     }
 
     /// What the request before this one set, as far as it is still on.
@@ -521,14 +575,14 @@ impl Clock {
         let snoozed = self.ringer.snoozed().await.unwrap_or_default();
         let until = snoozed
             .iter()
-            .find(|s| alarms.iter().any(|a| a.time == s.title));
-        let until = until.map_or("Snoozed for 10 minutes", |s| &s.when);
+            .find(|s| alarms.iter().any(|a| a.alarm == Some(s.id)));
+        let until = until.map_or("Snoozed for 10 minutes", |s| s.when.as_str());
         Ok(Answer::only(format!("{until}.")))
     }
 
     /// Switches an alarm off, or stops a timer. One that rings or is snoozed is only stopped: its
-    /// next days still count.
-    pub async fn turn_off(&self, one: &One) -> Result<Answer, RingerError> {
+    /// next days still count. `stop_only`: an alarm that does neither is left as it is.
+    pub async fn turn_off(&self, one: &One, stop_only: bool) -> Result<Answer, RingerError> {
         let state = self.ringer.state().await?;
         let on = state.rows().find(|r| One::of(r) == *one).map(|r| r.on);
         let stopped = Answer::only(format!("Stopped {}.", one.called()));
@@ -538,17 +592,11 @@ impl Clock {
                 self.ringer.stop_timer(one.id).await?;
                 return Ok(stopped);
             }
-            (Some(false), ClockKind::Alarm) => {
-                let say = format!("The {} alarm is already off.", one.title);
-                return Err(RingerError::Refused(say));
-            }
-            (Some(true), ClockKind::Alarm) => {}
+            (Some(_), ClockKind::Alarm) => {}
         }
+        // By its number: another alarm can ring at the same time.
         let rings = self.ringer.ringing().await?;
-        let ring = rings
-            .iter()
-            .find(|r| r.kind == ClockKind::Alarm && r.time == one.title);
-        if let Some(ring) = ring {
+        if let Some(ring) = rings.iter().find(|r| r.alarm == Some(one.id)) {
             self.ringer.stop(ring.id).await?;
             return Ok(stopped);
         }
@@ -556,48 +604,65 @@ impl Clock {
             self.ringer.stop_snooze(one.id).await?;
             return Ok(stopped);
         }
+        if stop_only {
+            return Err(RingerError::Refused(NOTHING_RINGS.to_owned()));
+        }
+        if on == Some(false) {
+            let say = format!("The {} alarm is already off.", one.title);
+            return Err(RingerError::Refused(say));
+        }
         self.ringer.switch_off(one.id).await?;
         let next = self.ringer.state().await.unwrap_or_default().sentence.text;
         let say = format!("The {} alarm is off. {next}", one.title);
         Ok(Answer::only(say.trim_end()))
     }
 
-    /// The alarms and timers, or one kind. With `which`: the ones it can mean, to ask which one;
-    /// empty for all that are on.
+    /// The alarms and timers, or one kind. With `these`: only those, to ask which one is meant.
     pub async fn list(
         &self,
         what: Option<ClockKind>,
-        which: Option<&str>,
+        these: Option<&[One]>,
     ) -> Result<Answer, RingerError> {
         let state = self.ringer.state().await?;
+        if let Some(these) = these {
+            let rows: Vec<ClockRow> = state
+                .rows()
+                .filter(|r| these.contains(&One::of(r)))
+                .collect();
+            if rows.is_empty() {
+                return Err(RingerError::Refused(NOT_THERE.to_owned()));
+            }
+            return Ok(which_one(rows));
+        }
         let mut rows: Vec<ClockRow> = state
             .rows()
             .filter(|r| what.is_none_or(|what| r.kind == what))
             .collect();
         let mut say = Vec::new();
-        match (which, what) {
-            (Some(which), Some(what)) if !which.is_empty() => rows = self.find(what, which).await?,
-            (Some(_), _) => rows.retain(|r| r.on),
-            (None, _) => {
-                if what != Some(ClockKind::Timer) || state.sentence.warn {
-                    say.push(state.sentence.text);
-                }
-                if what != Some(ClockKind::Alarm) && state.timers.is_empty() {
-                    say.push(NO_TIMER.to_owned());
-                }
-            }
+        if what != Some(ClockKind::Timer) || state.sentence.warn {
+            say.push(state.sentence.text);
         }
-        if which.is_some() {
-            say.push(WHICH_ONE.to_owned());
+        if what != Some(ClockKind::Alarm) && state.timers.is_empty() {
+            say.push(NO_TIMER.to_owned());
         }
         rows.sort_by_key(|r| !r.on);
-        match rows.len().saturating_sub(MAX_ROWS) {
-            0 => {}
-            1 => say.push("1 more is in Clock.".to_owned()),
-            n => say.push(format!("{n} more are in Clock.")),
-        }
-        rows.truncate(MAX_ROWS);
-        let say = say.join(" ");
-        Ok(Answer { rows, say })
+        Ok(at_most(rows, say))
     }
+}
+
+/// "Which one?", with the ones that are meant.
+pub fn which_one(rows: Vec<ClockRow>) -> Answer {
+    at_most(rows, vec![WHICH_ONE.to_owned()])
+}
+
+/// At most [`MAX_ROWS`] rows, with what is said about them, and how many more there are.
+fn at_most(mut rows: Vec<ClockRow>, mut say: Vec<String>) -> Answer {
+    match rows.len().saturating_sub(MAX_ROWS) {
+        0 => {}
+        1 => say.push("1 more is in Clock.".to_owned()),
+        n => say.push(format!("{n} more are in Clock.")),
+    }
+    rows.truncate(MAX_ROWS);
+    let say = say.join(" ");
+    Answer { rows, say }
 }

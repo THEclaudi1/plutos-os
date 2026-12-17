@@ -119,26 +119,23 @@ impl PretendRinger {
     fn ring(&self, id: u32) {
         let mut desk = self.desk();
         let ring = desk.rings.len() as u32 + 100;
-        let alarm = desk.alarms.iter().find(|a| a.id == id).map(|a| Ring {
-            id: ring,
-            kind: ClockKind::Alarm,
-            time: a.time.clone(),
-            label: "Alarm".into(),
+        // As the ringer says it: an alarm's ring has the alarm's number.
+        let alarm = desk.alarms.iter().find(|a| a.id == id).map(|a| {
+            json!({ "id": ring, "kind": "alarm", "time": a.time, "label": "Alarm", "alarm": id })
         });
-        let timer = desk.timers.iter().find(|t| t.id == id).map(|t| Ring {
-            id: ring,
-            kind: ClockKind::Timer,
-            time: "15:20".into(),
-            label: t.label.clone(),
+        let timer = desk.timers.iter().find(|t| t.id == id).map(|t| {
+            json!({ "id": ring, "kind": "timer", "time": "15:20", "label": t.label, "alarm": null })
         });
-        desk.rings.push((alarm.or(timer).expect("no such one"), id));
+        let said = alarm.or(timer).expect("no such one");
+        let ring: Ring = serde_json::from_value(said).expect("a ring");
+        desk.rings.push((ring, id));
     }
 }
 
 #[async_trait]
 impl Ringer for PretendRinger {
     async fn read(&self, said: &str) -> Result<Reading, RingerError> {
-        self.here()?;
+        drop(self.here()?);
         let (means, _) =
             means(said).ok_or_else(|| RingerError::NotUnderstood(NOT_UNDERSTOOD.into()))?;
         let (alarm, title, when) = match means {
@@ -354,11 +351,14 @@ fn ask_for_rows(text: &str) -> Request {
     }
 }
 
+/// From a phone at the link. `phone` is its own id, which an older link leaves out.
+fn on_behalf(name: &str, phone: Option<&str>, request: Request) -> Request {
+    let said = json!({ "type": "on_behalf", "from": name, "request": request, "phone": phone });
+    serde_json::from_value(said).expect("a request")
+}
+
 fn from_phone(name: &str, request: Request) -> Request {
-    Request::OnBehalf {
-        from: name.into(),
-        request: Box::new(request),
-    }
+    on_behalf(name, None, request)
 }
 
 /// What a client without rows shows.

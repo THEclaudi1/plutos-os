@@ -557,6 +557,7 @@ kbd {
 
 .clock-acts {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   min-height: 44px;
 }

@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::clock::{Answer, Clock, One, RingerError};
+use crate::clock::{Clock, One, RingerError, TurnOff, which_one};
 use crate::ipc::{ClockKind, ClockRow};
 use crate::tool::{ActionPlan, Outcome, Registry, Tool, ToolError};
 
@@ -71,7 +71,8 @@ struct Kind {
 #[derive(Deserialize)]
 struct List {
     what: Option<ClockKind>,
-    which: Option<String>,
+    /// Only these, to ask which one is meant.
+    these: Option<Vec<One>>,
 }
 
 fn words(e: RingerError) -> ToolError {
@@ -79,10 +80,10 @@ fn words(e: RingerError) -> ToolError {
 }
 
 /// "Turn off the 7:00 alarm", "Stop the 10 minute timer".
-fn turn_off(one: &One) -> String {
+fn turn_off(one: &One, stop_only: bool) -> String {
     let verb = match one.kind {
-        ClockKind::Alarm => "Turn off",
-        ClockKind::Timer => "Stop",
+        ClockKind::Alarm if !stop_only => "Turn off",
+        _ => "Stop",
     };
     format!("{verb} {}", one.called())
 }
@@ -97,8 +98,7 @@ impl ClockTool {
         };
         let mut found: Vec<ClockRow> = self.clock.find(c.what, &c.which).await.map_err(words)?;
         if found.len() > 1 {
-            let say = "Which one?".to_owned();
-            return Err(ToolError::Failed(Answer { rows: found, say }.words()));
+            return Err(ToolError::Failed(which_one(found).words()));
         }
         let row = found.pop().ok_or_else(|| {
             ToolError::Failed(format!(
@@ -180,9 +180,12 @@ impl Tool for ClockTool {
                 let stops = self.clock.stops(kind.what).await.map_err(words)?;
                 format!("Stop {stops}")
             }
-            Does::Cancel => turn_off(&self.meant(&args(given)?).await?),
+            Does::Cancel => turn_off(&self.meant(&args(given)?).await?, false),
             Does::Snooze => "Snooze the alarm".to_owned(),
-            Does::TurnOff => turn_off(&args(given)?),
+            Does::TurnOff => {
+                let t: TurnOff = args(given)?;
+                turn_off(&t.one, t.stop_only)
+            }
             Does::List => "Look at the alarms and timers".to_owned(),
         };
         Ok(ActionPlan {
@@ -206,13 +209,16 @@ impl Tool for ClockTool {
             }
             Does::Cancel => {
                 let one = self.meant(&args(given)?).await?;
-                self.clock.turn_off(&one).await
+                self.clock.turn_off(&one, false).await
             }
             Does::Snooze => self.clock.snooze().await,
-            Does::TurnOff => self.clock.turn_off(&args(given)?).await,
+            Does::TurnOff => {
+                let t: TurnOff = args(given)?;
+                self.clock.turn_off(&t.one, t.stop_only).await
+            }
             Does::List => {
                 let list: List = args(given)?;
-                self.clock.list(list.what, list.which.as_deref()).await
+                self.clock.list(list.what, list.these.as_deref()).await
             }
         };
         let answer = answer.map_err(words)?;

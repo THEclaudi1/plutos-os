@@ -389,11 +389,11 @@ async function say(page: Page, said: string) {
 }
 
 test("an alarm, a timer and the list of them are rows in the conversation", async ({ page }) => {
-  await mount(page, "home", [ASSISTANT, { event: "home_jobs", data: { jobs: [] } }]);
+  await mount(page, "home", [ASSISTANT, { event: "home_jobs", data: { jobs: [] } }], { replies: { home_ask: { delayMs: 1000 } } });
   await say(page, "wake me at 7 every weekday");
-  await emit(page, { event: "agent_card", data: { kind: "working", place: null } });
   await expect(page.getByText("Thinking…")).toBeVisible();
   await emit(page, clockSays(NEXT, ALARM));
+  // The rows come before the ask has its answer, which ends "Thinking…".
   await expect(page.getByText("Thinking…")).toHaveCount(0);
   await say(page, "set a timer for 10 minutes for rice");
   await emit(page, clockSays("", TIMER));
@@ -408,6 +408,7 @@ test("an alarm, a timer and the list of them are rows in the conversation", asyn
     ),
   );
   expect((await calls(page)).filter((c) => c.call === "home_ask")).toHaveLength(3); // and none is a job
+  await expect(page.getByText("Thinking…")).toHaveCount(0);
   await expect(page.locator(".clock-title")).toHaveText(["7:00, Weekdays", "10 minute timer", "7:00, Weekdays", "8:30, Saturday and Sunday", "9:30, Once"]);
   await expect(page.locator(".clock-text .quiet")).toHaveText([NEXT, "rice. Ready at 8:14", "Market"]);
   await expect(page.locator(".said")).toHaveText([NEXT]);
@@ -462,7 +463,7 @@ test("a row says when there is no such alarm any more, or why it can't be turned
   await expect(row.getByRole("button")).toHaveText(["Change", "Turn off"]);
 
   await clearCalls(page);
-  await answers({ ok: false, delayMs: 200 });
+  await answers({ ok: "gone", delayMs: 200 });
   await off.dblclick();
   await expect(row.locator(".clock-acts")).toHaveText("Not there any more");
   expect(await acts(page)).toHaveLength(1);
@@ -476,6 +477,77 @@ test("an alarm that was set is shown while the next thing is being asked", async
   await emit(page, clockSays(NEXT, ALARM));
   await expect(clockRow(page, "7:00")).toBeVisible();
   await expect(page.getByText("Thinking…")).toBeVisible();
+});
+
+test("Thinking… ends with the newest ask, though an older one is still on its way", async ({ page }) => {
+  await mount(page, "home", [ASSISTANT], { replies: { home_ask: { delayMs: 60_000 } } });
+  await say(page, "find my physics notes");
+  await expect(page.getByText("Thinking…")).toBeVisible();
+  await page.evaluate(() => {
+    window.__mockBridge!.replies.home_ask = { delayMs: 300 };
+  });
+  await say(page, "set a timer for 10 minutes for rice");
+  await emit(page, clockSays("", TIMER));
+  await expect(clockRow(page, "10 minute timer")).toBeVisible();
+  await expect(page.getByText("Thinking…")).toHaveCount(0);
+});
+
+test("Turn off stops an alarm that rings and keeps its next days, and Change says when one is gone", async ({ page }) => {
+  const answers = (reply: unknown) =>
+    page.evaluate((r) => {
+      window.__mockBridge!.replies.home_clock_act = r as never;
+    }, reply);
+  const market = { ...ALARM, id: 4, title: "8:30", when: "Saturday and Sunday", name: "Market" };
+  await mount(page, "home", [ASSISTANT, clockSays(NEXT, ALARM, market)]);
+  await answers({ ok: "stopped" });
+  await page.getByRole("button", { name: "Turn off 7:00, Weekdays" }).click();
+  await expect(clockRow(page, "7:00").locator(".clock-acts")).toHaveText("StoppedChange");
+  await clearCalls(page);
+  await answers({ ok: "gone" });
+  await page.getByRole("button", { name: "Change 8:30, Saturday and Sunday, Market" }).click();
+  await expect(clockRow(page, "8:30").locator(".clock-acts")).toHaveText("Not there any more");
+  // Clock doesn't open for one that is gone.
+  expect(await acts(page)).toEqual([{ call: "home_clock_act", args: { id: 4, kind: "alarm", title: "8:30", act: "change" } }]);
+});
+
+test("rows that look alike have their own names for a screen reader", async ({ page }) => {
+  const other: HomeClockRow = { ...TIMER, id: 7, when: "Ready at 8:20", name: null };
+  await mount(page, "home", [ASSISTANT, clockSays("", TIMER, other)]);
+  const named = (name: string) => page.getByRole("button", { name, exact: true });
+  await expect(named("Turn off 10 minute timer, rice, Ready at 8:14")).toHaveCount(1);
+  await expect(named("Turn off 10 minute timer, Ready at 8:20")).toHaveCount(1);
+  await expect(named("Change 10 minute timer, Ready at 8:20")).toHaveCount(1);
+});
+
+test("rows keep all their words at 200 % text, also beside Clock", async ({ page }) => {
+  const market = { ...ALARM, id: 4, title: "8:30", when: "Saturday and Sunday", name: "Market with Dr Ramanathan" };
+  await mount(page, "home", [
+    ASSISTANT,
+    clockSays(NEXT, ALARM, market, TIMER),
+    { event: "a11y", data: { high_contrast: false, reduce_motion: false, text_scale: 2 } },
+  ]);
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe("32px");
+  // Each piece is whole and within its row, and each row within the window.
+  const cut = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const li of document.querySelectorAll<HTMLElement>(".clock li")) {
+        const row = li.getBoundingClientRect();
+        if (row.left < 0 || row.right > document.documentElement.clientWidth + 1) out.push(li.textContent ?? "");
+        for (const el of li.querySelectorAll<HTMLElement>(".clock-title, p.quiet, .clock-acts > *")) {
+          const r = el.getBoundingClientRect();
+          const inside = r.left >= row.left - 1 && r.right <= row.right + 1;
+          const whole = el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+          if (!inside || !whole) out.push(el.textContent ?? "");
+        }
+      }
+      return out;
+    });
+  await expect(page.locator(".clock li")).toHaveCount(3);
+  await expect.poll(cut).toEqual([]);
+  await emit(page, { event: "home_layout", data: { panel: true } });
+  await page.setViewportSize({ width: 380, height: 900 });
+  await expect.poll(cut).toEqual([]);
 });
 
 test("rows come back with the conversation, and a name stays text", async ({ page }) => {

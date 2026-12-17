@@ -36,6 +36,7 @@ export function ClockRows({ text, rows, busy, onAct }: Props) {
 /** What stands in place of the buttons that have no use any more. */
 function over(r: ClockRow): string {
   if (r.gone) return "Not there any more";
+  if (r.stopped) return "Stopped";
   if (r.on) return "";
   return r.kind === "alarm" ? "Off" : "Stopped";
 }
@@ -52,6 +53,8 @@ function Row({ row, text, busy, onAct }: { row: ClockRow; text: string; busy: st
   }, [is]);
   const title = clockTitle(row);
   const ready = row.kind === "timer" ? row.when : "";
+  // Two rows can look alike ("10 minute timer"): the name and the time tell them apart.
+  const which = [title, row.name, ready].filter(Boolean).join(", ");
   return (
     <li>
       <div class="clock-text">
@@ -67,13 +70,13 @@ function Row({ row, text, busy, onAct }: { row: ClockRow; text: string; busy: st
       <div class="clock-acts">
         {is && <span class="quiet">{is}</span>}
         {!row.gone && (row.on || row.kind === "alarm") && (
-          <Button btnRef={changeRef} aria-label={`Change ${title}`} busy={busy === "change"} onClick={() => onAct("change")}>
+          <Button btnRef={changeRef} aria-label={`Change ${which}`} busy={busy === "change"} onClick={() => onAct("change")}>
             Change
           </Button>
         )}
         {!is && (
           <Button
-            aria-label={`Turn off ${title}`}
+            aria-label={`Turn off ${which}`}
             busy={busy === "turn_off"}
             onClick={() => {
               pressed.current = true;

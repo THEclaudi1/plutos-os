@@ -15,8 +15,9 @@ import type { Where } from "../../gen/Where";
  * newest 400 items within 512 KB, and swaps each file's token for its path. */
 export const THREAD_VERSION = 1;
 
-/** An alarm or a timer as it was said. `gone`: there is no such one any more. */
-export type ClockRow = HomeClockRow & { gone?: boolean };
+/** An alarm or a timer as it was said. `gone`: there is no such one any more. `stopped`: an alarm
+ * that rang was stopped from its row, and still counts for its next days. */
+export type ClockRow = HomeClockRow & { gone?: boolean; stopped?: boolean };
 
 type Base = { id: string; at: number };
 export type Item = Base &
@@ -170,9 +171,9 @@ function clock(text: string): string | null {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
-/** "Wake me at 7 every weekday", "Set an alarm for every day at 6": an alarm, which the assistant sets. */
-const AN_ALARM =
-  /^(?:(?:please|can you|could you|would you|will you) )*(?:wake (?:me|us)|get (?:me|us) up|(?:set|make|create|add) (?:(?:an?|the|my|another) )?alarm)\b/i;
+/** "Wake me at 7 every weekday", "7 am alarm every day": anything about an alarm, which the
+ * assistant sets or hands on. "An alarming report" is not one. */
+const AN_ALARM = /\b(?:alarms?|wake (?:me|us)|get (?:me|us) up)\b/i;
 
 /** A standing job drafted from what the person typed, when it reads as one
  * ("Every Sunday evening, check my bills"; "Keep my Downloads tidy").

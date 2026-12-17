@@ -48,7 +48,10 @@
     "remind me to call mum at 5 pm",
     "remind me in 20 minutes to check the oven",
     "remind me at 5 pm to leave",
-    "remind me tomorrow at 9 to pay the rent"
+    "remind me tomorrow at 9 to pay the rent",
+    "alarm at 7 every weekday",
+    "7 am alarm every day",
+    "I need an alarm at 6 every day"
   ],
   "set_unclear": [
     "set a timer",
@@ -60,7 +63,8 @@
     "set an alarm 10 minutes before my 9 am class",
     "set a timer for 5 pm",
     "remind me about the meeting",
-    "remind me to back up my files"
+    "remind me to back up my files",
+    "set a daily alarm at 7 every weekday"
   ],
   "stop": [
     "stop",
@@ -114,13 +118,15 @@
     "cancel all timers"
   ],
   "named": [
-    {"said": "cancel my 7:00 alarm", "what": "alarm", "which": "7:00"},
-    {"said": "Cancel the 7:00 AM alarm.", "what": "alarm", "which": "7:00 am"},
-    {"said": "turn off the alarm at 7", "what": "alarm", "which": "7"},
-    {"said": "turn off the yoga alarm", "what": "alarm", "which": "yoga"},
-    {"said": "cancel the alarm for yoga", "what": "alarm", "which": "yoga"},
-    {"said": "stop the 10 minute timer", "what": "timer", "which": "10 minute"},
-    {"said": "cancel the rice timer", "what": "timer", "which": "rice"}
+    {"said": "cancel my 7:00 alarm", "what": "alarm", "which": "7:00", "off": true},
+    {"said": "Cancel the 7:00 AM alarm.", "what": "alarm", "which": "7:00 am", "off": true},
+    {"said": "turn off the alarm at 7", "what": "alarm", "which": "7", "off": true},
+    {"said": "turn off the yoga alarm", "what": "alarm", "which": "yoga", "off": true},
+    {"said": "cancel the alarm for yoga", "what": "alarm", "which": "yoga", "off": true},
+    {"said": "stop the 7 am alarm", "what": "alarm", "which": "7 am", "off": false},
+    {"said": "end the yoga alarm", "what": "alarm", "which": "yoga", "off": false},
+    {"said": "stop the 10 minute timer", "what": "timer", "which": "10 minute", "off": false},
+    {"said": "cancel the rice timer", "what": "timer", "which": "rice", "off": true}
   ],
   "snooze": [
     "snooze",

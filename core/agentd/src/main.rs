@@ -150,7 +150,9 @@ fn system_lock() -> Arc<dyn LockWatch> {
 fn session_alarms() -> Option<Arc<Clock>> {
     #[cfg(target_os = "linux")]
     {
-        Some(Clock::new(Arc::new(pikko_agent::clock::SessionRinger)))
+        Some(Clock::new(Arc::new(
+            pikko_agent::clock::SessionRinger::default(),
+        )))
     }
     #[cfg(not(target_os = "linux"))]
     {

@@ -416,9 +416,11 @@ impl Host {
         r.map(|()| json!(true))
     }
 
-    /// "Change" opens Clock, at the alarm of that row. "Turn off" goes to the
-    /// ringer, which has the words when it can't; the reply says whether
-    /// there still was one to turn off.
+    /// The buttons of a row, which may be old: the ringer is asked first.
+    /// "Change" opens Clock at the alarm of that row, or at its list when the
+    /// number is another one's now. "Turn off" does what the assistant does.
+    /// The reply is "opened", "off", "stopped", or "gone" when there is no
+    /// such one any more; the error is in words.
     async fn home_clock_act(
         id: u32,
         kind: RingKind,
@@ -427,15 +429,16 @@ impl Host {
     ) -> Result<Value, String> {
         match act {
             HomeClockAct::Change => {
-                let alarm = (kind == RingKind::Alarm).then_some(id);
-                let opened = apps::open_clock(alarm).await;
+                let at = match ringer::look(kind, id, title).await? {
+                    ringer::Row::Gone => return Ok(json!("gone")),
+                    ringer::Row::Same if kind == RingKind::Alarm => Some(id),
+                    ringer::Row::Same | ringer::Row::Changed => None,
+                };
+                let opened = apps::open_clock(at).await;
                 opened.map_err(|e| e.words().to_owned())?;
-                Ok(json!(true))
+                Ok(json!("opened"))
             }
-            HomeClockAct::TurnOff => {
-                let there = ringer::turn_off(kind, id, title).await?;
-                Ok(json!(there))
-            }
+            HomeClockAct::TurnOff => Ok(json!(ringer::turn_off(kind, id, title).await?)),
         }
     }
 

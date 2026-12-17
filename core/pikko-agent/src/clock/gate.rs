@@ -26,8 +26,12 @@ pub enum Asked {
     CancelIt,
     /// "Stop the alarm", "cancel the timer". `off`: also an alarm that only waits for its time.
     End { what: ClockKind, off: bool },
-    /// "Cancel the 7:00 alarm", "stop the rice timer".
-    Named { what: ClockKind, which: String },
+    /// "Cancel the 7:00 alarm", "stop the rice timer". `off` as for `End`.
+    Named {
+        what: ClockKind,
+        which: String,
+        off: bool,
+    },
     /// `usual`: for ten minutes, the only length there is.
     Snooze { usual: bool },
     /// Both kinds when none is named.
@@ -117,10 +121,10 @@ fn patterns() -> &'static Patterns {
                 "(?:cancel|turn off|switch off) {one}|(?:turn|switch) {one} off"
             )),
             named: r(
-                r"(?:stop|end|cancel|turn off|switch off) (?:the|my) (?P<which>.+) (alarm|timer)",
+                r"(?P<verb>stop|end|cancel|turn off|switch off) (?:the|my) (?P<which>.+) (alarm|timer)",
             ),
             named_behind: r(
-                r"(?:stop|end|cancel|turn off|switch off) (?:the|my) (alarm|timer) (?:at|for|called|named) (?P<which>.+)",
+                r"(?P<verb>stop|end|cancel|turn off|switch off) (?:the|my) (alarm|timer) (?:at|for|called|named) (?P<which>.+)",
             ),
             snooze: r(
                 r"snooze(?: (?:it|that|this|the alarm|my alarm))?(?:(?: for)? (?:10|ten)(?: more)? (?:minute|min)s?)?",
@@ -200,6 +204,7 @@ fn whole_sentence(said: &str) -> Option<Asked> {
     Some(Asked::Named {
         what: *kinds(&c).first()?,
         which: c["which"].to_owned(),
+        off: !matches!(&c["verb"], "stop" | "end"),
     })
 }
 
@@ -323,6 +328,7 @@ mod tests {
         said: String,
         what: ClockKind,
         which: String,
+        off: bool,
     }
 
     /// The same list that the ringer's and the home screen's tests read.
@@ -375,8 +381,8 @@ mod tests {
             table.extend(sentences.iter().map(|s| (s, wanted.clone())));
         }
         table.extend(all.named.iter().map(|n| {
-            let (what, which) = (n.what, n.which.clone());
-            (&n.said, Some(Asked::Named { what, which }))
+            let (what, which, off) = (n.what, n.which.clone(), n.off);
+            (&n.said, Some(Asked::Named { what, which, off }))
         }));
         let wrong: Vec<String> = table
             .iter()

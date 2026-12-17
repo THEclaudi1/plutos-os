@@ -269,6 +269,11 @@ pub enum Request {
     OnBehalf {
         from: String,
         request: Box<Request>,
+        /// The phone's own id at the link, which stays when its name changes.
+        /// It tells apart two phones of the same name (what "cancel it" means
+        /// is kept for each). An older link leaves it out.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phone: Option<String>,
     },
     /// Agent mode (feature `agent_mode`): the review of one run, as
     /// `Response::ReviewState`. An older agentd answers `Error`.

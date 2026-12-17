@@ -1,8 +1,10 @@
-//! What "it" is in "cancel it": what the request before this one set.
+//! What "it" is in "cancel it": what the request before this one set. And how long a request has
+//! waited for the ringer.
 //!
 //! Only the very next request of the same asker can mean it, and only for ten minutes. After
 //! anything else was asked, "it" is more likely about that.
 
+use std::cell::Cell;
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -13,6 +15,8 @@ use crate::asker;
 const KEPT: Duration = Duration::from_secs(10 * 60);
 /// A phone can give itself any name, so this has an end.
 const MOST_ASKERS: usize = 64;
+/// How long one request waits for the ringer, in all: for its turn and for every answer.
+pub const WAITS_AT_MOST: Duration = Duration::from_secs(10);
 
 tokio::task_local! {
     static RUNNING: Running;
@@ -25,13 +29,17 @@ struct Running {
     number: u64,
     /// Whether the screen is locked.
     locked: bool,
+    /// How long it has waited for the ringer so far.
+    waited: Cell<Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Who {
     Here,
-    /// A phone, by its name.
-    Phone(Option<String>),
+    /// A phone, by its own id at the link: two phones may have the same name.
+    Phone(String),
+    /// A phone whose link is older and gives only its name.
+    Named(Option<String>),
 }
 
 #[derive(Debug, Default)]
@@ -59,6 +67,18 @@ pub fn in_a_request() -> bool {
     RUNNING.try_with(|_| ()).is_ok()
 }
 
+/// How much longer the running request may wait for the ringer. `None` outside of a request.
+pub fn time_left() -> Option<Duration> {
+    RUNNING
+        .try_with(|r| WAITS_AT_MOST.saturating_sub(r.waited.get()))
+        .ok()
+}
+
+/// The running request waited for the ringer this long.
+pub fn waited(time: Duration) {
+    let _ = RUNNING.try_with(|r| r.waited.set(r.waited.get() + time));
+}
+
 impl Memory {
     fn lock(&self) -> MutexGuard<'_, Vec<Asker>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
@@ -71,10 +91,10 @@ impl Memory {
     }
 
     fn begin(&self, locked: bool) -> Running {
-        let who = if asker::is_remote() {
-            Who::Phone(asker::current())
-        } else {
-            Who::Here
+        let who = match asker::phone() {
+            Some(id) => Who::Phone(id),
+            None if asker::is_remote() => Who::Named(asker::current()),
+            None => Who::Here,
         };
         let mut askers = self.lock();
         // Whoever asked last stands last, and the first one goes when there are too many.
@@ -91,6 +111,7 @@ impl Memory {
             who: asker.who.clone(),
             number: asker.number,
             locked,
+            waited: Cell::new(Duration::ZERO),
         };
         if askers.len() == MOST_ASKERS {
             askers.remove(0);
@@ -188,20 +209,58 @@ mod tests {
         let m = Memory::default();
         let phone = |name: &str| Some(name.to_owned());
         sets(&m, false, &[1]).await;
-        asker::remote(phone("Pixel"), sets(&m, false, &[2])).await;
+        asker::remote(phone("Pixel"), None, sets(&m, false, &[2])).await;
         // A phone without a readable name isn't this computer.
-        assert!(asker::remote(None, it(&m, false)).await.is_empty());
+        assert!(asker::remote(None, None, it(&m, false)).await.is_empty());
         assert!(
-            asker::remote(phone("iPhone"), it(&m, false))
+            asker::remote(phone("iPhone"), None, it(&m, false))
                 .await
                 .is_empty()
         );
-        assert_eq!(asker::remote(phone("Pixel"), it(&m, false)).await, [2]);
+        assert_eq!(
+            asker::remote(phone("Pixel"), None, it(&m, false)).await,
+            [2]
+        );
         assert_eq!(it(&m, false).await, [1]);
         for n in 0..200 {
-            asker::remote(Some(n.to_string()), sets(&m, false, &[n])).await;
+            asker::remote(Some(n.to_string()), None, sets(&m, false, &[n])).await;
         }
         assert_eq!(m.lock().len(), MOST_ASKERS);
+    }
+
+    #[tokio::test]
+    async fn a_phone_is_known_by_its_id_and_not_by_its_name() {
+        let m = Memory::default();
+        let some = |text: &str| Some(text.to_owned());
+        asker::remote(some("iPhone"), some("a1"), sets(&m, false, &[1])).await;
+        // Another phone of the same name has its own.
+        let other = asker::remote(some("iPhone"), some("b2"), it(&m, false)).await;
+        assert!(other.is_empty());
+        // The same phone, under another name.
+        let renamed = asker::remote(some("Kitchen"), some("a1"), it(&m, false)).await;
+        assert_eq!(renamed, [1]);
+        // Nor is a phone of that name on an older link the same one.
+        asker::remote(some("iPhone"), some("a1"), sets(&m, false, &[2])).await;
+        let older = asker::remote(some("iPhone"), None, it(&m, false)).await;
+        assert!(older.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_request_waits_for_the_ringer_ten_seconds_in_all() {
+        let m = Memory::default();
+        assert_eq!(time_left(), None, "outside of a request");
+        m.request(false, async {
+            assert_eq!(time_left(), Some(WAITS_AT_MOST));
+            waited(Duration::from_secs(4));
+            waited(Duration::from_secs(4));
+            assert_eq!(time_left(), Some(Duration::from_secs(2)));
+            waited(Duration::from_secs(4));
+            assert_eq!(time_left(), Some(Duration::ZERO));
+        })
+        .await;
+        // The next one has its own time.
+        let left = m.request(false, async { time_left() }).await;
+        assert_eq!(left, Some(WAITS_AT_MOST));
     }
 
     #[tokio::test]

@@ -1005,7 +1005,8 @@ pub enum RingKind {
 
 /// One alarm or timer that rings. `time` is when it was due, `label` what it
 /// is called without its name ("Alarm", "10 minute timer"); `name` is the
-/// person's own text, shown as a text node only.
+/// person's own text, shown as a text node only. `alarm` is the number of the
+/// alarm that rings, for the assistant: two alarms can have the same time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
 pub struct RingView {
@@ -1014,6 +1015,9 @@ pub struct RingView {
     pub time: String,
     pub label: String,
     pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub alarm: Option<u32>,
 }
 
 /// One that was missed, as the sentence to show.

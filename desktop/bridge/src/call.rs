@@ -162,8 +162,9 @@ pub enum Call {
     },
     /// A button on the row of an alarm or a timer. A row can be old and its
     /// number another one's by now, so nothing is turned off that isn't
-    /// called `title` any more. The reply says whether there is still such a
-    /// one.
+    /// called `title` any more. The reply is what happened: "opened", "off",
+    /// "stopped" (it rang, or it is a timer), or "gone" when there is no such
+    /// one any more.
     HomeClockAct {
         id: u32,
         kind: RingKind,

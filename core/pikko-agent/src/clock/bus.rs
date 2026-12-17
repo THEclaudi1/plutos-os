@@ -6,6 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 use zbus::zvariant::DynamicType;
 use zbus::{Connection, Message};
@@ -20,7 +21,12 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 /// For a change: it is on the disk before the answer comes.
 const DONE_WITHIN: Duration = Duration::from_secs(8);
 
-pub struct SessionRinger;
+/// The ringer on the session bus. One connection serves every question; one that broke is made
+/// again for the next.
+#[derive(Default)]
+pub struct SessionRinger {
+    bus: Mutex<Option<Connection>>,
+}
 
 /// The names in what `State` says.
 #[derive(Deserialize)]
@@ -52,79 +58,100 @@ struct Ringing {
 #[async_trait]
 impl Ringer for SessionRinger {
     async fn read(&self, said: &str) -> Result<Reading, RingerError> {
-        ask("Read", &(said,)).await
+        self.ask("Read", &(said,)).await
     }
     async fn say(&self, said: &str) -> Result<u32, RingerError> {
         // Never twice: the first one may have been set.
-        let reply = change("Say", &(said,)).await?;
+        let reply = self.change("Say", &(said,)).await?;
         reply.body().deserialize().map_err(|_| RingerError::Lost)
     }
     async fn state(&self) -> Result<State, RingerError> {
-        ask("State", &()).await
+        self.ask("State", &()).await
     }
     async fn names(&self) -> Result<HashMap<u32, String>, RingerError> {
-        ask("State", &()).await.map(Names::by_number)
+        self.ask("State", &()).await.map(Names::by_number)
     }
     async fn ringing(&self) -> Result<Vec<Ring>, RingerError> {
-        ask("Ringing", &()).await.map(|r: Ringing| r.rings)
+        self.ask("Ringing", &()).await.map(|r: Ringing| r.rings)
     }
     async fn snoozed(&self) -> Result<Vec<Snoozed>, RingerError> {
-        ask("Snoozed", &()).await
+        self.ask("Snoozed", &()).await
     }
     async fn stop(&self, ring: u32) -> Result<(), RingerError> {
-        change("Answer", &(ring, "stop")).await.map(|_| ())
+        self.change("Answer", &(ring, "stop")).await.map(|_| ())
     }
     async fn snooze(&self, ring: u32) -> Result<(), RingerError> {
-        change("Answer", &(ring, "snooze")).await.map(|_| ())
+        self.change("Answer", &(ring, "snooze")).await.map(|_| ())
     }
     async fn stop_snooze(&self, alarm: u32) -> Result<(), RingerError> {
-        change("StopSnooze", &(alarm,)).await.map(|_| ())
+        self.change("StopSnooze", &(alarm,)).await.map(|_| ())
     }
     async fn switch_off(&self, alarm: u32) -> Result<(), RingerError> {
-        change("SwitchAlarm", &(alarm, false)).await.map(|_| ())
+        self.change("SwitchAlarm", &(alarm, false))
+            .await
+            .map(|_| ())
     }
     async fn stop_timer(&self, timer: u32) -> Result<(), RingerError> {
-        change("StopTimer", &(timer,)).await.map(|_| ())
+        self.change("StopTimer", &(timer,)).await.map(|_| ())
     }
 }
 
-/// A question, answered in JSON. Without an answer nothing has happened.
-async fn ask<T: DeserializeOwned>(
-    method: &str,
-    args: &(impl Serialize + DynamicType + Sync),
-) -> Result<T, RingerError> {
-    let reply = call(method, args, ANSWER_WITHIN)
-        .await
-        .map_err(|e| match e {
-            RingerError::Lost => RingerError::NotThere,
-            e => e,
-        })?;
-    let said: Option<String> = reply.body().deserialize().ok();
-    said.and_then(|said| serde_json::from_str(&said).ok())
-        .ok_or(RingerError::NotThere)
-}
+impl SessionRinger {
+    /// A question, answered in JSON. Without an answer nothing has happened.
+    async fn ask<T: DeserializeOwned>(
+        &self,
+        method: &str,
+        args: &(impl Serialize + DynamicType + Sync),
+    ) -> Result<T, RingerError> {
+        let reply = self
+            .call(method, args, ANSWER_WITHIN)
+            .await
+            .map_err(|e| match e {
+                RingerError::Lost => RingerError::NotThere,
+                e => e,
+            })?;
+        let said: Option<String> = reply.body().deserialize().ok();
+        said.and_then(|said| serde_json::from_str(&said).ok())
+            .ok_or(RingerError::NotThere)
+    }
 
-async fn change(
-    method: &str,
-    args: &(impl Serialize + DynamicType + Sync),
-) -> Result<Message, RingerError> {
-    call(method, args, DONE_WITHIN).await
-}
+    async fn change(
+        &self,
+        method: &str,
+        args: &(impl Serialize + DynamicType + Sync),
+    ) -> Result<Message, RingerError> {
+        self.call(method, args, DONE_WITHIN).await
+    }
 
-async fn call(
-    method: &str,
-    args: &(impl Serialize + DynamicType + Sync),
-    within: Duration,
-) -> Result<Message, RingerError> {
-    // Without a bus nobody was asked.
-    let Ok(Ok(conn)) = timeout(within, Connection::session()).await else {
-        return Err(RingerError::NotThere);
-    };
-    let reply = conn.call_method(Some(NAME), PATH, Some(NAME), method, args);
-    match timeout(within, reply).await {
-        Ok(Ok(reply)) => Ok(reply),
-        Ok(Err(zbus::Error::MethodError(name, words, _))) => Err(refusal(name.as_str(), words)),
-        Ok(Err(_)) | Err(_) => Err(RingerError::Lost),
+    async fn call(
+        &self,
+        method: &str,
+        args: &(impl Serialize + DynamicType + Sync),
+        within: Duration,
+    ) -> Result<Message, RingerError> {
+        // Without a bus nobody was asked.
+        let conn = self.connection(within).await.ok_or(RingerError::NotThere)?;
+        let reply = conn.call_method(Some(NAME), PATH, Some(NAME), method, args);
+        match timeout(within, reply).await {
+            Ok(Ok(reply)) => Ok(reply),
+            Ok(Err(zbus::Error::MethodError(name, words, _))) => Err(refusal(name.as_str(), words)),
+            Ok(Err(_)) => {
+                // The connection may have broken: the next one is new.
+                *self.bus.lock().await = None;
+                Err(RingerError::Lost)
+            }
+            // Slow, which says nothing about the connection.
+            Err(_) => Err(RingerError::Lost),
+        }
+    }
+
+    /// The connection, made when there is none.
+    async fn connection(&self, within: Duration) -> Option<Connection> {
+        let mut bus = self.bus.lock().await;
+        if bus.is_none() {
+            *bus = timeout(within, Connection::session()).await.ok()?.ok();
+        }
+        bus.clone()
     }
 }
 
@@ -158,6 +185,8 @@ mod tests {
         let ringing: Ringing = read(include_str!("../../tests/data/ringer/ringing.json"));
         let kinds: Vec<ClockKind> = ringing.rings.iter().map(|r| r.kind).collect();
         assert_eq!(kinds, [ClockKind::Alarm, ClockKind::Timer]);
+        let alarms: Vec<Option<u32>> = ringing.rings.iter().map(|r| r.alarm).collect();
+        assert_eq!(alarms, [Some(3), None]);
         let snoozed: Vec<Snoozed> = read(include_str!("../../tests/data/ringer/snoozed.json"));
         assert_eq!(snoozed[0].when, "Snoozed until 7:10");
         let reading: Reading = read(include_str!("../../tests/data/ringer/reading.json"));

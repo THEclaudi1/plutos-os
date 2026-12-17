@@ -310,6 +310,11 @@ impl Desk {
                     },
                     label: words::label(&r.what),
                     name: None,
+                    // For the assistant: two alarms can have the same time.
+                    alarm: match r.source {
+                        pikko_apps_core::clock::keeper::Source::Alarm(id) => Some(id),
+                        _ => None,
+                    },
                 })
                 .collect(),
             missed: d

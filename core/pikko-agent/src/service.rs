@@ -606,7 +606,11 @@ impl Service {
         // A remote client's request: the same path, labelled with its name.
         // The label is for History only and a wrapper never wraps a wrapper.
         let req = match req {
-            Request::OnBehalf { from, request } => {
+            Request::OnBehalf {
+                from,
+                request,
+                phone,
+            } => {
                 if matches!(*request, Request::OnBehalf { .. }) {
                     return Response::Refused {
                         message: "That request can't be wrapped twice.".into(),
@@ -614,19 +618,35 @@ impl Service {
                     };
                 }
                 let name = crate::asker::clean_name(&from);
-                return crate::asker::remote(name, Box::pin(self.handle_with(*request, progress)))
-                    .await;
+                // Like the name, it only tells one phone from another.
+                let phone = phone.as_deref().and_then(crate::asker::clean_name);
+                let handled = Box::pin(self.handle_with(*request, progress));
+                return crate::asker::remote(name, phone, handled).await;
             }
             other => other,
         };
+        // Read once: what "it" is and what may be done can't disagree within
+        // one request.
+        let locked = self.lock.locked();
         if let Some(clock) = &self.clock
             && !only_looks(&req)
             && !clock::in_a_request()
         {
-            let handled = Box::pin(self.handle_with(req, progress));
-            return clock.request(self.lock.locked(), handled).await;
+            let handled = Box::pin(self.serve(req, locked, progress));
+            return clock.request(locked, handled).await;
         }
-        if self.lock.locked() {
+        self.serve(req, locked, progress).await
+    }
+
+    /// [`handle_with`](Self::handle_with), for a request that isn't wrapped,
+    /// while the screen is `locked` or not.
+    async fn serve(
+        &self,
+        req: Request,
+        locked: bool,
+        progress: &(dyn Fn(Response) + Send + Sync),
+    ) -> Response {
+        if locked {
             match locked_gate(&req) {
                 LockedGate::Allow => {}
                 LockedGate::Refuse => return locked_refusal(),
@@ -1215,14 +1235,14 @@ impl Service {
         let (call, _in_turn) = match self.route_for(text, true) {
             Route::Direct(call) => (call, None),
             _ => match self.for_clock(text, true).await {
-                Next::Run(call, in_turn) => (call, Some(in_turn)),
-                Next::Say(message) => {
+                Some(Next::Run(call, in_turn)) => (call, Some(in_turn)),
+                Some(Next::Say(message)) => {
                     return Response::Refused {
                         message,
                         place: Some(Where::Device),
                     };
                 }
-                Next::GoOn(_) => return locked_refusal(),
+                Some(Next::GoOn(_)) | None => return locked_refusal(),
             },
         };
         if !LOCKED_SAFE_TOOLS.contains(&call.tool.as_str()) {
@@ -1239,14 +1259,15 @@ impl Service {
         }
     }
 
-    /// What to do when `text` is one of Clock's fixed phrases. The ringer has
-    /// the last word on what a sentence means. Text from outside sets nothing.
-    async fn for_clock(&self, text: &str, locked: bool) -> Next<'_> {
+    /// What to do when `text` is one of Clock's fixed phrases; `None` when it
+    /// isn't one. The ringer has the last word on what a sentence means. Text
+    /// from outside sets nothing.
+    async fn for_clock(&self, text: &str, locked: bool) -> Option<Next<'_>> {
         match (&self.clock, clock::gate::asked(text)) {
             (Some(clock), Some(asked)) if !has_untrusted_content(text) => {
-                clock.next(asked, text.trim(), locked).await
+                Some(clock.next(asked, text.trim(), locked).await)
             }
-            _ => Next::GoOn(None),
+            _ => None,
         }
     }
 
@@ -1436,9 +1457,13 @@ impl Service {
         }
         // Alarms and timers. A job sets none.
         let mut not_understood = None;
+        // A fixed phrase that Clock gave back ("stop" while nothing rings) is
+        // for something else: the model isn't offered Clock's tools for it.
+        let mut not_for_clock = false;
         if scope.is_none() {
             match self.for_clock(text, false).await {
-                Next::Run(call, _in_turn) => {
+                None => {}
+                Some(Next::Run(call, _in_turn)) => {
                     let how = self.how_line(&call);
                     let resp = submit_response(self.executor.submit(call, false).await);
                     let answer = match &resp {
@@ -1454,15 +1479,19 @@ impl Service {
                     };
                     return placed(resp, Where::Device);
                 }
-                Next::Say(message) => {
+                Some(Next::Say(message)) => {
                     return Response::Refused {
                         message,
                         place: Some(Where::Device),
                     };
                 }
-                Next::GoOn(words) => not_understood = words,
+                Some(Next::GoOn(words)) => {
+                    not_understood = words;
+                    not_for_clock = true;
+                }
             }
         }
+        let offered = |tool: &str| in_scope(tool) && !(not_for_clock && tool.starts_with("clock."));
         // The Notes Summarise request carries a note the user did not type in
         // this message. That is untrusted data: a quarantined call with no
         // tools, so nothing in the note can make anything run.
@@ -1484,7 +1513,7 @@ impl Service {
             .into_iter()
             .filter(|t| {
                 let name = t["function"]["name"].as_str().unwrap_or_default();
-                in_scope(&crate::tool::from_wire_name(name))
+                offered(&crate::tool::from_wire_name(name))
             })
             .collect();
         let routed = self.chat_marked(route, &msgs, &tools, progress).await;
@@ -1537,6 +1566,7 @@ impl Service {
                     &prefix,
                     scope.is_some() || has_untrusted_content(text),
                     shows,
+                    &offered,
                 )
                 .await
             }
@@ -1795,13 +1825,15 @@ impl Service {
     ///
     /// `untrusted_input` is true when the request holds content the person did
     /// not type (a note, page, email or file). The turn is then tainted from
-    /// the start, so even Just-does-it tools ask first.
+    /// the start, so even Just-does-it tools ask first. A tool that wasn't
+    /// `offered` is unknown.
     async fn run_calls(
         &self,
         mut calls: Vec<ToolCall>,
         prefix: &str,
         untrusted_input: bool,
         shows: Shows,
+        offered: &(dyn Fn(&str) -> bool + Sync),
     ) -> Response {
         // A model reply may not trigger an unbounded number of actions.
         let over_cap: Vec<String> = if calls.len() > MAX_CALLS_PER_REPLY {
@@ -1829,7 +1861,7 @@ impl Service {
         let mut rest = calls.into_iter();
         while let Some(call) = rest.next() {
             // Not offered, so it isn't known either.
-            if !self.executor.for_model(&call.tool) {
+            if !self.executor.for_model(&call.tool) || !offered(&call.tool) {
                 messages.push(UNKNOWN_TOOL.to_owned());
                 continue;
             }
