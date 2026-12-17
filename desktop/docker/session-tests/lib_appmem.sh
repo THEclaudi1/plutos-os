@@ -10,10 +10,13 @@
 #                    WebKit processes it started (zero for camera, which has
 #                    no web view). Sets APPMEM_HOST_KB, APPMEM_WEB_KB and
 #                    APPMEM_PID. The app stays open; rig_down stops it.
-# appmem_gate APP MB open the app as above, then exit 1 if host+web is over
-#                    MB megabytes (1 MB = 1024 kB). Only a gate: the rig has
-#                    no GPU, so PSS charges whole shared GTK/WebKit
-#                    libraries to few processes.
+# appmem_now         measure the app that is open again, and print the same.
+# appmem_under MB WHAT
+#                    exit 1 if the last measured host+web is over MB megabytes
+#                    (1 MB = 1024 kB). Only a gate: the rig has no GPU, so PSS
+#                    charges whole shared GTK/WebKit libraries to few
+#                    processes.
+# appmem_gate APP MB open the app, then appmem_under MB APP.
 #
 # APPMEM_BIN_DIR is where the release binaries are (default
 # desktop/target/release). Use release builds without test hooks.
@@ -47,6 +50,10 @@ appmem_open() {
     echo "appmem_open: $app is not running after 5 s" >&2
     return 1
   fi
+  appmem_now
+}
+
+appmem_now() {
   local web_pids
   # shellcheck disable=SC2207 # pids are plain numbers
   web_pids=($(_appmem_web_pids "$APPMEM_PID"))
@@ -62,9 +69,14 @@ appmem_open() {
 appmem_gate() {
   local app=${1:?appmem_gate needs an app name} mb=${2:?appmem_gate needs a limit in MB}
   appmem_open "$app" || return 1
+  appmem_under "$mb" "$app"
+}
+
+appmem_under() {
+  local mb=${1:?appmem_under needs a limit in MB} what=${2:?appmem_under needs to know what it measured}
   local total=$((APPMEM_HOST_KB + APPMEM_WEB_KB))
   if [ "$total" -gt $((mb * 1024)) ]; then
-    echo "$app uses $total kB (host $APPMEM_HOST_KB + web $APPMEM_WEB_KB); the limit is $mb MB" >&2
+    echo "$what uses $total kB (host $APPMEM_HOST_KB + web $APPMEM_WEB_KB); the limit is $mb MB" >&2
     exit 1
   fi
 }
