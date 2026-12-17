@@ -22,7 +22,7 @@ Checked in the code on `main` (f468d3e3).
 - Files has no right-click menu. Actions are in the menu bar, the toolbar and the keyboard. The preview panel has none yet.
 - Files only shows places in your home folder and on your drives. Anything else shows Home with a notice.
 - Undo is one list, newest first, and it ends when Files closes.
-- The library for zip files that Office uses (`zip` 2.6) is fine for making them. For reading strangers' zips it isn't: it reads the whole list before any limit applies, drops a file whose name comes twice, and searches the entire file for a list when the last one is broken.
+- The library for zip files that Office uses (`zip` 2.6) doesn't fit here. For reading strangers' zips it doesn't, because it reads the whole list before any limit applies, drops a file whose name comes twice, and searches the entire file for a list when the last one is broken. For making them it doesn't either, as it turned out: it keeps every path three times until the zip is done, which is more than the 50 MB a job may use.
 
 ## Goals
 
@@ -94,7 +94,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 | Part | What it does |
 |---|---|
 | `desktop/apps-core/src/zips.rs` | Look, extract and compress, with the limits above. It is given an open zip, a folder, a way to report progress, a way to stop, the free space, and a way to rename that never replaces (Files has one; Rust's own library has neither). So every rule is tested without a window |
-| Its reader | Our own, about 300 lines, for the zip's list only, so the limits hold while it reads. Unpacking uses the same decompression library as today. Making zips uses `zip` 2.6 |
+| Its reader and its writer | Our own, about 300 lines each, for the zip's list and what stands before each file, so the limits hold while it reads and the memory it needs is known. Packing and unpacking use the same compression library as today |
 | `desktop/app-host/src/apps/files/zip.rs` | Runs one job at a time on a worker thread, keeps the app alive until it ends, sends progress to the page at most five times a second, keeps the list of running jobs, and adds the undo step |
 | `desktop/app-bridge` | Calls to look, extract, extract to, compress, cancel, undo one job, and list running jobs, and one progress event. The page still only holds tokens, never paths |
 | `desktop/ui/src/apps/files` | What the side panel shows for a zip, its buttons, and the progress line. A page that comes back after Files was hidden asks which jobs are running |

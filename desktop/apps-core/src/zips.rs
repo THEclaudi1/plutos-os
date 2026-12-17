@@ -569,8 +569,10 @@ fn name_in<'a>(names: &'a str, node: &Node) -> &'a str {
 
 /// `node` and the folders it is in, the innermost first, as far as `root`.
 fn up(nodes: &[Node], node: u32, root: u32) -> impl Iterator<Item = u32> {
-    std::iter::successors(Some(node), |n| nodes.get(*n as usize).map(|n| n.parent))
-        .take_while(move |n| *n != NONE && *n != root)
+    std::iter::successors(Some(node), move |n| {
+        nodes.get(*n as usize).map(|n| n.parent)
+    })
+    .take_while(move |n| *n != NONE && *n != root)
 }
 
 /// The path of `node` below `root`.

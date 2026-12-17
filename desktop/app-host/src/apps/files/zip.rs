@@ -697,7 +697,7 @@ fn name_it(
     }
     // Ubuntu runs programs from a folder called bin in the home folder.
     let taken = |name: &str| task.home && name == "bin";
-    zips::finish(part, plan.folder_name(), disk, &taken).map_err(ZipError::Io)
+    zips::finish(part, plan.folder_name(), true, disk, &taken).map_err(ZipError::Io)
 }
 
 /// What `slow` gives, or `Stopped` as soon as `go_on` says no: a slow disk can
@@ -760,6 +760,20 @@ impl Disk for Place {
         )
         .ok()
         .map(|d| d.to_unix())
+    }
+
+    fn clock(&self, unix: i64) -> Option<LocalTime> {
+        let t = glib::DateTime::from_unix_utc(unix)
+            .and_then(|t| t.to_timezone(&self.zone))
+            .ok()?;
+        Some(LocalTime {
+            year: t.year().try_into().ok()?,
+            month: t.month().try_into().ok()?,
+            day: t.day_of_month().try_into().ok()?,
+            hour: t.hour().try_into().ok()?,
+            minute: t.minute().try_into().ok()?,
+            second: t.second().try_into().ok()?,
+        })
     }
 }
 
