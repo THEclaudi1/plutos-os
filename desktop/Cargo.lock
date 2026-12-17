@@ -584,6 +584,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "deflate64"
+version = "0.1.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
+
+[[package]]
 name = "derive_arbitrary"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2165,7 +2171,10 @@ name = "pikko-apps-core"
 version = "0.1.0"
 dependencies = [
  "chardetng",
+ "crc32fast",
+ "deflate64",
  "encoding_rs",
+ "flate2",
  "serde",
  "serde_json",
  "tempfile",
