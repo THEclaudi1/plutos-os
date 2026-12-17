@@ -335,3 +335,46 @@ fn without_a_sound_card_it_tries_once_a_second() {
     let n = c.chimes().len();
     assert!((2..=3).contains(&n), "{n} in two and a half seconds");
 }
+
+#[test]
+fn hear_it_plays_the_chime_once_as_an_alarm_is_heard() {
+    let c = Computer::new("0.40", true);
+    let sound = c.ringer();
+    sound.want(Want::Sample);
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    c.wait("the chime", |c| c.chimes() == [1.0]);
+    // The ringer says what rings after every look, also while it plays.
+    sound.want(Want::Nothing);
+    sound.want(Want::Sample);
+    c.wait("it ends by itself", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+    assert_eq!(c.chimes(), [1.0], "once");
+    sound.want(Want::Sample);
+    c.wait("and again, when asked again", |c| c.chimes().len() == 2);
+}
+
+#[test]
+fn hear_it_never_gets_in_the_way_of_what_rings() {
+    let c = Computer::new("0.60", false);
+    let sound = c.ringer();
+    sound.want(Want::Alarm);
+    c.wait("the first chime", |c| !c.chimes().is_empty());
+    sound.want(Want::Sample);
+    c.wait("the second chime", |c| c.chimes().len() == 2);
+    let chimes = c.chimes();
+    assert!(
+        chimes.iter().all(|gain| *gain < 0.2),
+        "the alarm's: {chimes:?}"
+    );
+    // The other way round, the alarm doesn't wait for the sample to end.
+    sound.want(Want::Nothing);
+    sound.want(Want::Sample);
+    c.wait("the sample", |c| c.chimes().last() == Some(&1.0));
+    let sampled = Instant::now();
+    sound.want(Want::Alarm);
+    c.wait("the alarm's chime", |c| {
+        c.chimes().last().is_some_and(|gain| *gain < 0.1)
+    });
+    assert!(sampled.elapsed() < Duration::from_secs(2));
+}

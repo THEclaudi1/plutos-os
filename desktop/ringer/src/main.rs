@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use futures_util::stream::StreamExt;
 use pikko_ringer::service::{Desk, Ringer, Wake, serve};
-use pikko_ringer::sound::{Sound, Tools};
+use pikko_ringer::sound::{Sound, Tools, Want};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use zbus::message::Type;
@@ -57,8 +57,10 @@ fn main() -> ExitCode {
             eprintln!("pikko-ringer: the session bus is gone: {e}");
             return ExitCode::FAILURE;
         }
-        if woken.recv_timeout(look.wait) == Ok(Wake::Quit) {
-            return ExitCode::SUCCESS;
+        match woken.recv_timeout(look.wait) {
+            Ok(Wake::Quit) => return ExitCode::SUCCESS,
+            Ok(Wake::Hear) => sound.want(Want::Sample),
+            Ok(Wake::Look) | Err(_) => {}
         }
     }
 }

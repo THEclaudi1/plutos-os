@@ -13,6 +13,9 @@
 //!
 //! What the level was is written to `sound.json` before it is changed. So a ringer that dies in
 //! the middle finds the note when it starts again and puts the level back.
+//!
+//! "Hear it" in Clock plays one chime, all of it, and turns the sound up as an alarm does. What
+//! really rings comes first.
 
 use std::fs;
 use std::io::Read;
@@ -51,6 +54,8 @@ pub enum Want {
     Nothing,
     Timer,
     Alarm,
+    /// One chime, to hear what an alarm is like. It ends by itself.
+    Sample,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,18 +193,20 @@ impl Player {
                     told.recv().map_err(|_| RecvTimeoutError::Disconnected)
                 }
                 Want::Nothing => told.recv_timeout(TRY_AGAIN),
-                Want::Timer | Want::Alarm => told.recv_timeout(TICK),
+                Want::Timer | Want::Alarm | Want::Sample => told.recv_timeout(TICK),
             };
             match next {
                 Ok(new) if new == want => {}
+                Ok(Want::Sample) if want != Want::Nothing => {}
+                Ok(Want::Nothing) if want == Want::Sample => {}
                 Ok(new) => {
                     // An alarm begins quietly, also when a timer rang before it.
-                    if want == Want::Nothing || new == Want::Alarm {
+                    if matches!(want, Want::Nothing | Want::Sample) || new == Want::Alarm {
                         since = Instant::now();
                         self.hush();
                     }
                     match new {
-                        Want::Alarm => self.heard = None,
+                        Want::Alarm | Want::Sample => self.heard = None,
                         Want::Timer => self.put_back(),
                         Want::Nothing => {
                             self.hush();
@@ -216,26 +223,34 @@ impl Player {
                     return;
                 }
             }
-            if want != Want::Nothing {
-                self.keep_playing(want, since);
+            if want != Want::Nothing && !self.keep_playing(want, since) {
+                self.hush();
+                self.put_back();
+                want = Want::Nothing;
             }
         }
     }
 
-    /// Starts the chime when none is playing.
-    fn keep_playing(&mut self, want: Want, since: Instant) {
+    /// Starts the chime when none is playing. False when that was all.
+    fn keep_playing(&mut self, want: Want, since: Instant) -> bool {
         if let Some(child) = &mut self.playing {
             if matches!(child.try_wait(), Ok(None)) {
-                return;
+                return true;
             }
             self.playing = None;
         }
+        if want == Want::Sample && self.started.is_some() {
+            return false;
+        }
         if self.started.is_some_and(|t| t.elapsed() < START_EVERY) {
-            return;
+            return true;
         }
         self.started = Some(Instant::now());
-        let gain = gain(since.elapsed().as_millis() as u64);
-        if want == Want::Alarm {
+        let gain = match want {
+            Want::Sample => 1.0,
+            _ => gain(since.elapsed().as_millis() as u64),
+        };
+        if want != Want::Timer {
             self.turn_up();
         }
         self.playing = Command::new(&self.tools.play)
@@ -248,6 +263,7 @@ impl Player {
             .spawn()
             .map_err(|e| eprintln!("pikko-ringer: the chime can't be played: {e}"))
             .ok();
+        true
     }
 
     fn hush(&mut self) {

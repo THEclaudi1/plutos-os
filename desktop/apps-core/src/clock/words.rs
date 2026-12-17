@@ -3,8 +3,8 @@
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, TimeZone, Timelike, Utc};
 
-use super::Days;
 use super::keeper::{Missed, What, Why};
+use super::{Alarm, Days, Now, Timer};
 
 const DAY_NAMES: [&str; 7] = [
     "Monday",
@@ -70,8 +70,28 @@ fn join<const N: usize>(parts: [Option<String>; N]) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-/// On which days an alarm rings, as its row says it: "Weekdays", "Monday and Thursday",
-/// "Tomorrow", "Friday 25 December". `date`: the day of a one-time alarm.
+/// When an alarm rings, as its row says it: "Weekdays", "Tomorrow", "Snoozed until 7:10".
+pub fn when<Z: TimeZone>(a: &Alarm, now: &Now, h12: bool, zone: &Z) -> String {
+    if let Some(until) = a.snoozed.filter(|m| m.left_ms(now) > 0) {
+        let until = time_of(until.on_the_wall(now), h12, zone);
+        return format!("Snoozed until {until}");
+    }
+    // One that rang this morning is off, and "Today" would sound as if it were still to come.
+    let over = !a.on && a.once_at(zone).is_some_and(|t| t <= now.wall);
+    let today = now.wall.with_timezone(zone).date_naive();
+    days(a.days, a.date.filter(|_| !over), today)
+}
+
+/// When a timer is ready: "Ready at 15:20", or "Paused".
+pub fn ready<Z: TimeZone>(t: &Timer, now: &Now, h12: bool, zone: &Z) -> String {
+    match t.ends {
+        Some(m) => format!("Ready at {}", time_of(m.on_the_wall(now), h12, zone)),
+        None => "Paused".to_owned(),
+    }
+}
+
+/// On which days: "Every day", "Monday and Thursday", "Friday 25 December". `date`: the day of a
+/// one-time alarm.
 pub fn days(days: Days, date: Option<NaiveDate>, today: NaiveDate) -> String {
     if days.is_once() {
         return date.map_or_else(|| "Once".to_owned(), |d| one_day(d, today));
@@ -139,8 +159,10 @@ pub fn missed<Z: TimeZone>(m: &Missed, h12: bool, zone: &Z) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::Moment;
     use crate::clock::keeper::Source;
     use chrono_tz::Asia::Kolkata;
+    use uuid::Uuid;
 
     #[test]
     fn times_in_24_and_12_hours() {
@@ -219,6 +241,75 @@ mod tests {
         ] {
             assert_eq!(days(Days::ONCE, date, today), words);
         }
+    }
+
+    #[test]
+    fn when_an_alarm_rings() {
+        // 21:48 on Thursday 17 December in Kolkata.
+        let now = Now {
+            wall: Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 0).unwrap(),
+            boot: Uuid::from_u128(1),
+            up_ms: 60_000,
+        };
+        let alarm = |hour, days, day, on| Alarm {
+            id: 1,
+            hour,
+            minute: 0,
+            days,
+            date: day,
+            name: String::new(),
+            on,
+            done: !on,
+            after: now.wall,
+            snoozed: None,
+        };
+        let (today, tomorrow) = (
+            NaiveDate::from_ymd_opt(2026, 12, 17),
+            NaiveDate::from_ymd_opt(2026, 12, 18),
+        );
+        for (a, words) in [
+            (alarm(7, Days::WEEKDAYS, None, true), "Weekdays"),
+            (alarm(7, Days::WEEKDAYS, None, false), "Weekdays"),
+            (alarm(7, Days::ONCE, tomorrow, true), "Tomorrow"),
+            (alarm(7, Days::ONCE, tomorrow, false), "Tomorrow"),
+            (alarm(22, Days::ONCE, today, true), "Today"),
+            // It rang this morning.
+            (alarm(7, Days::ONCE, today, false), "Once"),
+            // It rings right now.
+            (alarm(21, Days::ONCE, today, true), "Today"),
+        ] {
+            assert_eq!(when(&a, &now, false, &Kolkata), words, "{a:?}");
+        }
+        let mut snoozed = alarm(21, Days::ONCE, today, true);
+        snoozed.snoozed = Some(Moment::after(&now, 10 * 60_000));
+        assert_eq!(when(&snoozed, &now, false, &Kolkata), "Snoozed until 21:58");
+        assert_eq!(
+            when(&snoozed, &now, true, &Kolkata),
+            "Snoozed until 9:58 PM"
+        );
+        // The snooze is over and it rings again.
+        snoozed.snoozed = Some(Moment::after(&now, 0));
+        assert_eq!(when(&snoozed, &now, false, &Kolkata), "Today");
+    }
+
+    #[test]
+    fn when_a_timer_is_ready() {
+        let now = Now {
+            wall: Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 18).unwrap(),
+            boot: Uuid::from_u128(1),
+            up_ms: 60_000,
+        };
+        let mut t = Timer {
+            id: 1,
+            name: String::new(),
+            length_s: 600,
+            ends: Some(Moment::after(&now, (7 * 60 + 42) * 1000)),
+            left_ms: 0,
+        };
+        assert_eq!(ready(&t, &now, false, &Kolkata), "Ready at 21:56");
+        assert_eq!(ready(&t, &now, true, &Kolkata), "Ready at 9:56 PM");
+        t.ends = None;
+        assert_eq!(ready(&t, &now, false, &Kolkata), "Paused");
     }
 
     #[test]

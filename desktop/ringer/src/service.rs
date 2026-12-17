@@ -10,14 +10,15 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{Local, NaiveDate, Utc};
 use pikko_apps_core::clock::keeper::{
     AlarmEdit, Answer, Book, Keeper, Machine, Refusal, Ring, Sentence, What,
 };
+use pikko_apps_core::clock::phrases::{Asked, NotClear, understand};
 use pikko_apps_core::clock::{Days, Now, words};
 use pikko_bridge::{MissedView, RingKind, RingView, RingingView};
 use rustix::time::{ClockId, clock_gettime};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
@@ -39,6 +40,8 @@ const SINCE_START: ClockId = ClockId::Monotonic;
 pub enum Wake {
     /// Something was changed, or the computer woke up.
     Look,
+    /// Somebody wants to hear what an alarm is like.
+    Hear,
     Quit,
 }
 
@@ -80,36 +83,41 @@ impl Inner {
 }
 
 /// Everything Clock and the assistant show, names included.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     pub sentence: Sentence,
+    /// By the time of the day.
     pub alarms: Vec<AlarmState>,
+    /// In the order they were started.
     pub timers: Vec<TimerState>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmState {
     pub id: u32,
     pub hour: u8,
     pub minute: u8,
+    /// "7:00", or "7:00 AM".
+    pub time: String,
+    /// "Weekdays", "Tomorrow" or "Snoozed until 7:10".
+    pub when: String,
     pub days: Days,
     pub date: Option<NaiveDate>,
     pub name: String,
     pub on: bool,
-    /// "7:10", while it is snoozed.
-    pub snoozed_until: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimerState {
     pub id: u32,
     pub name: String,
     /// "10 minute timer".
     pub label: String,
+    /// "Ready at 15:20", or "Paused".
+    pub when: String,
+    pub paused: bool,
     pub length_s: u32,
     pub left_ms: u64,
-    /// "15:20"; `None` while it is paused.
-    pub ready: Option<String>,
 }
 
 impl Desk {
@@ -219,47 +227,41 @@ impl Desk {
 
     fn state(&self) -> State {
         let d = self.lock();
-        let now = now(self.boot);
-        let at = |t: DateTime<Utc>| words::time_of(t, d.machine.h12, &Local);
+        let (now, h12) = (now(self.boot), d.machine.h12);
+        let book = d.keeper.book();
+        let mut alarms: Vec<AlarmState> = book
+            .alarms
+            .iter()
+            .map(|a| AlarmState {
+                id: a.id,
+                hour: a.hour,
+                minute: a.minute,
+                time: words::time(a.hour, a.minute, h12),
+                when: words::when(a, &now, h12, &Local),
+                days: a.days,
+                date: a.date,
+                name: a.name.clone(),
+                on: a.on,
+            })
+            .collect();
+        alarms.sort_by_key(|a| (a.hour, a.minute, a.id));
+        let timers = book.timers.iter().map(|t| TimerState {
+            id: t.id,
+            name: t.name.clone(),
+            label: words::label(&What::Timer {
+                length_s: t.length_s,
+            }),
+            when: words::ready(t, &now, h12, &Local),
+            paused: t.ends.is_none(),
+            length_s: t.length_s,
+            left_ms: t
+                .ends
+                .map_or(t.left_ms, |m| u64::try_from(m.left_ms(&now)).unwrap_or(0)),
+        });
         State {
             sentence: d.keeper.sentence(d.machine, &now, &Local),
-            alarms: d
-                .keeper
-                .book()
-                .alarms
-                .iter()
-                .map(|a| AlarmState {
-                    id: a.id,
-                    hour: a.hour,
-                    minute: a.minute,
-                    days: a.days,
-                    date: a.date,
-                    name: a.name.clone(),
-                    on: a.on,
-                    snoozed_until: a
-                        .snoozed
-                        .filter(|m| m.left_ms(&now) > 0)
-                        .map(|m| at(m.on_the_wall(&now))),
-                })
-                .collect(),
-            timers: d
-                .keeper
-                .book()
-                .timers
-                .iter()
-                .map(|t| TimerState {
-                    id: t.id,
-                    name: t.name.clone(),
-                    label: words::label(&What::Timer {
-                        length_s: t.length_s,
-                    }),
-                    length_s: t.length_s,
-                    left_ms: t
-                        .ends
-                        .map_or(t.left_ms, |m| u64::try_from(m.left_ms(&now)).unwrap_or(0)),
-                    ready: t.ends.map(|m| at(m.on_the_wall(&now))),
-                })
-                .collect(),
+            alarms,
+            timers: timers.collect(),
         }
     }
 
@@ -349,7 +351,7 @@ impl Ringer {
     }
 
     fn delete_alarm(&self, id: u32) -> fdo::Result<()> {
-        self.0.change(|k, _| k.delete_alarm(id))
+        self.0.change(|k, now| k.delete_alarm(id, now))
     }
 
     fn start_timer(&self, seconds: u32, name: &str) -> fdo::Result<u32> {
@@ -365,7 +367,34 @@ impl Ringer {
     }
 
     fn stop_timer(&self, id: u32) -> fdo::Result<()> {
-        self.0.change(|k, _| k.stop_timer(id))
+        self.0.change(|k, now| k.stop_timer(id, now))
+    }
+
+    // Undo, for the alarm or timer that was deleted last.
+    fn put_back(&self, id: u32) -> fdo::Result<()> {
+        self.0.change(|k, now| k.put_back(id, now))
+    }
+
+    // Does what a typed sentence asks for; the id of the alarm or timer. One that isn't understood
+    // is `InvalidArgs`, so the assistant can go on to something else.
+    fn say(&self, said: &str) -> fdo::Result<u32> {
+        let h12 = self.0.lock().machine.h12;
+        let asked = understand(said, h12, now(self.0.boot).wall, &Local).map_err(|why| {
+            let words = why.words().to_owned();
+            match why {
+                NotClear::Unknown => fdo::Error::InvalidArgs(words),
+                NotClear::NoonOrMidnight => fdo::Error::Failed(words),
+            }
+        })?;
+        self.0.change(|k, now| match asked {
+            Asked::Alarm(edit) => k.set_alarm(edit, now, &Local),
+            Asked::Timer { seconds, name } => k.start_timer(seconds, &name, now),
+        })
+    }
+
+    // Plays the chime once, as loud as an alarm gets.
+    fn hear(&self) {
+        let _ = self.0.wake.send(Wake::Hear);
     }
 
     // `how`: "stop", "snooze" or "add_minute".

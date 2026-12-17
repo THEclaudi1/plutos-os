@@ -59,7 +59,7 @@ impl Host {
                         host.ring.borrow_mut().told = None;
                         host.ring_machine();
                     }
-                    Told::Ringing(view) => host.ring_changed(view).await,
+                    Told::Says(view) => host.ring_changed(view).await,
                     Told::Gone => host.ring_changed(RingingView::default()).await,
                 }
             }

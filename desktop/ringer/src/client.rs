@@ -1,4 +1,5 @@
-//! For the programs that show what rings and pass on the answer: the desktop and the lock screen.
+//! For the programs that show what the ringer keeps and pass on what a person does: the desktop
+//! and the lock screen (what rings), and Clock (everything).
 //!
 //! The ringer may be slow, gone or about to start again. Nothing here waits for it longer than
 //! [`ANSWER_WITHIN`], and without it nothing rings.
@@ -7,12 +8,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use futures_util::stream::{self, StreamExt};
+use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_bridge::{Call, RingAnswer, RingingView};
+use serde::de::DeserializeOwned;
 use zbus::{connection, fdo};
+
+use crate::service::State;
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 /// What a page says when the ringer didn't take its answer.
 const NOT_TAKEN: &str = "That didn't work. Try again.";
+/// What Clock says when there is no ringer to make a change.
+const NO_ANSWER: &str = "Alarms aren't working right now.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
@@ -25,7 +32,16 @@ const TRIES: u32 = 5;
     default_path = "/org/pikkoos/Ringer1"
 )]
 pub trait Ringer {
-    fn ringing(&self) -> zbus::Result<String>;
+    fn say(&self, said: &str) -> zbus::Result<u32>;
+    fn set_alarm(&self, edit: &str) -> zbus::Result<u32>;
+    fn switch_alarm(&self, id: u32, on: bool) -> zbus::Result<()>;
+    fn delete_alarm(&self, id: u32) -> zbus::Result<()>;
+    fn start_timer(&self, seconds: u32, name: &str) -> zbus::Result<u32>;
+    fn pause_timer(&self, id: u32) -> zbus::Result<()>;
+    fn resume_timer(&self, id: u32) -> zbus::Result<()>;
+    fn stop_timer(&self, id: u32) -> zbus::Result<()>;
+    fn put_back(&self, id: u32) -> zbus::Result<()>;
+    fn hear(&self) -> zbus::Result<()>;
     fn name(&self, ring: u32) -> zbus::Result<String>;
     fn answer(&self, ring: u32, how: &str) -> zbus::Result<()>;
     fn dismiss(&self, missed: &[u32]) -> zbus::Result<()>;
@@ -93,10 +109,97 @@ pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> z
         .await
 }
 
+/// A change that was asked for in Clock. The error is in words for the person: the ringer's own
+/// when it refused, else that there is none.
+async fn change<T>(
+    what: impl AsyncFnOnce(RingerProxy<'static>) -> zbus::Result<T>,
+) -> Result<T, String> {
+    let done = match ringer().await {
+        Ok(ringer) => what(ringer).await,
+        Err(e) => Err(e),
+    };
+    done.map_err(|e| match e {
+        zbus::Error::MethodError(name, Some(words), _)
+            if matches!(
+                name.as_str(),
+                "org.freedesktop.DBus.Error.Failed" | "org.freedesktop.DBus.Error.InvalidArgs"
+            ) =>
+        {
+            words
+        }
+        e => {
+            eprintln!("the ringer didn't make a change: {e}");
+            NO_ANSWER.to_owned()
+        }
+    })
+}
+
+/// Does what a typed sentence asks for; the id of the new alarm or timer.
+pub async fn say(said: &str) -> Result<u32, String> {
+    change(async |r| r.say(said).await).await
+}
+
+/// Makes an alarm, or changes one; its id.
+pub async fn set_alarm(edit: &AlarmEdit) -> Result<u32, String> {
+    let edit = serde_json::to_string(edit).map_err(|e| e.to_string())?;
+    change(async |r| r.set_alarm(&edit).await).await
+}
+
+pub async fn switch_alarm(id: u32, on: bool) -> Result<(), String> {
+    change(async |r| r.switch_alarm(id, on).await).await
+}
+
+pub async fn delete_alarm(id: u32) -> Result<(), String> {
+    change(async |r| r.delete_alarm(id).await).await
+}
+
+/// Starts a timer; its id.
+pub async fn start_timer(seconds: u32, name: &str) -> Result<u32, String> {
+    change(async |r| r.start_timer(seconds, name).await).await
+}
+
+pub async fn pause_timer(id: u32) -> Result<(), String> {
+    change(async |r| r.pause_timer(id).await).await
+}
+
+pub async fn resume_timer(id: u32) -> Result<(), String> {
+    change(async |r| r.resume_timer(id).await).await
+}
+
+pub async fn stop_timer(id: u32) -> Result<(), String> {
+    change(async |r| r.stop_timer(id).await).await
+}
+
+/// Undo, for the alarm or timer that was deleted last.
+pub async fn put_back(id: u32) -> Result<(), String> {
+    change(async |r| r.put_back(id).await).await
+}
+
+/// Plays the chime once.
+pub async fn hear() -> Result<(), String> {
+    change(async |r| r.hear().await).await
+}
+
+/// What can be followed.
+pub trait Said: DeserializeOwned {
+    /// The ringer's method that says it, as JSON.
+    const METHOD: &'static str;
+}
+
+/// What rings, without names.
+impl Said for RingingView {
+    const METHOD: &'static str = "Ringing";
+}
+
+/// Everything, for Clock.
+impl Said for State {
+    const METHOD: &'static str = "State";
+}
+
 /// What the ringer says, on a thread of its own: now and after each change, for as long as `tell`
 /// returns true. When the ringer is gone nothing rings; while it is only slow, what it said last
 /// stays. `who` is for the log.
-pub fn follow(who: &'static str, tell: impl Fn(Told) -> bool + Send + 'static) {
+pub fn follow<T: Said>(who: &'static str, tell: impl Fn(Told<T>) -> bool + Send + 'static) {
     let run = move || {
         let mut wait = SOON;
         loop {
@@ -125,16 +228,16 @@ pub fn follow(who: &'static str, tell: impl Fn(Told) -> bool + Send + 'static) {
 
 /// What [`follow`] tells.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Told {
+pub enum Told<T> {
     /// The ringer has (again) begun to answer. It doesn't know about this computer yet
     /// ([`set_machine`]).
     Here,
-    Ringing(RingingView),
+    Says(T),
     Gone,
 }
 
 /// Until nobody listens any more. An error when the bus goes away.
-async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
+async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool) -> zbus::Result<()> {
     let ringer = ringer().await?;
     let changed = ringer.receive_changed().await?.map(|_| true);
     let owner = ringer.inner().receive_owner_changed().await?;
@@ -147,7 +250,7 @@ async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
             return Ok(());
         }
         here = view.is_some();
-        if !tell(view.map_or(Told::Gone, Told::Ringing)) {
+        if !tell(view.map_or(Told::Gone, Told::Says)) {
             return Ok(());
         }
         loop {
@@ -166,14 +269,15 @@ async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
     }
 }
 
-/// What rings now, or `None` when there is no ringer. The first call also starts one that isn't
+/// What it says now, or `None` when there is no ringer. The first call also starts one that isn't
 /// running. On a computer that has just started or woken it may take its time, so one that is
 /// there is asked again: the next change may be a long way off.
-async fn ask(ringer: &RingerProxy<'_>) -> zbus::Result<Option<RingingView>> {
+async fn ask<T: Said>(ringer: &RingerProxy<'_>) -> zbus::Result<Option<T>> {
     let (bus, name) = (ringer.inner().connection(), ringer.inner().destination());
     let mut tries = 0;
     loop {
-        let e = match ringer.ringing().await {
+        let said: zbus::Result<String> = ringer.inner().call(T::METHOD, &()).await;
+        let e = match said {
             Ok(said) => return Ok(serde_json::from_str(&said).ok()),
             Err(e) => e,
         };

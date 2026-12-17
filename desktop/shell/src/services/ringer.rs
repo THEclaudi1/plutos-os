@@ -3,6 +3,7 @@
 //! card on the screen is `host::ring`'s.
 
 use gtk4::glib;
+use pikko_bridge::RingingView;
 use pikko_ringer::client::{self, Told};
 
 /// What the ringer is told about this computer.
@@ -16,8 +17,8 @@ pub struct Machine {
     pub lid_sleeps: bool,
 }
 
-/// Everything the ringer says, for as long as somebody receives it.
-pub fn follow() -> async_channel::Receiver<Told> {
+/// What rings, from now on, for as long as somebody receives it.
+pub fn follow() -> async_channel::Receiver<Told<RingingView>> {
     let (tx, rx) = async_channel::unbounded();
     client::follow("pikko-shell", move |told| tx.send_blocking(told).is_ok());
     rx
