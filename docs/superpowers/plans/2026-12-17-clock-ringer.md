@@ -222,11 +222,11 @@ New tokens, with the names and values of the blue design: `--page`, `--quiet`, `
 
 **Files:** Modify `desktop/signin-core/src/idle.rs`, `desktop/shell/src/services/{idle,sleep_timer,lid,ringer}.rs`, `desktop/docker/session-tests/t_ring.sh`.
 
-**Interfaces, produces:** `IdleInput::Ring`, `IdleAction::LockThenScreenOn`; `idle::ring()`.
+**Interfaces, produces:** `IdleInput::{Ring, Covered}`, `IdleAction::CoverFirst`; `idle::ring()`.
 
-- [ ] **Step 1: Failing tests** in `signin-core`: a ring with the screen on does nothing; with the screen off it is `[ScreenOn]`; with the screen off and a lock still to come it is `[LockThenScreenOn]` and no second `Lock` follows; locked already is `[ScreenOn]`. In the rig with `PIKKO_IDLE_TEST=2,3` and `PIKKO_SLEEP_TEST_S=6`: the screen goes off, a timer rings, the lock covers before the first frame of the desktop shows (the first screenshot after the power comes back is the lock's), and the screen goes off again by itself; with an alarm on and plugged in there is no `Suspend` in logind's calls after 12 s, after switching it off there is one.
+- [ ] **Step 1: Failing tests** in `signin-core`: a ring with the screen on does nothing; with the screen off it is `[CoverFirst]`, no second `Lock` follows, and `Covered` is `[ScreenOn]`; `[ScreenOn]` at once when nothing locks; a key while it waits is `[ScreenOn]`. In the rig with `PIKKO_IDLE_TEST=2,3` and `PIKKO_SLEEP_TEST_S=6`: the screen goes off, a timer rings, the lock covers before the first frame of the desktop shows (the first screenshot after the power comes back is the lock's), and the screen goes off again by itself; with an alarm on and plugged in there is no `Suspend` in logind's calls after 12 s, after switching it off there is one.
 - [ ] **Step 2:** Run, fail.
-- [ ] **Step 3:** Write it. `LockThenScreenOn` asks for the lock and turns the screens on when it covers, or after 4 s as before sleep. After a ring turned them on, the idle watch is registered again, so the usual time applies from there. `sleep_timer` asks `ringer::keep_awake` beside its two checks. `ringer.rs` tells the ringer about 12 or 24 hours, the battery and the lid whenever one changes or the ringer comes back.
+- [ ] **Step 3:** Write it. `CoverFirst` asks for the lock, and `Covered` turns the screens on when it covers them, however long the lock takes to start: a slow computer must not show its open desktop. Where nothing can be locked (no password, the live session) they come on at once. A key turns them on in any case. After a ring turned them on, the idle watch is registered again, so the usual time applies from there. `sleep_timer` asks `ringer::keep_awake` beside its two checks. `ringer.rs` tells the ringer about 12 or 24 hours, the battery and the lid whenever one changes or the ringer comes back.
 - [ ] **Step 4:** Passes.
 - [ ] **Step 5:** Commit "A ring turns the screen on, and alarms keep a plugged-in computer awake".
 

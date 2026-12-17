@@ -5,7 +5,8 @@
 # - A ring turns the screens on. When a lock was due, they stay dark until it covers them, so
 #   nobody sees the desktop of a computer that would have been locked.
 # - They go off again by themselves.
-# - A lock that never comes holds them back for 4 s, no longer.
+# - While the lock doesn't come they stay dark, until a key turns them on as ever. Without a
+#   password there is no lock to wait for.
 # - Plugged in, a computer with an alarm on doesn't put itself to sleep. On battery it does,
 #   unless something is due within the hour.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
@@ -107,11 +108,21 @@ rig_wait lit 5 || rig_assert_eq "dark" "lit" "a key turns the screen on"
 expect_dark 15 "nobody touches the computer again"
 tell StartTimer 1 Rice
 rig_wait '[ "$(ringing)" = 1 ]' 5 || rig_assert_eq "$(ringing)" 1 "another timer"
-sleep 1.5
-! lit || rig_assert_eq "the screen is on" "dark" "it waits for the lock"
-rig_wait lit 5 || rig_assert_eq "dark" "lit" "but not for long: someone has to see what rings"
+sleep 6
+! lit || rig_assert_eq "the screen is on" "dark" "a slow lock: nobody sees the open desktop"
+rig_key Escape
+rig_wait lit 5 || rig_assert_eq "dark" "lit" "a key turns the screen on, as ever"
 tell Answer "$(ring_id)" stop
 unlock
+
+# ------------------------------------------------- no password, so nothing to lock
+passwd -d root >/dev/null
+expect_dark 15 "nobody touches the computer"
+asked="$(locks)"
+tell StartTimer 1 Rice
+rig_wait lit 4 || rig_assert_eq "dark" "lit" "without a password the screen comes on at once"
+rig_assert_eq "$(locks)" "$asked" "and nothing is locked"
+tell Answer "$(ring_id)" stop
 
 # ------------------------------------------------- asleep or awake
 sleep_after 30

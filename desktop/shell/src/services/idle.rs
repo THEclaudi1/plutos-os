@@ -32,11 +32,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use futures_util::future::select;
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_signin_core::idle::{IdleAction, IdleInput, IdleMachine, IdlePolicy};
-use pikko_signin_core::sleep::SLEEP_LOCK_WAIT;
 
 use crate::services::{lockmgr, logind, upower};
 use crate::wl::WlCommand;
@@ -201,13 +199,7 @@ pub fn resumed() {
 
 /// Something began to ring: dark screens come on.
 pub fn ring() {
-    with(|i| {
-        let dark = i.off;
-        i.feed(IdleInput::Ring);
-        if dark && !i.off {
-            i.register_anew();
-        }
-    });
+    with(|i| i.light(IdleInput::Ring));
 }
 
 /// Presenting (`HoldReason::Presenting`) came on or went.
@@ -311,43 +303,56 @@ impl Idle {
                     (self.send)(WlCommand::ScreenPower(false));
                     self.start_ticks();
                 }
-                IdleAction::ScreenOn => self.screens_on(),
+                IdleAction::ScreenOn => {
+                    self.off = false;
+                    self.tick_gen += 1;
+                    (self.send)(WlCommand::ScreenPower(true));
+                }
                 IdleAction::Lock => {
                     self.tick_gen += 1;
                     lockmgr::request_lock();
                 }
-                IdleAction::LockThenScreenOn => {
+                IdleAction::CoverFirst => {
                     self.tick_gen += 1;
                     lockmgr::request_lock();
-                    self.screens_on_once_covered();
+                    self.wait_for_cover();
                 }
             }
         }
     }
 
-    fn screens_on(&mut self) {
-        self.off = false;
-        self.tick_gen += 1;
-        (self.send)(WlCommand::ScreenPower(true));
-    }
-
-    /// The screens come on as soon as the lock covers them. Whatever happens, that is within 4 s,
-    /// as before sleep: someone has to see what rings.
-    fn screens_on_once_covered(&self) {
+    /// Says `Covered` as soon as the lock covers the screens, however long it takes to start, or
+    /// at once in a session that can't be locked. Until then a key turns them on, as ever.
+    fn wait_for_cover(&self) {
         let generation = self.tick_gen;
-        let (covered, changes) = lockmgr::subscribe_covered();
+        let (mut covered, changes) = lockmgr::subscribe_covered();
         glib::MainContext::default().spawn_local(async move {
-            if !covered {
-                let covers = std::pin::pin!(async { while changes.recv().await == Ok(false) {} });
-                select(covers, glib::timeout_future(SLEEP_LOCK_WAIT)).await;
+            if !covered && lockmgr::may_lock().await {
+                while !covered {
+                    let Ok(now) = changes.recv().await else {
+                        return;
+                    };
+                    covered = now;
+                }
             }
             with(|i| {
-                if i.off && i.tick_gen == generation {
-                    i.screens_on();
-                    i.register_anew();
+                if i.tick_gen == generation {
+                    i.light(IdleInput::Covered);
                 }
             });
         });
+    }
+
+    /// Tells the machine something that may turn the screens on without any input. The time until
+    /// they go off counts from then: the compositor counts from the last input, and reported that
+    /// one already.
+    fn light(&mut self, input: IdleInput) {
+        let dark = self.off;
+        self.feed(input);
+        if dark && !self.off {
+            self.registered = None;
+            self.register();
+        }
     }
 
     /// Ticks the machine until the lock is due (or the screens are back).
@@ -398,13 +403,6 @@ impl Idle {
             self.tick_gen += 1;
             (self.send)(WlCommand::ScreenPower(true));
         }
-        self.register();
-    }
-
-    /// The time until the screens go off counts from now. The compositor counts from the last
-    /// input, and reported that one already.
-    fn register_anew(&mut self) {
-        self.registered = None;
         self.register();
     }
 

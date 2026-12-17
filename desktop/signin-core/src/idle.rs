@@ -28,6 +28,8 @@ pub enum IdleInput {
     OnBattery(bool),
     /// An alarm or a timer rings.
     Ring,
+    /// The lock covers the screens, or there is nothing to lock ([`IdleAction::CoverFirst`]).
+    Covered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,8 +37,9 @@ pub enum IdleAction {
     ScreenOff,
     ScreenOn,
     Lock,
-    /// The lock first, and the screens once it covers them.
-    LockThenScreenOn,
+    /// Something rings behind dark screens that go with a lock: ask for the lock, and step with
+    /// [`IdleInput::Covered`] as soon as it covers them.
+    CoverFirst,
 }
 
 #[derive(Debug, Clone)]
@@ -46,6 +49,8 @@ pub struct IdleMachine {
     inhibited: bool,
     locked: bool,
     screen_off: bool,
+    /// Something rang: the dark screens come on once the lock covers them.
+    on_when_covered: bool,
     lock_at: Option<Instant>,
 }
 
@@ -57,6 +62,7 @@ impl IdleMachine {
             inhibited: false,
             locked: false,
             screen_off: false,
+            on_when_covered: false,
             lock_at: None,
         }
     }
@@ -93,22 +99,21 @@ impl IdleMachine {
             }
             IdleInput::Resumed => {
                 self.lock_at = None;
-                if self.screen_off {
-                    self.screen_off = false;
-                    return vec![IdleAction::ScreenOn];
-                }
+                return self.screens_on();
             }
             IdleInput::Ring => {
-                if self.screen_off {
-                    self.screen_off = false;
+                // Dark screens mean that the lock is due, asked for or in place, unless the
+                // policy never locks.
+                if self.screen_off && (self.locked || !self.policy.lock_after_off.is_zero()) {
                     self.lock_at = None;
-                    // Dark screens mean that the lock is due, asked for or in place, unless the
-                    // policy never locks.
-                    return if self.locked || !self.policy.lock_after_off.is_zero() {
-                        vec![IdleAction::LockThenScreenOn]
-                    } else {
-                        vec![IdleAction::ScreenOn]
-                    };
+                    self.on_when_covered = true;
+                    return vec![IdleAction::CoverFirst];
+                }
+                return self.screens_on();
+            }
+            IdleInput::Covered => {
+                if self.on_when_covered {
+                    return self.screens_on();
                 }
             }
             IdleInput::Tick => {
@@ -123,5 +128,14 @@ impl IdleMachine {
             }
         }
         vec![]
+    }
+
+    fn screens_on(&mut self) -> Vec<IdleAction> {
+        self.on_when_covered = false;
+        if std::mem::take(&mut self.screen_off) {
+            vec![IdleAction::ScreenOn]
+        } else {
+            vec![]
+        }
     }
 }
