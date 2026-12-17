@@ -13,7 +13,9 @@
 # - What was missed stays until OK.
 # - It goes when the ringer dies and is back when the ringer is. A page whose web process died is
 #   made again with what rings, and what is typed goes into the window again.
-# - The ringer hears from the shell about 12 or 24 hours, the battery and the lid.
+# - The ringer hears from the shell about 12 or 24 hours, the battery and the lid, and a new
+#   ringer hears it again. The rig's only screen isn't a laptop's own: plugged in, closing the lid
+#   does nothing (design 9.2.12), so the lid is checked on battery.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -247,12 +249,23 @@ sentence() { ringer State | json 'v["sentence"]["text"]'; }
 expect_sentence() { # PATTERN WHAT
   rig_wait "sentence | grep -qE $(printf %q "$1")" 10 || rig_assert_eq "$(sentence)" "$1" "$2"
 }
+# On battery, where the screen doesn't hold the lid open. "Sleep after" is off there for now, or
+# the sentence would be about the battery.
+gsettings set org.pikkoos.power sleep-battery-minutes 0
+laptop_set OnBattery true
 expect_sentence 'Keep the lid open\.$' "closing the lid makes this computer sleep"
+laptop_set OnBattery false
+expect_sentence '^Next alarm in [^.]+\.$' "plugged in, with another screen, closing it does nothing"
+laptop_set OnBattery true
+expect_sentence 'lid open\.$' "unplugged, it sleeps"
+ringer_end TERM
+ringer_start
+expect_sentence 'lid open\.$' "a new ringer is told"
 gsettings set org.pikkoos.power lid-close-action nothing
 rig_wait '! sentence | grep -q lid' 10 || rig_assert_eq "$(sentence)" "nothing about the lid" "closing it does nothing"
 gsettings set org.pikkoos.power lid-close-action sleep
 expect_sentence 'lid open\.$' "it sleeps again"
 gsettings set org.gnome.desktop.interface clock-format 12h
-laptop_set OnBattery true
+gsettings set org.pikkoos.power sleep-battery-minutes 10
 expect_sentence '^Plug this computer in, or it may be asleep at [0-9]+:[0-9]{2} [AP]M\.$' "on battery, in 12 hours"
 echo "ring ok"
