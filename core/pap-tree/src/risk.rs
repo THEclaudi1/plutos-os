@@ -7,7 +7,9 @@ use std::sync::LazyLock;
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
-use crate::risk_words::{ALONE, FIRST, PHRASES, SPACED, UNSPACED, WHOLE, Words};
+use crate::risk_words::{
+    ALONE, CONFIRM, EXCEPT, FIRST, PHRASES, SPACED, UNSPACED, WHOLE, Words, ZH_NOUNS,
+};
 use crate::{Node, Risk, Role};
 
 /// Words that spend money.
@@ -102,21 +104,75 @@ fn reading(text: &str, label: bool) -> Risk {
     let whole = words.join(" ");
     let mut named = words.iter().filter(|w| w.contains(char::is_alphabetic));
     let (first, second) = (named.next(), named.next());
-    // The label's verb where its language puts it: last in Japanese and
-    // Korean, its polite and question endings aside ("ファイルを削除",
-    // "그룹 삭제하기"), first in Chinese and Thai ("删除文件"). Never in the
-    // middle, where it is part of a noun ("注文履歴").
-    let verb_last = strip_endings(&whole);
-    let verb_first = whole.strip_prefix('要').unwrap_or(&whole);
-    risk.max(found(&l.whole, &|w| whole == w))
-        .max(found(&l.last, &|w| verb_last.ends_with(w)))
-        .max(found(&l.first_verb, &|w| verb_first.starts_with(w)))
-        .max(found(&l.zh_last, &|w| verb_last.ends_with(w)))
+    // The label's verb where its language puts it, its polite and
+    // question endings aside: last in Japanese ("ファイルを削除"), the last
+    // word in Korean ("그룹 삭제하기"), first in Thai ("ลบไฟล์"), first or
+    // last in Chinese ("删除文件", "从分组中移除"). Never in the middle, where
+    // it is part of a noun ("注文履歴"), nor after "not", "un-" or
+    // "already" ("不同意", "未承認", "已发送").
+    let stripped = strip_endings(&whole);
+    let ko_word = whole.rsplit(' ').next().unwrap_or("");
+    let ko_stem = strip_endings(ko_word);
+    let without = |s: &str| {
+        let mut s = s.to_string();
+        for x in EXCEPT.split('|') {
+            s = s.replace(x, " ");
+        }
+        s
+    };
+    let th = without(&whole);
+    let zh_first = whole.strip_prefix('要').unwrap_or(&whole);
+    let at_end = |s: &str, w: &str| {
+        s.strip_suffix(w)
+            .is_some_and(|before| !before.ends_with(NOT))
+    };
+    let unspaced = |(lang, w, needs_ending, _): &(&str, String, bool, Risk)| match *lang {
+        "ja" => at_end(stripped, w) || at_end(&whole, w),
+        "ko" => ko_word == w || (ko_stem == w && (ko_stem != ko_word || !*needs_ending)),
+        "zh" => {
+            zh_first
+                .strip_prefix(w.as_str())
+                .is_some_and(|rest| !ZH_NOUNS.split('|').any(|n| rest == n))
+                || at_end(stripped, w)
+        }
+        _ => th.trim_start().starts_with(w.as_str()),
+    };
+    let spaced_label = format!(" {whole} ");
+    let confirm = |w: &str| {
+        spaced_label.starts_with(&format!(" {w} "))
+            || spaced_label.ends_with(&format!(" {w} "))
+            || (!w.contains(' ')
+                && w.chars().next().is_some_and(unspaced_script)
+                && (zh_first.starts_with(w) || at_end(stripped, w)))
+    };
+    let unspaced_risk = l
+        .unspaced
+        .iter()
+        .filter(|e| unspaced(e))
+        .map(|(_, _, _, r)| *r)
+        .max()
+        .unwrap_or(Risk::Read);
+    risk.max(unspaced_risk)
+        .max(found(&l.whole, &|w| whole == w))
+        .max(found(&l.confirm, &|w| confirm(w)))
         .max(found(&l.phrases, &|w| whole.contains(w)))
         .max(found(&l.first, &|w| first.is_some_and(|f| f == w)))
         .max(found(&l.alone, &|w| {
             second.is_none() && first.is_some_and(|f| f == w)
         }))
+}
+
+/// "Not", "un-", "already" and "no" before a Chinese or Japanese verb.
+const NOT: [char; 6] = ['不', '未', '已', '非', '没', '沒'];
+
+/// A letter of a script written without spaces between words.
+fn unspaced_script(c: char) -> bool {
+    matches!(c,
+        '\u{0e00}'..='\u{0eff}'
+        | '\u{3040}'..='\u{30ff}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{9fff}'
+        | '\u{f900}'..='\u{faff}')
 }
 
 /// `label` without the Japanese and Korean endings that make a verb polite
@@ -147,13 +203,13 @@ fn strip_endings(label: &str) -> &str {
 struct Lists {
     /// " word " (or " stem" for a stem).
     spaced: Vec<(String, Risk)>,
-    /// Whole labels: the unspaced languages' words and "confirm" words.
+    /// Whole labels only.
     whole: Vec<(String, Risk)>,
-    /// Verbs that end a label (Japanese, Korean) or start one (Chinese, Thai).
-    last: Vec<(String, Risk)>,
-    first_verb: Vec<(String, Risk)>,
-    /// Chinese verbs end a label too ("从分组中移除").
-    zh_last: Vec<(String, Risk)>,
+    /// The unspaced languages' verbs: (language, verb, needs an ending
+    /// (Korean "주문+"), risk).
+    unspaced: Vec<(&'static str, String, bool, Risk)>,
+    /// "Confirm" words: first or last in the label.
+    confirm: Vec<(String, Risk)>,
     phrases: Vec<(String, Risk)>,
     first: Vec<(String, Risk)>,
     alone: Vec<(String, Risk)>,
@@ -174,29 +230,26 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| {
             None => format!(" {w} "),
         };
     }
+    let mut unspaced = Vec::new();
     let mut whole = Vec::new();
-    let mut last = Vec::new();
-    let mut first_verb = Vec::new();
-    let mut zh_last = Vec::new();
     for (lang, of) in UNSPACED {
-        let place = if matches!(*lang, "ja" | "ko") {
-            &mut last
-        } else {
-            &mut first_verb
-        };
-        place.extend(list([of]));
-        if *lang == "zh" {
-            zh_last.extend(list([of]));
+        for (w, risk) in list([of]) {
+            let (w, needs_ending) = match w.strip_suffix('+') {
+                Some(stem) => (stem.to_string(), true),
+                None => (w, false),
+            };
+            if !needs_ending {
+                whole.push((w.clone(), risk));
+            }
+            unspaced.push((*lang, w, needs_ending, risk));
         }
-        whole.extend(list([of]));
     }
     whole.extend(list([&WHOLE]));
     Lists {
         spaced,
         whole,
-        last,
-        first_verb,
-        zh_last,
+        unspaced,
+        confirm: CONFIRM.split('|').map(|w| (fold(w), Risk::Send)).collect(),
         phrases: list([&PHRASES]),
         first: list([&FIRST]),
         alone: list([&ALONE]),

@@ -162,15 +162,14 @@ pub(crate) const SPACED: &[(&str, Words)] = &[
 
 /// Languages without spaces between words, and Korean, whose endings are
 /// written onto them: a word counts as the whole label (its menu key "(D)"
-/// aside), or as the label's verb where the language puts it: last in
-/// Japanese and Korean ("ファイルを削除"), first in Thai, first or last in
-/// Chinese ("删除文件", "从分组中移除"). Never in the middle, where it is part of a noun
-/// ("注文履歴", order history); there only [`PHRASES`] count.
+/// aside), or as the label's verb where the language puts it (`risk.rs`).
+/// A Korean stem with "+" after it counts only with an ending ("주문하기",
+/// not "모든 주문", all orders).
 pub(crate) const UNSPACED: &[(&str, Words)] = &[
     (
         "ja",
         [
-            "購入|購入手続き|今すぐ購入|支払う|支払い|今すぐ支払う|注文を確定|注文を確定する|決済|精算|振込|振り込む|送金",
+            "購入|購入手続き|今すぐ購入|買う|注文する|支払う|支払い|今すぐ支払う|注文を確定|注文を確定する|決済|精算|振込|振り込む|送金",
             "削除|消去|破棄|アンインストール|初期化|フォーマット|ゴミ箱に移動",
             "送信|投稿|公開|確定|提出|承諾|承認|同意|申し込む|申し込み|返信|転送|共有|アップロード|招待",
         ],
@@ -178,7 +177,7 @@ pub(crate) const UNSPACED: &[(&str, Words)] = &[
     (
         "ko",
         [
-            "구매|구입|결제|지불|주문하기|송금|이체|지금 구매|지금 결제",
+            "구매|구입|결제|지불|주문하기|주문+|송금|이체|지금 구매|지금 결제",
             "삭제|제거|지우기|초기화|포맷|휴지통으로 이동",
             "보내기|전송|게시|발행|제출|수락|동의|동의함|동의합니다|답장|회신|전달|공유|업로드|초대",
         ],
@@ -203,20 +202,29 @@ pub(crate) const UNSPACED: &[(&str, Words)] = &[
 
 /// Phrases that count anywhere in a label, in languages without spaces.
 pub(crate) const PHRASES: Words = [
-    "今すぐ購入|注文を確定|今すぐ支払|立即购买|立即購買|立即支付|立即付款|确认付款|確認付款|提交订单|提交訂單|지금 구매|결제하기|구매하기|ซื้อเลย|ชำระเงิน",
+    "今すぐ購入|注文を確定|今すぐ支払|支払いへ進む|購入手続きへ進む|レジに進む|立即购买|立即購買|立即支付|立即付款|确认付款|確認付款|提交订单|提交訂單|지금 구매|결제하기|구매하기|ซื้อเลย|ชำระเงิน",
     "删除所有|刪除所有|모두 삭제|ลบทั้งหมด",
     "发送消息|發送訊息|메시지 보내기",
 ];
 
-/// Words that count only as the whole label: "confirm" (an OK button
-/// often says it), and words that are also everyday nouns ("payment",
-/// "reply"). The everyday OK words (확인, موافق, تأیید) never count: every
-/// dialog's OK button would ask.
-pub(crate) const WHOLE: Words = [
-    "پرداخت|thanh toán",
-    "",
-    "رد|تأكيد|নিশ্চিত করুন|potvrdit|bestätigen|confirmar|confirma|confirmer|valider|पुष्टि करें|konfirmasi|konfirmasikan|sahkan|conferma|confermare|bevestigen|bevestig|potwierdź|подтвердить|onayla|onaylıyorum|підтвердити|xác nhận|ยืนยัน|确认|確認",
-];
+/// Words that count only as the whole label: everyday nouns that are also
+/// buttons ("payment", "reply").
+pub(crate) const WHOLE: Words = ["پرداخت|thanh toán", "", "رد"];
+
+/// Words that say "confirm": they count as the label's verb, first or last
+/// in it ("Confirmer le paiement", "Zahlung bestätigen", "确认订单"), as
+/// English "Confirm payment" does. The everyday OK words (확인, موافق,
+/// تأیید) never count: every dialog's OK button would ask.
+pub(crate) const CONFIRM: &str = "تأكيد|নিশ্চিত করুন|potvrdit|bestätigen|confirmar|confirma|confirmer|valider|पुष्टि करें|konfirmasi|konfirmasikan|sahkan|conferma|confermare|bevestigen|bevestig|potwierdź|подтвердить|onayla|onaylıyorum|підтвердити|xác nhận|ยืนยัน|确认|確認";
+
+/// Words with a risky verb inside that are something else ("export" in
+/// Thai): left out before the Thai verbs are looked for.
+pub(crate) const EXCEPT: &str = "ส่งออก";
+
+/// Chinese nouns that make a verb before them part of a noun ("支付方式",
+/// payment method; "发布日期", publication date).
+pub(crate) const ZH_NOUNS: &str =
+    "方式|宝|寶|日期|时间|時間|文件夹|資料夾|选项|選項|设置|設定|状态|狀態|者";
 
 /// Words that are English ones too ("Midnight Commander", "First
 /// responder"): they count only as the text's first word.

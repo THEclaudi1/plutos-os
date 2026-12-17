@@ -304,3 +304,63 @@ fn real_labels_ask_about_as_often_as_in_english() {
         );
     }
 }
+
+#[test]
+fn confirming_a_payment_or_an_order_asks_in_every_language() {
+    // As English "Confirm payment" does. Only the OK words never ask.
+    for label in [
+        "Confirmer le paiement",
+        "Confirmar pago",
+        "Confirmar pagamento",
+        "Conferma pagamento",
+        "Zahlung bestätigen",
+        "Bestellung bestätigen",
+        "Bevestig betaling",
+        "Подтвердить оплату",
+        "Potwierdź płatność",
+        "Xác nhận thanh toán",
+        "Ödemeyi onayla",
+        "确认订单",
+    ] {
+        assert!(plutos_risk("press", label, "") > Risk::Read, "{label}");
+    }
+    for ok in ["확인", "موافق", "تأیید", "OK"] {
+        assert_eq!(plutos_risk("press", ok, ""), Risk::Read, "{ok}");
+    }
+}
+
+#[test]
+fn japanese_chinese_korean_and_thai_buy_order_and_pay_forms_ask() {
+    for (label, risk) in [
+        ("今すぐ買う", Risk::Spend),
+        ("注文する", Risk::Spend),
+        ("今すぐ注文する", Risk::Spend),
+        ("支払いへ進む", Risk::Spend),
+        ("주문하시겠습니까?", Risk::Spend),
+        ("주문하기", Risk::Spend),
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), risk, "{label}");
+    }
+}
+
+#[test]
+fn nouns_exports_and_negations_dont_ask() {
+    for label in [
+        "支付方式",
+        "付款方式",
+        "支付宝",
+        "已发送",
+        "已删除",
+        "共享文件夹",
+        "发布日期",
+        "不同意",
+        "非公開",
+        "未承認",
+        "내보내기",
+        "로그 내보내기",
+        "ส่งออก",
+        "ส่งออกเป็น PDF",
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
+    }
+}
