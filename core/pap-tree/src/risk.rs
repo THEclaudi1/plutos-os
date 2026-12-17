@@ -218,13 +218,7 @@ fn reading(text: &str, label: bool) -> Risk {
     let unspaced_risk = l
         .unspaced
         .iter()
-        .filter(|e| {
-            if e.0 == "ko" {
-                korean(e)
-            } else {
-                unspaced(e)
-            }
-        })
+        .filter(|e| if e.0 == "ko" { korean(e) } else { unspaced(e) })
         .map(|(_, _, _, r)| *r)
         .max()
         .unwrap_or(Risk::Read);
@@ -257,10 +251,9 @@ struct Token {
 }
 
 /// `text`'s words, folded, apart at anything but a letter, a combining
-/// mark or a digit, where letters and digits meet ("12件", "x2"), and
-/// where [`words`] splits at capitals.
+/// mark or a digit, and where letters and digits meet ("12件", "x2").
+/// Unlike [`words`], never at a capital: "MwSt" is one word.
 fn tokens(text: &str) -> Vec<Token> {
-    let chars: Vec<char> = text.chars().collect();
     let mut out: Vec<Token> = Vec::new();
     let mut word = String::new();
     let mut number = false;
@@ -276,22 +269,16 @@ fn tokens(text: &str) -> Vec<Token> {
             });
         }
     }
-    for (i, &c) in chars.iter().enumerate() {
+    for c in text.chars() {
         let mark = is_combining_mark(c);
         if !(c.is_alphanumeric() || mark) {
             push(&mut out, &mut word, number, glued);
             glued = false;
             continue;
         }
-        if !word.is_empty() && !mark {
-            let prev = chars[i - 1];
-            let next_small = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
-            let camel =
-                c.is_uppercase() && (prev.is_lowercase() || (prev.is_uppercase() && next_small));
-            if c.is_numeric() != number || camel {
-                push(&mut out, &mut word, number, glued);
-                glued = true;
-            }
+        if !word.is_empty() && !mark && c.is_numeric() != number {
+            push(&mut out, &mut word, number, glued);
+            glued = true;
         }
         if word.is_empty() {
             number = c.is_numeric();

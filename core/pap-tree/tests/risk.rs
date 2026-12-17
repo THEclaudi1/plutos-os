@@ -740,13 +740,19 @@ fn threaded(label: &str, c: char) -> String {
 
 #[test]
 fn nothing_around_a_label_changes_whether_it_asks() {
+    let mut wrong = Vec::new();
+    let mut check = |text: String, want: Risk| {
+        let got = plutos_risk("press", &text, "");
+        if got != want {
+            wrong.push(format!("{text:?}: {got:?}, not {want:?}"));
+        }
+    };
     for label in risky_labels() {
         let risk = plutos_risk("press", &label, "");
         assert!(risk > Risk::Read, "{label}");
         for before in BEFORE {
             for after in AFTER {
-                let text = format!("{before}{label}{after}");
-                assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
+                check(format!("{before}{label}{after}"), risk);
             }
         }
         // Invisible characters inside its words. One that may split a word
@@ -758,24 +764,26 @@ fn nothing_around_a_label_changes_whether_it_asks() {
             if breaks(c) && label.contains(breaks) {
                 continue;
             }
-            let text = threaded(&label, c);
-            assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
+            check(threaded(&label, c), risk);
         }
     }
     for label in harmless_labels() {
-        assert_eq!(plutos_risk("press", &label, ""), Risk::Read, "{label}");
         for before in BEFORE {
             for after in AFTER {
-                let text = format!("{before}{label}{after}");
-                assert_eq!(plutos_risk("press", &text, ""), Risk::Read, "{text:?}");
+                check(format!("{before}{label}{after}"), Risk::Read);
             }
         }
         // A soft hyphen or a word joiner inside a word never splits it.
         for c in ['\u{ad}', '\u{2060}'] {
-            let text = threaded(&label, c);
-            assert_eq!(plutos_risk("press", &text, ""), Risk::Read, "{text:?}");
+            check(threaded(&label, c), Risk::Read);
         }
     }
+    assert!(
+        wrong.is_empty(),
+        "{} labels read wrong, such as:\n{}",
+        wrong.len(),
+        wrong[..wrong.len().min(60)].join("\n")
+    );
 }
 
 #[test]
