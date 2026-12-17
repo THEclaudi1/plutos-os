@@ -72,9 +72,15 @@ def walk(n, inside):
 print("\n".join(walk(json.load(sys.stdin), False)))'
 }
 says() { shell_names | grep -F -- "$1" >/dev/null; }
+# What went before, for a test that failed. The rig keeps only the last test's logs.
+logs() {
+  tail -n 20 "$RIG_OUT/shell.log" >&2 || true
+  tail -n 20 "$RIG_OUT/agentd.log" >&2 || true
+  cp "$RIG_OUT/agentd.log" "$RIG_OUT/ask-clock-agentd.log" || true
+}
 expect() { # TEXT WHAT
   rig_wait "says $(printf %q "$1")" 20 || {
-    tail -20 "$RIG_OUT/shell.log" "$RIG_OUT/agentd.log" >&2
+    logs
     shell_names >&2 || true
     rig_shot ask-clock-failed || true
     rig_assert_eq "not there" "$1" "$2"
@@ -83,13 +89,57 @@ expect() { # TEXT WHAT
 expect_gone() { # TEXT WHAT
   rig_wait "! says $(printf %q "$1")" 20 || rig_assert_eq "still there" "no $1" "$2"
 }
-# Typed on the home. A click beside its jobs gives it the keyboard, and "/" goes to the line.
+# The line where one types: "focused" or "not", a bar, and what is in it. "none|" without one.
+composer() {
+  python3 - <<'PY'
+import gi
+
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, GLib
+
+
+def text_of(acc):
+    try:
+        t = acc.get_text_iface()
+        return Atspi.Text.get_text(t, 0, Atspi.Text.get_character_count(t)) if t else ""
+    except GLib.Error:
+        return ""
+
+
+def walk(acc, inside, depth=0):
+    if depth > 64:
+        return
+    name = acc.get_name() or ""
+    inside = inside or (acc.get_role_name() == "application" and "pikko" in name.lower())
+    states = acc.get_state_set()
+    if inside and name.startswith("Ask ") and states.contains(Atspi.StateType.EDITABLE):
+        focused = states.contains(Atspi.StateType.FOCUSED)
+        yield ("focused" if focused else "not") + "|" + text_of(acc)
+    for i in range(acc.get_child_count()):
+        child = acc.get_child_at_index(i)
+        if child is not None:
+            yield from walk(child, inside, depth + 1)
+
+
+try:
+    found = next(walk(Atspi.get_desktop(0), False), "none|")
+except Exception as e:  # the tree changed meanwhile
+    found = f"none|{e}"
+print(found)
+PY
+}
+# Typed on the home. A click beside its jobs gives it the keyboard, and "/" goes to the line where
+# one types. Nothing is typed before that line has the keyboard, and nothing is sent that isn't
+# what was typed.
 ask() {
   "$CLICK" 6 450
-  sleep 0.5
-  rig_key slash
-  sleep 0.3
+  rig_wait '[[ "$(composer)" == focused\|* ]] || { rig_key slash; sleep 0.4; false; }' 10 ||
+    rig_assert_eq "$(composer)" "focused|" "the line where one types has the keyboard"
+  rig_key ctrl+a
+  rig_key BackSpace
   rig_type "$1"
+  rig_wait "[ \"\$(composer)\" = $(printf %q "focused|$1") ]" 10 ||
+    rig_assert_eq "$(composer)" "focused|$1" "what was typed is in the line"
   rig_key Return
 }
 alarms() { ringer State | json '[(a["time"], a["when"], a["on"]) for a in v["alarms"]]'; }
@@ -119,8 +169,8 @@ expect "The 7:00 alarm is off." "cancel it"
 expect_alarms "[('7:00', 'Weekdays', False)]" "it is off, and still there"
 
 ask "wake me at 6:30 every weekday"
-expect "Turn off 6:30, Weekdays" "another one"
-atspi_press "Turn off 6:30, Weekdays"
+expect "Turn off 6:30, Weekdays, Wake up" "another one"
+atspi_press "Turn off 6:30, Weekdays, Wake up"
 expect_alarms "[('6:30', 'Weekdays', False), ('7:00', 'Weekdays', False)]" "Turn off"
 expect_gone "Turn off 6:30, Weekdays" "the button went with it"
 
@@ -136,10 +186,10 @@ ask "wake me every other monday at 7"
 expect "${hint#error: }" "the ringer's hint, as there is nobody else to ask"
 
 # ------------------------------------------------------------- Change
-atspi_press "Change 6:30, Weekdays"
+atspi_press "Change 6:30, Weekdays, Wake up"
 id="$(ringer State | json 'v["alarms"][0]["id"]')"
 rig_wait '[ -s "$OPENED" ]' 10 || {
-  tail -20 "$RIG_OUT/shell.log" >&2
+  logs
   rig_assert_eq "not started" "started" "Change starts Clock"
 }
 rig_assert_eq "$(cat "$OPENED")" "clock --alarm $id" "at that alarm"

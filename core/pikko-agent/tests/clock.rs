@@ -57,6 +57,8 @@ struct PretendRinger {
     leaves: AtomicBool,
     /// How long it takes to set something.
     slow_ms: AtomicU64,
+    /// How long it takes to answer a question.
+    answers_ms: AtomicU64,
 }
 
 enum Means {
@@ -69,6 +71,7 @@ fn means(said: &str) -> Option<(Means, &'static str)> {
     use Means::{Alarm, Timer};
     Some(match said.to_lowercase().as_str() {
         "wake me at 7" => (Alarm(7, "Tomorrow"), ""),
+        "wake me at 7 on saturday" => (Alarm(7, "Saturday"), ""),
         "wake me at 8" => (Alarm(8, "Tomorrow"), ""),
         "wake me at 7 every weekday for dr rao" => (Alarm(7, "Weekdays"), "Dr Rao"),
         "set a timer for 10 minutes" => (Timer(10), ""),
@@ -81,6 +84,13 @@ fn means(said: &str) -> Option<(Means, &'static str)> {
 impl PretendRinger {
     fn desk(&self) -> MutexGuard<'_, Desk> {
         self.desk.lock().unwrap()
+    }
+
+    async fn slowly(&self) {
+        let slow = self.answers_ms.load(SeqCst);
+        if slow > 0 {
+            tokio::time::sleep(Duration::from_millis(slow)).await;
+        }
     }
 
     fn here(&self) -> Result<MutexGuard<'_, Desk>, RingerError> {
@@ -135,6 +145,7 @@ impl PretendRinger {
 #[async_trait]
 impl Ringer for PretendRinger {
     async fn read(&self, said: &str) -> Result<Reading, RingerError> {
+        self.slowly().await;
         drop(self.here()?);
         let (means, _) =
             means(said).ok_or_else(|| RingerError::NotUnderstood(NOT_UNDERSTOOD.into()))?;
@@ -179,6 +190,7 @@ impl Ringer for PretendRinger {
     }
 
     async fn state(&self) -> Result<State, RingerError> {
+        self.slowly().await;
         let desk = self.here()?;
         let text = if desk.alarms.iter().any(|a| a.on) {
             "Next alarm in 9 hours."
@@ -200,10 +212,12 @@ impl Ringer for PretendRinger {
     }
 
     async fn ringing(&self) -> Result<Vec<Ring>, RingerError> {
+        self.slowly().await;
         Ok(self.here()?.rings.iter().map(|(r, _)| r.clone()).collect())
     }
 
     async fn snoozed(&self) -> Result<Vec<Snoozed>, RingerError> {
+        self.slowly().await;
         Ok(self.here()?.snoozed.clone())
     }
 
@@ -280,11 +294,12 @@ impl MediaControl for PretendMusic {
 }
 
 #[derive(Default)]
-struct Switch(AtomicBool);
+struct Switch(AtomicBool, Mutex<VecDeque<bool>>);
 
 impl LockWatch for Switch {
     fn locked(&self) -> bool {
-        self.0.load(SeqCst)
+        let next = self.1.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| self.0.load(SeqCst))
     }
 }
 
@@ -425,6 +440,22 @@ impl Env {
     fn lock(&self, on: bool) {
         self.lock.0.store(on, SeqCst);
     }
+
+    /// What the next reads of the lock say, one after the other.
+    fn lock_reads(&self, reads: &[bool]) {
+        self.lock.1.lock().unwrap().extend(reads);
+    }
+
+    /// The `clock.*` tools in the `n`th request to the model.
+    fn clock_tools_sent(&self, n: usize) -> Vec<String> {
+        let sent = self.model.sent.lock().unwrap()[n].clone();
+        let tools = sent["tools"].as_array().cloned().unwrap_or_default();
+        let names = tools.iter().filter_map(|t| t["function"]["name"].as_str());
+        names
+            .filter(|n| n.starts_with("clock"))
+            .map(str::to_owned)
+            .collect()
+    }
 }
 
 // --------------------------------------------------------------- setting
@@ -514,6 +545,16 @@ async fn other_requests_go_where_they_went_before() {
     ] {
         assert_eq!(e.say(said).await, MODEL, "{said}");
     }
+    // What Clock gave back is about something else, so its tools aren't offered for it.
+    let all = ["clock__set", "clock__stop", "clock__cancel"];
+    assert_eq!(e.clock_tools_sent(0), all);
+    assert_eq!(e.clock_tools_sent(1), all);
+    for n in 2..5 {
+        assert!(e.clock_tools_sent(n).is_empty(), "{n}");
+    }
+    // Nor does one of them run when the model calls it anyway.
+    e.model_calls(&[("clock.stop", json!({}))]);
+    assert_eq!(e.say("stop").await, "I don't know how to do that.");
     e.model_is_down();
     assert!(matches!(
         e.svc.handle(ask("cancel it")).await,
@@ -671,6 +712,23 @@ async fn everybody_has_an_own_it() {
     assert_eq!(by, [None, pixel(), pixel(), None]);
 }
 
+#[tokio::test]
+async fn a_phone_is_known_by_its_own_id_and_not_by_its_name() {
+    let e = env();
+    let svc = &e.svc;
+    let from = move |id: &str, name: &str, said: &str| {
+        let req = on_behalf(name, Some(id), ask(said));
+        async move { words(svc.handle(req).await) }
+    };
+    let set = from("0a1b2c", "iPhone", "set a timer for 10 minutes").await;
+    assert_eq!(set, "10 minute timer. Ready at 15:20.");
+    // Another phone with the same name.
+    assert_eq!(from("9f8e7d", "iPhone", "cancel it").await, MODEL);
+    // The same one, renamed meanwhile.
+    let off = from("0a1b2c", "Kitchen", "cancel it").await;
+    assert_eq!(off, "Stopped the 10 minute timer.");
+}
+
 #[tokio::test(start_paused = true)]
 async fn two_at_once_are_done_one_after_the_other() {
     let e = env();
@@ -684,6 +742,92 @@ async fn two_at_once_are_done_one_after_the_other() {
     assert_eq!(cancelled, "Stopped the 10 minute timer.");
     assert_eq!(phone, "5 minute timer. Ready at 15:20.");
     assert_eq!(e.ringer.on(), [2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_ringer_holds_a_request_ten_seconds_at_most() {
+    let e = env();
+    e.say("set a timer for 10 minutes").await;
+    e.ringer.answers_ms.store(4000, SeqCst);
+    let start = tokio::time::Instant::now();
+    let (cancelled, listed) = tokio::join!(e.say("cancel it"), e.say("what timers are running"));
+    assert_eq!([cancelled, listed], [NOT_WORKING, NOT_WORKING]);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(11), "{took:?}");
+    // Nothing was stopped, and the next request may wait again.
+    assert_eq!(e.ringer.on(), [1]);
+    let listed = e.say("what timers are running").await;
+    assert_eq!(listed, "10 minute timer. Ready at 15:20.");
+}
+
+#[tokio::test]
+async fn turning_one_off_never_stops_another_of_the_same_time() {
+    let e = env();
+    e.say("wake me at 7 every weekday for Dr Rao").await;
+    e.say("wake me at 7 on saturday").await;
+    e.say("what time is it").await;
+    e.ringer.ring(1);
+    let off = "The 7:00 alarm is off. Next alarm in 9 hours.";
+    // The model names the other one.
+    let saturday = json!({ "what": "alarm", "which": "saturday" });
+    e.model_calls(&[("clock.cancel", saturday)]);
+    assert_eq!(e.say("no alarm on saturday please").await, off);
+    assert_eq!(e.ringer.desk().rings.len(), 1, "the first one still rings");
+    assert_eq!(e.ringer.on(), [1]);
+    // "It", set while the first one rings.
+    e.say("wake me at 7 on saturday").await;
+    assert_eq!(e.say("cancel it").await, off);
+    assert_eq!(e.ringer.desk().rings.len(), 1, "the first one still rings");
+    assert_eq!(e.ringer.on(), [1]);
+}
+
+#[tokio::test]
+async fn stop_and_end_never_switch_an_alarm_off() {
+    let e = env();
+    e.say("wake me at 7 every weekday for Dr Rao").await;
+    e.say("what time is it").await;
+    for said in [
+        "stop the 7 am alarm",
+        "end the Dr Rao alarm",
+        "stop my 7:00 alarm",
+    ] {
+        assert_eq!(e.say(said).await, NOTHING_RINGS, "{said}");
+    }
+    // Nor right after one was set.
+    e.say("wake me at 8").await;
+    assert_eq!(e.say("stop the alarm").await, NOTHING_RINGS);
+    assert_eq!(e.ringer.on(), [1, 2], "on for their next days");
+    // One that rings is stopped, and still counts for its next days.
+    e.ringer.ring(1);
+    let stopped = e.say("stop the 7 am alarm").await;
+    assert_eq!(stopped, "Stopped the 7:00 alarm.");
+    assert_eq!(e.ringer.on(), [1, 2]);
+    let did = e.ringer.did();
+    assert!(!did.iter().any(|d| d.starts_with("switch_off")), "{did:?}");
+}
+
+#[tokio::test]
+async fn which_one_names_only_what_it_can_be() {
+    let e = env();
+    e.say("wake me at 7").await;
+    let set = |said: &str| ("clock.set", json!({ "sentence": said }));
+    e.model_calls(&[set("wake me at 8"), set("set a timer for 5 minutes")]);
+    e.say("8 tomorrow, and the eggs need 5 minutes").await;
+    // "It" is the alarm and the timer, and not the other alarm.
+    assert_eq!(
+        e.say("cancel it").await,
+        "8:00, Tomorrow. 5 minute timer. Ready at 15:20. Which one?"
+    );
+    // The model's question has an end too.
+    for _ in 0..14 {
+        e.say("wake me at 8").await;
+    }
+    let eight = json!({ "what": "alarm", "which": "8" });
+    e.model_calls(&[("clock.cancel", eight)]);
+    let which = e.say("not the 8 o'clock one").await;
+    let more = "Which one? 3 more are in Clock.";
+    assert!(which.ends_with(more), "{which}");
+    assert_eq!(which.matches("8:00, Tomorrow.").count(), 12, "{which}");
 }
 
 #[tokio::test]
@@ -817,11 +961,12 @@ async fn locked_it_sets_stops_and_snoozes_but_never_lists() {
     let e = env();
     e.say("set a timer for 10 minutes for Dr Rao").await;
     e.lock(true);
-    // Nothing about what was set before: the one who asks may be somebody else.
+    // Nothing about what was set before: the one who asks may be somebody else. Not even as the
+    // very next request.
     for said in [
+        "cancel it",
         "what alarms do I have",
         "what timers are running",
-        "cancel it",
         "cancel the timer",
         "turn off the alarm",
         "stop the 10 minute timer",
@@ -859,6 +1004,16 @@ async fn locked_it_leaves_no_question_behind() {
     assert_eq!(e.say("wake me at 7").await, UNLOCK);
     assert_eq!(e.svc.executor.pending_count(), 0);
     assert!(e.ringer.did().is_empty());
+}
+
+#[tokio::test]
+async fn the_lock_is_read_once_for_a_request() {
+    let e = env();
+    e.say("set a timer for 10 minutes").await;
+    // Locked when the request came, and unlocked a moment later.
+    e.lock_reads(&[true]);
+    assert_eq!(e.say("cancel it").await, UNLOCK);
+    assert_eq!(e.ringer.on(), [1]);
 }
 
 // ----------------------------------------------------- a ringer in trouble
