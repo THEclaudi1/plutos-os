@@ -3,37 +3,30 @@
 //! A change is on the disk before the caller hears that it was made; if it can't be written it is
 //! taken back and the caller is told. Stopping a sound is the exception: it always works.
 
-use std::fs;
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::{Local, NaiveDate, Utc};
+use chrono::{Local, NaiveDate};
 use pikko_apps_core::clock::keeper::{
     AlarmEdit, Answer, Book, Keeper, Machine, Refusal, Ring, Sentence, What,
 };
 use pikko_apps_core::clock::phrases::{Asked, NotClear, understand};
 use pikko_apps_core::clock::{Days, Now, words};
 use pikko_bridge::{MissedView, RingKind, RingView, RingingView};
-use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
 
+use crate::now::{now, this_boot};
 use crate::sound::Want;
 use crate::store::Store;
 use crate::{NAME, PATH};
 
 pub const NOT_SAVED: &str = "Plutos couldn't save that. The disk may be full.";
-
-/// Goes on while the computer sleeps. (Elsewhere than on Linux only tests run.)
-#[cfg(target_os = "linux")]
-const SINCE_START: ClockId = ClockId::Boottime;
-#[cfg(not(target_os = "linux"))]
-const SINCE_START: ClockId = ClockId::Monotonic;
 
 /// Why the waiting ends early.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -123,10 +116,7 @@ pub struct TimerState {
 impl Desk {
     /// Reads what was kept in `dir`. `wake` ends the wait after a change.
     pub fn open(dir: PathBuf, wake: Sender<Wake>) -> Desk {
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .ok()
-            .and_then(|id| id.trim().parse().ok())
-            .unwrap_or_else(Uuid::new_v4);
+        let boot = this_boot();
         let store = Store::at(dir);
         let book = store.load(&now(boot));
         // A file that had to be set aside is gone, and the book says so: it differs from an empty
@@ -301,15 +291,6 @@ impl Desk {
                 })
                 .collect(),
         }
-    }
-}
-
-fn now(boot: Uuid) -> Now {
-    let up = clock_gettime(SINCE_START);
-    Now {
-        wall: Utc::now(),
-        boot,
-        up_ms: up.tv_sec as u64 * 1000 + up.tv_nsec as u64 / 1_000_000,
     }
 }
 

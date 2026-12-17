@@ -4,9 +4,11 @@
 //! The ringer may be slow, gone or about to start again. Nothing here waits for it longer than
 //! [`ANSWER_WITHIN`], and without it nothing rings.
 
+use std::pin::pin;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use async_channel::{Receiver, Sender, bounded};
 use futures_util::stream::{self, StreamExt};
 use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_bridge::{Call, RingAnswer, RingingView};
@@ -18,8 +20,8 @@ use crate::service::State;
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 /// What a page says when the ringer didn't take its answer.
 const NOT_TAKEN: &str = "That didn't work. Try again.";
-/// What Clock says when there is no ringer to make a change.
-const NO_ANSWER: &str = "Alarms aren't working right now.";
+/// What Clock says when there is no ringer, or none that makes a change.
+pub const NO_ANSWER: &str = "Alarms aren't working right now.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
@@ -199,12 +201,20 @@ impl Said for State {
 /// What the ringer says, on a thread of its own: now and after each change, for as long as `tell`
 /// returns true. When the ringer is gone nothing rings; while it is only slow, what it said last
 /// stays. `who` is for the log.
-pub fn follow<T: Said>(who: &'static str, tell: impl Fn(Told<T>) -> bool + Send + 'static) {
+///
+/// Nobody else should ask the ringer for the same: there is one question at a time here, so an
+/// older answer never comes after a newer one.
+pub fn follow<T: Said>(
+    who: &'static str,
+    tell: impl Fn(Told<T>) -> bool + Send + 'static,
+) -> Again {
+    // One question answers everybody who asked before it.
+    let (ask, asked) = bounded(1);
     let run = move || {
         let mut wait = SOON;
         loop {
             let began = Instant::now();
-            match zbus::block_on(watch(&tell)) {
+            match zbus::block_on(watch(&tell, asked.clone())) {
                 Ok(()) => return,
                 Err(e) => eprintln!("{who}: can't hear the ringer: {e}"),
             }
@@ -214,15 +224,52 @@ pub fn follow<T: Said>(who: &'static str, tell: impl Fn(Told<T>) -> bool + Send 
             if began.elapsed() > LATE {
                 wait = SOON;
             }
-            thread::sleep(wait);
+            pause(wait, &asked);
             wait = (wait * 2).min(LATE);
         }
     };
-    if let Err(e) = thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("ringer-watch".to_owned())
-        .spawn(run)
+        .spawn(run);
+    Again {
+        ask,
+        thread: match thread {
+            Ok(handle) => Some(handle.thread().clone()),
+            Err(e) => {
+                eprintln!("{who}: can't follow the ringer: {e}");
+                None
+            }
+        },
+    }
+}
+
+/// Waits before the bus is tried again, unless somebody asks in the meantime. The next try begins
+/// with that question, so it is taken here.
+fn pause(wait: Duration, asked: &Receiver<()>) {
+    let until = Instant::now() + wait;
+    while asked.try_recv().is_err()
+        && let Some(left) = until.checked_duration_since(Instant::now())
     {
-        eprintln!("{who}: can't follow the ringer: {e}");
+        thread::park_timeout(left);
+    }
+}
+
+/// For who follows the ringer and wants to hear it again before something changes: its sentences
+/// grow old by themselves ("Next alarm in 9 hours 12 minutes"). Dropping it ends nothing.
+pub struct Again {
+    ask: Sender<()>,
+    thread: Option<thread::Thread>,
+}
+
+impl Again {
+    /// Returns at once; what the ringer says is told as ever. Like any question, it also starts a
+    /// ringer that isn't running.
+    pub fn ask(&self) {
+        // When it is full, a question is on its way already.
+        let _ = self.ask.try_send(());
+        if let Some(thread) = &self.thread {
+            thread.unpark();
+        }
     }
 }
 
@@ -236,13 +283,25 @@ pub enum Told<T> {
     Gone,
 }
 
+/// Why [`watch`] goes on.
+enum News {
+    /// There is something new to hear, or somebody wants to hear it again.
+    Ask,
+    /// The ringer left. Asking would start it again, which is the session's job.
+    Left,
+    /// The bus is gone, and nothing will be heard on it any more.
+    NoBus,
+}
+
 /// Until nobody listens any more. An error when the bus goes away.
-async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool) -> zbus::Result<()> {
+async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool, asked: Receiver<()>) -> zbus::Result<()> {
     let ringer = ringer().await?;
-    let changed = ringer.receive_changed().await?.map(|_| true);
+    let changed = ringer.receive_changed().await?.map(|_| News::Ask);
     let owner = ringer.inner().receive_owner_changed().await?;
-    // Whether there is a ringer to ask, each time something happened to it.
-    let mut news = stream::select(changed, owner.map(|o| o.is_some()));
+    let owner = owner.map(|o| if o.is_some() { News::Ask } else { News::Left });
+    // It ends with the bus, whoever may still ask.
+    let bus = stream::select(changed, owner).chain(stream::iter([News::NoBus]));
+    let mut news = pin!(stream::select(bus, asked.map(|()| News::Ask)));
     let mut here = false;
     loop {
         let view = ask(&ringer).await?;
@@ -255,15 +314,16 @@ async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool) -> zbus::Result<()> {
         }
         loop {
             match news.next().await {
-                Some(true) => break,
-                // It left. Asking would start it again, which is the session's job.
-                Some(false) => {
+                Some(News::Ask) => break,
+                Some(News::Left) => {
                     here = false;
                     if !tell(Told::Gone) {
                         return Ok(());
                     }
                 }
-                None => return Err(zbus::Error::Failure("the bus is gone".to_owned())),
+                Some(News::NoBus) | None => {
+                    return Err(zbus::Error::Failure("the bus is gone".to_owned()));
+                }
             }
         }
     }
@@ -291,5 +351,40 @@ async fn ask<T: Said>(ringer: &RingerProxy<'_>) -> zbus::Result<Option<T>> {
         }
         // Nothing else runs on this thread.
         thread::sleep(SOON);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_question_ends_the_wait_and_nothing_else_does() {
+        let (ask, asked) = bounded(1);
+        let again = Again {
+            ask,
+            thread: Some(thread::current()),
+        };
+        // A wake-up that is left over from something else isn't a question.
+        thread::current().unpark();
+        let began = Instant::now();
+        pause(Duration::from_millis(50), &asked);
+        assert!(began.elapsed() >= Duration::from_millis(50));
+        // Asked before the wait began, twice: one answer is enough for both.
+        again.ask();
+        again.ask();
+        pause(Duration::from_secs(60), &asked);
+        assert!(
+            asked.is_empty(),
+            "or a bus that is gone would be tried without a pause"
+        );
+        // Asked while it waits.
+        let asker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            again.ask();
+        });
+        pause(Duration::from_secs(60), &asked);
+        asker.join().expect("it asked");
+        assert!(began.elapsed() < Duration::from_secs(30));
     }
 }

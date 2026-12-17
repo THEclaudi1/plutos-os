@@ -6,6 +6,7 @@
 //! `pikko_apps_core::clock`, where a test can pretend what time it is.
 
 pub mod client;
+pub mod now;
 pub mod service;
 pub mod sound;
 pub mod store;

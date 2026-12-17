@@ -2488,6 +2488,7 @@ dependencies = [
 name = "pikko-ringer"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
  "chrono",
  "futures-util",
  "pikko-apps-core",

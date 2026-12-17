@@ -16,6 +16,7 @@ test-hooks = []
 [dependencies]
 pikko-apps-core = { path = "../apps-core" }
 pikko-bridge = { path = "../bridge" }
+async-channel = "2"
 chrono.workspace = true
 futures-util = { version = "0.3", default-features = false }
 rustix = { version = "1", features = ["time"] }
