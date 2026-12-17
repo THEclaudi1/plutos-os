@@ -26,7 +26,7 @@ import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/v
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
-import { documentsChanged, done, failed, refused, startPap } from "../_shell/pap";
+import { documentsChanged, done, failed, OPENING, refused, startPap } from "../_shell/pap";
 import { word } from "../office/words";
 import { AskPanel, type AskResult, type MakeState, type Range, type Source } from "./AskPanel";
 import { plugins } from "./commands";
@@ -34,7 +34,7 @@ import "./docs.css";
 import { DocVerbs, STYLES, type Style } from "./pap";
 import { type Document, fromInternal, knownAssets, schema, toInternal } from "./schema";
 import { Toolbar } from "./Toolbar";
-import { byteLength, MAX_DRAFT_BYTES, uploadText } from "./upload";
+import { byteLength, CHOOSE_FIRST, MAX_DRAFT_BYTES, uploadText } from "./upload";
 
 /** How often a changed document is kept in the draft slot. */
 export const AUTOSAVE_MS = 5000;
@@ -42,6 +42,9 @@ export const AUTOSAVE_MS = 5000;
 export const MAX_SELECTION_BYTES = 20 * 1024;
 
 export const AUTOSAVE_OFF = "Autosave is off for this large document.";
+/** The host's words for a picture whose document was replaced. */
+const NOT_ITS_PICTURE = "Another document is open here now, so the picture wasn't added.";
+const LOST_TO_RELOAD = "Something else changed this file, so its new version is open. What you typed just now wasn't kept.";
 
 const words = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -124,11 +127,14 @@ function Docs({ app }: { app: AppApi }) {
   const [outside, setOutside] = useState<"ask" | "gone" | null>(null);
   /** Why no document is shown: the one the host opened couldn't be. */
   const [none, setNone] = useState<string | null>(null);
+  /** Another document is being opened: the one still shown can't be changed. */
+  const [opening, setOpening] = useState(false);
 
   // What handlers must see now, not as of the render that made them.
   // `doc` names the document shown, `held` the last one the host said it holds,
-  // and `opening` counts the bodies on their way here.
-  const cur = useRef({ doc: 0, held: 0, opening: 0, none: false, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, name: "Untitled", goneSaid: false, shown: 0 });
+  // `opening` counts the documents being opened, and `leaving` is the text the
+  // person said not to save.
+  const cur = useRef({ doc: 0, held: 0, opening: 0, leaving: null as unknown, focus: false, none: false, dirty: false, changed: false, hasFile: false, saving: false, drafting: false, name: "Untitled", goneSaid: false, shown: 0 });
   /** The token of the file shown, when it was opened by one (the agent's
    * snapshot names it); a new or saved-as document has none. */
   const fileToken = useRef<string | null>(null);
@@ -167,6 +173,8 @@ function Docs({ app }: { app: AppApi }) {
       state: freshState(schema.nodes.doc!.create(null, [schema.nodes.paragraph!.create()])),
       attributes: { role: "textbox", "aria-multiline": "true", "aria-label": "Document", spellcheck: "false" },
       dispatchTransaction(tr) {
+        // Another document is taking this one's place: a change would go with it.
+        if (tr.docChanged && cur.current.opening > 0) return;
         const next = view.state.apply(tr);
         view.updateState(next);
         verbs.mapped(tr);
@@ -183,6 +191,34 @@ function Docs({ app }: { app: AppApi }) {
     // The editor is made once.
   }, []);
 
+  /** Runs one of the agent's verbs, but not on a document another is taking the place of. */
+  const onShown = async (run: () => VerbResult | Promise<VerbResult>): Promise<VerbResult> => (cur.current.opening > 0 ? refused(OPENING) : run());
+  /** Asks the host for another document with `body` and shows it (see `show`). */
+  const load = (body: Parameters<typeof appCall>[0]): Promise<boolean> =>
+    locked(async () => show((await appCall(body)) as OpenReply));
+
+  /** Runs `open` with the document shown locked: it goes once another is open,
+   * so what was typed meanwhile would be lost. It can be changed again if it stays. */
+  const locked = async <T,>(open: () => Promise<T>): Promise<T> => {
+    const { shown } = cur.current;
+    const count = (n: number) => {
+      cur.current.opening += n;
+      setOpening(cur.current.opening > 0);
+      viewRef.current?.setProps({ editable: () => cur.current.opening === 0 });
+    };
+    count(1);
+    try {
+      return await open();
+    } finally {
+      count(-1);
+      if (cur.current.shown === shown) stay();
+      if (cur.current.focus && cur.current.opening === 0) {
+        cur.current.focus = false;
+        viewRef.current?.focus();
+      }
+    }
+  };
+
   /** Shows a document the host opened or made; false when it was a hand-off or could not be read. */
   const show = async (r: OpenReply): Promise<boolean> => {
     if (r.handoff) {
@@ -190,17 +226,11 @@ function Docs({ app }: { app: AppApi }) {
       return false;
     }
     if (!r.body_url) return false;
-    // What is still on screen is not the host's any more: nothing typed in it
-    // now could be kept, so nothing can be typed.
+    // What is still on screen is not the host's any more.
     const doc = r.doc ?? 0;
     cur.current.held = Math.max(cur.current.held, doc);
-    cur.current.opening++;
-    editable();
     try {
-      const body = await loadBody(r.body_url).finally(() => {
-        cur.current.opening--;
-        editable();
-      });
+      const body = await loadBody(r.body_url);
       // One opened after it is on its way, or shown already.
       if (doc < cur.current.held) return false;
       for (const b of body.blocks) if (b.type === "image") knownAssets.add(b.asset);
@@ -222,7 +252,7 @@ function Docs({ app }: { app: AppApi }) {
       setNotice(r.notice ? { text: r.notice, bad: false } : null);
       setOutside(null);
       setAsk({ kind: "idle" });
-      viewRef.current?.focus();
+      cur.current.focus = true;
       return true;
     } catch (e) {
       report("show", e);
@@ -230,8 +260,6 @@ function Docs({ app }: { app: AppApi }) {
       return false;
     }
   };
-
-  const editable = () => viewRef.current?.setProps({ editable: () => cur.current.opening === 0 });
 
   /** The host holds a document that can't be shown. The last one goes from the
    * screen too: its window's file is another's now, so it could never be saved. */
@@ -255,20 +283,29 @@ function Docs({ app }: { app: AppApi }) {
 
   const askUnsaved = () => new Promise<Choice>((resolve) => setConfirm(() => resolve));
 
-  /** True when it is fine to leave this document: nothing unsaved, or saved, or discarded on purpose. */
+  /** True when it is fine to leave this document: nothing unsaved, or saved, or
+   * discarded on purpose (and not changed since). */
   const guard = async (): Promise<boolean> => {
-    if (!cur.current.dirty) return true;
+    if (!cur.current.dirty || (cur.current.leaving !== null && cur.current.leaving === viewRef.current?.state.doc)) return true;
     const choice = await askUnsaved();
     setConfirm(null);
     if (choice === "cancel") return false;
     // Changed again while it was saved: asked again.
     if (choice === "save") return (await save(false)) && guard();
+    cur.current.leaving = viewRef.current?.state.doc ?? null;
+    cur.current.changed = false;
     try {
       await appCall({ call: "docs_draft_clear", args: { doc: cur.current.doc } });
     } catch (e) {
       report("docs_draft_clear", e);
     }
-    return true;
+    return guard();
+  };
+
+  /** The document isn't left after all: its unsaved text is kept again, and asked about. */
+  const stay = () => {
+    cur.current.leaving = null;
+    if (cur.current.dirty) cur.current.changed = true;
   };
 
   // ---- save, open, new ----------------------------------------------------------
@@ -306,6 +343,11 @@ function Docs({ app }: { app: AppApi }) {
       return true;
     } catch (e) {
       report("save", e);
+      // The host no longer knows its file: the next save asks where.
+      if (words(e) === CHOOSE_FIRST) {
+        cur.current.hasFile = false;
+        setHasFile(false);
+      }
       if (words(e).startsWith(CHANGED_OUTSIDE)) setOutside("ask");
       else setNotice({ text: words(e), bad: true });
       return false;
@@ -317,7 +359,7 @@ function Docs({ app }: { app: AppApi }) {
 
   const openToken = async (token: string) => {
     try {
-      if (await show((await appCall({ call: "docs_open", args: { token } })) as OpenReply)) setFileToken(token);
+      if (await load({ call: "docs_open", args: { token } })) setFileToken(token);
     } catch (e) {
       report("docs_open", e);
       setNotice({ text: words(e), bad: true });
@@ -328,8 +370,11 @@ function Docs({ app }: { app: AppApi }) {
     if (!(await guard())) return;
     try {
       const r = (await appCall({ call: "docs_pick_open" })) as { token?: string; cancelled?: boolean };
-      if (r.token) await openToken(r.token);
+      // Typed while the dialog was open: asked about too.
+      if (r.token && (await guard())) await openToken(r.token);
+      else stay();
     } catch (e) {
+      stay();
       setNotice({ text: words(e), bad: true });
     }
   };
@@ -337,7 +382,7 @@ function Docs({ app }: { app: AppApi }) {
   const newDoc = async () => {
     if (!(await guard())) return;
     try {
-      if (await show((await appCall({ call: "docs_new" })) as OpenReply)) setFileToken(null);
+      if (await load({ call: "docs_new" })) setFileToken(null);
     } catch (e) {
       report("docs_new", e);
       setNotice({ text: words(e), bad: true });
@@ -397,11 +442,11 @@ function Docs({ app }: { app: AppApi }) {
     const off = [
       registerVerb(
         { id: "doc.export_pdf", label: word("verbDocExportPdf"), params: [], risk: "change", undo: "files" },
-        () => latest.current.exportPdf(),
+        () => onShown(() => latest.current.exportPdf()),
       ),
       registerVerb(
         { id: "doc.insert_text", label: word("verbDocInsertText"), params: [{ name: "text", kind: "string" }], risk: "change", undo: "app" },
-        async (p) => verbs.insertText(p.text as string),
+        (p) => onShown(() => verbs.insertText(p.text as string)),
       ),
       registerVerb(
         {
@@ -411,9 +456,9 @@ function Docs({ app }: { app: AppApi }) {
           risk: "change",
           undo: "app",
         },
-        async (p) => verbs.setStyle(p.style as Style),
+        (p) => onShown(() => verbs.setStyle(p.style as Style)),
       ),
-      registerUndoVerb("doc", word("verbUndo"), async (token) => verbs.undo(token)),
+      registerUndoVerb("doc", word("verbUndo"), (token) => onShown(() => verbs.undo(token))),
     ];
     return () => off.forEach((f) => f());
     // Once: the verbs read the latest state through refs.
@@ -422,9 +467,14 @@ function Docs({ app }: { app: AppApi }) {
   const addImage = async () => {
     const view = viewRef.current;
     if (!view) return;
+    const { doc } = cur.current;
     try {
-      const r = (await appCall({ call: "docs_add_image" })) as { asset?: string; cancelled?: boolean };
+      const r = (await appCall({ call: "docs_add_image", args: { doc } })) as { asset?: string; cancelled?: boolean };
       if (!r.asset) return;
+      if (cur.current.doc !== doc || cur.current.opening > 0) {
+        setNotice({ text: NOT_ITS_PICTURE, bad: true });
+        return;
+      }
       knownAssets.add(r.asset);
       const image = schema.nodes.image!.create({ asset: r.asset, alt: "", widthPct: 100 });
       view.dispatch(view.state.tr.replaceSelectionWith(image).scrollIntoView());
@@ -483,8 +533,12 @@ function Docs({ app }: { app: AppApi }) {
       try {
         const r = (await appCall({ call: "docs_look", args: { unsaved: cur.current.dirty } })) as OpenReply;
         if (r.state === "off") off = true;
-        else if (r.state === "reloaded") await show(r);
-        else if (r.state === "ask") setOutside("ask");
+        else if (r.state === "reloaded") {
+          // Typed in the moment it took: the file's newer version is open by now.
+          const late = cur.current.dirty;
+          await locked(() => show(r));
+          if (late) setNotice({ text: LOST_TO_RELOAD, bad: true });
+        } else if (r.state === "ask") setOutside("ask");
         else if (r.state === "gone") {
           if (!cur.current.goneSaid) setOutside("gone");
         } else if (r.state === "same") {
@@ -511,7 +565,7 @@ function Docs({ app }: { app: AppApi }) {
 
   const keepMine = async () => {
     try {
-      await appCall({ call: "docs_keep_mine" });
+      await appCall({ call: "docs_keep_mine", args: { doc: cur.current.doc } });
       setOutside(null);
       setNotice({ text: "Kept your version. Saving will replace the other one.", bad: false });
     } catch (e) {
@@ -522,7 +576,7 @@ function Docs({ app }: { app: AppApi }) {
 
   const takeTheirs = async () => {
     try {
-      await show((await appCall({ call: "docs_take_theirs" })) as OpenReply);
+      await load({ call: "docs_take_theirs" });
       setNotice({ text: "Opened the other version. Your unsaved changes were not kept.", bad: false });
     } catch (e) {
       report("docs_take_theirs", e);
@@ -570,7 +624,7 @@ function Docs({ app }: { app: AppApi }) {
   /** Puts the suggestion in place of the text it was made for: one step in the undo history. */
   const useSuggestion = () => {
     const view = viewRef.current;
-    if (!view || ask.kind !== "suggestion") return;
+    if (!view || ask.kind !== "suggestion" || cur.current.opening > 0) return;
     const { range, text } = ask;
     const doc = view.state.doc;
     if (range.to > doc.content.size || doc.textBetween(range.from, range.to, "\n") !== range.text) {
@@ -651,31 +705,33 @@ function Docs({ app }: { app: AppApi }) {
   useEffect(() => {
     void (async () => {
       try {
-        // A page that started again after being hidden: this window's own
-        // unsaved text is still kept, so put it back instead of starting over.
-        let resumed = false;
-        try {
-          const own = (await appCall({ call: "docs_recover_find" })) as { own?: boolean };
-          if (own.own) {
-            const r = (await appCall({ call: "docs_recover_take" })) as OpenReply;
-            if (await show(r)) {
-              markChanged();
-              resumed = true;
-              // This window's own text, of the file it was started for.
-              const launch = app.launch as { open?: string[] } | null;
-              setFileToken(launch?.open?.[0] ?? null);
+        // Nothing typed before the first document shows would be in it.
+        await locked(async () => {
+          // A page that started again after being hidden: this window's own
+          // unsaved text is still kept, so put it back instead of starting over.
+          let resumed = false;
+          try {
+            const own = (await appCall({ call: "docs_recover_find" })) as { own?: boolean };
+            if (own.own) {
+              if (await load({ call: "docs_recover_take" })) {
+                markChanged();
+                resumed = true;
+                // This window's own text, of the file it was started for.
+                const launch = app.launch as { open?: string[] } | null;
+                setFileToken(launch?.open?.[0] ?? null);
+              }
             }
+          } catch (e) {
+            report("docs_resume", e);
           }
-        } catch (e) {
-          report("docs_resume", e);
-        }
-        if (!resumed) {
-          const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
-          const token = launch?.open?.[0];
-          if (token) await openToken(token);
-          else if (launch?.template) await show((await appCall({ call: "docs_new_from_template", args: { template: launch.template } })) as OpenReply);
-          else await show((await appCall({ call: "docs_new" })) as OpenReply);
-        }
+          if (!resumed) {
+            const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
+            const token = launch?.open?.[0];
+            if (token) await openToken(token);
+            else if (launch?.template) await load({ call: "docs_new_from_template", args: { template: launch.template } });
+            else await load({ call: "docs_new" });
+          }
+        });
       } catch (e) {
         setNotice({ text: words(e), bad: true });
       }
@@ -693,12 +749,17 @@ function Docs({ app }: { app: AppApi }) {
   const takeRecovered = async () => {
     if (!(await guard())) return;
     try {
-      const r = (await appCall({ call: "docs_recover_take" })) as OpenReply & { pictures_lost?: number };
-      if (await show(r)) {
+      let lost = 0;
+      const shown = await locked(async () => {
+        const r = (await appCall({ call: "docs_recover_take" })) as OpenReply & { pictures_lost?: number };
+        lost = r.pictures_lost ?? 0;
+        return show(r);
+      });
+      if (shown) {
         // Opened as a new, unsaved document.
         setFileToken(null);
         markChanged();
-        if (r.pictures_lost) setNotice({ text: "Some pictures couldn't be kept; a line of text stands in for each.", bad: false });
+        if (lost) setNotice({ text: "Some pictures couldn't be kept; a line of text stands in for each.", bad: false });
       }
       setRecover(null);
     } catch (e) {
@@ -753,7 +814,7 @@ function Docs({ app }: { app: AppApi }) {
   const state = viewRef.current?.state;
   const selected = state && !state.selection.empty ? state.doc.textBetween(state.selection.from, state.selection.to, "\n").length : 0;
   const off = busy || none !== null ? "true" : undefined;
-  const status = none !== null ? "No document is open" : dirty ? "Not saved yet" : hasFile ? "Saved" : "New document";
+  const status = opening ? "Opening…" : none !== null ? "No document is open" : dirty ? "Not saved yet" : hasFile ? "Saved" : "New document";
 
   return (
     <div class="docs">
@@ -817,7 +878,7 @@ function Docs({ app }: { app: AppApi }) {
           </button>
         </div>
       )}
-      {outside === "ask" && (
+      {outside === "ask" && none === null && (
         <div class="banner bad" role="alert" data-testid="outside-ask">
           <p>This file was changed by something else while you were editing. Which do you want to keep?</p>
           <button type="button" class="primary" onClick={() => void keepMine()}>
@@ -828,7 +889,7 @@ function Docs({ app }: { app: AppApi }) {
           </button>
         </div>
       )}
-      {outside === "gone" && (
+      {outside === "gone" && none === null && (
         <div class="banner" role="status" data-testid="outside-gone">
           <p>This file isn't there any more. What you see stays here until you save it again.</p>
           <button

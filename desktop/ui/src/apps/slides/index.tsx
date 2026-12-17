@@ -11,9 +11,9 @@ import { appCall, onHostEvent } from "../../lib/appbridge";
 import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
-import { byteLength, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
+import { byteLength, CHOOSE_FIRST, MAX_BODY_BYTES, splitChunks } from "../docs/upload";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
-import { documentsChanged, done, failed, refused, startPap, UndoTokens } from "../_shell/pap";
+import { documentsChanged, done, failed, OPENING, refused, startPap, UndoTokens } from "../_shell/pap";
 import { word } from "../office/words";
 import { Editor } from "./Editor";
 import { Present } from "./Present";
@@ -23,6 +23,8 @@ import { blankSlide, type Deck, MAX_SLIDES, type Slide, THEME_LABEL, THEMES, typ
 
 const MAX_UNDO = 100;
 const TOO_BIG = "This deck is too big to save. The limit is 5 MB of text, so remove some slides or split it into two decks.";
+/** The host's words for a picture whose deck was replaced. */
+const NOT_ITS_PICTURE = "Another deck is open here now, so the picture wasn't added.";
 
 type Notice = { text: string; bad: boolean } | null;
 type Choice = "save" | "discard" | "cancel";
@@ -110,8 +112,9 @@ function Slides({ app }: { app: AppApi }) {
     documentsChanged();
   };
   // `doc` names the deck shown, `held` the last one the host said it holds,
-  // and `opening` counts the bodies on their way here.
-  const cur = useRef({ doc: 0, held: 0, opening: 0, deck: null as Deck | null, index: 0, dirty: false, hasFile: false, showing: null as Showing, saving: false, shown: 0 });
+  // `opening` counts the decks being opened, and `leaving` is the deck the
+  // person said not to save.
+  const cur = useRef({ doc: 0, held: 0, opening: 0, leaving: null as Deck | null, deck: null as Deck | null, index: 0, dirty: false, hasFile: false, showing: null as Showing, saving: false, shown: 0 });
   cur.current.deck = deck;
   cur.current.index = index;
   cur.current.dirty = dirty;
@@ -132,6 +135,8 @@ function Slides({ app }: { app: AppApi }) {
   }, [name, dirty]);
 
   const change = useCallback((next: Deck, select?: number) => {
+    // Another deck is taking this one's place: a change would go with it.
+    if (cur.current.opening > 0) return;
     const before = cur.current.deck;
     if (before) {
       undo.current.push(before);
@@ -144,6 +149,7 @@ function Slides({ app }: { app: AppApi }) {
   }, []);
 
   const stepHistory = (from: Deck[], to: Deck[]) => {
+    if (cur.current.opening > 0) return;
     const d = from.pop();
     const now = cur.current.deck;
     if (!d || !now) return;
@@ -152,17 +158,33 @@ function Slides({ app }: { app: AppApi }) {
     setIndex((i) => Math.min(i, d.slides.length - 1));
   };
 
+  /** Runs one of the agent's verbs, but not on a deck another is taking the place of. */
+  const onShown = async (run: () => VerbResult | Promise<VerbResult>): Promise<VerbResult> => (cur.current.opening > 0 ? refused(OPENING) : run());
+  /** Asks the host for another deck with `body` and shows it (see `show`). */
+  const load = (body: Parameters<typeof appCall>[0]): Promise<boolean> =>
+    locked(async () => show((await appCall(body)) as OpenReply));
+
+  /** Runs `open` with the deck shown locked: it goes once another is open, so
+   * what was changed meanwhile would be lost. It can be changed again if it stays. */
+  const locked = async <T,>(open: () => Promise<T>): Promise<T> => {
+    setOpening(++cur.current.opening > 0);
+    try {
+      return await open();
+    } finally {
+      setOpening(--cur.current.opening > 0);
+      cur.current.leaving = null;
+    }
+  };
+
   const show = async (r: OpenReply): Promise<boolean> => {
     if (r.handoff) {
       setNotice({ text: r.message ?? "Open that in OnlyOffice.", bad: false });
       return false;
     }
     if (!r.body_url) return false;
-    // What is still on screen is not the host's any more: nothing changed in it
-    // now could be kept, so nothing can be changed.
+    // What is still on screen is not the host's any more.
     const doc = r.doc ?? 0;
     cur.current.held = Math.max(cur.current.held, doc);
-    setOpening(++cur.current.opening > 0);
     let body: Deck | null = null;
     let wrong: unknown = null;
     try {
@@ -170,7 +192,6 @@ function Slides({ app }: { app: AppApi }) {
     } catch (e) {
       wrong = e;
     }
-    setOpening(--cur.current.opening > 0);
     // One opened after it is on its way, or shown already.
     if (doc < cur.current.held) return false;
     undo.current = [];
@@ -226,6 +247,11 @@ function Slides({ app }: { app: AppApi }) {
       return true;
     } catch (e) {
       report("save", e);
+      // The host no longer knows its file: the next save asks where.
+      if (words(e) === CHOOSE_FIRST) {
+        cur.current.hasFile = false;
+        setHasFile(false);
+      }
       setNotice({ text: words(e), bad: true });
       return false;
     } finally {
@@ -234,14 +260,18 @@ function Slides({ app }: { app: AppApi }) {
     }
   };
 
-  /** Before anything that would replace the deck: keep, drop or cancel. */
+  /** Before anything that would replace the deck: keep, drop or cancel (not
+   * asked again about a deck that wasn't changed since). */
   const guard = (): Promise<boolean> => {
-    if (!cur.current.dirty) return Promise.resolve(true);
+    if (!cur.current.dirty || (cur.current.leaving !== null && cur.current.leaving === cur.current.deck)) return Promise.resolve(true);
     return new Promise((resolve) => {
       setConfirm(() => async (c: Choice) => {
         setConfirm(null);
         if (c === "cancel") resolve(false);
-        else if (c === "discard") resolve(true);
+        else if (c === "discard") {
+          cur.current.leaving = cur.current.deck;
+          resolve(true);
+        }
         // Changed again while it was saved: asked again.
         else resolve((await save()) && (await guard()));
       });
@@ -250,7 +280,7 @@ function Slides({ app }: { app: AppApi }) {
 
   const openToken = async (token: string) => {
     try {
-      if (await show((await appCall({ call: "slides_open", args: { token } })) as OpenReply)) setFileToken(token);
+      if (await load({ call: "slides_open", args: { token } })) setFileToken(token);
     } catch (e) {
       report("slides_open", e);
       setNotice({ text: words(e), bad: true });
@@ -260,7 +290,7 @@ function Slides({ app }: { app: AppApi }) {
   const newDeck = async () => {
     if (!(await guard())) return;
     try {
-      if (await show((await appCall({ call: "slides_new" })) as OpenReply)) setFileToken(null);
+      if (await load({ call: "slides_new" })) setFileToken(null);
     } catch (e) {
       setNotice({ text: words(e), bad: true });
     }
@@ -270,9 +300,12 @@ function Slides({ app }: { app: AppApi }) {
     if (!(await guard())) return;
     try {
       const r = (await appCall({ call: "slides_pick_open" })) as { token?: string; cancelled?: boolean };
-      if (r.token) await openToken(r.token);
+      // Changed while the dialog was open: asked about too.
+      if (r.token && (await guard())) await openToken(r.token);
     } catch (e) {
       setNotice({ text: words(e), bad: true });
+    } finally {
+      cur.current.leaving = null;
     }
   };
 
@@ -293,9 +326,14 @@ function Slides({ app }: { app: AppApi }) {
   };
 
   const addPicture = async () => {
+    const { doc } = cur.current;
     try {
-      const r = (await appCall({ call: "slides_add_image" })) as { asset?: string; cancelled?: boolean };
+      const r = (await appCall({ call: "slides_add_image", args: { doc } })) as { asset?: string; cancelled?: boolean };
       const d = cur.current.deck;
+      if (r.asset && (cur.current.doc !== doc || cur.current.opening > 0)) {
+        setNotice({ text: NOT_ITS_PICTURE, bad: true });
+        return;
+      }
       if (r.asset && d) {
         const slides = d.slides.map((s, i) => (i === index ? { ...s, image: r.asset ?? null } : s));
         change({ ...d, slides });
@@ -313,7 +351,7 @@ function Slides({ app }: { app: AppApi }) {
       return;
     }
     try {
-      if (await show((await appCall({ call: "slides_open", args: { token } })) as OpenReply)) {
+      if (await load({ call: "slides_open", args: { token } })) {
         setFileToken(token);
         setNotice({
           text: place === "cloud" ? "Made in the cloud, as you agreed." : "Made on this device. Fill in the highlighted parts.",
@@ -408,14 +446,14 @@ function Slides({ app }: { app: AppApi }) {
   useEffect(() => {
     startPap(() => (fileToken.current ? [fileToken.current] : []));
     const off = [
-      registerVerb({ id: "slides.add_slide", label: word("verbSlidesAddSlide"), params: [], risk: "change", undo: "app" }, async () =>
-        latest.current.addSlide(),
+      registerVerb({ id: "slides.add_slide", label: word("verbSlidesAddSlide"), params: [], risk: "change", undo: "app" }, () =>
+        onShown(() => latest.current.addSlide()),
       ),
       registerVerb(
         { id: "slides.export_pdf", label: word("verbSlidesExportPdf"), params: [], risk: "change", undo: "files" },
-        () => latest.current.exportPdf(),
+        () => onShown(() => latest.current.exportPdf()),
       ),
-      registerUndoVerb("slides", word("verbUndo"), async (token) => latest.current.undoChange(token)),
+      registerUndoVerb("slides", word("verbUndo"), (token) => onShown(() => latest.current.undoChange(token))),
     ];
     return () => off.forEach((f) => f());
     // Once: the verbs read the latest state through refs.
@@ -483,8 +521,8 @@ function Slides({ app }: { app: AppApi }) {
         const launch = app.launch as { open?: string[]; template?: OfficeTemplate | null } | null;
         const token = launch?.open?.[0];
         if (token) await openToken(token);
-        else if (launch?.template) await show((await appCall({ call: "slides_new_from_template", args: { template: launch.template } })) as OpenReply);
-          else await show((await appCall({ call: "slides_new" })) as OpenReply);
+        else if (launch?.template) await load({ call: "slides_new_from_template", args: { template: launch.template } });
+          else await load({ call: "slides_new" });
       } catch (e) {
         setNotice({ text: words(e), bad: true });
       }
@@ -543,8 +581,7 @@ function Slides({ app }: { app: AppApi }) {
     <div class="slides">
       <div class="slides-toolbar" role="toolbar" aria-label="Deck">
         <span class="name">
-          {name}
-          {dirty ? " (not saved)" : ""}
+          {opening ? "Opening…" : `${name}${dirty ? " (not saved)" : ""}`}
         </span>
         <button type="button" class="slides-key" onClick={() => void newDeck()}>
           New
