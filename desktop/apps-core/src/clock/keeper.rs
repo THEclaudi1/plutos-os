@@ -334,8 +334,9 @@ struct Over {
     timer: Option<Timer>,
 }
 
-/// An alarm that was found too late to ring, until it rings. If the clock was ahead then, its time
-/// may come only now.
+/// An alarm that was found too late to ring, until it is done with: answered, rung to its end or
+/// missed again. A ring at a time that turns out to lie ahead doesn't count. If the clock was ahead
+/// when it was found too late, its time may come only now.
 #[derive(Debug, Clone)]
 struct Late {
     /// The miss on the quiet card.
@@ -588,7 +589,6 @@ impl Keeper {
                 let why = self.why_late(due, now);
                 let after = self.book.alarms[i].after;
                 let missed = self.miss(source, what, due, why, false, now);
-                self.late.retain(|l| l.source != source);
                 self.late.push(Late {
                     missed,
                     source,
@@ -638,7 +638,6 @@ impl Keeper {
     }
 
     fn ring(&mut self, source: Source, what: What, due: DateTime<Utc>, now: &Now) {
-        self.late.retain(|l| l.source != source);
         let id = self.next_ring;
         self.next_ring += 1;
         self.rings.push(Ring {
@@ -687,6 +686,7 @@ impl Keeper {
     /// The alarm or timer rang, or never will: a timer goes, a one-time alarm is switched off, and
     /// a repeating one waits for its next day.
     fn done_with(&mut self, source: Source, due: DateTime<Utc>) {
+        self.late.retain(|l| l.source != source);
         match source {
             Source::Alarm(id) => {
                 if let Some(a) = self.book.alarms.iter_mut().find(|a| a.id == id) {
@@ -959,6 +959,7 @@ impl Keeper {
                 let a = &mut self.book.alarms[i];
                 a.after = a.after.max(r.due);
                 a.snoozed = Some(Moment::after(now, SNOOZE_MS));
+                self.late.retain(|l| l.source != r.source);
             }
             (Source::Timer(id), Answer::AddMinute) => {
                 self.timer(id)?.ends = Some(Moment::after(now, ADD_MS));
@@ -1457,7 +1458,7 @@ mod tests {
                 ..was
             };
             assert_eq!(d.keeper.book().alarms, [run], "{days:?}");
-            d.pass(9);
+            d.pass(10);
             assert_eq!(d.rings(), [Source::Alarm(id)], "{days:?} at 7:10");
             // Another time ends the snooze.
             d.answer(Answer::Snooze);
@@ -1577,6 +1578,28 @@ mod tests {
                     assert!(d.rings().is_empty() && d.missed().is_empty(), "{case}");
                 }
             }
+        }
+    }
+
+    /// Three days ahead, it rings at its own time of the day, on the wrong day. What a person
+    /// answered then stays answered once the clock is right.
+    #[test]
+    fn what_rang_by_a_wrong_clock_and_was_answered_stays_answered() {
+        for answer in [Answer::Snooze, Answer::Stop] {
+            let mut d = Desk::at(1, 0);
+            let id = d.alarm(7, 0, Days::EVERY);
+            d.restart(at(17, 6, 59) + TimeDelta::days(3));
+            d.pass(1);
+            assert_eq!(d.rings(), [Source::Alarm(id)]);
+            d.answer(answer);
+            d.set_clock(at(17, 7, 1));
+            assert!(d.rings().is_empty() && d.missed().is_empty(), "{answer:?}");
+            // Ten minutes after it was snoozed.
+            d.pass(10);
+            let snooze = [Source::Alarm(id)]
+                .into_iter()
+                .filter(|_| answer == Answer::Snooze);
+            assert_eq!(d.rings(), snooze.collect::<Vec<_>>(), "{answer:?} at 7:11");
         }
     }
 
