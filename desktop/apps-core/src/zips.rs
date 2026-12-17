@@ -3,14 +3,25 @@
 //! A zip comes from anyone, so nothing it says is believed. The list at its
 //! end is read within fixed limits, before anything is kept in memory
 //! ([`look`]), and becomes a [`Plan`]: plain names in folders below one new
-//! folder, with no links, no `..` and no path from the root.
+//! folder, with no links, no `..` and no path from the root. Only a plan is
+//! written out ([`extract`]), into a folder the job makes itself, where every
+//! file and folder is new: nothing is followed, replaced or left half done.
+//!
+//! The zip's list is read by the code here; the bytes of a file go through
+//! flate2 or deflate64. There is no window and no GTK: Files gives what
+//! differs between computers (free room, renaming, the time zone) as a
+//! [`Disk`], so every rule is tested with a zip made to break it.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::fs::{self, DirBuilder, File, FileTimes, OpenOptions};
 use std::hash::{BuildHasher, RandomState};
-use std::io::{self, BufReader, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
-use crate::files::{is_hostile, name_cmp, split_ext};
+use crate::files::{is_hostile, name_cmp, split_counter, split_ext};
 
 /// Files and folders together, with the folders that only appear in paths.
 pub const MAX_ENTRIES: usize = 100_000;
@@ -24,12 +35,27 @@ const MAX_PATH_BYTES: usize = 3_000;
 
 /// What a name may have on the disks people use.
 const NAME_BYTES: usize = 255;
+/// The same for a disk that refused a name (some encrypted folders take 143).
+const PLAIN_NAME_BYTES: usize = 140;
 /// The new folder's name leaves room for a number and for the job's own name.
 const FOLDER_NAME_BYTES: usize = 200;
 /// An ending longer than this is no ending (`.jpeg`, `.tar.gz`).
 const MAX_ENDING: usize = 32;
 
+const MB: u64 = 1_000_000;
+const GB: u64 = 1_000 * MB;
+/// What a job over [`SMALL_JOB`] leaves free on the computer's own disk: a
+/// full one stops the desktop.
+const KEEP_FREE: u64 = GB;
+const SMALL_JOB: u64 = 100 * MB;
+/// Disks give room in blocks.
+const BLOCK: u64 = 4096;
+/// The room is looked at again after this much.
+const ROOM_BYTES: u64 = 16 * MB;
+const ROOM_FILES: u32 = 256;
+
 const LIST_BUFFER: usize = 64 * 1024;
+const FILE_BUFFER: usize = 128 * 1024;
 
 const NONE: u32 = u32::MAX;
 
@@ -183,6 +209,90 @@ fn shorten(name: &str, max: usize) -> String {
     format!("{}{ending}", cut(start, max - ending.len()))
 }
 
+/// A name that every disk takes, for one that refused `name`: a stick can't
+/// hold `12:30?.txt`.
+fn plain_name(name: &str) -> String {
+    let name = name.replace([':', '*', '?', '"', '<', '>', '|', '\\'], "_");
+    match name.trim_end_matches(['.', ' ']) {
+        "" => "_".to_owned(),
+        name => shorten(name, PLAIN_NAME_BYTES),
+    }
+}
+
+/// Whether a disk said no to a name, not to the file.
+fn refuses_name(e: &io::Error) -> bool {
+    // The system's "illegal byte sequence".
+    const ILSEQ: i32 = if cfg!(target_os = "linux") { 84 } else { 92 };
+    matches!(
+        e.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::InvalidFilename | io::ErrorKind::NotFound
+    ) || e.raw_os_error() == Some(ILSEQ)
+}
+
+/// Names that are taken get a number. One counter for each folder and name,
+/// so a zip with the same name 100,000 times is no slower than another.
+#[derive(Default)]
+struct Names {
+    next: HashMap<u64, u64>,
+    hasher: RandomState,
+}
+
+impl Names {
+    /// `make`s something called `wanted` in folder `place`, or the first of
+    /// `wanted (2)`, `wanted (3)`… that is free; `make` says which are
+    /// taken. A name the disk refuses is made plainer once. Also gives the
+    /// name it got.
+    fn find<T>(
+        &mut self,
+        place: u32,
+        wanted: &str,
+        folder: bool,
+        make: &mut dyn FnMut(&str) -> io::Result<T>,
+    ) -> io::Result<(T, String)> {
+        // `x (18446744073709551615)` can be there too.
+        let after = |n: u64| n.checked_add(1).unwrap_or(2).max(2);
+        let mut name = wanted.to_owned();
+        let mut most = NAME_BYTES;
+        let mut number = None;
+        loop {
+            // `photo.jpg`, `photo (2).jpg` -> `photo`, `.jpg` and 2.
+            let (stem, ending) = match split_ext(&name) {
+                (stem, e) if !folder && e.len() <= MAX_ENDING => (stem, e),
+                _ => (name.as_str(), ""),
+            };
+            let (start, first) = split_counter(stem);
+            // Room for any number, so the counter's key never changes.
+            let start = cut(start, most - ending.len() - " (18446744073709551615)".len());
+            let key = (place, start.to_lowercase(), ending.to_lowercase());
+            let key = self.hasher.hash_one(key);
+            let this = match number {
+                None => name.clone(),
+                Some(n) => format!("{start} ({n}){ending}"),
+            };
+            match make(&this) {
+                Ok(made) => {
+                    if let Some(n) = number {
+                        self.next.insert(key, after(n));
+                    }
+                    return Ok((made, this));
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    number = Some(match number {
+                        Some(n) => after(n),
+                        None => self.next.get(&key).copied().unwrap_or(2).max(after(first)),
+                    });
+                }
+                Err(e) if most == NAME_BYTES && refuses_name(&e) => {
+                    name = plain_name(&name);
+                    most = PLAIN_NAME_BYTES;
+                    number = None;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
 /// One part of a path as a name a disk can hold: no control characters and
 /// none that turn the text around (`photo…gpj.exe`), not only dots, not too
 /// long.
@@ -291,6 +401,8 @@ pub struct Plan {
     files: u32,
     folders: u32,
     size: u64,
+    /// The room it takes on a disk, in whole blocks.
+    needed: u64,
     links: u32,
     special: u32,
     /// Where the list starts; every file's bytes are before it.
@@ -341,6 +453,46 @@ impl Plan {
         first
     }
 
+    /// Whether there is room for it where `free` bytes are free (none: the
+    /// disk doesn't say). `own_disk`: the computer's own, which has to keep
+    /// some.
+    pub fn fits(&self, free: Option<u64>, own_disk: bool) -> Result<(), ZipError> {
+        let needed = self.needed;
+        // A sum too large to count fits nowhere.
+        if needed == u64::MAX {
+            let free = free.unwrap_or(0);
+            return Err(ZipError::NoRoom { needed, free });
+        }
+        let Some(free) = free else {
+            return Ok(());
+        };
+        match free.checked_sub(needed) {
+            None => Err(ZipError::NoRoom { needed, free }),
+            Some(left) if left < self.keep_free(own_disk) => Err(ZipError::TooTight { needed }),
+            Some(_) => Ok(()),
+        }
+    }
+
+    fn keep_free(&self, own_disk: bool) -> u64 {
+        if own_disk && self.needed > SMALL_JOB {
+            KEEP_FREE
+        } else {
+            0
+        }
+    }
+
+    /// What to ask before a small zip that grows huge is taken out: over
+    /// 1 GB, and over 100 times the `zip_bytes` it has itself.
+    pub fn question(&self, zip_bytes: u64) -> Option<String> {
+        (self.size > GB && self.size > zip_bytes.saturating_mul(100)).then(|| {
+            format!(
+                "This {} zip holds {}. Extract it anyway?",
+                size_words(zip_bytes),
+                size_words(self.size)
+            )
+        })
+    }
+
     fn name(&self, node: u32) -> &str {
         name_in(&self.names, &self.nodes[node as usize])
     }
@@ -377,6 +529,7 @@ struct Tree {
     hasher: RandomState,
     files: u32,
     size: u64,
+    needed: u64,
 }
 
 impl Tree {
@@ -412,6 +565,7 @@ impl Tree {
         }
         let new = self.push(parent, name, first, What::Folder)?;
         self.heads.insert(hash, new);
+        self.needed = self.needed.saturating_add(BLOCK);
         Ok(new)
     }
 
@@ -428,6 +582,8 @@ impl Tree {
             What::File(file) => {
                 self.files += 1;
                 self.size = self.size.saturating_add(file.size);
+                let blocks = file.size.div_ceil(BLOCK).saturating_mul(BLOCK);
+                self.needed = self.needed.saturating_add(blocks);
                 self.push(parent, last, NONE, what)?
             }
         };
@@ -806,6 +962,7 @@ pub fn look<R: Read + Seek>(
         folders: tree.nodes.len() as u32 - tree.files - u32::from(root != NONE),
         files: tree.files,
         size: tree.size,
+        needed: tree.needed,
         nodes: tree.nodes,
         names: tree.names,
         root,
@@ -814,4 +971,332 @@ pub fn look<R: Read + Seek>(
         special,
         list: list.start,
     })
+}
+
+// -------------------------------------------------------------- taking it out
+
+/// What differs between disks and computers. Files gives the real one; tests
+/// give ones that are full, or refuse names.
+pub trait Disk {
+    /// The bytes that are free where `at` is; none when the disk doesn't say.
+    fn free(&self, at: &Path) -> Option<u64>;
+
+    /// Gives `from` the name `to` and never replaces anything:
+    /// `AlreadyExists` when there is something.
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+
+    /// Seconds since 1970 for a date with no time zone, which is the
+    /// computer's own; none for a day that isn't there.
+    fn local_time(&self, t: LocalTime) -> Option<i64>;
+
+    /// A new file, never one that is there, and never through a link.
+    fn make_file(&self, at: &Path, mode: u32) -> io::Result<File> {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(at)
+    }
+
+    /// A new folder, never one that is there.
+    fn make_folder(&self, at: &Path, mode: u32) -> io::Result<()> {
+        DirBuilder::new().mode(mode).create(at)
+    }
+}
+
+/// A date and time as DOS wrote them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+impl LocalTime {
+    fn of(dos: u32) -> LocalTime {
+        let bits = |from: u32, count: u32| (dos >> from & ((1 << count) - 1)) as u8;
+        LocalTime {
+            year: 1980 + u16::from(bits(25, 7)),
+            month: bits(21, 4),
+            day: bits(16, 5),
+            hour: bits(11, 5),
+            minute: bits(5, 6),
+            second: bits(0, 5) * 2,
+        }
+    }
+}
+
+/// How far a job is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Progress {
+    /// Files that are whole.
+    pub files: u32,
+    /// Bytes written, also of the file it is at.
+    pub bytes: u64,
+}
+
+/// What a file or folder may do: what the zip says, but never to run as
+/// someone else, and the person can always read and change it. The system
+/// takes away what the person's own settings do.
+fn rights(mode: u16, plain: u32, always: u32) -> u32 {
+    match mode {
+        0 => plain,
+        _ => u32::from(mode) & 0o777 | always,
+    }
+}
+
+fn folder_rights(mode: u16) -> u32 {
+    rights(mode, 0o777, 0o700)
+}
+
+/// Writes everything in `plan` into the new folder `part`, which must not be
+/// there yet. `tick` hears how far it is after every piece and says whether
+/// to go on. On any error, and when `tick` says stop, `part` is removed
+/// again.
+pub fn extract<R: Read + Seek>(
+    zip: &mut R,
+    plan: &Plan,
+    part: &Path,
+    own_disk: bool,
+    disk: &dyn Disk,
+    tick: &mut dyn FnMut(Progress) -> bool,
+) -> Result<(), ZipError> {
+    let mode = match plan.root {
+        NONE => 0,
+        root => plan.nodes[root as usize].mode,
+    };
+    disk.make_folder(part, folder_rights(mode))
+        .map_err(ZipError::Io)?;
+    let done = Job {
+        zip,
+        plan,
+        part,
+        disk,
+        names: Names::default(),
+        renamed: HashMap::new(),
+        buffer: vec![0; FILE_BUFFER],
+        watch: Watch {
+            size: plan.size,
+            part,
+            keep_free: plan.keep_free(own_disk),
+            disk,
+            tick,
+            done: Progress::default(),
+            room_seen: Progress::default(),
+        },
+    }
+    .run();
+    if done.is_err() {
+        // On a stick that was pulled out this can't be done now; Files has a
+        // list of such folders.
+        let _ = fs::remove_dir_all(part);
+    }
+    done
+}
+
+/// Gives the whole folder `part` its name, or that name with a number when
+/// it is taken or `taken` says so. Where it is now.
+pub fn finish(
+    part: &Path,
+    name: &str,
+    disk: &dyn Disk,
+    taken: &dyn Fn(&str) -> bool,
+) -> io::Result<PathBuf> {
+    let folder = part.parent().ok_or(io::ErrorKind::NotFound)?;
+    let (to, _) = Names::default().find(NONE, name, true, &mut |name| {
+        if taken(name) {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        let to = folder.join(name);
+        disk.rename(part, &to)?;
+        Ok(to)
+    })?;
+    Ok(to)
+}
+
+/// The name of a job's folder until it is whole: hidden, taken by every disk,
+/// and never one a person has (`id` is random).
+pub fn part_name(name: &str, id: &str) -> String {
+    format!(".{}.{id}{PART}", plain_name(name))
+}
+
+/// How the name of everything that isn't whole yet ends.
+pub const PART: &str = ".pikko-part";
+
+/// Says how far the job is, and hears when it has to stop: the person said
+/// so, or the room is gone.
+struct Watch<'a> {
+    size: u64,
+    part: &'a Path,
+    keep_free: u64,
+    disk: &'a dyn Disk,
+    tick: &'a mut dyn FnMut(Progress) -> bool,
+    done: Progress,
+    /// How far it was when the room was last looked at.
+    room_seen: Progress,
+}
+
+impl Watch<'_> {
+    fn add(&mut self, files: u32, bytes: u64) -> Result<(), ZipError> {
+        self.done.files += files;
+        self.done.bytes += bytes;
+        if !(self.tick)(self.done) {
+            return Err(ZipError::Stopped);
+        }
+        // The room is looked at again now and then: other programs use it too.
+        let (now, seen) = (self.done, self.room_seen);
+        if now.bytes - seen.bytes < ROOM_BYTES && now.files - seen.files < ROOM_FILES {
+            return Ok(());
+        }
+        self.room_seen = now;
+        let rest = self.size.saturating_sub(now.bytes);
+        // Half of what is kept free is for what the disk needs for itself.
+        let least = rest.saturating_add(self.keep_free / 2);
+        match self.disk.free(self.part) {
+            Some(free) if free < least => Err(ZipError::Io(io::ErrorKind::StorageFull.into())),
+            _ => Ok(()),
+        }
+    }
+}
+
+struct Job<'a, R> {
+    zip: &'a mut R,
+    plan: &'a Plan,
+    part: &'a Path,
+    disk: &'a dyn Disk,
+    names: Names,
+    /// Folders that got another name than the zip's.
+    renamed: HashMap<u32, String>,
+    buffer: Vec<u8>,
+    watch: Watch<'a>,
+}
+
+impl<R: Read + Seek> Job<'_, R> {
+    fn run(&mut self) -> Result<(), ZipError> {
+        let plan = self.plan;
+        let mut place = (NONE, self.part.to_path_buf());
+        for (i, node) in (0u32..).zip(&plan.nodes) {
+            if i == plan.root {
+                continue;
+            }
+            if node.parent != place.0 {
+                place = (node.parent, self.folder(node.parent));
+            }
+            match node.what {
+                What::Folder => {
+                    let mode = folder_rights(node.mode);
+                    let (disk, at) = (self.disk, &place.1);
+                    let wanted = plan.name(i);
+                    let ((), name) = self
+                        .names
+                        .find(node.parent, wanted, true, &mut |name| {
+                            disk.make_folder(&at.join(name), mode)
+                        })
+                        .map_err(ZipError::Io)?;
+                    if name != wanted {
+                        self.renamed.insert(i, name);
+                    }
+                    self.watch.add(0, 0)?;
+                }
+                What::File(file) => self.file(i, &place.1, file)?,
+            }
+        }
+        // Dates last: writing into a folder changes its own.
+        for (i, node) in plan.nodes.iter().enumerate().rev() {
+            if matches!(node.what, What::Folder)
+                && let Some(when) = self.moment(node.when)
+                && let Ok(folder) = File::open(self.folder(i as u32))
+            {
+                let _ = folder.set_times(FileTimes::new().set_modified(when));
+            }
+        }
+        Ok(())
+    }
+
+    /// Where the folder `node` is.
+    fn folder(&self, node: u32) -> PathBuf {
+        let names: Vec<&str> = self
+            .plan
+            .up(node)
+            .map(|n| match self.renamed.get(&n) {
+                Some(name) => name.as_str(),
+                None => self.plan.name(n),
+            })
+            .collect();
+        let mut path = self.part.to_path_buf();
+        path.extend(names.iter().rev());
+        path
+    }
+
+    fn moment(&self, when: When) -> Option<SystemTime> {
+        let t = match when {
+            When::Never => return None,
+            When::Unix(t) => t,
+            When::Local(dos) => self.disk.local_time(LocalTime::of(dos))?,
+        };
+        let d = Duration::from_secs(t.unsigned_abs());
+        if t < 0 {
+            SystemTime::UNIX_EPOCH.checked_sub(d)
+        } else {
+            SystemTime::UNIX_EPOCH.checked_add(d)
+        }
+    }
+
+    fn file(&mut self, node: u32, folder: &Path, file: Packed) -> Result<(), ZipError> {
+        // What stands before the bytes matters only for how long it is.
+        let mut head = [0u8; HEAD_LEN as usize];
+        read_at(self.zip, file.at, &mut head)?;
+        let extra = u64::from(u16_at(&head, 26)) + u64::from(u16_at(&head, 28));
+        let start = file.at + HEAD_LEN + extra;
+        if head[..4] != *b"PK\x03\x04" || start + file.packed > self.plan.list {
+            return Err(ZipError::Damaged);
+        }
+        self.zip
+            .seek(SeekFrom::Start(start))
+            .map_err(ZipError::reading)?;
+
+        let (disk, plan) = (self.disk, self.plan);
+        let of = &plan.nodes[node as usize];
+        let mode = rights(of.mode, 0o666, 0o600);
+        let (mut out, _) = self
+            .names
+            .find(of.parent, plan.name(node), false, &mut |name| {
+                disk.make_file(&folder.join(name), mode)
+            })
+            .map_err(ZipError::Io)?;
+
+        let packed = BufReader::with_capacity(LIST_BUFFER, self.zip.by_ref().take(file.packed));
+        let mut from: Box<dyn Read + '_> = match file.method {
+            Method::Stored => Box::new(packed),
+            Method::Deflate => Box::new(flate2::bufread::DeflateDecoder::new(packed)),
+            Method::Deflate64 => Box::new(deflate64::Deflate64Decoder::with_buffer(packed)),
+        };
+        let mut crc = crc32fast::Hasher::new();
+        let mut left = file.size;
+        loop {
+            let n = match from.read(&mut self.buffer) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(ZipError::reading(e)),
+            };
+            // More than it said: nothing of that is written.
+            left = left.checked_sub(n as u64).ok_or(ZipError::Damaged)?;
+            let bytes = &self.buffer[..n];
+            crc.update(bytes);
+            out.write_all(bytes).map_err(ZipError::Io)?;
+            self.watch.add(0, n as u64)?;
+        }
+        drop(from);
+        if left != 0 || crc.finalize() != file.crc {
+            return Err(ZipError::Damaged);
+        }
+        if let Some(when) = self.moment(of.when) {
+            let _ = out.set_times(FileTimes::new().set_modified(when));
+        }
+        self.watch.add(1, 0)
+    }
 }
