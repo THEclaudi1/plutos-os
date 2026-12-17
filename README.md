@@ -93,6 +93,8 @@ These figures are **calculated in the [specification](docs/design/2026-12-15-plu
 
 **Where it is today.** The schema, the tree and diff engine, and support in Plutos's own apps are in `main`, switched off by default. The Wayland protocol and shared-memory transport are being built now.
 
+**Make your app work with it.** The [developer documentation](docs/developers/README.md) starts with a small app, shows you what the assistant sees, and has the exact rules and limits. It works today, with any Linux app.
+
 **Build with us.** PAP is an open draft under Apache-2.0, and it isn't tied to Plutos's own apps. We're looking for people to own a [GTK, Qt or web provider, or the conformance tests](docs/design/2026-12-15-plutos-agent-protocol.md#projects-for-open-source-contributors). Start with the [specification](docs/design/2026-12-15-plutos-agent-protocol.md), the [wire format](docs/design/pap/pap-v1.proto) and [`core/pap-schema`](core/pap-schema/).
 
 ## Install
