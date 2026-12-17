@@ -47,9 +47,11 @@ async function tabThrough(page: Page) {
       const name = (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
       // The line at the bottom has the ring around all of it.
       const ringed = (el.matches("input") && el.closest(".ask")) || el;
-      const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(ringed);
-      if (outlineStyle === "none") return { name, cut: Infinity };
-      const by = Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
+      const { outlineStyle, outlineWidth, outlineOffset, boxShadow } = getComputedStyle(ringed);
+      // A field's ring is its border, which is inside it.
+      const border = /\binset$/.test(boxShadow);
+      if (outlineStyle === "none" && !border) return { name, cut: Infinity };
+      const by = border ? 0 : Number.parseFloat(outlineWidth) + Number.parseFloat(outlineOffset);
       const r = ringed.getBoundingClientRect();
       const within = ringed.parentElement!.closest(".shown")?.getBoundingClientRect() ?? new DOMRect(0, 0, innerWidth, innerHeight);
       const cut = Math.max(within.left - r.left, within.top - r.top, r.right - within.right, r.bottom - within.bottom) + by;
@@ -108,6 +110,25 @@ test("Clock opens with the keyboard in its line, where a ring shows once Tab is 
   await page.keyboard.type("10 minutes for tea");
   await page.keyboard.press("Enter");
   await expect(button(page, "Pause tea")).toBeVisible();
+});
+
+test("a field with a border has 2 px of blue while it has the keyboard, also after a click", async ({ page }) => {
+  await open(page);
+  await button(page, "New alarm").click();
+  const name = field(page, "Name");
+  const blue = tokenRgb("brand");
+  await expect(name).toHaveCSS("box-shadow", "none");
+  const at = await name.boundingBox();
+  await name.click();
+  for (const how of ["a click", "Tab"]) {
+    await expect(name, how).toBeFocused();
+    await expect(name, how).toHaveCSS("border-top", `1px solid ${blue}`);
+    await expect(name, how).toHaveCSS("box-shadow", `${blue} 0px 0px 0px 1px inset`);
+    await expect(name, how).toHaveCSS("outline-style", "none");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Shift+Tab");
+  }
+  expect(await name.boundingBox()).toEqual(at);
 });
 
 test("the keyboard reaches everything, in reading order", async ({ page }) => {
