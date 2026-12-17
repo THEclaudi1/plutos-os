@@ -240,7 +240,7 @@ pub(crate) const ALONE: Words = ["payer", "", ""];
 /// is a risky word (a test checks), so leaving one out never hides a verb.
 pub(crate) const UNITS: &str = concat!(
     // Currencies.
-    "eur|euro|euros|usd|us|gbp|jpy|cny|rmb|hkd|twd|nt|krw|inr|rs|bdt|tk|idr|rp|myr|rm|sgd|vnd|vnđ|đ|đồng|thb|baht|บาท|",
+    "eur|euro|euros|usd|us|gbp|jpy|cny|rmb|hkd|twd|nt|krw|inr|rs|bdt|tk|idr|rp|myr|rm|sgd|vnd|vnđ|đ|thb|baht|บาท|",
     "try|tl|rub|руб|р|uah|грн|pln|zł|zl|czk|kč|irr|ریال|تومان|sar|aed|egp|ريال|درهم|جنيه|ر|س|د|إ|ج|م|",
     "brl|r|mxn|chf|fr|cad|aud|sek|nok|dkk|kr|ron|lei|huf|ft|টাকা|৳|रु|रुपये|",
     // Periods.

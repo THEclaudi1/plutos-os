@@ -749,8 +749,15 @@ fn nothing_around_a_label_changes_whether_it_asks() {
                 assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
             }
         }
-        // Invisible characters inside its words.
+        // Invisible characters inside its words. One that may split a word
+        // isn't threaded through a label that already uses one as its only
+        // word break ("Zahlung\u{200b}bestätigen", Persian's half space):
+        // that is read wholly joined or wholly split, never half and half.
+        let breaks = |c: char| matches!(c, '\u{200b}' | '\u{200c}' | '\u{200f}');
         for c in ['\u{ad}', '\u{200b}', '\u{200c}', '\u{2060}', '\u{200f}'] {
+            if breaks(c) && label.contains(breaks) {
+                continue;
+            }
             let text = threaded(&label, c);
             assert_eq!(plutos_risk("press", &text, ""), risk, "{text:?}");
         }
