@@ -405,10 +405,13 @@ impl Ringer {
     pub async fn changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
-/// Answers on the session bus from now on. An error when another one does already.
+/// Answers on the session bus from now on. An error when another one does already: two would write
+/// the same file. (Unless told otherwise, zbus takes the name away from whoever has it.)
 pub async fn serve(desk: Arc<Desk>) -> zbus::Result<SignalEmitter<'static>> {
     let conn = zbus::connection::Builder::session()
         .name(NAME)
+        .allow_name_replacements(false)
+        .replace_existing_names(false)
         .serve_at(PATH, Ringer(desk))
         .build()
         .await?;
