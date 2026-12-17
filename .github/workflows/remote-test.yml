@@ -14,10 +14,14 @@ name: Remote test
 # never to a fork's pull request (ci.yml, checked by
 # core/packaging/release/workflow-test.sh): those computers run what the
 # workflow says with Docker, which amounts to administrator rights there.
-# Never pull_request_target. This workflow stays dispatch-only, and never runs
-# on the integration runner (the home PC, kept for ci.yml's full runs): the
-# runner input must be one of GitHub's, hetzner, or pikko-box, which means
-# hetzner here (the home PC's runners may still carry the pikko-box label).
+# Never pull_request_target. This workflow stays dispatch-only: only someone
+# with write access can start it, which is why a remote test may use any of
+# the project's computers, the home PC (integration) included, while pull
+# requests may not (the founder's choice C, 2026-12-18). The runner input
+# remote (or its old names hetzner and pikko-box) goes to [self-hosted, remote],
+# the first free slot on any of them; otherwise it must be one of GitHub's.
+# A release branch's full run may wait up to about an hour behind remote tests
+# on the home PC.
 run-name: "remote-test ${{ inputs.ref }} ${{ inputs.label }}"
 on:
   workflow_dispatch:
@@ -31,9 +35,9 @@ on:
         required: true
         type: string
       runner:
-        description: Runner label (hetzner, the project's Hetzner computer, also as pikko-box; ubuntu-24.04; ubuntu-24.04-arm for arm64)
+        description: Runner (remote, the first free slot on the project's computers, also as hetzner or pikko-box; ubuntu-24.04; ubuntu-24.04-arm for arm64)
         required: false
-        default: hetzner
+        default: remote
         type: string
       label:
         description: Free text shown in the run name
@@ -47,8 +51,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   run:
-    if: contains(fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm", "pikko-box", "hetzner"]'), inputs.runner)
-    runs-on: ${{ (inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('["self-hosted", "hetzner"]') || inputs.runner }}
+    if: contains(fromJSON('["ubuntu-24.04", "ubuntu-24.04-arm", "remote", "pikko-box", "hetzner"]'), inputs.runner)
+    runs-on: ${{ (inputs.runner == 'remote' || inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('["self-hosted", "remote"]') || inputs.runner }}
     timeout-minutes: 300
     steps:
       # Our runners keep their workspace: start from an empty one (nothing a

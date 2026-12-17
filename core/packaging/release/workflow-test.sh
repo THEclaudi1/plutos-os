@@ -209,9 +209,9 @@ for f in "$root"/.github/workflows/*.yml; do
                     ! echo "$line" | grep -Eq 'pikko|self-hosted|kvm|integration|hetzner'; then continue; fi
                 fail "$name: a runs-on that is neither a GitHub runner nor a guarded form: $line" ;;
             name:* | "- name:"*) ;; # a step's name
-            *pikko-box* | *self-hosted* | *'"kvm"'* | *'"integration"'* | *'"hetzner"'*)
+            *pikko-box* | *self-hosted* | *'"kvm"'* | *'"integration"'* | *'"hetzner"'* | *'"remote"'*)
                 # The only other mention allowed: a step's test of where it runs.
-                if echo "$line" | sed "s/runner\.environment == 'self-hosted'//g" | grep -Eq 'pikko-box|self-hosted|"kvm"|"integration"|"hetzner"'; then
+                if echo "$line" | sed "s/runner\.environment == 'self-hosted'//g" | grep -Eq 'pikko-box|self-hosted|"kvm"|"integration"|"hetzner"|"remote"'; then
                     fail "$name: an own runner named outside a guarded runs-on: $line"
                 fi ;;
         esac
@@ -305,11 +305,17 @@ plan() { env -i PATH="$PATH" GITHUB_EVENT_NAME="$1" GITHUB_REF="$2" sh "$root/to
 # release.yml publishes only a commit with a green full run.
 # shellcheck disable=SC2016 # literal workflow text
 grep -q 'python3 tools/ci-full-run.py green "$GITHUB_SHA"' "$wf" || fail "release.yml does not require a green full run"
-# remote-test.yml never runs on the integration runner: pikko-box and hetzner
-# both go to the hetzner label, and anything else must be a GitHub runner.
+# remote-test.yml (dispatch-only, by writers) sends remote and its old names
+# hetzner and pikko-box to [self-hosted, remote]; anything else must be one of
+# GitHub's runners.
 rt="$root/.github/workflows/remote-test.yml"
-grep -q "contains(fromJSON('\[\"ubuntu-24.04\", \"ubuntu-24.04-arm\", \"pikko-box\", \"hetzner\"\]'), inputs.runner)" "$rt" || fail "remote-test.yml does not limit its runners"
-grep -qF "runs-on: \${{ (inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('[\"self-hosted\", \"hetzner\"]') || inputs.runner }}" "$rt" || fail "remote-test.yml does not send pikko-box to hetzner"
+grep -q "contains(fromJSON('\[\"ubuntu-24.04\", \"ubuntu-24.04-arm\", \"remote\", \"pikko-box\", \"hetzner\"\]'), inputs.runner)" "$rt" || fail "remote-test.yml does not limit its runners"
+grep -qF "runs-on: \${{ (inputs.runner == 'remote' || inputs.runner == 'pikko-box' || inputs.runner == 'hetzner') && fromJSON('[\"self-hosted\", \"remote\"]') || inputs.runner }}" "$rt" || fail "remote-test.yml does not send its runners to remote"
+# No other workflow asks for the remote label: pull requests and full runs never wait behind remote tests' slots.
+for f in "$root"/.github/workflows/*.yml; do
+    [ "$(basename "$f")" = remote-test.yml ] && continue
+    if grep -v '^[[:space:]]*#' "$f" | grep -Eq '"remote"|\[[^]]*\bremote\b[^]]*\]'; then fail "$(basename "$f") asks for the remote label"; fi
+done
 # remote-test.yml also starts from an empty workspace, wiped with the pinned image.
 grep -qF 'ubuntu:26.04@sha256:d66b366dac61b575bee2aef07e9c26e8070096fbe84a3d4d3eb0da069b5d76db find /w -mindepth 1 -delete' "$rt" || fail "remote-test.yml keeps the last job's workspace"
 w=$(grep -n 'find /w -mindepth 1 -delete' "$rt" | head -n 1 | cut -d: -f1)

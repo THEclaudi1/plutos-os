@@ -33,8 +33,8 @@ concurrency:
 # remote tests that fill the project's own computers. The full-run Docker jobs
 # ask for integration (the home PC, dedicated to full runs; it has KVM), only
 # for a push to a release/** or integration-* branch; macOS and arm64 stay on
-# GitHub. The Hetzner computer (label hetzner) is for remote tests only
-# (remote-test.yml). What keeps a fork's pull request off our computers is the
+# GitHub. Remote tests (remote-test.yml, started by hand by writers) take any
+# of our runners through the label remote; no job here asks for it. What keeps a fork's pull request off our computers is the
 # repository's rule that every outside contributor's run needs approval (never
 # approve one that touches .github/); the guards stop honest mistakes. Never
 # use pull_request_target here. Every self-hosted job starts from an empty
