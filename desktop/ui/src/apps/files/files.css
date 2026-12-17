@@ -767,6 +767,12 @@ button:disabled {
   letter-spacing: var(--ls-footnote);
   font-variant-numeric: tabular-nums;
 }
+/* The buttons of a line stay together, at its end. */
+.l-do {
+  display: flex;
+  gap: 8px;
+  margin-inline-start: auto;
+}
 .l-dot {
   flex: none;
   width: 7px;
@@ -780,6 +786,11 @@ button:disabled {
   overflow: hidden;
   border-radius: 3px;
   background: var(--line);
+}
+/* High contrast draws a hairline as light as the fill: the rest gets an edge. */
+[data-hc] .l-bar {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 /* The main button's colour, so it changes when that does. */
 .l-bar > div {

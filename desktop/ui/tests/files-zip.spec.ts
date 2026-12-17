@@ -569,6 +569,9 @@ test("axe: the panel, the question, a job and its result", async ({ page }) => {
   await expect(lines(page).getByRole("button", { name: "Undo" })).toBeVisible();
   await expect(panel(page).getByRole("button")).toHaveCount(2);
   expect(await serious(page)).toEqual([]);
+  // High contrast, which has other colours.
+  await page.evaluate(() => document.documentElement.setAttribute("data-hc", ""));
+  expect(await serious(page)).toEqual([]);
 });
 
 test("with larger text in a small window everything can still be reached", async ({ page }) => {

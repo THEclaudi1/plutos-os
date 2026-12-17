@@ -110,7 +110,7 @@ export interface Zips {
 }
 
 interface LinesProps {
-  zips: RefObject<Zips>;
+  zips: RefObject<Zips | null>;
   /** Why something can't be done, in the host's words. */
   onFail(e: unknown): void;
   /** A button that had the keyboard is gone. */
@@ -230,10 +230,12 @@ function Question({ message, onNo, onYes }: { message: string; onNo: () => void;
       <span class="l-text" id="zip-question">
         {message}
       </span>
-      <Button primary btnRef={no} onClick={onNo}>
-        Don't extract
-      </Button>
-      <Button onClick={onYes}>Extract anyway</Button>
+      <div class="l-do">
+        <Button primary btnRef={no} onClick={onNo}>
+          Don't extract
+        </Button>
+        <Button onClick={onYes}>Extract anyway</Button>
+      </div>
     </div>
   );
 }
@@ -283,16 +285,18 @@ function Result({ end, onOpen, onUndo, onOver }: { end: JobEnd; onOpen: (folder:
       <span class="l-text" role="status">
         {end.message}
       </span>
-      {made !== null && (
-        <button type="button" class="tool next" onClick={() => onOpen(made.token)}>
-          Open
-        </button>
-      )}
-      {end.undoable && (
-        <button type="button" class="tool" onClick={() => onUndo(end)}>
-          Undo
-        </button>
-      )}
+      <div class="l-do">
+        {made !== null && (
+          <button type="button" class="tool next" onClick={() => onOpen(made.token)}>
+            Open
+          </button>
+        )}
+        {end.undoable && (
+          <button type="button" class="tool" onClick={() => onUndo(end)}>
+            Undo
+          </button>
+        )}
+      </div>
     </div>
   );
 }

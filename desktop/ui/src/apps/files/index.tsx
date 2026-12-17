@@ -1023,10 +1023,13 @@ function Files({ app }: { app: AppApi }) {
   useEffect(() => onAppMenu((item) => menuRef.current(item)), []);
 
   // The page owns the keyboard (Esc, Ctrl+F and the rest work from any control).
+  // A key pressed right after the page changed is about what it shows now.
+  const keysRef = useRef(onKeyDown);
+  keysRef.current = onKeyDown;
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      onKeyDown(e);
+      keysRef.current(e);
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
