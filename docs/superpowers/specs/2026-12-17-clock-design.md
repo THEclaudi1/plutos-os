@@ -1,13 +1,13 @@
 # Clock, and the part that makes things ring: design
 
-Status: second version, waiting for the founder's OK. 17 December 2026. Issue [#75](https://github.com/plutos-operating-system/plutos-os/issues/75).
+Status: approved by the founder on 17 December 2026 (Clock as A). Nothing is built yet. Issue [#75](https://github.com/plutos-operating-system/plutos-os/issues/75).
 Drawings: [Clock](2026-12-17-clock/clock.png), [changing an alarm](2026-12-17-clock/change.png), [stopwatch](2026-12-17-clock/stopwatch.png), [world clock](2026-12-17-clock/world-clock.png), [ringing on the lock screen](2026-12-17-clock/ringing-locked.png), [ringing while you use the computer](2026-12-17-clock/ringing.png). The other two ways: [B, on the home screen](2026-12-17-clock/option-b.png), [C, four pages](2026-12-17-clock/option-c.png).
 
 ## Why
 
 Plutos has no way to set an alarm or a timer, and the lock screen already says "Alarms, timers and weather are coming." Calendar ([#74](https://github.com/plutos-operating-system/plutos-os/issues/74)) needs the same missing piece: something that rings when no window is open. This builds it once.
 
-**Decided by the founder, 17 December 2026:** Clock comes first, then Calendar, and each app gets a short design before it is built. What Clock does comes from issue #75. The rest is my call, and the calls most worth a second look are listed at the end.
+**Decided by the founder, 17 December 2026:** Clock comes first, then Calendar, and each app gets a short design before it is built. Clock is way A below, one quiet page. What it does comes from issue #75. The rest is my call, approved with the design; the calls most worth a second look are listed at the end.
 
 **The first version was turned down.** It was a dark window with four tabs, and the founder said it isn't good. This one follows the clean look they approved the same day: a white page, thin lines, one blue button. How Clock looks and is used is new. How an alarm manages to ring on time is the same.
 
@@ -150,7 +150,7 @@ What Clock is:
 
 | | What | Trade-off |
 |---|---|---|
-| **A, recommended** | One page with everything that will ring, and a line to type in | It looks and works like the home screen. With a dozen alarms you scroll |
+| **A, picked by the founder** | One page with everything that will ring, and a line to type in | It looks and works like the home screen. With a dozen alarms you scroll |
 | B | No window. You ask on the home screen, and alarms and timers stand beside your jobs | The least to learn. But there is no place to see and change every alarm, and no alarms at all for people who turn the assistant off |
 | C | Four pages: Alarms, Timers, Stopwatch, World clock | Familiar from other computers. Timers and alarms are never seen together, and there is more to click |
 
