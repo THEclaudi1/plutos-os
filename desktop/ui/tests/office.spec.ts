@@ -443,18 +443,20 @@ test("the tab bar is a roving tablist: arrow keys move between tabs", async ({ p
   await expect(tab(page, /March orders/)).toHaveAttribute("aria-selected", "true");
 });
 
-test("the arrow keys move the keyboard along the tabs without waiting for the next frame", async ({ page }) => {
+test("the arrow keys move the keyboard along the tabs, even while the page draws no frames", async ({ page }) => {
   await mount(page);
+  await page.clock.install();
   await openFromHost(page, "sheet", BUDGET, "March orders.pikkosheet");
   await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
-  // No frame is drawn meanwhile: a busy computer can take seconds to draw one.
-  await page.evaluate(() => {
-    window.requestAnimationFrame = () => 0;
-  });
   await tab(page, /March orders/).focus();
+  // A busy computer can take seconds to draw a frame. Time stops: no frame, no timer.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
   await page.keyboard.press("ArrowLeft");
   await expect(tab(page, "Home")).toBeFocused();
   await page.keyboard.press("ArrowRight");
+  await expect(tab(page, /March orders/)).toBeFocused();
+  // When the page catches up, the keyboard stays on the tab bar.
+  await page.clock.runFor(1000);
   await expect(tab(page, /March orders/)).toBeFocused();
 });
 
