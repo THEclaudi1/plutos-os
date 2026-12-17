@@ -164,4 +164,82 @@ for f in "$wf" "$phase"; do
     # shellcheck disable=SC2016 # literal workflow text
     grep -q 'build-apt-site.sh site site/pool "$RUNNER_TEMP/phase-table" testing-debs' "$f" || fail "$(basename "$f") does not build the testing suite"
 done
+# 10. The pikko-box runners (the project's own computers): a job reaches them
+#     only for a pull request from a branch of this repository or a push to
+#     main, never for a fork's pull request; nothing there needs sudo or
+#     actions/cache. Every runs-on that names them is the guarded form below,
+#     word for word, so a change to the guard has to change this test too.
+guard="(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')"
+box_runs_on() { # $1: line -> 0 when it is one of the guarded runs-on forms
+    for pre in "" "matrix.arch == 'amd64' && "; do
+        for labels in '"self-hosted", "pikko-box"' '"self-hosted", "pikko-box", "kvm"'; do
+            for hosted in "'ubuntu-24.04'" "matrix.runner"; do
+                [ "$1" = "runs-on: \${{ $pre($guard) && fromJSON('[$labels]') || $hosted }}" ] && return 0
+            done
+        done
+    done
+    return 1
+}
+for f in "$root"/.github/workflows/*.yml; do
+    name=$(basename "$f")
+    code=$(grep -v '^[[:space:]]*#' "$f")
+    if echo "$code" | grep -q 'pull_request_target'; then fail "$name uses pull_request_target"; fi
+    # What starts it: the keys under on:.
+    triggers=$(awk '/^on:/ { o = 1; next } o && /^[^ ]/ { exit } o && /^  [a-z_]+:/ { sub(/^  /, ""); sub(/:.*/, ""); print }' "$f")
+    if [ "$triggers" = workflow_dispatch ]; then
+        continue # started by hand by a writer (remote-test.yml): any runner
+    fi
+    echo "$code" | sed 's/^ *//' > "$work/code"
+    while IFS= read -r line; do
+        case "$line" in
+            runs-on:*)
+                if box_runs_on "$line"; then continue; fi
+                if echo "$line" | grep -Eq '^runs-on: ([a-z0-9.-]+|\$\{\{ matrix\.(os|runner) \}\})$' &&
+                    ! echo "$line" | grep -Eq 'pikko|self-hosted|kvm'; then continue; fi
+                fail "$name: a runs-on that is neither a GitHub runner nor the guarded pikko-box form: $line" ;;
+            name:* | "- name:"*) ;; # a step's name
+            *pikko-box* | *self-hosted* | *'"kvm"'*)
+                # The only other mention allowed: a step's test of where it runs.
+                if echo "$line" | sed "s/runner\.environment == 'self-hosted'//g" | grep -Eq 'pikko-box|self-hosted|"kvm"'; then
+                    fail "$name: pikko-box or self-hosted outside a guarded runs-on: $line"
+                fi ;;
+        esac
+    done < "$work/code"
+    # Matrix rows name GitHub runners only (the guard picks pikko-box itself).
+    if grep -Eq '^ +(runner|os): .*(pikko|self-hosted)' "$f"; then fail "$name: a matrix row names pikko-box"; fi
+    # In a job that may run on pikko-box, a step that uses sudo or actions/cache
+    # runs on GitHub's runners only.
+    awk -v name="$name" '
+        function check() {
+            if (box && step != "" && (step ~ /(^|[ ;&|(])sudo / || step ~ /uses: actions\/cache@/) && step !~ /if: [^\n]*runner\.environment == .github-hosted./) {
+                print name ": job " job " may run on pikko-box, and a step needs sudo or actions/cache there:\n" step; bad = 1
+            }
+            step = ""
+        }
+        /^  [a-z][a-z0-9-]*:[ \t]*$/ { check(); job = $1; box = 0; insteps = 0; next }
+        /^    runs-on: .*pikko-box/ { box = 1 }
+        /^    steps:/ { insteps = 1; next }
+        /^    [a-z]/ { check(); insteps = 0 }
+        insteps && /^      - / { check() }
+        insteps && !/^[ \t]*#/ { step = step $0 "\n" }
+        END { check(); exit bad }
+    ' "$f" || fail "$name: sudo or actions/cache on a pikko-box runner (above)"
+done
+# The guard as GitHub evaluates it: a fork's pull request, a schedule and other
+# branches get GitHub's runner; this repository's pull requests and main get pikko-box.
+eval_guard() { # event repo-of-head ref
+    if { [ "$1" = pull_request ] && [ "$2" = plutos-operating-system/plutos-os ]; } ||
+        { [ "$1" = push ] && [ "$3" = refs/heads/main ]; }; then echo box; else echo github; fi
+}
+[ "$(eval_guard pull_request someone/plutos-os refs/pull/1/merge)" = github ] || fail "a fork's pull request reaches pikko-box"
+[ "$(eval_guard pull_request "" refs/pull/1/merge)" = github ] || fail "a pull request from a deleted fork reaches pikko-box"
+[ "$(eval_guard schedule "" refs/heads/main)" = github ] || fail "the schedule reaches pikko-box"
+[ "$(eval_guard push "" refs/heads/integration-0.4.0)" = github ] || fail "another branch reaches pikko-box"
+[ "$(eval_guard pull_request plutos-operating-system/plutos-os refs/pull/1/merge)" = box ] || fail "this repository's pull request does not reach pikko-box"
+[ "$(eval_guard push "" refs/heads/main)" = box ] || fail "main does not reach pikko-box"
+# The heavy amd64 jobs do use it, and the self-hosted ones keep their caches per computer.
+for job in desktop-ui desktop-session os-labwc core-package desktop-package desktop-apps-package; do
+    awk -v job="  $job:" '$0 == job { f = 1; next } f && /^  [a-z]/ { exit } f && /^    runs-on: .*pikko-box/ { ok = 1 } END { exit !ok }' "$ci" \
+        || fail "ci.yml: $job does not run on pikko-box"
+done
 echo "WORKFLOW TEST OK"

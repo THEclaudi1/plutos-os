@@ -8,7 +8,13 @@ name: Remote test
 # The runner input can also be "pikko-box": a person's own computer, set up with
 # tools/box-setup.sh --runner. Nothing here may change that computer's system or
 # delete what isn't this run's, so those steps run on GitHub's machines only.
-# Never give a workflow that runs for pull requests the pikko-box label.
+# A workflow that runs for pull requests may use the pikko-box label only in
+# a runs-on guarded so that it applies to a pull request from a branch of this
+# repository (whose authors can already write to it) and to a push to main,
+# never to a fork's pull request (ci.yml, checked by
+# core/packaging/release/workflow-test.sh): those computers run what the
+# workflow says with Docker, which amounts to administrator rights there.
+# Never pull_request_target. This workflow stays dispatch-only.
 run-name: "remote-test ${{ inputs.ref }} ${{ inputs.label }}"
 on:
   workflow_dispatch:

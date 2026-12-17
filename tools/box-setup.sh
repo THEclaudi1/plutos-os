@@ -12,9 +12,10 @@
 # The GitHub runner (temporary, until the system is stable): when the Mac has put a
 # registration token in ~/pikko-box/.runner-token over SSH (it is never typed or
 # shown), this computer is registered as a runner for plutos-operating-system/plutos-os, labelled
-# pikko-box, used only by .github/workflows/remote-test.yml when started by hand
-# with that label (tools/remote-test.sh --runner pikko-box), never by pull
-# requests. It runs as its own system
+# pikko-box, used by .github/workflows/remote-test.yml when started by hand
+# with that label (tools/remote-test.sh --runner pikko-box) and by ci.yml's
+# heavy jobs for pull requests from this repository's own branches and pushes
+# to main, never for a fork's pull request. It runs as its own system
 # user, pikko-runner (home /opt/pikko-runner), not as you, so it cannot read your
 # files; it is in the docker and kvm groups, which amounts to administrator rights
 # here, so only trusted workflows may use it (the repository requires approval for
