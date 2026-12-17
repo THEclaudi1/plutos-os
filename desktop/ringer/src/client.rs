@@ -1,7 +1,8 @@
 //! For the programs that show what rings and pass on the answer: the desktop and the lock screen.
 //!
 //! The ringer may be slow, gone or about to start again. Nothing here waits for it longer than
-//! [`ANSWER_WITHIN`], and without it nothing rings.
+//! [`ANSWER_WITHIN`], and without it nothing rings. A change is the exception: the ringer writes it
+//! down before it answers, and a disk can be slow.
 
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use pikko_bridge::{Call, RingAnswer, RingingView};
 use zbus::{connection, fdo};
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+const CHANGE_WITHIN: Duration = Duration::from_secs(20);
 /// What a page says when the ringer didn't take its answer.
 const NOT_TAKEN: &str = "That didn't work. Try again.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
@@ -35,9 +37,9 @@ pub trait Ringer {
     fn changed(&self) -> zbus::Result<()>;
 }
 
-async fn ringer() -> zbus::Result<RingerProxy<'static>> {
+async fn ringer(within: Duration) -> zbus::Result<RingerProxy<'static>> {
     let conn = connection::Builder::session()
-        .method_timeout(ANSWER_WITHIN)
+        .method_timeout(within)
         .build()
         .await?;
     RingerProxy::new(&conn).await
@@ -64,26 +66,27 @@ async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
         RingAnswer::Snooze => "snooze",
         RingAnswer::AddMinute => "add_minute",
     };
-    ringer().await?.answer(ring, how).await
+    ringer(CHANGE_WITHIN).await?.answer(ring, how).await
 }
 
 /// OK on the quiet card, for the ones it showed.
 async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
-    ringer().await?.dismiss(missed).await
+    ringer(CHANGE_WITHIN).await?.dismiss(missed).await
 }
 
 /// The name of what rings, empty if it has none; `None` without an answer. Not for the lock screen.
 pub async fn name(ring: u32) -> Option<String> {
-    ringer().await.ok()?.name(ring).await.ok()
+    ringer(ANSWER_WITHIN).await.ok()?.name(ring).await.ok()
 }
 
 /// Whether the computer should stay awake; `None` without an answer.
 pub async fn keep_awake(on_battery: bool) -> Option<bool> {
-    ringer().await.ok()?.keep_awake(on_battery).await.ok()
+    let ringer = ringer(ANSWER_WITHIN).await.ok()?;
+    ringer.keep_awake(on_battery).await.ok()
 }
 
 pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> zbus::Result<()> {
-    ringer()
+    ringer(CHANGE_WITHIN)
         .await?
         .set_machine(h12, battery_sleeps, lid_sleeps)
         .await
@@ -131,7 +134,7 @@ pub enum Told {
 
 /// Until nobody listens any more. An error when the bus goes away.
 async fn watch(tell: &impl Fn(Told) -> bool) -> zbus::Result<()> {
-    let ringer = ringer().await?;
+    let ringer = ringer(ANSWER_WITHIN).await?;
     let changed = ringer.receive_changed().await?.map(|_| true);
     let owner = ringer.inner().receive_owner_changed().await?;
     // Whether there is a ringer to ask, each time something happened to it.
