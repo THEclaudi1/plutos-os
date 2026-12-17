@@ -364,3 +364,46 @@ fn nouns_exports_and_negations_dont_ask() {
         assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
     }
 }
+
+#[test]
+fn prices_counts_and_icons_around_a_label_dont_hide_its_verb() {
+    for label in [
+        // The reviewer's.
+        "Zahlung bestätigen (12)",
+        "Zahlung bestätigen 49,99 €",
+        "Zahlung bestätigen – 49,99 €",
+        "Bestellung bestätigen (3 Artikel)",
+        "Ödemeyi onayla (₺249,90)",
+        "Ödemeyi onayla 249,90 TL",
+        "Оплату подтвердить (10)",
+        "注文を確認 (12)",
+        // Prices, counts and icons before and after.
+        "✓ Zahlung bestätigen",
+        "→ Bevestig betaling (2)",
+        "Confirmer le paiement : 12,50 €",
+        "12,50 € — Confirmer le paiement",
+        "[3] Подтвердить оплату",
+        "Ödemeyi onayla ✔",
+        "注文を確定する（2点）",
+        "今すぐ買う ¥1,980",
+        "🛒 立即购买",
+        "결제하기 (₩12,000)",
+    ] {
+        assert!(plutos_risk("press", label, "") > Risk::Read, "{label}");
+    }
+    // A number or an icon alone, or next to an ordinary word, doesn't ask.
+    for label in ["(12)", "49,99 €", "✓", "Einstellungen (3)", "設定 (2)"] {
+        assert_eq!(plutos_risk("press", label, ""), Risk::Read, "{label}");
+    }
+}
+
+#[test]
+fn korean_move_to_trash_counts_with_an_object_or_an_ending() {
+    for label in [
+        "휴지통으로 이동",
+        "파일을 휴지통으로 이동",
+        "휴지통으로 이동하기",
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), Risk::Delete, "{label}");
+    }
+}

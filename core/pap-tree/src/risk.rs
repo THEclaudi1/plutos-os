@@ -97,10 +97,15 @@ fn reading(text: &str, label: bool) -> Risk {
     if !label {
         return risk;
     }
+    // The label proper: without a count, a price or an icon before or after
+    // it ("Zahlung bestätigen (12)", "Ödemeyi onayla 249,90 TL", "✓ …"), so
+    // its first and last words are the ones with letters.
+    words = words_of(&label_core(text));
     // A menu key after the label ("削除(D)") isn't part of it.
     if words.len() > 1 && words.last().is_some_and(|w| w.chars().count() == 1) {
         words.pop();
     }
+    trim_amounts(&mut words);
     let whole = words.join(" ");
     let mut named = words.iter().filter(|w| w.contains(char::is_alphabetic));
     let (first, second) = (named.next(), named.next());
@@ -128,7 +133,12 @@ fn reading(text: &str, label: bool) -> Risk {
     };
     let unspaced = |(lang, w, needs_ending, _): &(&str, String, bool, Risk)| match *lang {
         "ja" => at_end(stripped, w) || at_end(&whole, w),
-        "ko" => ko_word == w || (ko_stem == w && (ko_stem != ko_word || !*needs_ending)),
+        "ko" => {
+            ko_word == w
+                || (ko_stem == w && (ko_stem != ko_word || !*needs_ending))
+                // "휴지통으로 이동" after an object, or with an ending.
+                || (w.contains(' ') && (whole.ends_with(w.as_str()) || stripped.ends_with(w.as_str())))
+        }
         "zh" => {
             zh_first
                 .strip_prefix(w.as_str())
@@ -160,6 +170,62 @@ fn reading(text: &str, label: bool) -> Risk {
         .max(found(&l.alone, &|w| {
             second.is_none() && first.is_some_and(|f| f == w)
         }))
+}
+
+/// `text`'s words, folded.
+fn words_of(text: &str) -> Vec<String> {
+    words(text, true).iter().map(|w| fold(w)).collect()
+}
+
+/// `text` without a part in brackets at its start or end ("(12)",
+/// "(3 Artikel)", "（2点）", "[3]"): a count or a price, not the label.
+fn label_core(text: &str) -> String {
+    let mut t = text.trim();
+    loop {
+        let before = t;
+        if let Some(open) = [('(', ')'), ('（', '）'), ('[', ']')]
+            .iter()
+            .find(|(_, close)| t.ends_with(*close))
+            .and_then(|(open, _)| t.rfind(*open))
+        {
+            t = t[..open].trim_end();
+        }
+        if let Some(close) = [('(', ')'), ('（', '）'), ('[', ']')]
+            .iter()
+            .find(|(open, _)| t.starts_with(*open))
+            .and_then(|(_, close)| t.find(*close))
+        {
+            t = t[close..].trim_start_matches([')', '）', ']']).trim_start();
+        }
+        if t == before || t.is_empty() {
+            break;
+        }
+    }
+    if t.is_empty() {
+        text.to_string()
+    } else {
+        t.to_string()
+    }
+}
+
+/// Drops the words with no letters at the start and end of `words` (a
+/// number, a price), and a short unit or currency right after a number
+/// at the end ("249,90 TL", "12 Kč").
+fn trim_amounts(words: &mut Vec<String>) {
+    let lettered = |w: &String| w.contains(char::is_alphabetic);
+    let number = |w: &String| !w.is_empty() && w.chars().all(|c| c.is_numeric());
+    loop {
+        let n = words.len();
+        let amount_last = n > 1 && words.last().is_some_and(|w| !lettered(w));
+        let unit_last = n > 2 && words[n - 1].chars().count() <= 3 && number(&words[n - 2]);
+        if amount_last || unit_last {
+            words.pop();
+        } else if n > 1 && words.first().is_some_and(|w| !lettered(w)) {
+            words.remove(0);
+        } else {
+            break;
+        }
+    }
 }
 
 /// "Not", "un-", "already" and "no" before a Chinese or Japanese verb.
