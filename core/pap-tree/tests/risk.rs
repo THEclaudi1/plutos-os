@@ -1,7 +1,7 @@
 //! Plutos's own reading of a named action's risk (Task 17), shared by
 //! agentd's judgment and the helper's check before it asks the app.
 
-use pap_tree::{Risk, plutos_risk, wire_text};
+use pap_tree::{Risk, amount_words, plutos_risk, risky_list_words, wire_text};
 
 #[test]
 fn the_highest_word_wins_and_none_is_read() {
@@ -768,5 +768,15 @@ fn nothing_around_a_label_changes_whether_it_asks() {
             let text = threaded(&label, c);
             assert_eq!(plutos_risk("press", &text, ""), Risk::Read, "{text:?}");
         }
+    }
+}
+
+#[test]
+fn no_unit_or_counter_is_a_risky_word() {
+    // Units are left out next to a number; one that were a risky word could
+    // hide it.
+    let risky = risky_list_words();
+    for unit in amount_words() {
+        assert!(!risky.contains(&unit), "{unit} is a risky word");
     }
 }

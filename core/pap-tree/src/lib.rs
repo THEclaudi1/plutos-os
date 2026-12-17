@@ -31,7 +31,8 @@ pub use outline::{
     outline_diff, outline_line,
 };
 pub use risk::{
-    plutos_risk, risk_in_other_languages, risk_in_spaced_languages, risk_name, wire_text,
+    amount_words, plutos_risk, readings, risk_in_other_languages, risk_in_spaced_languages,
+    risk_name, risky_list_words, wire_text,
 };
 pub use roles::role_name;
 

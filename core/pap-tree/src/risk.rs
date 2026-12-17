@@ -8,7 +8,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::risk_words::{
-    ALONE, CONFIRM, EXCEPT, FIRST, PHRASES, SPACED, UNSPACED, WHOLE, Words, ZH_NOUNS,
+    ALONE, COUNTERS, EXCEPT, FIRST, PHRASES, SPACED, UNITS, UNSPACED, WHOLE, Words, ZH_NOUNS,
 };
 use crate::{Node, Risk, Role};
 
@@ -41,44 +41,125 @@ const SEND: &[&str] = &[
 ///
 /// Each text is read as the wire carries it ([`wire_text`]), so agentd, which
 /// reads strings off the wire, and the helper, which holds the apps' own,
-/// read the same words.
+/// read the same words. Invisible characters are read as [`readings`] says.
 ///
 /// Words in other languages count too ([`risk_in_other_languages`]).
 pub fn plutos_risk(verb_id: &str, label: &str, name: &str) -> Risk {
     let mut risk = Risk::Read;
     for text in [verb_id, label, name] {
-        let text = wire_text(text);
-        risk = risk.max(risk_in_other_languages(text));
-        for w in words(text, false) {
-            let found = if SPEND.contains(&w.as_str()) {
-                Risk::Spend
-            } else if DELETE.contains(&w.as_str()) {
-                Risk::Delete
-            } else if SEND.contains(&w.as_str()) {
-                Risk::Send
-            } else {
-                continue;
-            };
-            risk = risk.max(found);
+        for text in readings(wire_text(text)) {
+            risk = risk.max(reading(&text, true));
+            for w in words(&text, false) {
+                let found = if SPEND.contains(&w.as_str()) {
+                    Risk::Spend
+                } else if DELETE.contains(&w.as_str()) {
+                    Risk::Delete
+                } else if SEND.contains(&w.as_str()) {
+                    Risk::Send
+                } else {
+                    continue;
+                };
+                risk = risk.max(found);
+            }
         }
     }
     risk
 }
 
 /// How risky `text`, a button's label, is from its words in the languages
-/// of `risk_words.rs` (not English): whole words where a language has
-/// spaces between them; whole labels and listed phrases where it hasn't;
-/// "confirm" words only as the whole label. The highest wins; none is read.
+/// of `risk_words.rs` (not English). The highest wins; none is read.
+///
+/// - Where a language puts spaces between words, a listed word or phrase
+///   counts anywhere in the label, as English's do. Nothing around it (a
+///   price, a count, an icon) can hide it.
+/// - In Chinese, Japanese and Thai, a verb counts at its place in a run of
+///   that script (anything else ends a run: a space, a digit, a bracket, a
+///   Latin word): last in Japanese ("ファイルを削除"), first in Thai
+///   ("ลบไฟล์"), first or last in Chinese ("删除文件", "从分组中移除").
+///   In Korean, the last word of each stretch between numbers ("그룹
+///   삭제하기"). Never in the middle, where it is part of a noun ("注文履歴").
+/// - The few harmless shapes are listed: "not" or "already" before a
+///   Chinese or Japanese verb, Chinese nouns after one ("支付方式"), Thai
+///   "export", Korean nouns that need an ending to be verbs, and a few
+///   words that count only alone or first.
 pub fn risk_in_other_languages(text: &str) -> Risk {
-    reading(text, true)
+    readings(text)
+        .iter()
+        .map(|t| reading(t, true))
+        .max()
+        .unwrap_or(Risk::Read)
 }
 
 /// As [`risk_in_other_languages`] for text that isn't one button's label,
 /// such as a window title: only the words of languages with spaces count.
 pub fn risk_in_spaced_languages(text: &str) -> Risk {
-    reading(text, false)
+    readings(text)
+        .iter()
+        .map(|t| reading(t, false))
+        .max()
+        .unwrap_or(Risk::Read)
 }
 
+/// The ways `text` can be read once its invisible characters are dealt
+/// with, in NFKC (full-width letters and digits, half-width kana and
+/// ligatures as their plain forms):
+///
+/// - Characters that join, hyphenate or mark a byte order never split a
+///   word ("Con\u{AD}firm" is "Confirm"): they are removed.
+/// - A zero-width space, a zero-width non-joiner (Persian's half space) and
+///   the direction marks can stand inside a word or between two: the text
+///   is read both ways, joined and split, and a caller takes the higher.
+///
+/// So an invisible character never hides a word, whichever it is.
+pub fn readings(text: &str) -> Vec<String> {
+    let kept: String = text.chars().filter(|c| !invisible(*c)).collect();
+    let joined: String = kept.chars().filter(|c| !maybe_break(*c)).nfkc().collect();
+    if !kept.contains(maybe_break) {
+        return vec![joined];
+    }
+    let split: String = kept
+        .chars()
+        .map(|c| if maybe_break(c) { ' ' } else { c })
+        .nfkc()
+        .collect();
+    vec![joined, split]
+}
+
+/// Characters that never show and never split a word: the soft hyphen,
+/// joiners, the byte-order mark, variation selectors, fillers and tags.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}'
+        | '\u{34f}'
+        | '\u{115f}'
+        | '\u{1160}'
+        | '\u{17b4}'
+        | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
+        | '\u{200d}'
+        | '\u{2060}'..='\u{2065}'
+        | '\u{206a}'..='\u{206f}'
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{feff}'
+        | '\u{ffa0}'
+        | '\u{fff9}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e0fff}')
+}
+
+/// Invisible characters that may or may not split a word.
+fn maybe_break(c: char) -> bool {
+    matches!(c,
+        '\u{61c}'
+        | '\u{200b}'
+        | '\u{200c}'
+        | '\u{200e}'
+        | '\u{200f}'
+        | '\u{202a}'..='\u{202e}'
+        | '\u{2066}'..='\u{2069}')
+}
+
+/// One reading of `text` (already through [`readings`]).
 fn reading(text: &str, label: bool) -> Risk {
     let found = |lists: &[(String, Risk)], has: &dyn Fn(&str) -> bool| {
         lists
@@ -89,143 +170,222 @@ fn reading(text: &str, label: bool) -> Risk {
             .unwrap_or(Risk::Read)
     };
     let l = &*LISTS;
-    let mut words: Vec<String> = words(text, true).iter().map(|w| fold(w)).collect();
+    let toks = tokens(text);
+    let named: Vec<&str> = toks
+        .iter()
+        .filter(|t| !t.number)
+        .map(|t| t.text.as_str())
+        .collect();
     // Every word between spaces, so a phrase is found whole; a stem ends
     // without one.
-    let spaced = format!(" {} ", words.join(" "));
+    let spaced = format!(" {} ", named.join(" "));
     let risk = found(&l.spaced, &|w| spaced.contains(w));
     if !label {
         return risk;
     }
-    // The label proper: without a count, a price or an icon before or after
-    // it ("Zahlung bestätigen (12)", "Ödemeyi onayla 249,90 TL", "✓ …"), so
-    // its first and last words are the ones with letters.
-    words = words_of(&label_core(text));
-    // A menu key after the label ("削除(D)") isn't part of it.
-    if words.len() > 1 && words.last().is_some_and(|w| w.chars().count() == 1) {
-        words.pop();
-    }
-    trim_amounts(&mut words);
-    let whole = words.join(" ");
-    let mut named = words.iter().filter(|w| w.contains(char::is_alphabetic));
-    let (first, second) = (named.next(), named.next());
-    // The label's verb where its language puts it, its polite and
-    // question endings aside: last in Japanese ("ファイルを削除"), the last
-    // word in Korean ("그룹 삭제하기"), first in Thai ("ลบไฟล์"), first or
-    // last in Chinese ("删除文件", "从分组中移除"). Never in the middle, where
-    // it is part of a noun ("注文履歴"), nor after "not", "un-" or
-    // "already" ("不同意", "未承認", "已发送").
-    let stripped = strip_endings(&whole);
-    let ko_word = whole.rsplit(' ').next().unwrap_or("");
-    let ko_stem = strip_endings(ko_word);
-    let without = |s: &str| {
-        let mut s = s.to_string();
-        for x in EXCEPT.split('|') {
-            s = s.replace(x, " ");
-        }
-        s
+    let runs = runs(text, &l.counters);
+    let unspaced = |(lang, w, _, _): &(&str, String, bool, Risk)| {
+        runs.iter().map(String::as_str).any(|run| match *lang {
+            "ja" => at_end(strip_endings(run), w) || at_end(run, w),
+            "zh" => {
+                let s = run.strip_prefix('要').unwrap_or(run);
+                s.strip_prefix(w.as_str())
+                    .is_some_and(|rest| !l.zh_nouns.iter().any(|n| rest == n))
+                    || at_end(strip_endings(run), w)
+            }
+            _ => {
+                let mut s = run.to_string();
+                for x in &l.except {
+                    s = s.replace(x.as_str(), " ");
+                }
+                s.trim_start().starts_with(w.as_str())
+            }
+        })
     };
-    let th = without(&whole);
-    let zh_first = whole.strip_prefix('要').unwrap_or(&whole);
-    let at_end = |s: &str, w: &str| {
-        s.strip_suffix(w)
-            .is_some_and(|before| !before.ends_with(NOT))
-    };
-    let unspaced = |(lang, w, needs_ending, _): &(&str, String, bool, Risk)| match *lang {
-        "ja" => at_end(stripped, w) || at_end(&whole, w),
-        "ko" => {
-            ko_word == w
-                || (ko_stem == w && (ko_stem != ko_word || !*needs_ending))
+    let stretches = korean_stretches(&toks, &l.counters);
+    let korean = |(_, w, needs_ending, _): &(&str, String, bool, Risk)| {
+        stretches.iter().any(|words| {
+            let last = words.last().map(String::as_str).unwrap_or("");
+            let stem = strip_endings(last);
+            let all = words.join(" ");
+            last == w.as_str()
+                || (stem == w.as_str() && (stem != last || !*needs_ending))
                 // "휴지통으로 이동" after an object, or with an ending.
-                || (w.contains(' ') && (whole.ends_with(w.as_str()) || stripped.ends_with(w.as_str())))
-        }
-        "zh" => {
-            zh_first
-                .strip_prefix(w.as_str())
-                .is_some_and(|rest| !ZH_NOUNS.split('|').any(|n| rest == n))
-                || at_end(stripped, w)
-        }
-        _ => th.trim_start().starts_with(w.as_str()),
-    };
-    let spaced_label = format!(" {whole} ");
-    let confirm = |w: &str| {
-        spaced_label.starts_with(&format!(" {w} "))
-            || spaced_label.ends_with(&format!(" {w} "))
-            || (!w.contains(' ')
-                && w.chars().next().is_some_and(unspaced_script)
-                && (zh_first.starts_with(w) || at_end(stripped, w)))
+                || (w.contains(' ')
+                    && (all.ends_with(w.as_str()) || strip_endings(&all).ends_with(w.as_str())))
+        })
     };
     let unspaced_risk = l
         .unspaced
         .iter()
-        .filter(|e| unspaced(e))
+        .filter(|e| if e.0 == "ko" { korean(*e) } else { unspaced(*e) })
         .map(|(_, _, _, r)| *r)
         .max()
         .unwrap_or(Risk::Read);
+    // The words that count only alone or first are read without the
+    // amounts beside them ("Payer 20,00 €", "Thanh toán 49.000 VND").
+    let core = core(&toks, &l.units, &l.counters);
+    let whole = core.join(" ");
+    let all = named.join(" ");
     risk.max(unspaced_risk)
         .max(found(&l.whole, &|w| whole == w))
-        .max(found(&l.confirm, &|w| confirm(w)))
-        .max(found(&l.phrases, &|w| whole.contains(w)))
-        .max(found(&l.first, &|w| first.is_some_and(|f| f == w)))
-        .max(found(&l.alone, &|w| {
-            second.is_none() && first.is_some_and(|f| f == w)
-        }))
+        .max(found(&l.phrases, &|w| all.contains(w)))
+        .max(found(&l.first, &|w| core.first().is_some_and(|f| f == w)))
+        .max(found(&l.alone, &|w| core.len() == 1 && core[0] == w))
 }
 
-/// `text`'s words, folded.
-fn words_of(text: &str) -> Vec<String> {
-    words(text, true).iter().map(|w| fold(w)).collect()
+/// Whether `s` ends with `w`, not right after "not", "un-" or "already"
+/// ("未承認", "已发送").
+fn at_end(s: &str, w: &str) -> bool {
+    s.strip_suffix(w)
+        .is_some_and(|before| !before.ends_with(NOT))
 }
 
-/// `text` without a part in brackets at its start or end ("(12)",
-/// "(3 Artikel)", "（2点）", "[3]"): a count or a price, not the label.
-fn label_core(text: &str) -> String {
-    let mut t = text.trim();
-    loop {
-        let before = t;
-        if let Some(open) = [('(', ')'), ('（', '）'), ('[', ']')]
-            .iter()
-            .find(|(_, close)| t.ends_with(*close))
-            .and_then(|(open, _)| t.rfind(*open))
-        {
-            t = t[..open].trim_end();
-        }
-        if let Some(close) = [('(', ')'), ('（', '）'), ('[', ']')]
-            .iter()
-            .find(|(open, _)| t.starts_with(*open))
-            .and_then(|(_, close)| t.find(*close))
-        {
-            t = t[close..].trim_start_matches([')', '）', ']']).trim_start();
-        }
-        if t == before || t.is_empty() {
-            break;
+/// A word of a text: its letters (or its digits), folded.
+struct Token {
+    text: String,
+    /// All digits, of any script.
+    number: bool,
+    /// Written right after a number, with nothing between ("12件", "000원").
+    after_number: bool,
+}
+
+/// `text`'s words, folded, apart at anything but a letter, a combining
+/// mark or a digit, where letters and digits meet ("12件", "x2"), and
+/// where [`words`] splits at capitals.
+fn tokens(text: &str) -> Vec<Token> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<Token> = Vec::new();
+    let mut word = String::new();
+    let mut number = false;
+    // The current word started right after another, with nothing between.
+    let mut glued = false;
+    fn push(out: &mut Vec<Token>, word: &mut String, number: bool, glued: bool) {
+        if !word.is_empty() {
+            let after_number = glued && out.last().is_some_and(|t| t.number);
+            out.push(Token {
+                text: fold(&std::mem::take(word)),
+                number,
+                after_number,
+            });
         }
     }
-    if t.is_empty() {
-        text.to_string()
-    } else {
-        t.to_string()
+    for (i, &c) in chars.iter().enumerate() {
+        let mark = is_combining_mark(c);
+        if !(c.is_alphanumeric() || mark) {
+            push(&mut out, &mut word, number, glued);
+            glued = false;
+            continue;
+        }
+        if !word.is_empty() && !mark {
+            let prev = chars[i - 1];
+            let next_small = chars.get(i + 1).is_some_and(|n| n.is_lowercase());
+            let camel = c.is_uppercase()
+                && (prev.is_lowercase() || (prev.is_uppercase() && next_small));
+            if c.is_numeric() != number || camel {
+                push(&mut out, &mut word, number, glued);
+                glued = true;
+            }
+        }
+        if word.is_empty() {
+            number = c.is_numeric();
+        }
+        word.push(c);
+    }
+    push(&mut out, &mut word, number, glued);
+    out
+}
+
+/// The runs of Chinese, Japanese or Thai script in `text`, folded. A run
+/// written right after a number loses its counter ("3件を削除").
+fn runs(text: &str, counters: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut run = String::new();
+    let mut after_number = false;
+    let mut prev_number = false;
+    for c in text.chars() {
+        if unspaced_script(c) && !c.is_numeric() {
+            if run.is_empty() {
+                after_number = prev_number;
+            }
+            run.push(c);
+        } else if !run.is_empty() {
+            out.push(without_counter(fold(&run), after_number, counters));
+            run.clear();
+        }
+        prev_number = c.is_numeric();
+    }
+    if !run.is_empty() {
+        out.push(without_counter(fold(&run), after_number, counters));
+    }
+    out
+}
+
+/// The Korean words of each stretch between numbers ("구매 12,000원" is
+/// "구매", then "원"), counters written onto a number aside.
+fn korean_stretches(toks: &[Token], counters: &[String]) -> Vec<Vec<String>> {
+    let mut out = vec![Vec::new()];
+    for t in toks {
+        if t.number {
+            out.push(Vec::new());
+            continue;
+        }
+        let w = without_counter(t.text.clone(), t.after_number, counters);
+        if w.chars().any(hangul) {
+            out.last_mut().expect("never empty").push(w);
+        }
+    }
+    out
+}
+
+/// `w` without a counter at its start when it is written right after a
+/// number ("件を削除", "개삭제").
+fn without_counter(w: String, after_number: bool, counters: &[String]) -> String {
+    if !after_number {
+        return w;
+    }
+    match counters.iter().find_map(|c| w.strip_prefix(c.as_str())) {
+        Some(rest) => rest.to_string(),
+        None => w,
     }
 }
 
-/// Drops the words with no letters at the start and end of `words` (a
-/// number, a price), and a short unit or currency right after a number
-/// at the end ("249,90 TL", "12 Kč").
-fn trim_amounts(words: &mut Vec<String>) {
-    let lettered = |w: &String| w.contains(char::is_alphabetic);
-    let number = |w: &String| !w.is_empty() && w.chars().all(|c| c.is_numeric());
-    loop {
-        let n = words.len();
-        let amount_last = n > 1 && words.last().is_some_and(|w| !lettered(w));
-        let unit_last = n > 2 && words[n - 1].chars().count() <= 3 && number(&words[n - 2]);
-        if amount_last || unit_last {
-            words.pop();
-        } else if n > 1 && words.first().is_some_and(|w| !lettered(w)) {
-            words.remove(0);
-        } else {
-            break;
+/// The label's words without its numbers, the units and currencies right
+/// next to them ("EUR 49,99", "9,99 € pro Monat", "3 Artikel"), counters
+/// written onto them ("12件"), and a menu key at the end ("Payer (P)").
+fn core(toks: &[Token], units: &[String], counters: &[String]) -> Vec<String> {
+    let unit = |t: &Token| !t.number && units.iter().any(|u| *u == t.text);
+    let mut keep: Vec<bool> = toks.iter().map(|t| !t.number).collect();
+    for (i, t) in toks.iter().enumerate() {
+        if !t.number {
+            continue;
+        }
+        let mut j = i;
+        while j > 0 && unit(&toks[j - 1]) {
+            j -= 1;
+            keep[j] = false;
+        }
+        let mut j = i + 1;
+        while j < toks.len() && unit(&toks[j]) {
+            keep[j] = false;
+            j += 1;
         }
     }
+    let mut out: Vec<String> = toks
+        .iter()
+        .zip(keep)
+        .filter(|(_, k)| *k)
+        .map(|(t, _)| without_counter(t.text.clone(), t.after_number, counters))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if out.len() > 1
+        && out
+            .last()
+            .is_some_and(|w| w.len() == 1 && w.is_ascii())
+    {
+        out.pop();
+    }
+    out
 }
 
 /// "Not", "un-", "already" and "no" before a Chinese or Japanese verb.
@@ -235,10 +395,17 @@ const NOT: [char; 6] = ['不', '未', '已', '非', '没', '沒'];
 fn unspaced_script(c: char) -> bool {
     matches!(c,
         '\u{0e00}'..='\u{0eff}'
-        | '\u{3040}'..='\u{30ff}'
+        | '\u{3005}'
+        | '\u{3040}'..='\u{30fa}'
+        | '\u{30fc}'..='\u{30ff}'
         | '\u{3400}'..='\u{4dbf}'
         | '\u{4e00}'..='\u{9fff}'
         | '\u{f900}'..='\u{faff}')
+}
+
+/// A Korean letter.
+fn hangul(c: char) -> bool {
+    matches!(c, '\u{ac00}'..='\u{d7af}' | '\u{1100}'..='\u{11ff}' | '\u{3130}'..='\u{318f}')
 }
 
 /// `label` without the Japanese and Korean endings that make a verb polite
@@ -274,11 +441,13 @@ struct Lists {
     /// The unspaced languages' verbs: (language, verb, needs an ending
     /// (Korean "주문+"), risk).
     unspaced: Vec<(&'static str, String, bool, Risk)>,
-    /// "Confirm" words: first or last in the label.
-    confirm: Vec<(String, Risk)>,
     phrases: Vec<(String, Risk)>,
     first: Vec<(String, Risk)>,
     alone: Vec<(String, Risk)>,
+    units: Vec<String>,
+    counters: Vec<String>,
+    zh_nouns: Vec<String>,
+    except: Vec<String>,
 }
 
 static LISTS: LazyLock<Lists> = LazyLock::new(|| {
@@ -289,6 +458,9 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| {
             .filter(|(w, _)| !w.is_empty())
             .collect()
     }
+    fn plain(words: &str) -> Vec<String> {
+        words.split('|').map(fold).filter(|w| !w.is_empty()).collect()
+    }
     let mut spaced = list(SPACED.iter().map(|(_, w)| w));
     for (w, _) in &mut spaced {
         *w = match w.strip_suffix('*') {
@@ -297,37 +469,64 @@ static LISTS: LazyLock<Lists> = LazyLock::new(|| {
         };
     }
     let mut unspaced = Vec::new();
-    let mut whole = Vec::new();
     for (lang, of) in UNSPACED {
         for (w, risk) in list([of]) {
             let (w, needs_ending) = match w.strip_suffix('+') {
                 Some(stem) => (stem.to_string(), true),
                 None => (w, false),
             };
-            if !needs_ending {
-                whole.push((w.clone(), risk));
-            }
             unspaced.push((*lang, w, needs_ending, risk));
         }
     }
-    whole.extend(list([&WHOLE]));
     Lists {
         spaced,
-        whole,
+        whole: list([&WHOLE]),
         unspaced,
-        confirm: CONFIRM.split('|').map(|w| (fold(w), Risk::Send)).collect(),
         phrases: list([&PHRASES]),
         first: list([&FIRST]),
         alone: list([&ALONE]),
+        units: plain(UNITS),
+        counters: plain(COUNTERS),
+        zh_nouns: plain(ZH_NOUNS),
+        except: plain(EXCEPT),
     }
 });
 
-/// Small letters with their accents joined to them (some apps write
+/// Every word the lists hold, alone (each word of a phrase, each stem), for
+/// tests: no unit may be one of them.
+#[doc(hidden)]
+pub fn risky_list_words() -> Vec<String> {
+    let l = &*LISTS;
+    l.spaced
+        .iter()
+        .chain(&l.whole)
+        .chain(&l.phrases)
+        .chain(&l.first)
+        .chain(&l.alone)
+        .map(|(w, _)| w.clone())
+        .chain(l.unspaced.iter().map(|(_, w, _, _)| w.clone()))
+        .flat_map(|w| {
+            w.split(' ')
+                .filter(|p| !p.is_empty())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// The units, currencies and counters (folded), for tests.
+#[doc(hidden)]
+pub fn amount_words() -> Vec<String> {
+    let l = &*LISTS;
+    l.units.iter().chain(&l.counters).cloned().collect()
+}
+
+/// Small letters, in NFKC with accents joined to them (some apps write
 /// Vietnamese with the tone mark apart), and one i for Turkish's two, so
 /// "SATIN AL" and "Satın al" are the same.
 fn fold(s: &str) -> String {
     s.to_lowercase()
-        .nfc()
+        .nfkc()
         .filter(|c| *c != '\u{307}')
         .map(|c| if c == 'ı' { 'i' } else { c })
         .collect()

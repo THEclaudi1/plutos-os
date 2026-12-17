@@ -240,15 +240,23 @@ impl NeverShow {
 }
 
 /// Whether a button called `name` waits for a yes: a risky word in English,
-/// or in another language (the words named actions are judged by too).
+/// or in another language (the words named actions are judged by too). An
+/// invisible character inside a word never hides it (`pap_tree::readings`).
 fn risky(name: &str) -> bool {
-    RULES.risky.is_match(name) || pap_tree::risk_in_other_languages(name) > Risk::Read
+    english_risky(name) || pap_tree::risk_in_other_languages(name) > Risk::Read
 }
 
 /// Whether Enter in a window titled `title` waits for a yes: a risky word in
 /// English, or in a language with spaces (a title isn't a button's label).
 fn risky_title(title: &str) -> bool {
-    RULES.risky.is_match(title) || pap_tree::risk_in_spaced_languages(title) > Risk::Read
+    english_risky(title) || pap_tree::risk_in_spaced_languages(title) > Risk::Read
+}
+
+/// A risky English word in any reading of `text` ("Con\u{ad}firm").
+fn english_risky(text: &str) -> bool {
+    pap_tree::readings(text)
+        .iter()
+        .any(|t| RULES.risky.is_match(t))
 }
 
 fn word_regex(words: &str) -> Regex {
