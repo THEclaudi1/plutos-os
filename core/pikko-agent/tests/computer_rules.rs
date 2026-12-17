@@ -251,6 +251,39 @@ fn risky_words_match_whole_words_only() {
 }
 
 #[test]
+fn risky_words_in_other_languages_ask_first() {
+    for name in [
+        "Enviar",
+        "Löschen",
+        "Payer maintenant",
+        "Удалить",
+        "送信",
+        "立即支付",
+        "주문하기",
+        "حذف",
+    ] {
+        assert!(
+            matches!(judge_click(&el("AXButton", name)), Verdict::AskFirst { .. }),
+            "{name}"
+        );
+        let enter = ComputerAction::Press {
+            combo: "enter".into(),
+        };
+        let f = el("AXButton", name);
+        assert!(
+            matches!(
+                judge(&enter, None, Some(&f), &screens(), &NeverShow::default()),
+                Verdict::AskFirst { .. }
+            ),
+            "{name}"
+        );
+    }
+    for name in ["Abbrechen", "Настройки", "キャンセル", "设置", "Share"] {
+        assert_eq!(judge_click(&el("AXButton", name)), Verdict::Allow, "{name}");
+    }
+}
+
+#[test]
 fn open_never_show_app_rejected() {
     for name in ["1Password", "keepassxc", "Keychain Access"] {
         let a = ComputerAction::OpenApp { name: name.into() };

@@ -98,3 +98,105 @@ fn words_are_read_as_the_wire_cuts_them() {
     assert!(wire_text(&wide).len() <= max);
     assert!(wire_text(&wide).chars().all(|c| c == 'é'));
 }
+
+#[test]
+fn the_words_count_in_other_languages() {
+    for (label, risk) in [
+        // Spending.
+        ("Comprar ahora", Risk::Spend),
+        ("Realizar pedido", Risk::Spend),
+        ("Jetzt kaufen", Risk::Spend),
+        ("Zahlungspflichtig bestellen", Risk::Spend),
+        ("Commander", Risk::Spend),
+        ("Payer 20,00 €", Risk::Spend),
+        ("Passer la commande", Risk::Spend),
+        ("SATIN AL", Risk::Spend),
+        ("Satın al", Risk::Spend),
+        ("Оплатить", Risk::Spend),
+        ("Thanh toán", Risk::Spend),
+        ("立即购买", Risk::Spend),
+        ("注文を確定する", Risk::Spend),
+        ("결제하기", Risk::Spend),
+        ("अभी ख़रीदें", Risk::Spend),
+        ("الدفع الآن", Risk::Spend),
+        ("ชำระเงิน", Risk::Spend),
+        // Deleting.
+        ("Eliminar", Risk::Delete),
+        ("Excluir", Risk::Delete),
+        ("Konto löschen", Risk::Delete),
+        ("Supprimer…", Risk::Delete),
+        ("Usuń", Risk::Delete),
+        ("Удалить", Risk::Delete),
+        ("Sil", Risk::Delete),
+        ("SİL", Risk::Delete),
+        ("Xóa", Risk::Delete),
+        ("Xoá", Risk::Delete),
+        ("删除聊天", Risk::Delete),
+        ("削除(D)", Risk::Delete),
+        ("삭제하기", Risk::Delete),
+        ("हटाएं", Risk::Delete),
+        ("حذف", Risk::Delete),
+        ("ลบไฟล์", Risk::Delete),
+        // Sending, and making public.
+        ("Enviar", Risk::Send),
+        ("Senden", Risk::Send),
+        ("Envoyer", Risk::Send),
+        ("Invia", Risk::Send),
+        ("Verzenden", Risk::Send),
+        ("Wyślij", Risk::Send),
+        ("Отправить", Risk::Send),
+        ("Надіслати", Risk::Send),
+        ("Gönder", Risk::Send),
+        ("Odeslat", Risk::Send),
+        ("Kirim", Risk::Send),
+        ("Gửi", Risk::Send),
+        // The same word with its tone mark apart, as some apps write it.
+        ("G\u{1b0}\u{309}i", Risk::Send),
+        ("发送", Risk::Send),
+        ("送信する", Risk::Send),
+        ("보내기", Risk::Send),
+        ("भेजें", Risk::Send),
+        ("প্রকাশ করুন", Risk::Send),
+        ("إرسال", Risk::Send),
+        ("می\u{200c}پذیرم", Risk::Send),
+        ("ส่งข้อความ", Risk::Send),
+        // The highest wins here too.
+        ("Pagar y enviar", Risk::Spend),
+    ] {
+        assert_eq!(plutos_risk("press", label, ""), risk, "{label}");
+        assert_eq!(plutos_risk("press", "", label), risk, "{label}");
+    }
+}
+
+#[test]
+fn other_languages_words_are_whole_words_too() {
+    for label in [
+        // Part of a longer word.
+        "Remitente enviario",
+        "Absender",
+        "Silikon",
+        "Kirimanku",
+        "Отправитель",
+        "Wyślijmy",
+        // Ordinary buttons.
+        "Abbrechen",
+        "Guardar",
+        "Настройки",
+        "设置",
+        "キャンセル",
+        "취소",
+        "रद्द करें",
+        "ยกเลิก",
+        // English with words that mean something elsewhere.
+        "Midnight Commander",
+        "First responder",
+        "Background remover",
+        "Payer name",
+        "Guide",
+        "Silver",
+        "Open",
+        "Save as",
+    ] {
+        assert_eq!(plutos_risk("press", label, label), Risk::Read, "{label}");
+    }
+}

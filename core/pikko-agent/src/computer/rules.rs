@@ -239,6 +239,12 @@ impl NeverShow {
     }
 }
 
+/// Whether a button called `name` waits for a yes: a risky word in English,
+/// or in another language (the words named actions are judged by too).
+fn risky(name: &str) -> bool {
+    RULES.risky.is_match(name) || pap_tree::risk_in_other_languages(name) > Risk::Read
+}
+
 fn word_regex(words: &str) -> Regex {
     Regex::new(&format!(r"(?i)\b(?:{words})\b")).expect("fixed pattern")
 }
@@ -407,7 +413,7 @@ fn judge_in(
         action,
         ComputerAction::Click { .. } | ComputerAction::Drag { .. }
     ) && let Some(e) = target
-        && RULES.risky.is_match(&e.name)
+        && risky(&e.name)
     {
         return Verdict::AskFirst {
             preview: format!("Click \"{}\"", e.name),
@@ -418,8 +424,7 @@ fn judge_in(
         && let combo = combo.trim().to_lowercase()
         && (combo == "enter" || combo == "space")
         && let Some(f) = focused
-        && (RULES.risky.is_match(&f.name)
-            || (combo == "enter" && RULES.risky.is_match(&f.window_title)))
+        && (risky(&f.name) || (combo == "enter" && risky(&f.window_title)))
     {
         return Verdict::AskFirst {
             preview: format!("Press {combo} on \"{}\"", f.name),
