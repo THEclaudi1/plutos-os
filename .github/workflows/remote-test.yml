@@ -62,8 +62,15 @@ jobs:
           ref: ${{ inputs.ref }}
           fetch-depth: 0
           persist-credentials: false
+      # Test runs leave big Docker caches behind (target folders, node_modules). When
+      # less than 60 GB is free, the least recently used pikko-* volumes go (one in use
+      # is skipped); nothing else, no build cache, since another project's runners share
+      # the Hetzner computer (tools/box-ci-cache.sh, when the tested ref has it).
+      - name: Keep room on the test computer
+        if: runner.environment == 'self-hosted'
+        run: if [ -x tools/box-ci-cache.sh ]; then tools/box-ci-cache.sh room 60; fi
       - name: Free disk space
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           echo "--- df before"
           df -h /
@@ -72,13 +79,13 @@ jobs:
           echo "--- df after"
           df -h /
       - name: Allow unprivileged user namespaces (WebKit's bubblewrap sandbox)
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           # Ubuntu 24.04 runners restrict unprivileged user namespaces through AppArmor,
           # which stops WebKit's bwrap sandbox ("bwrap: Failed to make / slave").
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Enable KVM
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules

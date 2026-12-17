@@ -17,7 +17,7 @@ The script prints the run URL, waits, prints the last 200 lines of the command's
 
 ## On our own computers
 
-`--runner hetzner` (the default of remote-test.yml; `--runner pikko-box` means the same) runs the command on the project's Hetzner computer instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`.
+`--runner hetzner` (the default of remote-test.yml; `--runner pikko-box` means the same) runs the command on the project's Hetzner computer instead of GitHub's machines. Set a computer up from the Mac with `tools/box-setup.sh --runner`, and take it off with `--remove-runner`. It has to be on and running Ubuntu; a run waits for it otherwise. Running `--runner` again adds the runners that are missing (`PIKKO_RUNNERS`, three by default) and leaves the others, and any run on them, alone.
 
 The project's computers have two kinds of runner:
 
