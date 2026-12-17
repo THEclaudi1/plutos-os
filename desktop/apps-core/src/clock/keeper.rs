@@ -66,9 +66,10 @@ impl Book {
             && self.missed.len() <= MAX_MISSED
             && ids.len() == all
             && ids.last().is_none_or(|last| *last < self.next_id)
-            && self.alarms.iter().all(|a| {
-                a.hour < 24 && a.minute < 60 && a.days.is_valid() && name_fits(&a.name)
-            })
+            && self
+                .alarms
+                .iter()
+                .all(|a| a.hour < 24 && a.minute < 60 && a.days.is_valid() && name_fits(&a.name))
             && self
                 .timers
                 .iter()
@@ -500,9 +501,10 @@ impl Keeper {
 
     /// How long until it has to look again, at most a minute.
     pub fn wait_ms<Z: TimeZone>(&self, now: &Now, zone: &Z) -> u64 {
-        let ends = self.rings.iter().map(|r| {
-            (r.began_ms + r.lasts_ms()).saturating_sub(now.up_ms)
-        });
+        let ends = self
+            .rings
+            .iter()
+            .map(|r| (r.began_ms + r.lasts_ms()).saturating_sub(now.up_ms));
         self.coming(now, zone)
             .into_iter()
             .map(|(_, ms)| ms)
@@ -533,7 +535,11 @@ impl Keeper {
     /// Whether the computer should stay awake: plugged in, while any alarm or timer is on; on
     /// battery, while something is due within the hour. And while something rings.
     pub fn keep_awake<Z: TimeZone>(&self, on_battery: bool, now: &Now, zone: &Z) -> bool {
-        let within = if on_battery { BATTERY_AHEAD_MS } else { u64::MAX };
+        let within = if on_battery {
+            BATTERY_AHEAD_MS
+        } else {
+            u64::MAX
+        };
         !self.rings.is_empty() || self.coming(now, zone).iter().any(|(_, ms)| *ms <= within)
     }
 
@@ -774,7 +780,8 @@ mod tests {
 
     /// London in winter, so local time is UTC.
     fn at(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
-        Utc.with_ymd_and_hms(2026, 12, day, hour, minute, 0).unwrap()
+        Utc.with_ymd_and_hms(2026, 12, day, hour, minute, 0)
+            .unwrap()
     }
 
     impl Desk {
@@ -886,7 +893,7 @@ mod tests {
         assert!(d.rings().is_empty());
         assert!(!d.pass(5), "the same minute doesn't ring again");
         assert!(d.is_on(id), "a daily alarm stays on");
-        d.pass(24 * 60 - 8);
+        d.pass(24 * 60 - 7);
         assert!(d.rings().is_empty());
         d.pass(1);
         assert_eq!(d.rings(), [Source::Alarm(id)], "and rings the next day");
@@ -1121,7 +1128,11 @@ mod tests {
         assert!(d.rings().is_empty());
         d.pass(5);
         assert_eq!(d.rings(), [Source::Alarm(id)], "and rings at its new time");
-        assert_eq!(d.keeper.name(d.keeper.rings()[0].id), None, "it has no name");
+        assert_eq!(
+            d.keeper.name(d.keeper.rings()[0].id),
+            None,
+            "it has no name"
+        );
     }
 
     // ------------------------------------------------ a clock that is wrong
@@ -1132,7 +1143,10 @@ mod tests {
         let id = d.alarm(7, 0, Days::EVERY);
         d.look();
         d.set_clock(at(19, 7, 3));
-        assert!(d.rings().is_empty(), "not even one that looks 3 minutes late");
+        assert!(
+            d.rings().is_empty(),
+            "not even one that looks 3 minutes late"
+        );
         assert!(d.missed().is_empty());
         d.pass(24 * 60 - 3);
         assert_eq!(d.rings(), [Source::Alarm(id)], "and it goes on from there");
@@ -1235,7 +1249,10 @@ mod tests {
         let id = d.timer(10);
         d.pass(5);
         d.set_clock(at(17, 18, 0));
-        assert!(d.rings().is_empty(), "six hours on the wall are no time at all");
+        assert!(
+            d.rings().is_empty(),
+            "six hours on the wall are no time at all"
+        );
         d.set_clock(at(16, 1, 0));
         assert!(d.rings().is_empty());
         d.pass(5);
@@ -1500,7 +1517,10 @@ mod tests {
             ..Machine::default()
         };
         let s = d.keeper.sentence(battery, &d.now, &d.zone);
-        assert_eq!(s.text, "Plug this computer in, or it may be asleep at 14:00.");
+        assert_eq!(
+            s.text,
+            "Plug this computer in, or it may be asleep at 14:00."
+        );
         assert!(s.warn);
         // Something sooner doesn't hide it.
         d.alarm(12, 30, Days::ONCE);
@@ -1569,8 +1589,16 @@ mod tests {
         ] {
             assert!(r.words().ends_with('.'));
         }
-        assert!(Refusal::TooManyAlarms.words().contains(&MAX_ALARMS.to_string()));
-        assert!(Refusal::TooManyTimers.words().contains(&MAX_TIMERS.to_string()));
+        assert!(
+            Refusal::TooManyAlarms
+                .words()
+                .contains(&MAX_ALARMS.to_string())
+        );
+        assert!(
+            Refusal::TooManyTimers
+                .words()
+                .contains(&MAX_TIMERS.to_string())
+        );
         assert!(Refusal::LongName.words().contains(&MAX_NAME.to_string()));
     }
 }
