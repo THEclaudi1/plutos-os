@@ -281,7 +281,11 @@ jobs:
   desktop-session:
     needs: changes
     if: needs.changes.outputs.code == 'true' && (github.event_name != 'schedule' && (github.event_name != 'pull_request' || !github.event.pull_request.draft))
-    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
+    # The rig on pikko-box: only the home PC's runners (label kvm). On the
+    # Hetzner computer the host's AppArmor policy refuses the rig's D-Bus
+    # notifications (notify-send: "Permission denied"), so the session and
+    # cc-tests that show one fail there; they pass on the home PC.
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box", "kvm"]') || 'ubuntu-24.04' }}
     timeout-minutes: 120
     # The rig starts Ubuntu's labwc built with the wlroots of pikko-labwc (built
     # below, none of Plutos's labwc patches), not Ubuntu's own: Ubuntu's wlroots
@@ -539,7 +543,11 @@ jobs:
             runner: ubuntu-24.04
           - arch: arm64
             runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || matrix.runner }}
+    # The rig on pikko-box: only the home PC's runners (label kvm). On the
+    # Hetzner computer the host's AppArmor policy refuses the rig's D-Bus
+    # notifications (notify-send: "Permission denied"), so the session and
+    # cc-tests that show one fail there; they pass on the home PC.
+    runs-on: ${{ matrix.arch == 'amd64' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box", "kvm"]') || matrix.runner }}
     timeout-minutes: 180
     steps:
       # On a pikko-box runner the workspace is kept: the containers of the last
