@@ -448,6 +448,138 @@ test("a_row_insert_that_finds_a_newer_file_says_what_the_student_typed_is_gone",
   await expect(frame.getByText("What you typed just now wasn't kept.")).toBeVisible();
 });
 
+/** Opens another workbook in the same tab, over the unsaved one. */
+async function openOver(page: Page) {
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  await frame.getByRole("button", { name: "Open", exact: true }).click();
+  await frame.getByRole("button", { name: "Don't save" }).click();
+  await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "sheets_open" && c.args.token === "tok-other")).toBe(true);
+}
+
+for (const slow of ["sheets_window", "sheets_open"] as const) {
+  for (const id of ["sheet.undo", "sheet.set_cell", "sheet.insert_row"] as const) {
+    test(`a_sheet_verb_never_writes_into_a_workbook_opened_meanwhile (${id}, slow ${slow})`, async ({ page }) => {
+      // The other workbook holds the same cells, so what they hold can't tell
+      // the two apart. With slow reads it is opened while the verb reads; with
+      // a slow answer the host has it open before the page shows it.
+      await mount(page);
+      await openBook(page);
+      const action = await verb(page, 0, id);
+      const r = await invoke(page, 0, await verb(page, 0, "sheet.insert_row"), { above: 2 });
+      expect(r.status).toBe("done");
+      const params: Record<string, string | number> =
+        id === "sheet.undo" ? { token: r.undoToken! } : id === "sheet.set_cell" ? { cell: "B3", value: "99" } : { above: 2 };
+      await page.evaluate((call) => {
+        window.__mockApp!.replies.sheets_pick_open = { token: "tok-other" };
+        window.__mockApp!.delays[call] = 3000;
+      }, slow);
+      const before = await book(page);
+      let request: number;
+      if (slow === "sheets_window") {
+        request = await begin(page, 0, action, params);
+        await openOver(page);
+      } else {
+        await openOver(page);
+        request = await begin(page, 0, action, params);
+      }
+      const answer = await answered(page, request);
+      expect(answer.status, answer.message).toBe("refused");
+      expect(await book(page)).toEqual(before);
+      // Nor is the workbook shown now called changed.
+      await page.waitForTimeout(3100);
+      await expect(page.getByRole("tab", { name: "Marks.pikkosheet", exact: true })).toBeVisible();
+    });
+  }
+}
+
+type Held = Window & { __letGo?: () => void };
+
+/** Holds the next `call` until `letGo`: "asked" before the host does anything,
+ * "done" once it has and the page hasn't heard. */
+async function hold(page: Page, call: string, when: "asked" | "done") {
+  await page.evaluate(
+    ([name, at]) => {
+      const pikko = (window as unknown as { webkit: { messageHandlers: { pikko: { postMessage(m: string): Promise<unknown> } } } }).webkit.messageHandlers.pikko;
+      const send = pikko.postMessage.bind(pikko);
+      const gate = () => new Promise<void>((ok) => ((window as Held).__letGo = ok));
+      pikko.postMessage = async (m) => {
+        if ((JSON.parse(m) as { body: { call: string } }).body.call !== name) return send(m);
+        pikko.postMessage = send;
+        if (at === "asked") await gate();
+        const answer = await send(m);
+        if (at === "done") await gate();
+        return answer;
+      };
+    },
+    [call, when] as const,
+  );
+}
+const held = (page: Page) => page.waitForFunction(() => (window as Held).__letGo !== undefined);
+const letGo = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as Held;
+    w.__letGo!();
+    delete w.__letGo;
+  });
+
+for (const id of ["sheet.set_cell", "sheet.insert_row", "sheet.undo"] as const) {
+  test(`a_sheet_verb_is_refused_while_the_host_still_reads_the_next_workbook (${id})`, async ({ page }) => {
+    await mount(page);
+    await openBook(page);
+    const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+    const r = await invoke(page, 0, await verb(page, 0, "sheet.set_cell"), { cell: "B3", value: "36" });
+    expect(r.status).toBe("done");
+    await frame.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(frame.getByText("Saved.")).toBeVisible();
+    // Nothing unsaved: nothing is asked. The host holds this one until it has read the next.
+    await page.evaluate(() => (window.__mockApp!.replies.sheets_pick_open = { token: "tok-other" }));
+    await hold(page, "sheets_open", "asked");
+    await frame.getByRole("button", { name: "Open", exact: true }).click();
+    await held(page);
+    const before = await book(page);
+    const params: Record<string, string | number> =
+      id === "sheet.undo" ? { token: r.undoToken! } : id === "sheet.set_cell" ? { cell: "B2", value: "99" } : { above: 2 };
+    const answer = await invoke(page, 0, await verb(page, 0, id), params);
+    expect(answer.status, answer.message).toBe("refused");
+    expect(await book(page)).toEqual(before);
+    await letGo(page);
+    await expect(frame.getByText("Opening…")).toHaveCount(0);
+    // It takes verbs again.
+    expect((await invoke(page, 0, await verb(page, 0, "sheet.set_cell"), { cell: "B2", value: "99" })).status).toBe("done");
+  });
+}
+
+test("a_change_under_way_is_asked_about_before_another_workbook_opens", async ({ page }) => {
+  await mount(page);
+  await openBook(page);
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  const setCell = await verb(page, 0, "sheet.set_cell");
+  await page.evaluate(() => (window.__mockApp!.replies.sheets_pick_open = { token: "tok-other" }));
+  await hold(page, "sheets_apply", "done");
+  const asked = await begin(page, 0, setCell, { cell: "B2", value: "99" });
+  await held(page);
+  await frame.getByRole("button", { name: "Open", exact: true }).click();
+  await page.waitForTimeout(300);
+  await letGo(page);
+  expect((await answered(page, asked)).status).toBe("done");
+  await expect(frame.getByRole("alertdialog", { name: "Save your changes?" })).toBeVisible();
+  expect((await appCalls(page)).filter((c) => c.call === "sheets_open")).toHaveLength(0);
+});
+
+test("a_change_to_a_version_that_went_meanwhile_is_never_called_done", async ({ page }) => {
+  await mount(page, { ...marks(), look: "ask" });
+  await openBook(page);
+  const frame = page.frameLocator('iframe[title^="Spreadsheet"]');
+  const setCell = await verb(page, 0, "sheet.set_cell");
+  await hold(page, "sheets_apply", "done");
+  const asked = await begin(page, 0, setCell, { cell: "B2", value: "99" });
+  await held(page);
+  await frame.getByRole("button", { name: "Use the other version" }).click();
+  await expect(frame.getByText("Opened the other version.")).toBeVisible();
+  await letGo(page);
+  expect((await answered(page, asked)).status).toBe("refused");
+});
+
 /** Marks, plus `more`. */
 const marksWith = (more: Partial<MockBook>): MockBook => ({ ...marks(), ...more });
 
