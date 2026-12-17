@@ -1,4 +1,4 @@
-//! Zip files: what is inside one, and taking the files out.
+//! Zip files: what is inside one, taking the files out, and making one.
 //!
 //! A zip comes from anyone, so nothing it says is believed. The list at its
 //! end is read within fixed limits, before anything is kept in memory
@@ -6,6 +6,8 @@
 //! folder, with no links, no `..` and no path from the root. Only a plan is
 //! written out ([`extract`]), into a folder the job makes itself, where every
 //! file and folder is new: nothing is followed, replaced or left half done.
+//! A zip is made the same way ([`gather`], then [`compress`]), as one new
+//! file that [`extract`] can take out again.
 //!
 //! The zip's list is read by the code here; the bytes of a file go through
 //! flate2 or deflate64. There is no window and no GTK: Files gives what
@@ -22,6 +24,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use crate::files::{is_hostile, name_cmp, split_counter, split_ext};
+
+mod make;
+
+pub use make::{Load, Origin, compress, gather, zip_name};
 
 /// Files and folders together, with the folders that only appear in paths.
 pub const MAX_ENTRIES: usize = 100_000;
@@ -61,7 +67,7 @@ const NONE: u32 = u32::MAX;
 
 // ------------------------------------------------------------------- errors
 
-/// Why a zip wasn't looked at or taken out.
+/// Why a zip wasn't looked at, taken out or made.
 #[derive(Debug)]
 pub enum ZipError {
     Damaged,
@@ -72,7 +78,8 @@ pub enum ZipError {
     Password,
     /// A way of squeezing that isn't known here, or one part of a split zip.
     Packing,
-    /// Nothing to take out: it is empty, or what is in it is left out.
+    /// Nothing to take out or to put in: there is nothing, or all of it is
+    /// left out.
     Nothing {
         links: u32,
         special: u32,
@@ -85,14 +92,23 @@ pub enum ZipError {
     TooTight {
         needed: u64,
     },
+    /// Something that was to go into a zip.
+    Unreadable {
+        name: String,
+    },
+    /// It became another while it was read.
+    Changed {
+        name: String,
+    },
     Stopped,
     /// The disk, not the zip.
     Io(io::Error),
 }
 
 impl ZipError {
-    /// The words for the person; none for [`ZipError::Stopped`] and
-    /// [`ZipError::Io`], which the caller knows more about.
+    /// The words for the person who opens a zip; none for
+    /// [`ZipError::Stopped`] and [`ZipError::Io`], which the caller knows
+    /// more about.
     pub fn words(&self) -> Option<String> {
         Some(match self {
             ZipError::Damaged => "This zip is damaged, so nothing was extracted.".into(),
@@ -119,7 +135,39 @@ impl ZipError {
                 "This zip needs {}, which would leave less than 1 GB free on this computer.",
                 size_words(*needed)
             ),
+            // Only where a zip is made.
+            ZipError::Unreadable { .. } | ZipError::Changed { .. } => return self.making_words(),
             ZipError::Stopped | ZipError::Io(_) => return None,
+        })
+    }
+
+    /// The same for the person who makes one.
+    pub fn making_words(&self) -> Option<String> {
+        Some(match self {
+            ZipError::Unreadable { name } => {
+                format!("Plutos couldn't read {name}, so no zip was made.")
+            }
+            ZipError::Changed { name } => {
+                format!("{name} changed while Plutos was reading it, so no zip was made.")
+            }
+            ZipError::TooMany => "There are too many files for one zip, so no zip was made.".into(),
+            ZipError::TooDeep => "The folders go too deep for one zip, so no zip was made.".into(),
+            ZipError::Nothing { links, special } => match left_out(*links, *special) {
+                None => "There is nothing to compress here.".into(),
+                Some(what) => format!("There is nothing to compress here. {what}"),
+            },
+            // How small the files get is known only at the end.
+            ZipError::NoRoom { needed, free } if *needed < u64::MAX => format!(
+                "This zip needs at least {}, and only {} is free there.",
+                size_words(*needed),
+                size_words(*free)
+            ),
+            ZipError::TooTight { needed } => format!(
+                "This zip needs at least {}, which would leave less than 1 GB free on this \
+                 computer.",
+                size_words(*needed)
+            ),
+            _ => return self.words(),
         })
     }
 
@@ -309,7 +357,8 @@ fn clean(part: &str) -> String {
     shorten(&name, NAME_BYTES)
 }
 
-/// What the new folder is called after the zip's own name.
+/// What a new folder is called after the zip it comes from, and a new zip
+/// after what is in it.
 fn folder_name(stem: &str) -> String {
     // A name that starts with a dot is hidden, and can change how programs
     // start.
@@ -367,7 +416,10 @@ struct Packed {
 
 #[derive(Debug, Clone, Copy)]
 enum What {
-    Folder,
+    /// `at` is its head, as for a file; used only where a zip is made.
+    Folder {
+        at: u64,
+    },
     File(Packed),
 }
 
@@ -455,28 +507,7 @@ impl Plan {
     /// disk doesn't say). `own_disk`: the computer's own, which has to keep
     /// some.
     pub fn fits(&self, free: Option<u64>, own_disk: bool) -> Result<(), ZipError> {
-        let needed = self.needed;
-        // A sum too large to count fits nowhere.
-        if needed == u64::MAX {
-            let free = free.unwrap_or(0);
-            return Err(ZipError::NoRoom { needed, free });
-        }
-        let Some(free) = free else {
-            return Ok(());
-        };
-        match free.checked_sub(needed) {
-            None => Err(ZipError::NoRoom { needed, free }),
-            Some(left) if left < self.keep_free(own_disk) => Err(ZipError::TooTight { needed }),
-            Some(_) => Ok(()),
-        }
-    }
-
-    fn keep_free(&self, own_disk: bool) -> u64 {
-        if own_disk && self.needed > SMALL_JOB {
-            KEEP_FREE
-        } else {
-            0
-        }
+        fits(self.needed, free, own_disk)
     }
 
     /// What to ask before a small zip that grows huge is taken out: over
@@ -498,16 +529,36 @@ impl Plan {
     /// `node` and the folders it is in, the innermost first, without the one
     /// that becomes the new folder.
     fn up(&self, node: u32) -> impl Iterator<Item = u32> {
-        std::iter::successors(Some(node), |n| {
-            self.nodes.get(*n as usize).map(|n| n.parent)
-        })
-        .take_while(|n| *n != NONE && *n != self.root)
+        up(&self.nodes, node, self.root)
     }
 
     fn path(&self, node: u32) -> String {
-        let mut parts: Vec<&str> = self.up(node).map(|n| self.name(n)).collect();
-        parts.reverse();
-        parts.join("/")
+        path_of(&self.nodes, &self.names, node, self.root)
+    }
+}
+
+/// [`Plan::fits`], for anything that needs `needed` bytes.
+fn fits(needed: u64, free: Option<u64>, own_disk: bool) -> Result<(), ZipError> {
+    // A sum too large to count fits nowhere.
+    if needed == u64::MAX {
+        let free = free.unwrap_or(0);
+        return Err(ZipError::NoRoom { needed, free });
+    }
+    let Some(free) = free else {
+        return Ok(());
+    };
+    match free.checked_sub(needed) {
+        None => Err(ZipError::NoRoom { needed, free }),
+        Some(left) if left < keep_free(needed, own_disk) => Err(ZipError::TooTight { needed }),
+        Some(_) => Ok(()),
+    }
+}
+
+fn keep_free(needed: u64, own_disk: bool) -> u64 {
+    if own_disk && needed > SMALL_JOB {
+        KEEP_FREE
+    } else {
+        0
     }
 }
 
@@ -516,9 +567,24 @@ fn name_in<'a>(names: &'a str, node: &Node) -> &'a str {
     &names[start..start + usize::from(node.len)]
 }
 
+/// `node` and the folders it is in, the innermost first, as far as `root`.
+fn up(nodes: &[Node], node: u32, root: u32) -> impl Iterator<Item = u32> {
+    std::iter::successors(Some(node), |n| nodes.get(*n as usize).map(|n| n.parent))
+        .take_while(move |n| *n != NONE && *n != root)
+}
+
+/// The path of `node` below `root`.
+fn path_of(nodes: &[Node], names: &str, node: u32, root: u32) -> String {
+    let mut parts: Vec<&str> = up(nodes, node, root)
+        .map(|n| name_in(names, &nodes[n as usize]))
+        .collect();
+    parts.reverse();
+    parts.join("/")
+}
+
 /// The plan while the list is read. Folders are found by a hash with a key
 /// of its own, so no zip can make them all meet.
-#[derive(Default)]
+#[derive(Debug, Default)]
 struct Tree {
     nodes: Vec<Node>,
     names: String,
@@ -561,7 +627,7 @@ impl Tree {
             }
             at = node.next;
         }
-        let new = self.push(parent, name, first, What::Folder)?;
+        let new = self.push(parent, name, first, What::Folder { at: 0 })?;
         self.heads.insert(hash, new);
         self.needed = self.needed.saturating_add(BLOCK);
         Ok(new)
@@ -576,7 +642,7 @@ impl Tree {
             parent = self.folder(parent, name)?;
         }
         let node = match what {
-            What::Folder => self.folder(parent, last)?,
+            What::Folder { .. } => self.folder(parent, last)?,
             What::File(file) => {
                 self.files += 1;
                 self.size = self.size.saturating_add(file.size);
@@ -597,7 +663,8 @@ impl Tree {
         let mut top = (0..).zip(&self.nodes).filter(|(_, n)| n.parent == NONE);
         match (top.next(), top.next()) {
             (Some((i, n)), None)
-                if matches!(n.what, What::Folder) && !name_in(&self.names, n).starts_with('.') =>
+                if matches!(n.what, What::Folder { .. })
+                    && !name_in(&self.names, n).starts_with('.') =>
             {
                 i
             }
@@ -914,7 +981,7 @@ pub fn look<R: Read + Seek>(
             return Err(ZipError::TooDeep);
         }
         let what = if folder {
-            What::Folder
+            What::Folder { at: 0 }
         } else {
             let method = u16_at(&head, 10);
             if flags & (1 | 1 << 6 | 1 << 13) != 0 || method == 99 {
@@ -987,6 +1054,10 @@ pub trait Disk {
     /// computer's own; none for a day that isn't there.
     fn local_time(&self, t: LocalTime) -> Option<i64>;
 
+    /// The other way round: what this computer's clock showed at `unix`
+    /// seconds since 1970; none when that can't be said.
+    fn clock(&self, unix: i64) -> Option<LocalTime>;
+
     /// A new file, never one that is there, and never through a link.
     fn make_file(&self, at: &Path, mode: u32) -> io::Result<File> {
         OpenOptions::new()
@@ -1000,9 +1071,15 @@ pub trait Disk {
     fn make_folder(&self, at: &Path, mode: u32) -> io::Result<()> {
         DirBuilder::new().mode(mode).create(at)
     }
+
+    /// Takes away a file that didn't get whole. On a stick that was pulled
+    /// out this can't be done now; Files has a list of such things.
+    fn remove_file(&self, at: &Path) {
+        let _ = fs::remove_file(at);
+    }
 }
 
-/// A date and time as DOS wrote them.
+/// A date and time as DOS wrote them, on the clock of some place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime {
     pub year: u16,
@@ -1025,14 +1102,30 @@ impl LocalTime {
             second: bits(0, 5) * 2,
         }
     }
+
+    /// As DOS wrote it: two seconds at a time, and nothing before 1980.
+    fn dos(self) -> u32 {
+        let Some(year) = self.year.checked_sub(1980) else {
+            return FIRST_DAY;
+        };
+        u32::from(year.min(127)) << 25
+            | u32::from(self.month) << 21
+            | u32::from(self.day) << 16
+            | u32::from(self.hour) << 11
+            | u32::from(self.minute) << 5
+            | (u32::from(self.second) / 2)
+    }
 }
+
+/// 1 January 1980, where DOS begins.
+const FIRST_DAY: u32 = 1 << 21 | 1 << 16;
 
 /// How far a job is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Progress {
     /// Files that are whole.
     pub files: u32,
-    /// Bytes written, also of the file it is at.
+    /// Bytes of files taken out or put in, also of the file it is at.
     pub bytes: u64,
 }
 
@@ -1077,9 +1170,10 @@ pub fn extract<R: Read + Seek>(
         renamed: HashMap::new(),
         buffer: vec![0; FILE_BUFFER],
         watch: Watch {
-            size: plan.size,
             part,
-            keep_free: plan.keep_free(own_disk),
+            rest: plan.size,
+            // Half of what is kept free is for what the disk needs for itself.
+            keep: keep_free(plan.needed, own_disk) / 2,
             disk,
             tick,
             done: Progress::default(),
@@ -1095,28 +1189,29 @@ pub fn extract<R: Read + Seek>(
     done
 }
 
-/// Gives the whole folder `part` its name, or that name with a number when
-/// it is taken or `taken` says so. Where it is now.
+/// Gives what is whole in `part`, a folder or a file, its name, or that name
+/// with a number when it is taken or `taken` says so. Where it is now.
 pub fn finish(
     part: &Path,
     name: &str,
+    folder: bool,
     disk: &dyn Disk,
     taken: &dyn Fn(&str) -> bool,
 ) -> io::Result<PathBuf> {
-    let folder = part.parent().ok_or(io::ErrorKind::NotFound)?;
-    let (to, _) = Names::default().find(NONE, name, true, &mut |name| {
+    let beside = part.parent().ok_or(io::ErrorKind::NotFound)?;
+    let (to, _) = Names::default().find(NONE, name, folder, &mut |name| {
         if taken(name) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
-        let to = folder.join(name);
+        let to = beside.join(name);
         disk.rename(part, &to)?;
         Ok(to)
     })?;
     Ok(to)
 }
 
-/// The name of a job's folder until it is whole: hidden, taken by every disk,
-/// and never one a person has (`id` is random).
+/// The name of a job's folder or file until it is whole: hidden, taken by
+/// every disk, and never one a person has (`id` is random).
 pub fn part_name(name: &str, id: &str) -> String {
     format!(".{}.{id}{PART}", plain_name(name))
 }
@@ -1127,9 +1222,11 @@ pub const PART: &str = ".pikko-part";
 /// Says how far the job is, and hears when it has to stop: the person said
 /// so, or the room is gone.
 struct Watch<'a> {
-    size: u64,
     part: &'a Path,
-    keep_free: u64,
+    /// The bytes that are still to be written, as far as that is known.
+    rest: u64,
+    /// What has to stay free besides.
+    keep: u64,
     disk: &'a dyn Disk,
     tick: &'a mut dyn FnMut(Progress) -> bool,
     done: Progress,
@@ -1150,9 +1247,7 @@ impl Watch<'_> {
             return Ok(());
         }
         self.room_seen = now;
-        let rest = self.size.saturating_sub(now.bytes);
-        // Half of what is kept free is for what the disk needs for itself.
-        let least = rest.saturating_add(self.keep_free / 2);
+        let least = self.rest.saturating_add(self.keep);
         match self.disk.free(self.part) {
             Some(free) if free < least => Err(ZipError::Io(io::ErrorKind::StorageFull.into())),
             _ => Ok(()),
@@ -1184,7 +1279,7 @@ impl<R: Read + Seek> Job<'_, R> {
                 place = (node.parent, self.folder(node.parent));
             }
             match node.what {
-                What::Folder => {
+                What::Folder { .. } => {
                     let mode = folder_rights(node.mode);
                     let (disk, at) = (self.disk, &place.1);
                     let wanted = plan.name(i);
@@ -1204,7 +1299,7 @@ impl<R: Read + Seek> Job<'_, R> {
         }
         // Dates last: writing into a folder changes its own.
         for (i, node) in plan.nodes.iter().enumerate().rev() {
-            if matches!(node.what, What::Folder)
+            if matches!(node.what, What::Folder { .. })
                 && let Some(when) = self.moment(node.when)
                 && let Ok(folder) = File::open(self.folder(i as u32))
             {
@@ -1286,6 +1381,7 @@ impl<R: Read + Seek> Job<'_, R> {
             let bytes = &self.buffer[..n];
             crc.update(bytes);
             out.write_all(bytes).map_err(ZipError::Io)?;
+            self.watch.rest = self.watch.rest.saturating_sub(n as u64);
             self.watch.add(0, n as u64)?;
         }
         drop(from);
