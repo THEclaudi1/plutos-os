@@ -195,8 +195,15 @@ function Docs({ app }: { app: AppApi }) {
     // The editor is made once.
   }, []);
 
-  /** Runs one of the agent's verbs, but not on a document another is taking the place of. */
-  const onShown = async (run: () => VerbResult | Promise<VerbResult>): Promise<VerbResult> => (cur.current.opening > 0 ? refused(OPENING) : run());
+  /** The look at the file under way, which may end in showing its newer version. */
+  const looking = useRef<Promise<void> | null>(null);
+  /** Runs one of the agent's verbs, but not on a document another is taking
+   * the place of: it waits for a look at the file, though not for long (the
+   * helper stops listening after 2 seconds). */
+  const onShown = async (run: () => VerbResult | Promise<VerbResult>): Promise<VerbResult> => {
+    if (looking.current !== null) await Promise.race([looking.current, new Promise((ok) => setTimeout(ok, 1200))]);
+    return looking.current !== null || cur.current.opening > 0 ? refused(OPENING) : run();
+  };
   /** Asks the host for another document with `body` and shows it (see `show`). */
   const load = (body: Parameters<typeof appCall>[0]): Promise<boolean> =>
     locked(async () => show((await appCall(body)) as OpenReply));
@@ -532,10 +539,10 @@ function Docs({ app }: { app: AppApi }) {
 
   useEffect(() => {
     let off = false;
-    let looking = false;
     const look = async () => {
-      if (off || looking || document.hidden || cur.current.saving) return;
-      looking = true;
+      if (off || looking.current !== null || document.hidden || cur.current.saving) return;
+      let over = () => {};
+      looking.current = new Promise((ok) => (over = ok));
       try {
         const r = (await appCall({ call: "docs_look", args: { unsaved: cur.current.dirty } })) as OpenReply;
         if (r.state === "off") off = true;
@@ -554,7 +561,8 @@ function Docs({ app }: { app: AppApi }) {
       } catch (e) {
         report("docs_look", e);
       } finally {
-        looking = false;
+        looking.current = null;
+        over();
       }
     };
     const timer = window.setInterval(() => void look(), LOOK_MS);
