@@ -25,6 +25,7 @@ import { appCall, onHostEvent } from "../../lib/appbridge";
 import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import type { OfficeTemplate } from "../../gen/apps/OfficeTemplate";
 import { type AppApi, startApp } from "../_shell";
+import { focusWhenHere } from "../_shell/keyboard";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { documentsChanged, done, failed, OPENING, refused, startPap } from "../_shell/pap";
 import { word } from "../office/words";
@@ -225,7 +226,7 @@ function Docs({ app }: { app: AppApi }) {
       if (cur.current.shown === shown) stay();
       if (cur.current.focus && cur.current.opening === 0) {
         cur.current.focus = false;
-        viewRef.current?.focus();
+        focusWhenHere(viewRef.current);
       }
     }
   };

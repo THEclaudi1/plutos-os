@@ -53,6 +53,13 @@ const items = (page: Page) => page.locator('[data-part="bg-media"], [data-part="
 const more = (page: Page) => page.locator('[data-part="bg-more"]');
 const popover = (page: Page) => page.locator('[data-part="bg-popover"]');
 
+/** Makes the screen `width` wide and waits until the bar has measured itself there. */
+async function resizeTo(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 900 });
+  await page.waitForFunction((w) => innerWidth === w, width);
+  await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50)))));
+}
+
 test("items appear and disappear with the host's events", async ({ page }) => {
   await open(page);
   await expect(page.locator('[data-part="bg-items"]')).toHaveCount(0);
@@ -290,11 +297,11 @@ test("a narrower screen, or longer app menus, fit fewer", async ({ page }) => {
   await open(page, bg(MEDIA, many(5)));
   await expect(items(page)).toHaveCount(4);
   const before = await items(page).count();
-  await page.setViewportSize({ width: 520, height: 900 });
-  await expect.poll(() => items(page).count()).toBeLessThan(before);
+  await resizeTo(page, 520);
   const at520 = await items(page).count();
-  await page.setViewportSize({ width: 400, height: 900 });
-  await expect.poll(() => items(page).count()).toBeLessThanOrEqual(at520);
+  expect(at520).toBeLessThan(before);
+  await resizeTo(page, 400);
+  expect(await items(page).count()).toBeLessThanOrEqual(at520);
   // Whatever is not inline is in the list, so nothing is lost.
   const inline = await items(page).count();
   const label = await more(page).getAttribute("aria-label");
@@ -309,10 +316,23 @@ test("a narrower screen, or longer app menus, fit fewer", async ({ page }) => {
     label: `A long menu name ${i}`,
     items: [{ id: `i${i}`, label: "Item", shortcut: null, enabled: true, checked: null, separator: false }],
   }));
-  await page.setViewportSize({ width: 1000, height: 900 });
+  await resizeTo(page, 1000);
   const roomy = await items(page).count();
   await emit(page, { event: "app_menu", data: { app_id: "notes", groups } });
   await expect.poll(() => items(page).count()).toBeLessThan(roomy);
+});
+
+test("app menus that show up later get their room", async ({ page }) => {
+  await open(page, bg(MEDIA, many(5)));
+  // The bar has measured itself: only the menus can make it do so again.
+  await resizeTo(page, 1000);
+  await expect(items(page)).toHaveCount(4);
+  const groups = Array.from({ length: 12 }, (_, i) => ({
+    label: `A long menu name ${i}`,
+    items: [{ id: `i${i}`, label: "Item", shortcut: null, enabled: true, checked: null, separator: false }],
+  }));
+  await emit(page, { event: "app_menu", data: { app_id: "notes", groups } });
+  await expect.poll(() => items(page).count()).toBeLessThan(4);
 });
 
 test("an item that needs attention stays in the bar, and » says one does", async ({ page }) => {
