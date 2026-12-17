@@ -10,7 +10,9 @@ while it is the default, 61 is gone; $RIG_OUT/wpctl.gone.61 takes 61 away too.
 plays through them, at a level of their own (pw-dump 45 says which port
 plays). $RIG_OUT/wpctl.down stands for a sound system that isn't running:
 every call fails; $RIG_OUT/wpctl.stuck for one that refuses every change,
-or only the one it holds ("set-mute" or "set-volume").
+or only the one it holds ("set-mute" or "set-volume"). $RIG_OUT/wpctl.unread
+makes get-volume fail right after a change (set-volume or set-mute, also one
+that was refused), as when reading the level back is killed.
 
 - get-volume OUTPUT prints the volume set last (0.40 at first), with
   " [MUTED]" while muted;
@@ -81,10 +83,19 @@ def change(command):
         sys.exit(1)
 
 
+def just_changed():
+    """Whether the call before this one was a change: this one reads it back."""
+    with open(os.path.join(out, "wpctl.calls")) as f:
+        calls = f.read().splitlines()
+    return len(calls) > 1 and json.loads(calls[-2])[:1] in (["set-volume"], ["set-mute"])
+
+
 percent = len(args) in (3, 5) and args[0] == "set-volume" and args[3:] in ([], ["-l", "1.0"]) \
     and args[2].endswith("%") and args[2][:-1].isdigit()
 if len(args) == 2 and args[0] == "get-volume":
     volume, muted = files(args[1])
+    if os.path.exists(os.path.join(out, "wpctl.unread")) and just_changed():
+        sys.exit(1)
     print(f"Volume: {read(volume, '0.40')}" + (" [MUTED]" if os.path.exists(muted) else ""))
 elif len(args) == 3 and args[0] == "set-mute" and args[2] in ("toggle", "0", "1"):
     _, muted = files(args[1])

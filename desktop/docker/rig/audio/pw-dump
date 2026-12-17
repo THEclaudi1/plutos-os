@@ -8,8 +8,9 @@ list, to $RIG_OUT/pw-extra.json; they are added to the graph.
 card, with the microphone's port and the port that plays (the headphones'
 when $RIG_OUT/wpctl.route says "headphones", else the speakers'), all the
 ports it knows (more than a pipe holds at once), and an object whose serial
-is 45 too. Other arguments exit 2. Started through a link, it reads beside
-the link instead."""
+is 45 too. Other arguments exit 2. $RIG_OUT/pw-dump.fails makes every call
+fail, as when it can't reach the sound system. Started through a link, it
+reads beside the link instead."""
 import json
 import os
 import sys
@@ -18,6 +19,8 @@ out = os.environ.get("RIG_OUT", "")
 if os.path.islink(sys.argv[0]):
     out = os.path.dirname(os.path.abspath(sys.argv[0]))
 args = sys.argv[1:]
+if os.path.exists(os.path.join(out, "pw-dump.fails")):
+    sys.exit(1)
 
 if args == ["45"]:
     try:

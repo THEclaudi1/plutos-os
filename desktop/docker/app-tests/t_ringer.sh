@@ -7,8 +7,9 @@
 # heard when the sound is off, and the level is put back when it stops, when the
 # ringer is stopped, and after it was killed. A file it can't read is set aside
 # and said. When nothing can be saved, setting an alarm says so, and stopping
-# one still works. Stop and questions don't wait for a slow disk, and an alarm
-# that came due while the computer was asleep rings as soon as it wakes.
+# one still works. Stop, questions and the sound don't wait for a slow disk:
+# an alarm turns a muted sound up within a moment all the same. An alarm that
+# came due while the computer was asleep rings as soon as it wakes.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -241,6 +242,30 @@ slow 0
 for id in $(ringer State | json '" ".join(str(a["id"]) for a in v["alarms"])'); do
   tell DeleteAlarm "$id"
 done
+# The note of what the level was waits for the disk a second at most: an alarm turns a muted
+# sound up all the same, and Stop puts it back. (A timer never turns the sound up.)
+echo 0.40 >"$RIG_OUT/wpctl.volume"
+touch "$RIG_OUT/wpctl.muted"
+read -r HOUR MINUTE < <(date -d '+2 minutes' '+%-H %-M')
+SLOW="$(ringer SetAlarm "{\"hour\":$HOUR,\"minute\":$MINUTE}")"
+slow 5
+ahead 120
+BEGAN="$(date +%s%N)"
+# A look: it is due.
+tell SetMachine true true true
+rig_wait '[ "$(level)" = 0.50 ]' 4 || fail "$(level)" 0.50 "an alarm is heard while the disk is slow"
+TOOK=$((($(date +%s%N) - BEGAN) / 1000000))
+echo "ringer: turned up in $TOOK ms while the disk is slow"
+[ "$TOOK" -lt 2500 ] || fail "$TOOK ms" "under 2500 ms" "the sound waits for the disk a second at most"
+tell Answer "$(ring_id)" stop
+rig_wait '[ "$(level)" = "0.40 muted" ]' 3 || fail "$(level)" "0.40 muted" "Stop puts the level back while the disk is slow"
+slow 0
+ahead 0
+# Written once the disk answers again: the alarm that rang is off, and the note is gone.
+alarm_on() { json 'v["alarms"][0]["on"]' <"$DIR/clock.json"; }
+rig_wait '[ "$(alarm_on)" = False ] && [ ! -e "$DIR/sound.json" ] && [ ! -e "$DIR/sound.json.new" ]' 15 ||
+  fail "$(alarm_on) $(ls "$DIR")" "False clock.json" "then everything is written"
+tell DeleteAlarm "$SLOW"
 
 # ------------------------------------------------------------- waking up
 # Asleep for five minutes, as far as the clock on the wall can tell. An alarm that came due
