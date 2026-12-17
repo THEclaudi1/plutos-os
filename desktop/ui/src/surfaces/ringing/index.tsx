@@ -166,7 +166,8 @@ function Ringing() {
         {rings.length > 0 && `${rings.map(aloud).join(" ")} Press Super and P to answer.`}
       </p>
       <p class="sr-only" role="status">
-        {missed.length > 0 && `${missed.map((m) => m.text).join(" ")} Press Super and P, then Enter, to close this.`}
+        {missed.map((m) => m.text).join(" ")}
+        {missed.length > 0 && rings.length === 0 && " Press Super and P, then Enter, to close this."}
       </p>
     </>
   );
