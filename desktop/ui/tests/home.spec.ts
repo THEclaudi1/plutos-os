@@ -191,7 +191,8 @@ test("an ask goes to the assistant and files come back as cards that open", asyn
   await clearCalls(page);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect.poll(async () => (await calls(page)).map((c) => c.call)).toContain("home_side_panel");
-  expect(await calls(page)).toEqual([
+  // The thread is saved a moment after it changed, which may be now.
+  expect((await calls(page)).filter((c) => c.call !== "home_thread_save")).toEqual([
     { call: "home_open_file", args: { token: "f7", with: "default" } },
     { call: "home_side_panel", args: { on: true } },
   ]);
