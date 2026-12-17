@@ -401,6 +401,12 @@ impl UndoStack {
     pub fn pop(&mut self) -> Option<UndoStep> {
         self.steps.pop_front()
     }
+    /// Takes the newest step that is `s` off, wherever it is.
+    pub fn remove(&mut self, s: &UndoStep) {
+        if let Some(at) = self.steps.iter().position(|step| step == s) {
+            self.steps.remove(at);
+        }
+    }
     pub fn len(&self) -> usize {
         self.steps.len()
     }

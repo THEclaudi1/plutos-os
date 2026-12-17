@@ -233,6 +233,23 @@ fn undo_stack_caps_at_20() {
 }
 
 #[test]
+fn one_step_can_be_taken_out_of_the_middle() {
+    let step = |n: u32| UndoStep::RemoveEmptyFolder {
+        path: PathBuf::from(format!("/h/{n}")),
+    };
+    let mut s = UndoStack::default();
+    for n in [1, 2, 3, 2] {
+        s.push(step(n));
+    }
+    s.remove(&step(9));
+    assert_eq!(s.len(), 4);
+    // The newest one that is the same, and only that.
+    s.remove(&step(2));
+    let left: Vec<_> = std::iter::from_fn(|| s.pop()).collect();
+    assert_eq!(left, [step(3), step(2), step(1)]);
+}
+
+#[test]
 fn kind_of_extensions_and_override() {
     assert_eq!(kind_of("a.pdf", None), Kind::Pdf);
     assert_eq!(kind_of("A.DOCX", None), Kind::Document);
