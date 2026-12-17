@@ -14,6 +14,7 @@ import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
 import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import { type AppApi, startApp } from "../_shell";
+import { focusWhenHere } from "../_shell/keyboard";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
 import { documentsChanged, done, failed, OPENING, refused, startPap, UndoTokens } from "../_shell/pap";
 import { word } from "../office/words";
@@ -277,7 +278,7 @@ function Sheets({ app }: { app: AppApi }) {
     view.current = { ...view.current };
     void fetchBlocks(view.current);
     if (panel === "charts") void refreshCharts(0);
-    gridRef.current?.focus();
+    focusWhenHere(gridRef.current);
     return true;
   };
 

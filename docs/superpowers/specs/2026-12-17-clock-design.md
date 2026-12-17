@@ -175,7 +175,7 @@ Where the ringing lives:
 2. **Clock,** with the line to type in and the city list.
 3. **The assistant,** and asking on the lock screen.
 
-Each is merged on its own once CI is green. Two fixes found on the way go in before them: [#87](https://github.com/plutos-operating-system/plutos-os/pull/87), merged, and [#89](https://github.com/plutos-operating-system/plutos-os/pull/89), which brings the sleep times in Settings to life on installed computers.
+Each is merged on its own once CI is green. Two fixes found on the way are merged already: [#87](https://github.com/plutos-operating-system/plutos-os/pull/87), and [#89](https://github.com/plutos-operating-system/plutos-os/pull/89), which brings the sleep times in Settings to life on installed computers.
 
 ## Testing
 

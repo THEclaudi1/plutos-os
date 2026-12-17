@@ -53,7 +53,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Free disk space
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           echo "--- df before"
           df -h /
@@ -62,13 +62,13 @@ jobs:
           echo "--- df after"
           df -h /
       - name: Allow unprivileged user namespaces (WebKit's bubblewrap sandbox)
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           # Ubuntu 24.04 runners restrict unprivileged user namespaces through AppArmor,
           # which stops WebKit's bwrap sandbox ("bwrap: Failed to make / slave").
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
       - name: Enable KVM
-        if: runner.environment == 'github-hosted'
+        if: runner.environment == 'github-hosted' && runner.os == 'Linux'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules

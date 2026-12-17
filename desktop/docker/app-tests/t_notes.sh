@@ -93,7 +93,8 @@ PY
 empty_notes() {
   bodies | grep -c '^$' || true
 }
-# Finished drafts only: one still being written (.<id>.json.<n>.tmp) is lost when Notes is killed.
+# Only finished drafts: a draft is written to a hidden .tmp file first, and a
+# kill before its rename rightly brings back the draft before it.
 draft_has() { grep -rqF --include='*.json' -- "$1" "$DRAFTS" 2>/dev/null; }
 note_has() { bodies | grep -qF -- "$1"; }
 note_count() { find "$NOTES" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l; }

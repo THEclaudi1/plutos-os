@@ -33,7 +33,7 @@ async function mount(page: Page, kind: "document" | "spreadsheet" | "presentatio
   );
   await mountApp(page, "office", { replies: { ...replies, ...extra } });
   await expect.poll(async () => (await appCalls(page)).some((c) => c.call === "office_dirty")).toBe(true);
-  await page.getByRole("button", { name: `New ${kind}` }).click();
+  await page.getByRole("button", { name: `New ${kind}`, exact: true }).click();
 }
 
 type Held = Window & { __letGo?: () => void };

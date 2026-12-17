@@ -7,7 +7,7 @@ import type { Event } from "../src/gen/Event";
 import type { MissedView } from "../src/gen/MissedView";
 import type { Rect } from "../src/gen/Rect";
 import type { RingView } from "../src/gen/RingView";
-import { calls, emit, mount, rawCalls } from "./harness";
+import { calls, emit, mount, rawCalls, stopClock } from "./harness";
 
 const ringing = (rings: RingView[], missed: MissedView[] = []): Event => ({
   event: "ringing",
@@ -137,7 +137,7 @@ test("what was missed stays until OK, which takes away what it showed", async ({
 
 test("a click meant for what was there before doesn't stop an alarm", async ({ page }) => {
   await mount(page, "ringing");
-  await page.clock.install();
+  await stopClock(page);
   await emit(page, ringing([RICE]));
   // Forced: Playwright itself waits for a button that isn't ready.
   const press = () => rows(page).nth(0).getByRole("button", { name: "Stop" }).click({ force: true });
@@ -145,12 +145,13 @@ test("a click meant for what was there before doesn't stop an alarm", async ({ p
   await page.clock.runFor(590);
   await press();
   expect(await answers(page)).toEqual([]);
-  await page.clock.runFor(20);
+  await page.clock.runFor(60);
+  await armed(page);
   // An alarm comes and takes the first row, under the pointer.
   await emit(page, ringing([BANK, RICE]));
   await press();
   expect(await answers(page)).toEqual([]);
-  await page.clock.runFor(610);
+  await page.clock.runFor(650);
   await press();
   expect(await answers(page)).toEqual([{ call: "ringer_answer", args: { id: 3, answer: "stop" } }]);
 });
