@@ -168,6 +168,9 @@ test("From a template: each one opens a new untitled file in the right editor", 
       .poll(async () => (await appCalls(page)).filter((c) => c.call === call && JSON.stringify((c as { args?: unknown }).args) === JSON.stringify({ template: id })).length)
       .toBe(1);
   }
+  // The last one's editor is ready (its text is locked until then).
+  const last = page.locator('iframe[title^="Document"]').last().contentFrame();
+  await expect(last.locator(".ProseMirror")).toHaveAttribute("contenteditable", "true");
   // None of them is the blank new file, and none was already saved: no token.
   const calls = await appCalls(page);
   expect(calls.filter((c) => c.call === "docs_new" || c.call === "sheets_new" || c.call === "slides_new")).toEqual([]);
