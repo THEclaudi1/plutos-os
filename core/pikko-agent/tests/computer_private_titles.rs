@@ -133,3 +133,20 @@ fn the_english_words_hide_as_before() {
         assert!(ns.hides(&window(title)), "{title}");
     }
 }
+
+#[test]
+fn accents_written_apart_and_words_joined_to_the_brand_still_hide() {
+    let ns = NeverShow::default();
+    for title in [
+        // "é" as "e" and a combining accent (NFD), as some apps write it.
+        "Recettes \u{2014} Navigation prive\u{301}e de Mozilla Firefox",
+        "Rece\u{301}pty \u{2014} Duye\u{323}\u{302}t web rie\u{302}ng tu\u{31b}",
+        // A Chinese or Japanese tail written straight after the brand.
+        "Example \u{2014} Mozilla Firefox\u{9690}\u{79c1}\u{6d4f}\u{89c8}",
+        "Example \u{2014} Mozilla Firefox\u{30d7}\u{30e9}\u{30a4}\u{30d9}\u{30fc}\u{30c8}\u{30d6}\u{30e9}\u{30a6}\u{30b8}\u{30f3}\u{30b0}",
+    ] {
+        assert!(ns.hides(&window(title)), "{title}");
+    }
+    // A Latin word joined to the words still isn't them.
+    assert!(!ns.hides(&window("Example - Unternavigation privée")));
+}

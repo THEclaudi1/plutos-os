@@ -1,5 +1,13 @@
-//! Written by tools/private-titles.py from the browsers' own translations
-//! (Firefox, Chromium, Brave, Opera, Safari). Don't edit by hand.
+//! Written by tools/private-titles.py from the browsers' own translations.
+//! Don't edit by hand. Sources:
+//! - brave 1a9411a36414c03d24809fe53804411b98af2c79 (81 languages)
+//! - chromium d441198a640cee44224d1b7979f61715899cf3e6 (81 languages)
+//! - firefox 412690f1368e37f70af57eecabb93497167eb9ba (87 languages)
+//! - firefox 4565049cdc6cd33c5d110ab9de8f43326217eb5c (81 languages)
+//! - firefox 516c7d88b23603c627933ff817d02b716846ff0c (81 languages)
+//! - firefox 735a48fb3bd49dcfe8fbf741b13183d6afb2937b (88 languages)
+//! - opera 142.0.6098.45 (43 languages)
+//! - safari 27.2 (22625.2.8.11.9) (44 languages)
 
 /// How a private window's title ends.
 #[rustfmt::skip]
@@ -93,14 +101,14 @@ pub(super) const TAILS: &[&str] = &[
     "(ਪ੍ਰਾਈਵੇਟ)",
     "(ખાનગી)",
     "(છૂપી)",
-    "(ଇନ୍‌କଗ୍ନିଟୋ)",
+    "(ଇନ୍\u{200c}କଗ୍ନିଟୋ)",
     "(தனிப்பட்ட)",
     "(மறைநிலை)",
     "(అజ్ఞాతంగా)",
     "(ప్రైవేట్)",
     "(ಅದೃಶ್ಯ)",
     "(ಖಾಸಗಿ)",
-    "(ആള്‍മാറാട്ടം)",
+    "(ആള്\u{200d}മാറാട്ടം)",
     "(පෞද්ගලික)",
     "(ส่วนตัว)",
     "(โหมดไม่ระบุตัวตน)",
@@ -203,12 +211,11 @@ pub(super) const TAILS: &[&str] = &[
     "نجی براؤزنگ",
     "گشتن سیخومی",
     "गोपनीय ब्राउज़िंग",
-    "गोपनीय ब्राउज़िंग",
     "निजी ब्राउजिङ",
     "प्राइवेट ब्रॉउजिंग",
     "প্রাইভেট ব্রাউজিং",
     "ব্যক্তিগত ব্রাউজিং",
-    "ਪ੍ਰਾਈਵੇਟ ਬਰਾਊਜ਼ਿੰਗ",
+    "ਪ੍ਰਾਈਵੇਟ ਬਰਾਊਜ਼ਿੰਗ",
     "అంతరంగిక విహరణ",
     "అంతరంగిక విహారణ",
     "ఆంతరంగిక విహారణ",
@@ -276,13 +283,26 @@ pub(super) const HEADS: &[&str] = &[
     "тамошобинии хусусии «",
     "גלישה פרטית של ",
     "مرور خصوصی ",
-    "مرور خصوصی ‍",
     "การเรียกดูแบบส่วนตัวของ ",
     "การเรียกดูแบบส่วนตัวใน ",
+];
+
+/// What comes just before a profile's name, then the browser's.
+#[rustfmt::skip]
+pub(super) const BEFORE_PROFILE: &[&str] = &[
+    "مرور خصوصی \u{200d}",
 ];
 
 /// How a private window's title starts, before the page's title.
 #[rustfmt::skip]
 pub(super) const OPENINGS: &[&str] = &[
+    "brabhsadh prìobhaideach ",
+    "kaka yu'u jii ",
+    "navegación privada con ",
+    "nánuku jii ",
+    "priwatny modus ",
+    "тамошобинии хусусии ",
+    "مرور خصوصی ",
+    "مرور خصوصی \u{200d}",
     "ท่องเว็บแบบส่วนตัวเรื่อง",
 ];
