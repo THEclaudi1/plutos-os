@@ -1,6 +1,6 @@
 # Files: open and make zip files: design
 
-Status: approved by the founder on 17 December 2026 (zip files as drawn). Nothing is built yet. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
+Status: approved by the founder on 17 December 2026 (zip files as drawn). Looking inside a zip and extracting it are built; making one comes next. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
 Drawings: [click a zip](2026-12-17-files-zip/zip-look.png), [double-click it](2026-12-17-files-zip/zip-extracting.png), [done](2026-12-17-files-zip/zip-done.png).
 
 ## Why
