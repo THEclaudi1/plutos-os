@@ -93,7 +93,8 @@ PY
 empty_notes() {
   bodies | grep -c '^$' || true
 }
-draft_has() { grep -rqF -- "$1" "$DRAFTS" 2>/dev/null; }
+# Finished drafts only: one still being written (.<id>.json.<n>.tmp) is lost when Notes is killed.
+draft_has() { grep -rqF --include='*.json' -- "$1" "$DRAFTS" 2>/dev/null; }
 note_has() { bodies | grep -qF -- "$1"; }
 note_count() { find "$NOTES" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l; }
 # A new note (Ctrl+N), asked until its file is there: the first key can be
