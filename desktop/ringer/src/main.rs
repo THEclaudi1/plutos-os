@@ -45,9 +45,8 @@ fn main() -> ExitCode {
         }
     };
     look_after_sleep(wake);
-    // Dropped at the end, which stops the chime and puts the sound level back.
     let sound = Sound::start(tools(), dir, desk.boot());
-    loop {
+    let code = loop {
         let look = desk.look();
         sound.want(look.want);
         if look.changed
@@ -55,12 +54,19 @@ fn main() -> ExitCode {
         {
             // Nobody could stop what rings. Starting again finds a new bus, if there is one.
             eprintln!("pikko-ringer: the session bus is gone: {e}");
-            return ExitCode::FAILURE;
+            break ExitCode::FAILURE;
         }
-        if woken.recv_timeout(look.wait) == Ok(Wake::Quit) {
-            return ExitCode::SUCCESS;
+        desk.save();
+        // The next look is enough for everyone who has asked for one until then.
+        let first = woken.recv_timeout(look.wait).into_iter();
+        if first.chain(woken.try_iter()).any(|w| w == Wake::Quit) {
+            break ExitCode::SUCCESS;
         }
-    }
+    };
+    // This stops the chime and puts the sound level back.
+    drop(sound);
+    desk.save_and_wait();
+    code
 }
 
 fn tools() -> Tools {
