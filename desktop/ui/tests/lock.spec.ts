@@ -4,7 +4,7 @@ import type { Event } from "../src/gen/Event";
 import type { LockAuthState } from "../src/gen/LockAuthState";
 import type { MissedView } from "../src/gen/MissedView";
 import type { RingView } from "../src/gen/RingView";
-import { calls, clearCalls, emit, mount } from "./harness";
+import { calls, clearCalls, emit, mount, stopClock } from "./harness";
 
 const UPDATES = "3 updates installed. Nothing needs a restart.";
 const AFTER_UNLOCK = "I can do that after you unlock.";
@@ -370,20 +370,20 @@ test("the keyboard is never left with something that went", async ({ page }) => 
 
 test("two at once: one after the other, and a press meant for the first doesn't stop the second", async ({ page }) => {
   await mount(page, "lock", [view()]);
-  await page.clock.install();
+  await stopClock(page);
   await emit(page, ringing([ALARM, TIMER]));
   await expect(button(page, "Stop")).toHaveCount(1);
   // Forced: Playwright itself waits for a button that isn't ready.
   const press = () => button(page, "Stop").click({ force: true });
   await press();
   expect(await answers(page)).toEqual([]);
-  await page.clock.runFor(610);
+  await page.clock.runFor(650);
   await press();
   await emit(page, ringing([TIMER]));
   await expect(part(page, "date")).toHaveText("10 minute timer");
   await press();
   expect(await answers(page)).toEqual([{ call: "ringer_answer", args: { id: 3, answer: "stop" } }]);
-  await page.clock.runFor(610);
+  await page.clock.runFor(650);
   await press();
   expect((await answers(page)).at(-1)).toEqual({ call: "ringer_answer", args: { id: 5, answer: "stop" } });
 });

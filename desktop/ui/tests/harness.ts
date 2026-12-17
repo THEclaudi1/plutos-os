@@ -143,6 +143,14 @@ export async function emit(page: Page, ...events: Event[]) {
   }, events);
 }
 
+/** From now on the page's timers move only with `page.clock.runFor`, however slow the computer is.
+ * An effect waits for a frame first, which is up to 20 ms of that time. */
+export async function stopClock(page: Page) {
+  await page.clock.install({ time: 0 });
+  // An hour on: the clock runs until then, and can't be put back.
+  await page.clock.pauseAt(3_600_000);
+}
+
 /** Every call the page made so far (bodies, in order). */
 export function rawCalls(page: Page) {
   return page.evaluate(() => [...window.__mockBridge!.calls]);
