@@ -12,8 +12,9 @@ use crate::wl::WlCommand;
 
 pub const SORT_FAILED_NOTE: &str = "I couldn't sort just now, so I grouped by app.";
 /// Titles come cut already (`nevershow::sort_title`), their end kept: it
-/// says whether a window is private, which agentd checks.
-const TITLE_MAX: usize = 200;
+/// says whether a window is private, which agentd checks. This never cuts
+/// them again.
+const TITLE_MAX: usize = pikko_shell_core::nevershow::SORT_TITLE_MAX;
 const LOCAL_MODEL: &str = "local_model";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -95,3 +95,45 @@ fn kept_back_windows_go_to_other() {
         vec![g("Work", &[1])]
     );
 }
+
+#[test]
+fn the_end_of_a_long_title_reaches_agentd_in_every_script() {
+    use pikko_shell_core::nevershow::{SORT_TITLE_MAX, sort_title};
+    use pikko_syscore::text::clean_label;
+    // Firefox's private-window words, after long page titles whose
+    // characters each take several code points.
+    for (page, tail) in [
+        ("हिन्दी समाचार ".repeat(30), "Mozilla Firefox निजी ब्राउज़िंग"),
+        (
+            "বাংলা খবর আজকের ".repeat(30),
+            "Mozilla Firefox ব্যক্তিগত ব্রাউজিং",
+        ),
+        ("ข่าววันนี้ ".repeat(40), "การเรียกดูแบบส่วนตัวใน Mozilla Firefox"),
+        // Accents written apart (NFD).
+        (
+            "Re\u{301}sume\u{301} de\u{301}taille\u{301} ".repeat(20),
+            "Navigation prive\u{301}e de Mozilla Firefox",
+        ),
+        // Emoji made of several code points.
+        ("👨‍👩‍👧‍👦🏳️‍🌈👍🏽 ".repeat(40), "Navigation privée de Mozilla Firefox"),
+    ] {
+        let title = format!("{page} — {tail}");
+        // What the shell sends: sort_title, then the overview's own cut.
+        let sent = clean_label(&sort_title(&title), SORT_TITLE_MAX);
+        assert!(sent.ends_with(tail), "{tail}: {sent}");
+        assert!(sent.chars().count() <= SORT_TITLE_MAX);
+    }
+}
+
+#[test]
+fn a_window_without_its_record_sends_nothing() {
+    let windows = [top(1, "org.gnome.Nautilus", "Downloads")];
+    let gone = Toplevel {
+        id: 9,
+        ..top(9, "firefox", "")
+    };
+    let views = [view(&windows[0], "Files"), view(&gone, "Firefox")];
+    let (sent, kept) = sort_briefs(&windows, &views, &NeverShow::from_read(Ok(String::new())));
+    assert_eq!(sent.iter().map(|b| b.id).collect::<Vec<_>>(), vec![1]);
+    assert_eq!(kept, vec![9]);
+}

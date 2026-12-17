@@ -177,37 +177,61 @@ pub fn sort_briefs(
     let mut kept = Vec::new();
     for v in views {
         let id = u64::from(v.id);
-        let window = windows.iter().find(|w| w.id == v.id);
-        let app_id = window.map(|w| w.app_id.as_str());
-        if list.hides_app(app_id, &v.app) {
+        // A window whose record is gone sends nothing: its whole title
+        // isn't known.
+        let Some(window) = windows.iter().find(|w| w.id == v.id) else {
+            kept.push(id);
+            continue;
+        };
+        if list.hides_app(Some(&window.app_id), &v.app) {
             kept.push(id);
             continue;
         }
         sent.push(WindowBrief {
             id,
             app: v.app.clone(),
-            title: window.map_or_else(|| v.title.clone(), |w| sort_title(&w.title)),
+            title: sort_title(&window.title),
         });
     }
     (sent, kept)
 }
 
-/// Graphemes of a long title's start and end that [`sort_title`] keeps.
+/// The longest title the overview sends agentd (`services/overview.rs`).
+pub const SORT_TITLE_MAX: usize = 200;
+
+/// Characters (code points, as [`SORT_TITLE_MAX`] counts them) of a long
+/// title's start and end that [`sort_title`] keeps: with the "…" between
+/// them, under [`SORT_TITLE_MAX`], so nothing cuts the end afterwards.
 const SORT_TITLE_HEAD: usize = 60;
 const SORT_TITLE_TAIL: usize = 120;
 
+/// The first graphemes of `graphemes` that fit in `room` characters.
+fn fitting<'a>(graphemes: impl Iterator<Item = &'a str>, room: usize) -> Vec<&'a str> {
+    let mut used = 0;
+    let mut kept = Vec::new();
+    for g in graphemes {
+        used += g.chars().count();
+        if used > room {
+            break;
+        }
+        kept.push(g);
+    }
+    kept
+}
+
 /// A title made plain, its start and end kept and its middle cut ("…") when
-/// it is long.
+/// it is long. Whole graphemes are kept, counted in characters, so a title
+/// in Hindi, Thai, with accents written apart or with emoji keeps its end.
 pub fn sort_title(title: &str) -> String {
     use unicode_segmentation::UnicodeSegmentation;
     let plain = plain_text(title, usize::MAX);
-    let g: Vec<&str> = plain.graphemes(true).collect();
-    if g.len() <= SORT_TITLE_HEAD + SORT_TITLE_TAIL + 1 {
+    if plain.chars().count() <= SORT_TITLE_HEAD + SORT_TITLE_TAIL + 1 {
         return plain;
     }
-    let head = g[..SORT_TITLE_HEAD].concat();
-    let tail = g[g.len() - SORT_TITLE_TAIL..].concat();
-    format!("{}…{}", head.trim_end(), tail)
+    let head = fitting(plain.graphemes(true), SORT_TITLE_HEAD).concat();
+    let mut tail = fitting(plain.graphemes(true).rev(), SORT_TITLE_TAIL);
+    tail.reverse();
+    format!("{}…{}", head.trim_end(), tail.concat())
 }
 
 /// `groups` with the kept-back windows `kept` at the end of "Other" (made
