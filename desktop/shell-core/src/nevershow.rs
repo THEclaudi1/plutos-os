@@ -16,9 +16,11 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use pikko_bridge::DockApp;
+use pikko_bridge::{DockApp, WindowView};
+use pikko_ipc::{WindowBrief, WindowGroup};
 use serde::Deserialize;
 
+use crate::menubar::plain_text;
 use crate::toplevel::Toplevel;
 
 /// The built-in never-show apps, by id.
@@ -158,6 +160,76 @@ pub fn never_show_names<'a>(
         }
     }
     out
+}
+
+/// What the overview may ask agentd to sort: a brief for each window in
+/// `views` (the overview's list) whose app is not on `list`, and the ids of
+/// those kept back. A brief's title is the window's whole title, cleaned,
+/// with its middle cut when long ([`sort_title`]): agentd judges it again
+/// with its own never-show rules (private windows by their titles), and
+/// browsers say a window is private at the end of its title.
+pub fn sort_briefs(
+    windows: &[Toplevel],
+    views: &[WindowView],
+    list: &NeverShow,
+) -> (Vec<WindowBrief>, Vec<u64>) {
+    let mut sent = Vec::new();
+    let mut kept = Vec::new();
+    for v in views {
+        let id = u64::from(v.id);
+        let window = windows.iter().find(|w| w.id == v.id);
+        let app_id = window.map(|w| w.app_id.as_str());
+        if list.hides_app(app_id, &v.app) {
+            kept.push(id);
+            continue;
+        }
+        sent.push(WindowBrief {
+            id,
+            app: v.app.clone(),
+            title: window.map_or_else(|| v.title.clone(), |w| sort_title(&w.title)),
+        });
+    }
+    (sent, kept)
+}
+
+/// Graphemes of a long title's start and end that [`sort_title`] keeps.
+const SORT_TITLE_HEAD: usize = 60;
+const SORT_TITLE_TAIL: usize = 120;
+
+/// A title made plain, its start and end kept and its middle cut ("…") when
+/// it is long.
+pub fn sort_title(title: &str) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let plain = plain_text(title, usize::MAX);
+    let g: Vec<&str> = plain.graphemes(true).collect();
+    if g.len() <= SORT_TITLE_HEAD + SORT_TITLE_TAIL + 1 {
+        return plain;
+    }
+    let head = g[..SORT_TITLE_HEAD].concat();
+    let tail = g[g.len() - SORT_TITLE_TAIL..].concat();
+    format!("{}…{}", head.trim_end(), tail)
+}
+
+/// `groups` with the kept-back windows `kept` at the end of "Other" (made
+/// if needed).
+pub fn kept_back_in_other(mut groups: Vec<WindowGroup>, kept: &[u64]) -> Vec<WindowGroup> {
+    if kept.is_empty() {
+        return groups;
+    }
+    match groups.iter_mut().find(|g| g.name == "Other") {
+        Some(other) => {
+            for id in kept {
+                if !other.ids.contains(id) {
+                    other.ids.push(*id);
+                }
+            }
+        }
+        None => groups.push(WindowGroup {
+            name: "Other".into(),
+            ids: kept.to_vec(),
+        }),
+    }
+    groups
 }
 
 /// `~/.config/pikko/never-show.toml`, read again whenever it changes.
