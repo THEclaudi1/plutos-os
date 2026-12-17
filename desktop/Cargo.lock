@@ -2558,6 +2558,7 @@ dependencies = [
  "pikko-keyring-prompter",
  "pikko-login",
  "pikko-polkit",
+ "pikko-ringer",
  "pikko-session",
  "pikko-shell-core",
  "pikko-signin-core",

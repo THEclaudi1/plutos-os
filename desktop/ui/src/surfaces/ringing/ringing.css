@@ -1,0 +1,140 @@
+/* What rings: a white card under the middle of the menu bar, in the clean look of the blue brand.
+   One blue button, the first Stop; everything else is quiet. */
+
+:root {
+  --focus-ring: 2px solid var(--brand);
+}
+
+body {
+  color: var(--ink);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.card {
+  width: 580px;
+  max-width: calc(100vw - 32px);
+  margin: 44px auto 0;
+  border-radius: 18px;
+  background: var(--page);
+  box-shadow: 0 24px 60px rgba(20, 35, 80, 0.2);
+}
+[data-hc] .card {
+  border: 2px solid var(--ink);
+}
+[data-motion="enter"] .card {
+  animation: var(--anim-rise-in);
+}
+[data-motion="exit"] .card {
+  animation: var(--anim-rise-out);
+}
+
+.card ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rings li,
+.missed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 18px 20px 18px 26px;
+}
+.rings li + li,
+.rings + .missed {
+  border-top: 1px solid var(--hairline);
+}
+
+/* As wide as the buttons leave it, and never so narrow that a name becomes a column of letters:
+   then the buttons go below. */
+.what {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin: 0;
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-headline);
+  letter-spacing: var(--ls-headline);
+  overflow-wrap: anywhere;
+}
+.time {
+  flex: none;
+  font-family: var(--font-ui-display);
+  font-size: var(--fs-display);
+  font-weight: 300;
+  line-height: var(--lh-display);
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+}
+/* Names under each other start at the same place. */
+.rings li:not(:only-child) .time {
+  min-width: 2.6em;
+}
+
+.missed ul {
+  flex: 1 1 200px;
+  display: grid;
+  gap: 8px;
+  font-weight: var(--fw-medium);
+}
+
+.btn {
+  min-height: 44px;
+  margin-left: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--quiet);
+  font-family: inherit;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semibold);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+.btn:hover {
+  background: var(--soft-fill);
+  color: var(--ink);
+}
+.btn.go,
+.btn.soft {
+  padding: 0 18px;
+}
+.btn.soft {
+  background: var(--soft-fill);
+  color: var(--ink);
+}
+.btn.soft:hover {
+  background: var(--hairline);
+}
+.btn.go,
+.btn.go:hover {
+  background: var(--brand);
+  color: var(--page);
+}
+[data-hc] .btn {
+  border: 1px solid var(--ink);
+}
+
+.error {
+  margin: 0;
+  padding: 0 26px 18px;
+}
+.error:empty {
+  display: none;
+}

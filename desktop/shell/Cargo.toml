@@ -21,6 +21,7 @@ pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-keyring-prompter = { path = "../keyring-prompter" }
 pikko-login = { path = "../login" }
 pikko-polkit = { path = "../polkit" }
+pikko-ringer = { path = "../ringer" }
 pikko-signin-core = { path = "../signin-core" }
 pikko-wl-protocols = { path = "../../core/pikko-wl-protocols" }
 pikko-session = { path = "../session" }

@@ -34,6 +34,7 @@ const TITLES = {
   shotbar: "Screenshot bar",
   osd: "Volume and brightness",
   overview: "Overview",
+  ringing: "Alarms and timers",
   testpage: "Plutos test page",
   wallpaper: "Wallpaper",
   // The apps' (dist/apps/<name>).

@@ -27,6 +27,17 @@
   --mist: #F4E6D2; /* = --heart-ice */
   --grey: #A8A2AF; /* neutral: "Thinking…", the hollow "Assistant off" ring */
 
+  /* The clean look of the blue brand, with the names and values of its design
+     (docs/superpowers/specs/2026-12-17-blue-brand-design.md). Only what rings
+     uses it so far. */
+  --page: #FFFFFF;
+  --quiet: #666D7C;
+  --soft-fill: #F5F6F8;
+  --hairline: #E8EAEF;
+  --brand: #1F4FC4;
+  --planet: #3D6BDB;
+  --planet-heart: #5F88EA;
+
   /* Fonts. Inter carries all the interface text. Ubuntu's fonts-inter ships
      Inter 4.1 as static cuts, not the variable file, so optical sizing is
      done by hand: "Inter" (the text cut) below 20px, "Inter Display" (drawn

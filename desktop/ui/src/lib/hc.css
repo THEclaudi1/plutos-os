@@ -19,6 +19,8 @@
   --soft: var(--mist);
   --line: var(--mist);
   --box: var(--ink);
+  --quiet: var(--ink);
+  --hairline: var(--ink);
 }
 
 [data-reduce-motion] *,

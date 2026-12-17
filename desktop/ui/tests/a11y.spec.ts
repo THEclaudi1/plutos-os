@@ -255,6 +255,25 @@ const FIXTURES: Fixture[] = [
     opts: { query: "?kind=toast" },
   },
   { name: "wallpaper picker", surface: "wallpaper", events: [WALLPAPER] },
+  {
+    name: "what rings",
+    surface: "ringing",
+    events: [
+      {
+        event: "ringing",
+        data: {
+          rings: [
+            { id: 1, kind: "alarm", time: "13:45", label: "Alarm", name: "Call the bank" },
+            { id: 2, kind: "timer", time: "13:44", label: "10 minute timer", name: null },
+          ],
+          missed: [{ id: 3, text: "You missed the 8:30 alarm." }],
+        },
+      },
+    ],
+    settle: async (page) => {
+      await expect(page.locator(".btn[aria-disabled]")).toHaveCount(0);
+    },
+  },
 ];
 
 async function open(page: Page, f: Fixture) {
