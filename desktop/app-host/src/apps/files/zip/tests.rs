@@ -1195,13 +1195,14 @@ fn a_new_name_never_replaces_anything() {
     };
     let [new, old, free] = ["new", "old", "free"].map(|n| desk.home.join(n));
     // Also on a disk that can't be told not to replace.
-    let slow = |from: &Path, to: &Path| {
-        let ((from, old), (to, new)) = (disk.around(from)?, disk.around(to)?);
-        take_name(&from, old, &to, new)
-    };
-    let quick = |from: &Path, to: &Path| disk.rename(from, to);
-    let ways: [&dyn Fn(&Path, &Path) -> io::Result<()>; 2] = [&quick, &slow];
-    for rename in ways {
+    for slow in [false, true] {
+        let rename = |from: &Path, to: &Path| {
+            if !slow {
+                return disk.rename(from, to);
+            }
+            let ((from, old), (to, new)) = (disk.around(from)?, disk.around(to)?);
+            take_name(&from, old, &to, new)
+        };
         fs::create_dir(&old).unwrap();
         fs::create_dir(&new).unwrap();
         let taken = rename(&new, &old).unwrap_err();
