@@ -15,7 +15,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
-use pikko_app_bridge::{AppCall, AppEnvelope, AppId, MAX_OFFICE_TABS, Reply, decode};
+use pikko_app_bridge::{AppCall, AppEnvelope, AppId, ClockEvent, MAX_OFFICE_TABS, Reply, decode};
 use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::pap::PapSurface;
 use pikko_web_host::pap_interim;
@@ -81,6 +81,12 @@ impl WindowHandle {
         self.window.upgrade().map(|w| w.upcast())
     }
 
+    /// Whether there is a page to tell something: not while the app is hidden,
+    /// nor after the window was closed.
+    pub fn has_page(&self) -> bool {
+        self.view.borrow().is_some()
+    }
+
     /// An event for the page (JSON text, see `view::emit_json`); nothing when
     /// the page is not loaded (the app is hidden).
     pub fn emit(&self, json: &str) {
@@ -127,6 +133,8 @@ pub struct Launch {
     /// Office: the kind of blank file to start (`pikko-app docs` and the
     /// other old words).
     pub new_kind: Option<Kind>,
+    /// `clock --alarm`: the alarm to show, ready to change.
+    pub alarm: Option<u32>,
 }
 
 /// Everything one `pikko-app` process shares.
@@ -228,6 +236,7 @@ impl AppEnv {
             state: RefCell::new(None),
             last_death: Cell::new(None),
             tokens: Rc::new(RefCell::new(tokens)),
+            alarm: Cell::new(launch.alarm),
             launch,
             events: self.events.clone(),
             shown: Cell::new(false),
@@ -392,9 +401,11 @@ pub struct AppWindow {
     pub launch: Launch,
     events: Rc<EventLog>,
     shown: Cell<bool>,
-    /// Office: the page is listening for events (its first `office_dirty`
-    /// since its view was made).
+    /// Office and Clock: the page is listening for events (its first
+    /// `office_dirty` or `clock_state` since its view was made).
     page_ready: Cell<bool>,
+    /// Clock: the alarm that was asked for, until the page hears of it.
+    alarm: Cell<Option<u32>>,
     /// Office: files asked for (a second launch) while the page could not hear
     /// them; its first `office_dirty` (it is listening) gets them.
     pending_open: RefCell<Vec<Value>>,
@@ -469,6 +480,18 @@ impl AppWindow {
                 .emit(&json!({"event": "office_open", "data": view}).to_string());
         } else {
             self.pending_open.borrow_mut().push(view);
+        }
+    }
+
+    /// Clock: an alarm was asked for (`--alarm`). The page hears it as the
+    /// `open_alarm` event; one that can't hear yet gets it with its
+    /// `app_ready`, or when it begins to listen.
+    pub fn open_alarm(&self, id: u32) {
+        if self.page_ready.get() && self.has_view() {
+            self.handle()
+                .emit(&json!(ClockEvent::OpenAlarm { id }).to_string());
+        } else {
+            self.alarm.set(Some(id));
         }
     }
 
@@ -741,6 +764,13 @@ pub async fn handle_message(
             if env.app == AppId::Settings {
                 reply["launch"] = json!({ "page": env.settings_page.get() });
             }
+            // Clock learns which alarm it was asked to show, once: a page that
+            // starts again doesn't open it anew. As above, it can't hear yet:
+            // its first `clock_state` says when it can.
+            if env.app == AppId::Clock {
+                reply["launch"] = json!({ "alarm": win.alarm.take() });
+                win.page_ready.set(false);
+            }
             Reply::ok(id, reply)
         }
         AppCall::AppSetTitle { title } => {
@@ -824,6 +854,14 @@ pub async fn handle_message(
             Reply::ok(id, Value::Null)
         }
         other => {
+            // Clock's page listens by now: what was asked for since its
+            // `app_ready` comes here.
+            if matches!(other, AppCall::ClockState) {
+                win.page_ready.set(true);
+                if let Some(alarm) = win.alarm.take() {
+                    win.open_alarm(alarm);
+                }
+            }
             // Office: every call has a tab or is Home's; a tab is held to the
             // one editor it first used, and has a session of its own.
             let mut session = win.id;

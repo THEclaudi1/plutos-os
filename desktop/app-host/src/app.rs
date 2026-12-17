@@ -214,6 +214,7 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
             detail: args.detail,
             made: args.made,
             new_kind: args.new_kind,
+            alarm: args.alarm,
         };
         // A person who asks for the app again wants to see it.
         env.set_hidden(false);
@@ -240,6 +241,13 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
             Some(win) if app_id == AppId::Settings => {
                 if let Some(page) = launch.page {
                     env.open_page(page);
+                }
+                win.window.present();
+            }
+            // So has Clock: a second launch shows the alarm asked for in it.
+            Some(win) if app_id == AppId::Clock => {
+                if let Some(alarm) = launch.alarm {
+                    win.open_alarm(alarm);
                 }
                 win.window.present();
             }

@@ -36,6 +36,7 @@ pikko-music-core = { path = "../apps/music-core" }
 pikko-office = { path = "../apps/office" }
 pikko-photos = { path = "../apps/photos" }
 pikko-photos-core = { path = "../apps/photos-core" }
+pikko-ringer = { path = "../ringer" }
 pikko-store = { path = "../apps/store" }
 pikko-ipc = { path = "../../core/pikko-ipc" }
 pikko-os-core = { path = "../../os/core" }
@@ -44,6 +45,7 @@ pikko-shell-core = { path = "../shell-core" }
 pikko-web-host = { path = "../web-host" }
 async-channel = "2"
 async-trait.workspace = true
+chrono.workspace = true
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 gio.workspace = true
 gtk4.workspace = true
