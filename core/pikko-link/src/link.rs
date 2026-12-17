@@ -21,6 +21,27 @@ use crate::noise::{self, Channel, PROTOCOL};
 use crate::questions::Questions;
 use crate::store::{Phone, Store, hex, random_bytes32, random_hex16, unhex16};
 
+/// Whether this computer sends notifications, as `hello` tells the phone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PushMode {
+    /// Through the push service at this address.
+    On(String),
+    /// The person turned them off (`link-push` holds `off`).
+    Off,
+    /// No push service is set up.
+    Unavailable,
+}
+
+impl PushMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            PushMode::On(_) => "on",
+            PushMode::Off => "off",
+            PushMode::Unavailable => "unavailable",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Where the relay is, `ws://host:port` or `wss://host`, no trailing slash.
@@ -36,6 +57,8 @@ pub struct Config {
     /// How long the person has to tap Allow once the phones have shaken hands.
     pub pair_allow_wait: Duration,
     pub pair_attempts: u32,
+    /// Notifications: told to every phone in `hello`.
+    pub push: PushMode,
 }
 
 impl Config {
@@ -50,6 +73,7 @@ impl Config {
             pair_valid: Duration::from_secs(5 * 60),
             pair_allow_wait: Duration::from_secs(2 * 60),
             pair_attempts: 5,
+            push: PushMode::Unavailable,
         }
     }
 }
@@ -286,6 +310,12 @@ impl Link {
 
     pub fn phones(&self) -> Vec<Phone> {
         self.inner.store.phones()
+    }
+
+    /// When this phone last said its app was in front, unless it has since
+    /// said it went to the back.
+    pub fn last_visible(&self, _id: &str) -> Option<Instant> {
+        None
     }
 
     pub fn set_level(&self, id: &str, level: Level) -> bool {
@@ -598,6 +628,7 @@ impl Link {
                 self.spawn_call(sess, &phone, id, req, out_tx, in_flight, false);
                 Flow::Continue
             }
+            Vetted::PushToken(_) | Vetted::Presence { .. } => Flow::Continue,
         }
     }
 

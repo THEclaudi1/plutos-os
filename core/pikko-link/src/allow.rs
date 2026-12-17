@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
+use crate::store::PushToken;
+
 /// The request types a phone may use, exactly. (`Ask`, `Do`, `Stop`, `Status`,
 /// `Pending`, `Approve`, `Decline`, `History`, `Subscribe`, `Snapshot`.)
 pub const ALLOWED: [&str; 10] = [
@@ -24,6 +26,17 @@ pub const ALLOWED: [&str; 10] = [
     "subscribe",
     "snapshot",
 ];
+
+/// Messages a phone sends about itself (protocol 3). The link keeps what they
+/// say; they never reach agentd, and any level may send them.
+pub const LINK_ONLY: [&str; 2] = ["push_token", "presence"];
+
+/// The longest push address kept. Apple's are 64 hex characters, Google's
+/// about 160; the push service refuses a request over 1 KB.
+pub const MAX_PUSH_TOKEN_CHARS: usize = 512;
+
+pub const BAD_PUSH_TOKEN: &str = "That notification address isn't one I can use.";
+pub const BAD_PRESENCE: &str = "That message doesn't say whether the app is in front.";
 
 /// The longest task a phone may send.
 pub const MAX_ASK_CHARS: usize = 4000;
@@ -68,6 +81,12 @@ pub enum Vetted {
     },
     /// Start sending events to this phone.
     Subscribe,
+    /// The phone's push address now (`None`: it has none, for instance the
+    /// person turned notifications off). Kept in its record, never sent on.
+    PushToken(Option<PushToken>),
+    /// The app came to the front (`true`) or went to the back. Kept in memory
+    /// only, to decide whether a push is needed.
+    Presence { visible: bool },
 }
 
 /// Why a request was turned away, in plain words for the phone.

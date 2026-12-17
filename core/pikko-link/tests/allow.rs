@@ -3,8 +3,10 @@
 
 use pikko_agent::ipc::{AiPref, Job, Request, SecretString, Tier, WindowBrief};
 use pikko_link::allow::{
-    ALLOWED, Level, NOT_AT_THIS_LEVEL, NOT_FOR_PHONES, Vetted, is_phone_request, vet,
+    ALLOWED, BAD_PRESENCE, BAD_PUSH_TOKEN, LINK_ONLY, Level, NOT_AT_THIS_LEVEL, NOT_FOR_PHONES,
+    Vetted, is_phone_request, vet,
 };
+use pikko_link::store::{PushPlatform, PushToken};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -201,7 +203,7 @@ proptest! {
     /// Any `type` text that is not one of the ten, exactly, is refused, with any other fields.
     #[test]
     fn any_other_type_text_is_refused(kind in ".{0,30}", extra in prop::collection::hash_map("[a-z_]{1,8}", json_value(), 0..5), level in prop::bool::ANY) {
-        prop_assume!(!ALLOWED.contains(&kind.as_str()));
+        prop_assume!(!ALLOWED.contains(&kind.as_str()) && !LINK_ONLY.contains(&kind.as_str()));
         let mut obj: serde_json::Map<String, Value> = extra.into_iter().collect();
         obj.insert("type".into(), Value::String(kind));
         let level = if level { Level::ViewAndApprove } else { Level::ViewOnly };
@@ -240,7 +242,7 @@ proptest! {
     /// Anything that is not an object with a text `type` is refused.
     #[test]
     fn non_requests_are_refused(v in json_value()) {
-        let has_allowed_type = v.get("type").and_then(Value::as_str).is_some_and(|t| ALLOWED.contains(&t));
+        let has_allowed_type = v.get("type").and_then(Value::as_str).is_some_and(|t| ALLOWED.contains(&t) || LINK_ONLY.contains(&t));
         prop_assume!(!has_allowed_type);
         prop_assert!(vet(Level::ViewAndApprove, &v).is_err());
     }
@@ -273,5 +275,95 @@ fn an_answer_without_a_signature_is_refused() {
             vet(l, &json!({"type": kind, "id": id, "sig": "x".repeat(200)})),
             Ok(Vetted::Answer { .. })
         ));
+    }
+}
+
+#[test]
+fn the_links_own_messages_are_these_two_and_never_reach_agentd() {
+    assert_eq!(LINK_ONLY, ["push_token", "presence"]);
+    for kind in LINK_ONLY {
+        assert!(!ALLOWED.contains(&kind));
+    }
+    for level in [Level::ViewOnly, Level::ViewAndApprove] {
+        assert_eq!(
+            vet(
+                level,
+                &json!({"type": "push_token", "platform": "apns", "token": "ab12"})
+            ),
+            Ok(Vetted::PushToken(Some(PushToken {
+                platform: PushPlatform::Apns,
+                token: "ab12".into()
+            })))
+        );
+        assert_eq!(
+            vet(
+                level,
+                &json!({"type": "push_token", "platform": "fcm", "token": "a:B-c_d.9"})
+            ),
+            Ok(Vetted::PushToken(Some(PushToken {
+                platform: PushPlatform::Fcm,
+                token: "a:B-c_d.9".into()
+            })))
+        );
+        assert_eq!(
+            vet(level, &json!({"type": "push_token", "token": null})),
+            Ok(Vetted::PushToken(None))
+        );
+        assert_eq!(
+            vet(level, &json!({"type": "presence", "visible": true})),
+            Ok(Vetted::Presence { visible: true })
+        );
+        assert_eq!(
+            vet(level, &json!({"type": "presence", "visible": false})),
+            Ok(Vetted::Presence { visible: false })
+        );
+    }
+}
+
+#[test]
+fn a_bad_push_token_or_presence_is_refused_in_plain_words() {
+    let l = Level::ViewAndApprove;
+    for req in [
+        json!({"type": "push_token"}),
+        json!({"type": "push_token", "platform": "apns"}),
+        json!({"type": "push_token", "platform": "apns", "token": ""}),
+        json!({"type": "push_token", "platform": "apns", "token": 7}),
+        json!({"type": "push_token", "platform": "APNS", "token": "ab"}),
+        json!({"type": "push_token", "platform": "web", "token": "ab"}),
+        json!({"type": "push_token", "token": "ab"}),
+        json!({"type": "push_token", "platform": "apns", "token": "a b"}),
+        json!({"type": "push_token", "platform": "apns", "token": "a/b"}),
+        json!({"type": "push_token", "platform": "apns", "token": "\u{e9}"}),
+        json!({"type": "push_token", "platform": "apns", "token": "x".repeat(513)}),
+    ] {
+        assert_eq!(vet(l, &req).unwrap_err().0, BAD_PUSH_TOKEN, "{req}");
+    }
+    assert!(
+        vet(
+            l,
+            &json!({"type": "push_token", "platform": "apns", "token": "x".repeat(512)})
+        )
+        .is_ok()
+    );
+    for req in [
+        json!({"type": "presence"}),
+        json!({"type": "presence", "visible": 1}),
+        json!({"type": "presence", "visible": "true"}),
+        json!({"type": "presence", "visible": null}),
+    ] {
+        assert_eq!(vet(l, &req).unwrap_err().0, BAD_PRESENCE, "{req}");
+    }
+    // Look-alikes of the two names are nothing at all.
+    for kind in ["Presence", "presence ", "push-token", "pushToken"] {
+        assert_eq!(
+            vet(
+                l,
+                &json!({"type": kind, "visible": true, "platform": "apns", "token": "ab"})
+            )
+            .unwrap_err()
+            .0,
+            NOT_FOR_PHONES,
+            "{kind}"
+        );
     }
 }
