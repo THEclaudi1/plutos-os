@@ -137,7 +137,9 @@ was="$(web_pid)"
 kill -KILL "$was"
 expect_password "the keyboard is back without a page"
 new_page() { local now; now="$(web_pid)"; [ -n "$now" ] && [ "$now" != "$was" ]; }
-rig_wait 'new_page && ground_is "$BLUE"' 20 || rig_assert_eq "page $(web_pid), $(rig_pixel ground 5 5)" "another than $was, $BLUE" "a new page shows what rings"
+# The window is blue by itself; the white button is the page's.
+rig_wait 'new_page && ground_is "$BLUE" && [ "$(rig_pixel ground 600 315)" = "#FFFFFF" ]' 20 ||
+  rig_assert_eq "page $(web_pid), $(rig_pixel ground 600 315)" "another than $was, #FFFFFF" "a new page shows what rings"
 sleep 1
 rig_key Tab
 rig_key Return
