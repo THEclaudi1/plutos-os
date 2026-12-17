@@ -165,3 +165,18 @@ fn a_ring_does_not_lock_a_computer_that_never_locks() {
         vec![IdleAction::ScreenOn]
     );
 }
+
+#[test]
+fn a_ring_waits_for_a_lock_made_by_hand_where_nothing_locks_by_itself() {
+    let mut m = IdleMachine::new(IdlePolicy {
+        lock_after_off: Duration::ZERO,
+        ..IdlePolicy::default()
+    });
+    let t = Instant::now();
+    m.step(IdleInput::Locked(true), t);
+    m.step(IdleInput::ScreenIdle, t + s(1));
+    assert_eq!(
+        m.step(IdleInput::Ring, t + s(600)),
+        vec![IdleAction::LockThenScreenOn]
+    );
+}
