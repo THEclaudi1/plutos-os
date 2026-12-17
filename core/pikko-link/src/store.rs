@@ -244,8 +244,22 @@ impl Store {
 
     /// Keeps (or, with `None`, forgets) a phone's push address. True if the
     /// phone is there.
-    pub fn set_push_token(&self, _id: &str, _push: Option<PushToken>) -> Result<bool, StoreError> {
-        Ok(false)
+    pub fn set_push_token(&self, id: &str, push: Option<PushToken>) -> Result<bool, StoreError> {
+        let changed = {
+            let mut s = self.lock();
+            match s.phones.iter_mut().find(|p| p.id == id) {
+                Some(p) if p.push == push => return Ok(true),
+                Some(p) => {
+                    p.push = push;
+                    true
+                }
+                None => false,
+            }
+        };
+        if changed {
+            self.save()?;
+        }
+        Ok(changed)
     }
 
     /// Removes one phone. True if it was there.

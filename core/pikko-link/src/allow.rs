@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::store::PushToken;
+use crate::store::{PushPlatform, PushToken};
 
 /// The request types a phone may use, exactly. (`Ask`, `Do`, `Stop`, `Status`,
 /// `Pending`, `Approve`, `Decline`, `History`, `Subscribe`, `Snapshot`.)
@@ -146,6 +146,17 @@ pub fn vet(level: Level, req: &Value) -> Result<Vetted, Refusal> {
         .and_then(|o| o.get("type"))
         .and_then(Value::as_str)
         .ok_or_else(|| Refusal::new(NOT_FOR_PHONES))?;
+    // The link's own messages: the same at every level, never sent on.
+    match kind {
+        "push_token" => return push_token(req),
+        "presence" => {
+            return match req.get("visible").and_then(Value::as_bool) {
+                Some(visible) => Ok(Vetted::Presence { visible }),
+                None => Err(Refusal::new(BAD_PRESENCE)),
+            };
+        }
+        _ => {}
+    }
     // Exact text only: no case folding, no trimming, no look-alike letters.
     if !ALLOWED.contains(&kind) {
         return Err(Refusal::new(NOT_FOR_PHONES));
@@ -183,6 +194,35 @@ pub fn vet(level: Level, req: &Value) -> Result<Vetted, Refusal> {
         },
         _ => return Err(Refusal::new(NOT_FOR_PHONES)),
     })
+}
+
+/// `{"type":"push_token","platform":"apns"|"fcm","token":"..."}`, or
+/// `"token": null` to forget it. The token is an opaque string from Apple or
+/// Google: only the characters theirs use, and not too long.
+fn push_token(req: &Value) -> Result<Vetted, Refusal> {
+    let bad = || Refusal::new(BAD_PUSH_TOKEN);
+    let token = match req.get("token") {
+        Some(Value::Null) => return Ok(Vetted::PushToken(None)),
+        Some(Value::String(t)) => t,
+        _ => return Err(bad()),
+    };
+    let platform = match req.get("platform").and_then(Value::as_str) {
+        Some("apns") => PushPlatform::Apns,
+        Some("fcm") => PushPlatform::Fcm,
+        _ => return Err(bad()),
+    };
+    let fits = !token.is_empty()
+        && token.len() <= MAX_PUSH_TOKEN_CHARS
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b':' | b'_' | b'-' | b'.'));
+    if !fits {
+        return Err(bad());
+    }
+    Ok(Vetted::PushToken(Some(PushToken {
+        platform,
+        token: token.clone(),
+    })))
 }
 
 /// True for the agentd request variants a phone's allow-list can ever
