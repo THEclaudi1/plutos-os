@@ -21,7 +21,7 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 # The heavy amd64 Docker jobs (desktop-ui, desktop-session, os-labwc and the
-# three package builds) run on the pikko-box runners, the project's own
+# three package builds), and the changes job they wait for, run on the pikko-box runners, the project's own
 # computers (tools/box-setup.sh), for a pull request from a branch of this
 # repository and for a push to main; GitHub's free plan runs only 20 jobs at
 # once. A pull request from a fork, the schedule and every other branch keep
@@ -34,15 +34,18 @@ concurrency:
 jobs:
   # Pull requests that change only documentation (docs/, marketing/, *.md)
   # skip every build and test below; the attribution check still runs. main's
-  # runs are builds of record and always run everything.
+  # runs are builds of record and always run everything. Every heavy job
+  # waits for this one, so it runs where they do: on pikko-box (it only reads
+  # git), not behind GitHub's queue.
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && fromJSON('["self-hosted", "pikko-box"]') || 'ubuntu-24.04' }}
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - id: diff
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
