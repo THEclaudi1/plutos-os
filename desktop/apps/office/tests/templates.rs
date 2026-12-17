@@ -338,8 +338,13 @@ fn the_budget_says_what_is_left() {
 
     // A line says how to read Difference: above zero is good, in and out.
     let tip = row_of(&wb, "Difference:");
-    let words: Vec<_> = (0..4).map(|c| e.shown(0, tip, c, NumFmt::General)).collect();
-    assert_eq!(words.join(" "), "Difference: above zero is good, in and out.");
+    let words: Vec<_> = (0..4)
+        .map(|c| e.shown(0, tip, c, NumFmt::General))
+        .collect();
+    assert_eq!(
+        words.join(" "),
+        "Difference: above zero is good, in and out."
+    );
 
     // As it opens: the plan is filled in, and nothing is spent yet.
     assert_eq!(e.value(0, total_in, planned), Value::Number(3200.0));
