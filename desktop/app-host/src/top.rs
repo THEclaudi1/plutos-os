@@ -76,9 +76,11 @@ const CLOSE: &str = "M7 7l10 10 M17 7L7 17";
 /// The edge is a shadow 1 px wide, not a border: it lies outside the window,
 /// so the window is as big for the compositor as for whoever reads its
 /// places, and the page starts at its left side. With it the corners are the
-/// canvas's 12 px. The big shadow stays, unseen, in a window that isn't
-/// active: the room for it is part of the surface, and changing that moves
-/// the window.
+/// canvas's 12 px. GTK paints a later shadow over an earlier one (CSS the
+/// other way round), so the edge comes last, to lie over the big shadow as
+/// the canvas's border does. The big shadow stays, unseen, in a window that
+/// isn't active: the room for it is part of the surface, and changing that
+/// moves the window.
 const STYLES: &str = "
 window.own-top {
   --ink: #12151C;
@@ -98,11 +100,11 @@ window.own-top.hc {
 }
 window.own-top.csd {
   border-radius: 11px;
-  box-shadow: 0 0 0 1px var(--edge), 0 28px 70px rgba(9, 20, 55, 0.34);
+  box-shadow: 0 28px 70px rgba(9, 20, 55, 0.34), 0 0 0 1px var(--edge);
   transition: none;
 }
 window.own-top.csd:backdrop {
-  box-shadow: 0 0 0 1px var(--edge), 0 12px 30px rgba(9, 20, 55, 0.2), 0 28px 70px transparent;
+  box-shadow: 0 28px 70px transparent, 0 12px 30px rgba(9, 20, 55, 0.2), 0 0 0 1px var(--edge);
   transition: none;
 }
 window.own-top.csd.tiled,

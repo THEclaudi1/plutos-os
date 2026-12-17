@@ -108,27 +108,45 @@ picture() {
 }
 
 # window NAME [EDGE]: a picture, and X Y W H of the window in it: what its
-# edge (1 px in the colour EDGE) goes round.
+# edge (1 px in the colour EDGE) goes round. Without an edge in the picture
+# that check fails, and the window's last place is kept for the next steps.
+X=0 Y=32 W=560 H=704
 window() {
+  local at
   picture "$1"
-  read -r X Y W H < <(
+  at="$(
     python3 - "$RIG_OUT/top-$1.png" "${2:-D9DEE8}" <<'PY'
 import sys
-from PIL import Image, ImageChops
+from PIL import Image
 
 BAR = 32  # the menu bar
+SHADOW = (9, 20, 55)
 im = Image.open(sys.argv[1]).convert("RGB")
+width, height = im.size
 edge = tuple(bytes.fromhex(sys.argv[2]))
-r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, edge)).split()
-off = ImageChops.lighter(ImageChops.lighter(r, g), b)
-box = off.point(lambda v: 0 if v else 255).crop((0, BAR, *im.size)).getbbox()
-if box:
-    print(box[0] + 1, box[1] + BAR + 1, box[2] - box[0] - 2, box[3] - box[1] - 2)
+# The edge's colour, or that with up to half of the shadow's over it, a few
+# levels either way: whichever GTK paints on top, the edge is found.
+looks = set()
+for k in range(129):
+    c = [round(e + (s - e) * k / 255) for e, s in zip(edge, SHADOW)]
+    looks.update((c[0] + i, c[1] + j, c[2] + n) for i in range(-2, 3) for j in range(-2, 3) for n in range(-2, 3))
+data = im.tobytes()
+xs, ys = [], []
+for y in range(BAR, height):
+    row = data[y * width * 3:(y + 1) * width * 3]
+    hits = [x for x in range(width) if (row[3 * x], row[3 * x + 1], row[3 * x + 2]) in looks]
+    if hits:
+        xs += [hits[0], hits[-1]]
+        ys.append(y)
+if ys:
+    print(min(xs) + 1, min(ys) + 1, max(xs) - min(xs) - 1, max(ys) - min(ys) - 1)
 PY
-  ) || {
+  )" || true
+  if [ -n "$at" ]; then
+    read -r X Y W H <<<"$at"
+  else
     is "no edge" "an edge" "$1: the window has an edge"
-    X=0 Y=32 W=0 H=0
-  }
+  fi
   echo "$1: $W by $H at $X,$Y"
 }
 
@@ -372,7 +390,8 @@ differ() { # A B: how many pixels of two pictures aren't the same
 import sys
 from PIL import Image, ImageChops
 a, b = (Image.open(p).convert("RGB") for p in sys.argv[1:])
-print(sum(1 for p in ImageChops.difference(a, b).getdata() if p != (0, 0, 0)))' "$RIG_OUT/top-$1.png" "$RIG_OUT/top-$2.png"
+r, g, b = ImageChops.difference(a, b).split()
+print(ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v else 0).histogram()[255])' "$RIG_OUT/top-$1.png" "$RIG_OUT/top-$2.png"
 }
 [ "$(differ again menu)" -gt 5000 ] || is none "a menu" "right click on the top"
 rig_key Down
