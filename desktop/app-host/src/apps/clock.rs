@@ -5,15 +5,17 @@
 //! Every window gets the whole view again after each change, whoever made it, and at each full
 //! minute. What the ringer says comes from one thread, in the order it was said, so what is shown
 //! never goes back in time. Only the reply to a call that needs the ringer waits for it: without
-//! one the stopwatch and the world clock go on.
+//! one the stopwatch and the world clock go on. The file is written on a thread of its own as
+//! well ([`Saver`]), so a busy disk holds up no window either.
 //!
 //! [`ClockCore`] has no toolkit in it, so its tests need no display.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use std::{fs, io};
+use std::{fs, io, mem, thread};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Timelike, Utc};
@@ -51,7 +53,6 @@ const SLEPT_MS: u64 = 3000;
 
 /// What Clock's windows show.
 pub struct ClockCore {
-    file: PathBuf,
     kept: Kept,
     /// The cities that are kept, and what each is called. The list of all cities is long, so it is
     /// looked through only when they change.
@@ -62,10 +63,10 @@ pub struct ClockCore {
 }
 
 impl ClockCore {
-    pub fn open(file: PathBuf) -> ClockCore {
-        let kept = read_kept(&file);
+    /// As `file` keeps it. `now` is in the name of a file that can't be used and is set aside.
+    pub fn open(file: &Path, now: DateTime<Utc>) -> ClockCore {
+        let kept = read_kept(file, now);
         ClockCore {
-            file,
             cities: named(kept.cities()),
             kept,
             ringer: ClockRinger::Asked,
@@ -167,43 +168,225 @@ impl ClockCore {
         Ok(())
     }
 
-    /// Changes the list of cities. When that can't be kept it is taken back, and said.
+    /// Changes the list of cities.
     fn change_cities(
         &mut self,
         change: impl FnOnce(&mut Kept) -> Result<(), &'static str>,
-    ) -> Result<(), String> {
-        let before = self.kept.clone();
+    ) -> Result<(), &'static str> {
         change(&mut self.kept)?;
-        if let Err(e) = self.save() {
-            eprintln!("pikko-app: the cities can't be kept: {e}");
-            self.kept = before;
-            return Err(NOT_SAVED.to_owned());
-        }
         self.cities = named(self.kept.cities());
         Ok(())
     }
 
-    fn save(&self) -> io::Result<()> {
-        private::write(&self.file, &serde_json::to_vec(&self.kept)?)
+    /// The cities go back to the ones in the file. The stopwatch goes on as it is.
+    fn cities_back(&mut self, mut on_disk: Kept) {
+        on_disk.stopwatch = self.kept.stopwatch.clone();
+        self.kept = on_disk;
+        self.cities = named(self.kept.cities());
     }
 }
 
 /// What `file` keeps. One that can't be used, or that a newer Plutos wrote, is set aside and never
 /// deleted.
-fn read_kept(file: &Path) -> Kept {
+fn read_kept(file: &Path, now: DateTime<Utc>) -> Kept {
     let kept = match private::read(file, MAX_FILE_BYTES) {
         Ok(None) => return Kept::default(),
         Ok(Some(json)) => Kept::read(&json),
         Err(e) => Err(e.to_string()),
     };
     kept.unwrap_or_else(|why| {
-        let aside = file.with_extension("json.broken");
+        let aside = aside(file, now);
+        let named = aside.display();
         match fs::rename(file, &aside) {
-            Ok(()) => eprintln!("pikko-app: Clock begins anew: {why}; kept {FILE}.broken"),
+            Ok(()) => eprintln!("pikko-app: Clock begins anew: {why}; kept as {named}"),
             Err(e) => eprintln!("pikko-app: Clock begins anew: {why}; not set aside: {e}"),
         }
         Kept::default()
     })
+}
+
+/// Where a file that can't be used is set aside at `now`: beside it, with the time in its name, as
+/// the ringer does. Two in one second both stay.
+fn aside(file: &Path, now: DateTime<Utc>) -> PathBuf {
+    let stamp = format!("{FILE}.broken-{}", now.timestamp());
+    let mut aside = file.with_file_name(&stamp);
+    for n in 1..100 {
+        if fs::symlink_metadata(&aside).is_err() {
+            break;
+        }
+        aside = file.with_file_name(format!("{stamp}-{n}"));
+    }
+    aside
+}
+
+/// Writes Clock's file on a thread of its own, so a slow disk holds up no window. Of what waits to
+/// be written only the newest is, as it has everything that came before it.
+struct Saver {
+    shared: Arc<Shared>,
+    /// `None` when it couldn't start: then each is written at once, as it comes.
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+struct Shared {
+    file: PathBuf,
+    slot: Mutex<Slot>,
+    /// Something was put in the slot or taken out of it.
+    turn: Condvar,
+}
+
+struct Slot {
+    /// What is written next.
+    next: Option<Kept>,
+    /// Who hears whether `next` was written.
+    told: Vec<async_channel::Sender<bool>>,
+    /// Something is being written.
+    busy: bool,
+    /// What the file holds: the last one that was written.
+    on_disk: Kept,
+    /// Nothing more comes: what is left is written, then the thread ends.
+    ends: bool,
+}
+
+impl Shared {
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_done(&self) -> bool {
+        let slot = self.slot();
+        slot.next.is_none() && !slot.busy
+    }
+
+    /// Until the next turn.
+    fn wait<'a>(&self, slot: MutexGuard<'a, Slot>) -> MutexGuard<'a, Slot> {
+        self.turn.wait(slot).unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The thread: writes what comes, until it ends.
+    fn run(&self) {
+        loop {
+            let mut slot = self.slot();
+            let (kept, told) = loop {
+                if let Some(kept) = slot.next.take() {
+                    slot.busy = true;
+                    break (kept, mem::take(&mut slot.told));
+                }
+                if slot.ends {
+                    return;
+                }
+                slot = self.wait(slot);
+            };
+            drop(slot);
+            self.write(kept, told);
+        }
+    }
+
+    fn write(&self, kept: Kept, told: Vec<async_channel::Sender<bool>>) {
+        let json = serde_json::to_vec(&kept).map_err(io::Error::from);
+        let written = json.and_then(|json| private::write(&self.file, &json));
+        if let Err(e) = &written {
+            eprintln!("pikko-app: Clock can't keep {FILE}: {e}");
+        }
+        let mut slot = self.slot();
+        if written.is_ok() {
+            slot.on_disk = kept;
+        }
+        slot.busy = false;
+        drop(slot);
+        self.turn.notify_all();
+        for t in told {
+            let _ = t.try_send(written.is_ok());
+        }
+    }
+}
+
+impl Saver {
+    /// `on_disk`: what the file holds now.
+    fn start(file: PathBuf, on_disk: Kept) -> Saver {
+        let slot = Slot {
+            next: None,
+            told: Vec::new(),
+            busy: false,
+            on_disk,
+            ends: false,
+        };
+        let shared = Arc::new(Shared {
+            file,
+            slot: Mutex::new(slot),
+            turn: Condvar::new(),
+        });
+        let worker = shared.clone();
+        let thread = thread::Builder::new()
+            .name("clock-saver".to_owned())
+            .spawn(move || worker.run());
+        let thread = match thread {
+            Ok(thread) => Some(thread),
+            Err(e) => {
+                eprintln!("pikko-app: Clock writes its file as it goes: {e}");
+                None
+            }
+        };
+        Saver { shared, thread }
+    }
+
+    /// Writes `kept` soon. What it gives hears whether that was done.
+    fn save(&self, kept: Kept) -> async_channel::Receiver<bool> {
+        let (tx, rx) = async_channel::bounded(1);
+        if self.thread.is_none() {
+            self.shared.write(kept, vec![tx]);
+            return rx;
+        }
+        let mut slot = self.shared.slot();
+        slot.next = Some(kept);
+        slot.told.push(tx);
+        drop(slot);
+        self.shared.turn.notify_all();
+        rx
+    }
+
+    /// What the file holds.
+    fn on_disk(&self) -> Kept {
+        self.shared.slot().on_disk.clone()
+    }
+
+    /// The program doesn't end before everything is written, and the window doesn't wait for it.
+    fn hold_until_done(&self) {
+        if self.shared.is_done() {
+            return;
+        }
+        let Some(app) = gio::Application::default() else {
+            return;
+        };
+        let held = app.hold();
+        let shared = self.shared.clone();
+        glib::timeout_add_local(Duration::from_millis(20), move || {
+            let _held = &held;
+            if shared.is_done() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    #[cfg(test)]
+    fn wait(&self) {
+        let mut slot = self.shared.slot();
+        while slot.next.is_some() || slot.busy {
+            slot = self.shared.wait(slot);
+        }
+    }
+}
+
+impl Drop for Saver {
+    /// Whatever is left is written first.
+    fn drop(&mut self) {
+        self.shared.slot().ends = true;
+        self.shared.turn.notify_all();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 /// The cities with these numbers, and what each is called.
@@ -309,6 +492,7 @@ pub struct ClockApp(Rc<Inner>);
 
 struct Inner {
     core: RefCell<ClockCore>,
+    saver: Saver,
     /// Which start of the computer this is.
     boot: Uuid,
     /// Times as "9:48 PM".
@@ -331,8 +515,11 @@ impl ClockApp {
     }
 
     fn with(file: PathBuf, settings: Option<gio::Settings>) -> ClockApp {
+        let core = ClockCore::open(&file, Utc::now());
+        let saver = Saver::start(file, core.kept.clone());
         let app = Rc::new(Inner {
-            core: RefCell::new(ClockCore::open(file)),
+            core: RefCell::new(core),
+            saver,
             boot: this_boot(),
             h12: Cell::new(false),
             settings,
@@ -474,23 +661,39 @@ impl Inner {
         });
     }
 
+    /// At the time of the press, which is answered at once. The disk may take its time, and the
+    /// stopwatch runs also when it can't be kept.
     fn press(&self, press: ClockPress) -> Result<(), String> {
-        self.core.borrow_mut().press(press, &now(self.boot))?;
-        // First on the screen: a disk may take its time. It also runs when it can't be kept.
+        let mut core = self.core.borrow_mut();
+        core.press(press, &now(self.boot))?;
+        let _ = self.saver.save(core.kept.clone());
+        drop(core);
         self.tell();
-        if let Err(e) = self.core.borrow().save() {
-            eprintln!("pikko-app: the stopwatch can't be kept: {e}");
-        }
         Ok(())
     }
 
-    fn change_cities(
+    /// Answers when the change is in the file; the windows don't wait for that. A city that
+    /// can't be kept isn't shown either, and that is said.
+    async fn change_cities(
         &self,
         change: impl FnOnce(&mut Kept) -> Result<(), &'static str>,
     ) -> Result<(), String> {
-        self.core.borrow_mut().change_cities(change)?;
+        let written = {
+            let mut core = self.core.borrow_mut();
+            core.change_cities(change)?;
+            self.saver.save(core.kept.clone())
+        };
         self.tell();
-        Ok(())
+        if written.recv().await.unwrap_or(false) {
+            return Ok(());
+        }
+        let mut core = self.core.borrow_mut();
+        core.cities_back(self.saver.on_disk());
+        // What waits to be written may still have the city.
+        let _ = self.saver.save(core.kept.clone());
+        drop(core);
+        self.tell();
+        Err(NOT_SAVED.to_owned())
     }
 }
 
@@ -559,15 +762,26 @@ impl AppBackend for ClockApp {
                 return to_value(&ClockFoundReply { cities });
             }
             AppCall::ClockAddCity { id, at } => {
-                app.change_cities(|kept| kept.add_city(id, at.map(usize::from)))?;
+                let add = |kept: &mut Kept| kept.add_city(id, at.map(usize::from));
+                app.change_cities(add).await?;
             }
-            AppCall::ClockRemoveCity { id } => app.change_cities(|kept| {
-                kept.remove_city(id);
-                Ok(())
-            })?,
+            AppCall::ClockRemoveCity { id } => {
+                let remove = |kept: &mut Kept| {
+                    kept.remove_city(id);
+                    Ok(())
+                };
+                app.change_cities(remove).await?;
+            }
             _ => return Err("That isn't something Clock does.".to_owned()),
         }
         Ok(Value::Null)
+    }
+
+    /// The last window closes: the program ends when what is kept is in the file.
+    fn flush(&self, closing_last: bool) {
+        if closing_last {
+            self.0.saver.hold_until_done();
+        }
     }
 }
 
@@ -624,7 +838,7 @@ mod tests {
     impl Clock {
         fn new() -> Clock {
             let dir = tempfile::tempdir().expect("a folder");
-            let core = ClockCore::open(dir.path().join("state").join(FILE));
+            let core = ClockCore::open(&dir.path().join("state").join(FILE), Utc::now());
             Clock { dir, core }
         }
 
@@ -638,11 +852,23 @@ mod tests {
 
         /// The window is closed and opened again.
         fn again(&mut self) {
-            self.core = ClockCore::open(self.file());
+            self.again_at(Utc::now());
         }
 
-        fn add(&mut self, id: u32) -> Result<(), String> {
-            self.core.change_cities(|kept| kept.add_city(id, None))
+        fn again_at(&mut self, now: DateTime<Utc>) {
+            self.core = ClockCore::open(&self.file(), now);
+        }
+
+        /// What the saver does, here and now.
+        fn save(&self) {
+            let json = serde_json::to_vec(&self.core.kept).expect("json");
+            private::write(&self.file(), &json).expect("kept");
+        }
+
+        fn add(&mut self, id: u32) -> Result<(), &'static str> {
+            self.core.change_cities(|kept| kept.add_city(id, None))?;
+            self.save();
+            Ok(())
         }
     }
 
@@ -942,10 +1168,7 @@ mod tests {
         let put_back = |kept: &mut Kept| kept.add_city(NEW_YORK, Some(1));
         clock.core.change_cities(put_back).expect("it is back");
         assert_eq!(rows(&clock), wanted);
-        assert_eq!(
-            clock.add(1),
-            Err("Clock doesn't know that city.".to_owned())
-        );
+        assert_eq!(clock.add(1), Err("Clock doesn't know that city."));
     }
 
     #[test]
@@ -957,7 +1180,7 @@ mod tests {
             .core
             .press(ClockPress::Lap, &later(now, 1500))
             .expect("pressed");
-        clock.core.save().expect("kept");
+        clock.save();
         clock.again();
         let watch = |clock: &Clock, ms| clock.view(&later(now, ms)).stopwatch;
         let running = |elapsed_ms| ClockWatch {
@@ -981,17 +1204,44 @@ mod tests {
     fn a_file_that_cant_be_used_is_set_aside() {
         let mut clock = Clock::new();
         clock.add(LONDON).expect("a city");
-        let (file, aside) = (clock.file(), clock.file().with_extension("json.broken"));
+        let file = clock.file();
         let good = fs::read_to_string(&file).expect("kept");
         let newer = good.replace("\"version\":1", "\"version\":2");
         assert_ne!(newer, good);
-        for bad in ["{\"version\":1", "[]", &newer, &"x".repeat(70_000)] {
-            fs::write(&file, bad).expect("written");
-            clock.again();
+        let long = "x".repeat(70_000);
+        // The last two in the same second.
+        let bad = [
+            ("{\"version\":1", 0),
+            ("[]", 1),
+            (newer.as_str(), 2),
+            (long.as_str(), 2),
+        ];
+        let start = Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 0).unwrap();
+        for (text, second) in bad {
+            fs::write(&file, text).expect("written");
+            clock.again_at(start + TimeDelta::seconds(second));
             assert_eq!(clock.core.kept, Kept::default());
-            assert_eq!(fs::read_to_string(&aside).expect("set aside"), bad);
             assert!(!file.exists());
         }
+        // Each one is there still.
+        let stamp = start.timestamp();
+        let mut aside: Vec<(String, String)> = fs::read_dir(file.parent().expect("a folder"))
+            .expect("a folder")
+            .map(|e| e.expect("there"))
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                (name, fs::read_to_string(e.path()).expect("read"))
+            })
+            .collect();
+        aside.sort();
+        let named = |name: String, text: &str| (name, text.to_owned());
+        let wanted = [
+            named(format!("clock.json.broken-{stamp}"), bad[0].0),
+            named(format!("clock.json.broken-{}", stamp + 1), bad[1].0),
+            named(format!("clock.json.broken-{}", stamp + 2), bad[2].0),
+            named(format!("clock.json.broken-{}-1", stamp + 2), bad[3].0),
+        ];
+        assert_eq!(aside, wanted);
         // A link isn't followed, and what it leads to isn't touched.
         let other = clock.dir.path().join("other");
         fs::write(&other, &good).expect("written");
@@ -1006,25 +1256,54 @@ mod tests {
 
     #[test]
     fn what_cant_be_kept() {
-        let mut clock = Clock::new();
-        let now = at(21, 48, 10);
-        clock.add(LONDON).expect("a city");
+        let dir = tempfile::tempdir().expect("a folder");
+        let state = dir.path().join("state");
+        let app = ClockApp::with(state.join(FILE), None);
+        let ctx = AppCtx::test(dir.path());
+        let main = glib::MainContext::new();
+        let call = |c: AppCall| main.block_on(app.handle(c, &ctx));
+        let add = |id| call(AppCall::ClockAddCity { id, at: None });
+        let names = || -> Vec<String> {
+            let cities = app.0.view().cities.into_iter();
+            cities.map(|c| c.name).collect()
+        };
+        assert_eq!(add(LONDON), Ok(Value::Null));
         // A file stands where the folder was. (Root may write everywhere.)
-        let state = clock.file().parent().expect("a folder").to_owned();
         fs::remove_dir_all(&state).expect("removed");
         fs::write(&state, b"").expect("written");
-        assert_eq!(clock.add(NEW_YORK), Err(NOT_SAVED.to_owned()));
-        let names: Vec<String> = clock
-            .view(&now)
-            .cities
-            .into_iter()
-            .map(|c| c.name)
-            .collect();
-        assert_eq!(names, ["London"], "a city that isn't kept isn't shown");
+        assert_eq!(add(NEW_YORK), Err(NOT_SAVED.to_owned()));
+        assert_eq!(names(), ["London"], "a city that isn't kept isn't shown");
+        let remove = AppCall::ClockRemoveCity { id: LONDON };
+        assert_eq!(call(remove), Err(NOT_SAVED.to_owned()));
+        assert_eq!(names(), ["London"]);
         // The stopwatch is useful all the same.
-        clock.core.press(ClockPress::Start, &now).expect("pressed");
-        assert!(clock.core.save().is_err());
-        assert_eq!(clock.view(&later(now, 700)).stopwatch.elapsed_ms, 700);
+        let press = ClockPress::Start;
+        assert_eq!(call(AppCall::ClockStopwatch { press }), Ok(Value::Null));
+        app.0.saver.wait();
+        assert!(app.0.view().stopwatch.runs);
+    }
+
+    /// Changes that come quicker than the disk: each one hears that it was kept, and the file has
+    /// the last one, also when the program ends right after them.
+    #[test]
+    fn the_newest_is_written_before_the_end() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let file = dir.path().join(FILE);
+        let saver = Saver::start(file.clone(), Kept::default());
+        let mut kept = Kept::default();
+        let mut heard = Vec::new();
+        for id in [LONDON, NEW_YORK, SYDNEY, MUMBAI] {
+            kept.add_city(id, None).expect("a city");
+            heard.push(saver.save(kept.clone()));
+        }
+        kept.stopwatch.start(&at(21, 48, 10));
+        let _ = saver.save(kept.clone());
+        drop(saver);
+        let read = ClockCore::open(&file, Utc::now()).kept;
+        assert_eq!(read, kept);
+        for news in heard {
+            assert_eq!(news.try_recv(), Ok(true));
+        }
     }
 
     #[test]
@@ -1045,7 +1324,8 @@ mod tests {
         call(AppCall::ClockRemoveCity { id: MUMBAI }).expect("removed");
         let press = ClockPress::Start;
         call(AppCall::ClockStopwatch { press }).expect("pressed");
-        let kept = ClockCore::open(dir.path().join(FILE)).kept;
+        app.0.saver.wait();
+        let kept = ClockCore::open(&dir.path().join(FILE), Utc::now()).kept;
         assert_eq!(kept.cities(), [LONDON]);
         assert!(kept.stopwatch.runs());
         assert!(call(AppCall::CalcGrouping).is_err(), "that isn't Clock's");
