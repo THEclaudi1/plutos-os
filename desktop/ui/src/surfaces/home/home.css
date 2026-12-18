@@ -565,8 +565,8 @@ kbd {
   min-width: 160px;
 }
 
-/* Alarms and timers (clock.tsx): rows on the page itself, a thin line between
-   them, and buttons that are only their words. */
+/* Alarms and timers (clock.tsx): rows in the assistant's white card, a thin
+   line between them, and buttons that are only their words. */
 
 .clock {
   list-style: none;
