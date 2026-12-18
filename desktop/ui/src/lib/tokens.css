@@ -35,15 +35,10 @@
   --needs-you: #E5484D;
   --needs-you-on-dark: #FF8E88;
 
-  /* The clean look of the blue brand, with the names and values of its design
-     (docs/superpowers/specs/2026-12-17-blue-brand-design.md). Only what rings
-     uses it so far. */
-  --page: #FFFFFF;
-  --quiet: #666D7C;
-  --soft-fill: #F5F6F8;
-  --hairline: #E8EAEF;
-  --edge: #D9DEE8; /* around a card that lies over something */
-  --brand: #1F4FC4;
+  /* What rings (docs/superpowers/specs/2026-12-17-clock-design.md): the edge
+     of a white card that lies over something, and the wallpaper's planet and
+     its heart, which rise on the blue lock screen. */
+  --edge: #D9DEE8;
   --planet: #3D6BDB;
   --planet-heart: #5F88EA;
 

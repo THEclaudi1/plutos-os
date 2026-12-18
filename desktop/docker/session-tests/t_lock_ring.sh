@@ -28,7 +28,9 @@ cd "$(dirname "$0")/../../.." || exit 2
 . desktop/docker/session-tests/lock.sh
 trap rig_down EXIT
 
-INK="#16141A"
+# The quiet lock screen is --ground: the blue look's near black, no longer the old ink. While
+# something rings it is --brand.
+INK="#0E1116"
 BLUE="#1F4FC4"
 
 lock_build || exit 1

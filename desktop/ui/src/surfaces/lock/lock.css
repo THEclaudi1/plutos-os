@@ -290,7 +290,7 @@
   letter-spacing: var(--ls-headline);
 }
 .ring .later:hover {
-  background: rgba(255, 255, 255, 0.14);
+  background: color-mix(in srgb, var(--page) 14%, transparent);
 }
 .ring .stop {
   background: var(--page);

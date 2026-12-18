@@ -210,7 +210,7 @@ RingView { id: u32, kind: RingKind, time: String, label: String, name: Option<St
 MissedView { id: u32, text: String }
 ```
 
-New tokens, with the names and values of the blue design: `--page`, `--quiet`, `--soft-fill`, `--hairline`, `--brand`, and `--planet: #3D6BDB`, `--planet-heart: #5F88EA`.
+Colours: the blue look's roles (`--page`, `--ink`, `--quiet`, `--soft-fill`, `--hairline`, `--brand`, `--ground`, on `main` since #105), and three new ones: `--edge: #D9DEE8`, `--planet: #3D6BDB`, `--planet-heart: #5F88EA`.
 
 - [ ] **Step 1: Failing tests.** Bridge: only `ringing` and `lock` may call `ringer`; unknown answers and 121 ids are refused. Shell core: `web_what("ringing") == Some("card")`. Page: an alarm shows time, name, "Snooze 10 minutes" and "Stop"; a timer shows "Add a minute"; without a name the label is there; two rings are two rows, alarms first; the quiet card has its text and "OK" and sends exactly the ids it showed; names with markup stay text; nothing has focus on opening; after `keyboard_focus` Stop has it and Esc gives the keyboard back; the live text ends with "Press Super and P to answer."; buttons count only after 600 ms; axe finds nothing; a picture for CI.
 - [ ] **Step 2:** `bash desktop/bridge/run-tests.sh` and `npx playwright test ringing`, fail.
