@@ -401,40 +401,6 @@ kill -CONT $WEB_PIDS
 kill -0 "$SHELL_PID" || rig_assert_eq "exited" "running" "the shell"
 
 # ------------------------------------- AI chat's approvals wait on the dock
-# Presses the pikko-shell button named exactly NAME through AT-SPI (as a
-# screen reader would; a keyboard-style press, no pointer).
-atspi_press() { # NAME
-  python3 - "$1" <<'PY'
-import sys
-
-import gi
-
-gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
-
-want = sys.argv[1]
-
-
-def find(acc, inside):
-    name = acc.get_name() or ""
-    inside = inside or (acc.get_role_name() == "application" and "pikko" in name.lower())
-    if inside and acc.get_role_name() in ("button", "push button") and name == want:
-        return acc
-    for i in range(acc.get_child_count()):
-        c = acc.get_child_at_index(i)
-        if c is not None:
-            hit = find(c, inside)
-            if hit is not None:
-                return hit
-    return None
-
-
-hit = find(Atspi.get_desktop(0), False)
-if hit is None:
-    sys.exit(f"no button {want!r}")
-hit.get_action_iface().do_action(0)
-PY
-}
 chat_in_front() { has '^landmark:You asked in AI chat'; }
 # The dock shows its own approval; the chat's approval comes behind it.
 reply="$(shell_call_as dock '{"id":20,"body":{"call":"agent_ask","args":{"text":"free up space"}}}')"

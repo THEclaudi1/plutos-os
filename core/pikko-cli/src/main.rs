@@ -322,6 +322,7 @@ fn show(resp: Response) -> u8 {
         | Response::Snapshot { .. }
         | Response::Suggestion { .. }
         | Response::FileResults { .. }
+        | Response::ClockRows { .. }
         | Response::Prefs(_)
         | Response::Spend(_)
         | Response::WindowGroups(_) => {

@@ -2,8 +2,10 @@
 //! desktop and the lock screen all get them from `pikko-ringer`, so they always say the same.
 
 use chrono::{DateTime, Datelike, Months, NaiveDate, TimeZone, Timelike, Utc};
+use serde::{Deserialize, Serialize};
 
-use super::keeper::{Missed, What, Why};
+use super::keeper::{Missed, What, Why, day_for};
+use super::phrases::Asked;
 use super::{Alarm, Days, Now, Timer};
 
 const DAY_NAMES: [&str; 7] = [
@@ -153,6 +155,38 @@ pub fn apart(here: i32, there: i32, days: i64) -> String {
     format!("{day}{by} {way}")
 }
 
+/// What a sentence asks for, without the name in it: enough to say what would be done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reading {
+    pub alarm: bool,
+    /// "7:00", or "10 minute timer".
+    pub title: String,
+    /// "Weekdays" or "Tomorrow". Empty for a timer.
+    pub when: String,
+}
+
+/// [`Reading`] of what was understood, as the row of the new alarm or timer will say it.
+pub fn reading<Z: TimeZone>(asked: &Asked, now: &Now, h12: bool, zone: &Z) -> Reading {
+    match asked {
+        Asked::Alarm(a) => {
+            let once = a.days.is_once();
+            let date = once
+                .then(|| day_for(a.hour, a.minute, a.date, now.wall, zone).or(a.date))
+                .flatten();
+            Reading {
+                alarm: true,
+                title: time(a.hour, a.minute, h12),
+                when: days(a.days, date, now.wall.with_timezone(zone).date_naive()),
+            }
+        }
+        Asked::Timer { seconds, .. } => Reading {
+            alarm: false,
+            title: label(&What::Timer { length_s: *seconds }),
+            when: String::new(),
+        },
+    }
+}
+
 /// What rings, without its name: all that the lock screen is ever told.
 pub fn label(what: &What) -> String {
     match what {
@@ -190,6 +224,7 @@ mod tests {
     use super::*;
     use crate::clock::Moment;
     use crate::clock::keeper::Source;
+    use crate::clock::phrases::understand;
     use chrono_tz::Asia::Kolkata;
     use uuid::Uuid;
 
@@ -321,6 +356,44 @@ mod tests {
         // The snooze is over and it rings again.
         snoozed.snoozed = Some(Moment::after(&now, 0));
         assert_eq!(when(&snoozed, &now, false, &Kolkata), "Today");
+    }
+
+    #[test]
+    fn what_a_sentence_asks_for() {
+        // 21:48 on Thursday 17 December in Kolkata.
+        let now = Now {
+            wall: Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 0).unwrap(),
+            boot: Uuid::from_u128(1),
+            up_ms: 60_000,
+        };
+        let read = |said: &str, h12| {
+            let asked = understand(said, h12, now.wall, &Kolkata).expect(said);
+            reading(&asked, &now, h12, &Kolkata)
+        };
+        for (said, alarm, title, when) in [
+            ("wake me at 7 for Dr Rao", true, "7:00", "Tomorrow"),
+            ("alarm at 22:15 for Dr Rao", true, "22:15", "Today"),
+            ("Dr Rao every weekday at 7", true, "7:00", "Weekdays"),
+            ("alarm at 8 on friday", true, "8:00", "Tomorrow"),
+            (
+                "alarm at 8 on 24 december",
+                true,
+                "8:00",
+                "Thursday 24 December",
+            ),
+            ("10 minutes for Dr Rao", false, "10 minute timer", ""),
+            ("1 hour 30 minutes", false, "1 hour 30 minute timer", ""),
+        ] {
+            let wanted = Reading {
+                alarm,
+                title: title.to_owned(),
+                when: when.to_owned(),
+            };
+            assert_eq!(read(said, false), wanted, "{said}");
+        }
+        assert_eq!(read("wake me at 7", true).title, "7:00 AM");
+        // A day that has passed is for the keeper to refuse.
+        assert_eq!(read("alarm at 8 on 1 may 2020", false).when, "Once");
     }
 
     #[test]

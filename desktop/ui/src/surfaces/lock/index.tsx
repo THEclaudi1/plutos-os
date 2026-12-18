@@ -40,7 +40,7 @@ const WORDS = {
 };
 const PLACEHOLDER = "Ask without unlocking: “pause the music”";
 // The board's camera sentence waits for face sign-in (phase 3).
-const STATUS = "Locked: you can ask for music here. Alarms, timers and weather are coming.";
+const STATUS = "Locked: you can ask for music, alarms and timers here. Weather is coming.";
 const MIC = "Voice is coming soon";
 const SLOT_WIDTH = 440;
 /** While it rings: as wide as Stop and Snooze. */

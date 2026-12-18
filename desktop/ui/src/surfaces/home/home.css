@@ -565,6 +565,64 @@ kbd {
   min-width: 160px;
 }
 
+/* Alarms and timers (clock.tsx): rows on the page itself, a thin line between
+   them, and buttons that are only their words. */
+
+.clock {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.clock li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 48px;
+}
+
+.clock li + li {
+  border-top: 1px solid var(--hairline);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+
+.clock-text {
+  flex: 1;
+  min-width: 160px;
+  font-variant-numeric: tabular-nums;
+}
+
+.clock-title {
+  font-size: var(--fs-headline);
+  font-weight: var(--fw-semibold);
+  line-height: 1.5;
+}
+
+.clock-text p {
+  overflow-wrap: anywhere;
+}
+
+.clock-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-height: 44px;
+}
+
+.clock .btn {
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--quiet);
+}
+
+.clock .btn:hover {
+  color: var(--ink);
+}
+
 .card.progress.done,
 .card.jobcard.started,
 .card.jobcard.dropped {

@@ -13,11 +13,12 @@ use async_channel::{Receiver, Sender, bounded};
 use futures_util::stream::{self, StreamExt};
 use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_apps_core::clock::phrases::Half;
-use pikko_bridge::{Call, RingAnswer, RingingView};
+use pikko_apps_core::clock::words;
+use pikko_bridge::{Call, RingAnswer, RingKind, RingingView};
 use serde::de::DeserializeOwned;
-use zbus::{connection, fdo};
+use zbus::{DBusError, connection, fdo};
 
-use crate::service::State;
+use crate::service::{SnoozedAlarm, State};
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
 const CHANGE_WITHIN: Duration = Duration::from_secs(20);
@@ -25,6 +26,10 @@ const CHANGE_WITHIN: Duration = Duration::from_secs(20);
 const NOT_TAKEN: &str = "That didn't work. Try again.";
 /// What Clock says when there is no ringer, or none that makes a change.
 pub const NO_ANSWER: &str = "Alarms aren't working right now.";
+/// What a row says whose alarm was changed after it was drawn.
+const CHANGED: &str = "That one was changed. Choose “Change” to see it.";
+/// What a row says when the ringer took a change and didn't say in time whether it made it.
+const LOST: &str = "I can't tell whether that worked. Open Clock to see.";
 /// How soon the bus is tried again after it went away, and the longest wait between tries.
 const SOON: Duration = Duration::from_millis(500);
 const LATE: Duration = Duration::from_secs(30);
@@ -37,6 +42,7 @@ const TRIES: u32 = 5;
     default_path = "/org/pikkoos/Ringer1"
 )]
 pub trait Ringer {
+    fn state(&self) -> zbus::Result<String>;
     fn say(&self, said: &str) -> zbus::Result<u32>;
     fn say_in(&self, said: &str, half: &str) -> zbus::Result<u32>;
     fn set_alarm(&self, edit: &str) -> zbus::Result<u32>;
@@ -180,6 +186,130 @@ pub async fn resume_timer(id: u32) -> Result<(), String> {
 
 pub async fn stop_timer(id: u32) -> Result<(), String> {
     change(async |r| r.stop_timer(id).await).await
+}
+
+/// What has become of the alarm or timer that a row shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Same,
+    /// Its number is another one's now, or it has another time.
+    Changed,
+    Gone,
+}
+
+/// What has become of the one a row shows as `title` ("7:00", "10 minute timer"). A row can be
+/// old: numbers begin again when the ringer had to set its file aside, and times change in Clock.
+pub async fn look(kind: RingKind, id: u32, title: &str) -> Result<Row, String> {
+    let ringer = ringer(CHANGE_WITHIN).await.map_err(no_answer)?;
+    let state: State = question(&ringer, "State").await?;
+    Ok(row_now(&state, kind, id, title))
+}
+
+/// "Turn off" on a row, as the assistant does it: an alarm that rings or is snoozed is only
+/// stopped, so its next days still count, and one that waits for its time is switched off. A timer
+/// is stopped. The answer is "off", "stopped", or "gone" when there is no such one any more.
+pub async fn turn_off(kind: RingKind, id: u32, title: &str) -> Result<&'static str, String> {
+    let ringer = ringer(CHANGE_WITHIN).await.map_err(no_answer)?;
+    let state: State = question(&ringer, "State").await?;
+    match row_now(&state, kind, id, title) {
+        Row::Gone => return Ok("gone"),
+        Row::Changed => return Err(CHANGED.to_owned()),
+        Row::Same => {}
+    }
+    if kind == RingKind::Timer {
+        ringer.stop_timer(id).await.map_err(sent)?;
+        return Ok("stopped");
+    }
+    // By its number: another alarm can ring at the same time.
+    let rings: RingingView = question(&ringer, "Ringing").await?;
+    if let Some(ring) = rings.rings.iter().find(|r| r.alarm == Some(id)) {
+        ringer.answer(ring.id, "stop").await.map_err(sent)?;
+        return Ok("stopped");
+    }
+    let snoozed: Vec<SnoozedAlarm> = question(&ringer, "Snoozed").await?;
+    if snoozed.iter().any(|a| a.id == id) {
+        let stopped: zbus::Result<()> = ringer.inner().call("StopSnooze", &(id,)).await;
+        stopped.map_err(sent)?;
+        return Ok("stopped");
+    }
+    ringer.switch_alarm(id, false).await.map_err(sent)?;
+    Ok("off")
+}
+
+/// What has become of the one a row shows. An alarm is known by its time, whichever way the clock
+/// shows times now: "7:00", or "7:00 AM".
+fn row_now(state: &State, kind: RingKind, id: u32, title: &str) -> Row {
+    let same = match kind {
+        RingKind::Alarm => match state.alarms.iter().find(|a| a.id == id) {
+            Some(a) => [false, true]
+                .into_iter()
+                .any(|h12| words::time(a.hour, a.minute, h12) == title),
+            None => return Row::Gone,
+        },
+        RingKind::Timer => match state.timers.iter().find(|t| t.id == id) {
+            Some(t) => t.label == title,
+            None => return Row::Gone,
+        },
+    };
+    if same { Row::Same } else { Row::Changed }
+}
+
+/// A question, answered in JSON. Without an answer nothing has changed.
+async fn question<T: DeserializeOwned>(
+    ringer: &RingerProxy<'_>,
+    method: &str,
+) -> Result<T, String> {
+    let said: String = ringer.inner().call(method, &()).await.map_err(no_answer)?;
+    serde_json::from_str(&said).map_err(|e| {
+        eprintln!("the ringer's answer to {method} can't be read: {e}");
+        NO_ANSWER.to_owned()
+    })
+}
+
+fn no_answer(e: zbus::Error) -> String {
+    eprintln!("the ringer didn't answer: {e}");
+    NO_ANSWER.to_owned()
+}
+
+/// The name and the words of an error that came as the answer; `None` when no answer came. zbus
+/// gives one that the D-Bus specification names (`Failed`, `InvalidArgs`, `NoReply`, …) as an
+/// `fdo::Error`, with empty words when it had none, and any other as it came.
+fn answered(e: &zbus::Error) -> Option<(String, Option<String>)> {
+    match e {
+        zbus::Error::MethodError(name, words, _) => Some((name.to_string(), words.clone())),
+        zbus::Error::FDO(e) => {
+            let words = e.description().filter(|words| !words.is_empty());
+            Some((e.name().to_string(), words.map(str::to_owned)))
+        }
+        _ => None,
+    }
+}
+
+/// The words for a change that was sent: the ringer's own when it refused. When no answer came,
+/// it may have happened.
+fn sent(e: zbus::Error) -> String {
+    let answer = answered(&e);
+    if let Some((name, Some(words))) = &answer
+        && matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.Failed" | "org.freedesktop.DBus.Error.InvalidArgs"
+        )
+    {
+        return words.clone();
+    }
+    eprintln!("the ringer didn't make a change: {e}");
+    match answer {
+        Some((name, _)) => match name.as_str() {
+            "org.freedesktop.DBus.Error.NoReply"
+            | "org.freedesktop.DBus.Error.Disconnected"
+            | "org.freedesktop.DBus.Error.Timeout"
+            | "org.freedesktop.DBus.Error.TimedOut" => LOST.to_owned(),
+            // There is none, it can't be started, or it is an older one: nothing happened.
+            _ => NO_ANSWER.to_owned(),
+        },
+        // It was sent, and no answer came in time.
+        None => LOST.to_owned(),
+    }
 }
 
 /// Undo, for the alarm or timer that was deleted last.
@@ -429,5 +559,54 @@ mod tests {
         pause(Duration::from_secs(60), &asked);
         asker.join().expect("it asked");
         assert!(began.elapsed() < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_row_is_known_by_its_number_its_kind_and_its_time() {
+        let state = include_str!("../../../core/pikko-agent/tests/data/ringer/state.json");
+        let state: State = serde_json::from_str(state).expect("a state");
+        let now = |kind, id, title| row_now(&state, kind, id, title);
+        assert_eq!(now(RingKind::Alarm, 3, "7:00"), Row::Same);
+        // The clock was switched to 12 hours since.
+        assert_eq!(now(RingKind::Alarm, 3, "7:00 AM"), Row::Same);
+        assert_eq!(now(RingKind::Alarm, 5, "9:30 AM"), Row::Same);
+        assert_eq!(now(RingKind::Alarm, 3, "7:00 PM"), Row::Changed);
+        assert_eq!(now(RingKind::Alarm, 5, "7:00"), Row::Changed);
+        assert_eq!(now(RingKind::Timer, 6, "10 minute timer"), Row::Same);
+        assert_eq!(now(RingKind::Timer, 6, "5 minute timer"), Row::Changed);
+        assert_eq!(now(RingKind::Timer, 3, "7:00"), Row::Gone);
+        assert_eq!(now(RingKind::Alarm, 6, "10 minute timer"), Row::Gone);
+        assert_eq!(now(RingKind::Alarm, 99, "7:00"), Row::Gone);
+    }
+
+    #[test]
+    fn a_change_without_an_answer_may_have_happened() {
+        let call = zbus::Message::method_call("/org/pikkoos/Ringer1", "SwitchAlarm")
+            .build(&(3u32, false))
+            .expect("a call");
+        // An answer that is an error, as zbus gives it.
+        let refused = |name: &str, words: &str| {
+            let reply = zbus::Message::error(&call.header(), name)
+                .build(&(words,))
+                .expect("an answer");
+            zbus::Error::from(reply)
+        };
+        let failed = refused("org.freedesktop.DBus.Error.Failed", "That time has passed.");
+        assert!(matches!(failed, zbus::Error::FDO(_)), "{failed:?}");
+        assert_eq!(sent(failed), "That time has passed.");
+        let gone = refused(
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "not activatable",
+        );
+        assert_eq!(sent(gone), NO_ANSWER);
+        let slow = refused("org.freedesktop.DBus.Error.NoReply", "no reply");
+        assert_eq!(sent(slow), LOST);
+        let empty = refused("org.freedesktop.DBus.Error.Failed", "");
+        assert_eq!(sent(empty), NO_ANSWER);
+        let other = refused("org.freedesktop.systemd1.NoSuchUnit", "no such unit");
+        assert!(matches!(other, zbus::Error::MethodError(..)), "{other:?}");
+        assert_eq!(sent(other), NO_ANSWER);
+        let late = std::io::Error::from(std::io::ErrorKind::TimedOut);
+        assert_eq!(sent(zbus::Error::InputOutput(late.into())), LOST);
     }
 }

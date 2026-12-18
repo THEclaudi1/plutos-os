@@ -1026,6 +1026,25 @@ impl Keeper {
         Ok(())
     }
 
+    /// The alarms that are snoozed now and will ring again.
+    pub fn snoozed(&self, now: &Now) -> impl Iterator<Item = &Alarm> {
+        self.book.alarms.iter().filter(|a| {
+            a.snoozed.is_some_and(|until| until.left_ms(now) > 0)
+                && !self.rings.iter().any(|r| r.source == Source::Alarm(a.id))
+        })
+    }
+
+    /// Stop, for an alarm that is snoozed: as if that had been the answer, and not Snooze. One that
+    /// rings again by now stops too.
+    pub fn stop_snooze(&mut self, id: u32, now: &Now) -> Result<(), Refusal> {
+        let source = Source::Alarm(id);
+        let i = self.alarm_at(id)?;
+        if !self.stop_ringing(source) && self.book.alarms[i].snoozed.is_some() {
+            self.done_with(source, now.wall);
+        }
+        Ok(())
+    }
+
     /// OK on the quiet card, for what it showed. True when that changed something.
     pub fn dismiss(&mut self, missed: &[u32]) -> bool {
         let before = self.book.missed.len();
@@ -1252,6 +1271,58 @@ mod tests {
         assert!(!d.is_on(id), "a one-time alarm is off once it is stopped");
         d.pass(60 * 24 * 2);
         assert!(d.rings().is_empty() && d.missed().is_empty());
+    }
+
+    #[test]
+    fn a_snoozed_alarm_can_still_be_stopped() {
+        for (days, stays_on) in [(Days::ONCE, false), (Days::EVERY, true)] {
+            let mut d = Desk::at(6, 59);
+            let id = d.alarm(7, 0, days);
+            let other = d.alarm(9, 0, Days::EVERY);
+            assert_eq!(d.keeper.snoozed(&d.now).count(), 0);
+            d.pass(1);
+            d.answer(Answer::Snooze);
+            d.pass(5);
+            let snoozed: Vec<u32> = d.keeper.snoozed(&d.now).map(|a| a.id).collect();
+            assert_eq!(snoozed, [id]);
+            d.keeper.stop_snooze(id, &d.now).unwrap();
+            assert_eq!(d.keeper.snoozed(&d.now).count(), 0);
+            assert_eq!(d.is_on(id), stays_on, "as after Stop");
+            d.pass(60);
+            assert!(d.rings().is_empty() && d.missed().is_empty());
+            // The others go on, and a repeating one rings on its next day.
+            d.pass(55);
+            assert_eq!(d.rings(), [Source::Alarm(other)]);
+            d.answer(Answer::Stop);
+            d.pass(22 * 60);
+            let next = if stays_on {
+                vec![Source::Alarm(id)]
+            } else {
+                vec![]
+            };
+            assert_eq!(d.rings(), next);
+        }
+    }
+
+    #[test]
+    fn stopping_a_snooze_also_stops_one_that_rings_again() {
+        let mut d = Desk::at(6, 59);
+        let id = d.alarm(7, 0, Days::EVERY);
+        // Nothing to stop: nothing changes.
+        d.keeper.stop_snooze(id, &d.now).unwrap();
+        assert!(d.is_on(id));
+        d.pass(1);
+        d.answer(Answer::Snooze);
+        d.pass(10);
+        assert_eq!(d.rings(), [Source::Alarm(id)]);
+        assert_eq!(
+            d.keeper.snoozed(&d.now).count(),
+            0,
+            "it rings, so it isn't waiting"
+        );
+        d.keeper.stop_snooze(id, &d.now).unwrap();
+        assert!(d.rings().is_empty() && d.missed().is_empty() && d.is_on(id));
+        assert_eq!(d.keeper.stop_snooze(99, &d.now), Err(Refusal::NotThere));
     }
 
     #[test]

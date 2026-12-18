@@ -152,7 +152,7 @@ test("password slot is asked for above the ask box", async ({ page }) => {
 test("the status line and the microphone say what is true", async ({ page }) => {
   await open(page, view());
   await expect(page.locator('[data-part="status"]')).toHaveText(
-    "Locked: you can ask for music here. Alarms, timers and weather are coming.",
+    "Locked: you can ask for music, alarms and timers here. Weather is coming.",
   );
   await expect(ask(page)).toHaveAttribute("placeholder", "Ask without unlocking: “pause the music”");
   const mic = page.getByRole("button", { name: "Voice is coming soon" });

@@ -4990,6 +4990,7 @@ async fn handle(
         | Call::HomeThreadClear
         | Call::HomeAsk { .. }
         | Call::HomeOpenFile { .. }
+        | Call::HomeClockAct { .. }
         | Call::HomeJobs
         | Call::HomeJobCreate { .. }
         | Call::HomeJobAct { .. }

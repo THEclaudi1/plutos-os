@@ -36,9 +36,9 @@ pub use event::{
     WindowView,
 };
 pub use home::{
-    HomeAssistantMode, HomeChange, HomeConflict, HomeDay, HomeFile, HomeJob, HomeJobAct,
-    HomeJobEventKind, HomeJobSpec, HomeJobState, HomeLineState, HomeOpenWith, HomeReview,
-    HomeReviewAsk, HomeReviewLine, HomeReviewState, HomeSchedule, HomeScope,
+    HomeAssistantMode, HomeChange, HomeClockAct, HomeClockRow, HomeConflict, HomeDay, HomeFile,
+    HomeJob, HomeJobAct, HomeJobEventKind, HomeJobSpec, HomeJobState, HomeLineState, HomeOpenWith,
+    HomeReview, HomeReviewAsk, HomeReviewLine, HomeReviewState, HomeSchedule, HomeScope,
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed, pap_surface_name};

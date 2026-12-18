@@ -743,6 +743,39 @@ fn file_results_round_trips() {
 }
 
 #[test]
+fn clock_rows_round_trip_and_leave_out_a_missing_name() {
+    let row = ClockRow {
+        id: 3,
+        kind: ClockKind::Alarm,
+        title: "7:00".into(),
+        when: "Weekdays".into(),
+        on: true,
+        name: None,
+    };
+    let r = Response::ClockRows {
+        message: "Next alarm in 9 hours 12 minutes.".into(),
+        rows: vec![row.clone()],
+        place: Some(Where::Device),
+    };
+    assert_eq!(
+        json(&r),
+        r#"{"type":"clock_rows","data":{"message":"Next alarm in 9 hours 12 minutes.","rows":[{"id":3,"kind":"alarm","title":"7:00","when":"Weekdays","on":true}],"where":"device"}}"#
+    );
+    assert_eq!(serde_json::from_str::<Response>(&json(&r)).unwrap(), r);
+    let named = ClockRow {
+        kind: ClockKind::Timer,
+        name: Some("Rice".into()),
+        ..row
+    };
+    assert!(json(&named).ends_with(r#""on":true,"name":"Rice"}"#));
+    assert!(json(&named).contains(r#""kind":"timer""#));
+    assert_eq!(
+        serde_json::from_str::<ClockRow>(&json(&named)).unwrap(),
+        named
+    );
+}
+
+#[test]
 fn features_list_left_out_when_empty() {
     let s = StatusInfo {
         protocol: PROTOCOL_VERSION,
@@ -1168,20 +1201,34 @@ fn every_old_line_is_still_byte_identical_with_agent_mode_in_the_protocol() {
 #[test]
 fn v4_requests_round_trip_and_defaults_stay_out() {
     assert_eq!(json(&Request::Snapshot), r#"{"type":"snapshot"}"#);
-    let wrapped = Request::OnBehalf {
-        from: "Pixel 8".into(),
-        request: Box::new(Request::Ask {
+    let hi = || {
+        Box::new(Request::Ask {
             text: "hi".into(),
             stream: false,
             accept: vec![],
-        }),
+        })
+    };
+    let wrapped = Request::OnBehalf {
+        from: "Pixel 8".into(),
+        request: hi(),
+        phone: None,
     };
     assert_eq!(
         json(&wrapped),
         r#"{"type":"on_behalf","from":"Pixel 8","request":{"type":"ask","text":"hi"}}"#
     );
+    // A newer link also says which phone it is. An older agentd doesn't read it.
+    let with_id = Request::OnBehalf {
+        from: "Pixel 8".into(),
+        request: hi(),
+        phone: Some("0a1b2c3d4e5f6071".into()),
+    };
+    assert_eq!(
+        json(&with_id),
+        r#"{"type":"on_behalf","from":"Pixel 8","request":{"type":"ask","text":"hi"},"phone":"0a1b2c3d4e5f6071"}"#
+    );
     let q = Request::QuestionDetails { id: Uuid::new_v4() };
-    for r in [Request::Snapshot, q, wrapped] {
+    for r in [Request::Snapshot, q, wrapped, with_id] {
         assert_eq!(serde_json::from_str::<Request>(&json(&r)).unwrap(), r);
     }
 }

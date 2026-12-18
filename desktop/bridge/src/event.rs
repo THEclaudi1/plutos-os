@@ -5,7 +5,7 @@ use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
-use crate::home::{HomeAssistantMode, HomeFile, HomeJob, HomeJobEventKind};
+use crate::home::{HomeAssistantMode, HomeClockRow, HomeFile, HomeJob, HomeJobEventKind};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -637,6 +637,14 @@ pub enum Event {
         #[ts(as = "Option<WhereTs>")]
         place: Option<Where>,
     },
+    /// The alarms and timers an ask is about (the answer to `home_ask`).
+    /// `message` is what to say with them, perhaps nothing.
+    HomeClock {
+        message: String,
+        rows: Vec<HomeClockRow>,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
     /// How the assistant runs, for the composer, and whether the computer is
     /// online.
     HomeAssistant {
@@ -1002,7 +1010,8 @@ pub enum RingKind {
 
 /// One alarm or timer that rings. `time` is when it was due, `label` what it
 /// is called without its name ("Alarm", "10 minute timer"); `name` is the
-/// person's own text, shown as a text node only.
+/// person's own text, shown as a text node only. `alarm` is the number of the
+/// alarm that rings, for the assistant: two alarms can have the same time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/")]
 pub struct RingView {
@@ -1011,6 +1020,9 @@ pub struct RingView {
     pub time: String,
     pub label: String,
     pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub alarm: Option<u32>,
 }
 
 /// One that was missed, as the sentence to show.
