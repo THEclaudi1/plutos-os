@@ -43,6 +43,12 @@
   letter-spacing: var(--ls-title);
   font-weight: var(--fw-semibold);
 }
+/* An app's name on its page: the large title (drawn at 26 px, 600). */
+.detail h2 {
+  font-size: var(--fs-large-title);
+  line-height: var(--lh-large-title);
+  letter-spacing: var(--ls-large-title);
+}
 /* Section headings ("What it can do", "Where to get it"): 17 px at 600, as
    drawn; below the display cut's floor, so the text cut. */
 .store h3 {
