@@ -10,7 +10,7 @@
 
 :root {
   --rail-w: 248px;
-  --edge: 16px;
+  --home-inset: 16px;
   --panel-radius: 18px;
   --panel-shadow: 0 24px 60px rgba(9, 20, 55, 0.32);
   --focus-ring: 2px solid var(--brand);
@@ -38,7 +38,7 @@ body {
 
 .home {
   display: grid;
-  grid-template-columns: calc(var(--rail-w) + var(--edge)) minmax(0, 1fr);
+  grid-template-columns: calc(var(--rail-w) + var(--home-inset)) minmax(0, 1fr);
 }
 
 .home.panel {
@@ -95,8 +95,8 @@ button {
 .rail {
   display: flex;
   flex-direction: column;
-  margin-block: var(--edge);
-  margin-inline-start: var(--edge);
+  margin-block: var(--home-inset);
+  margin-inline-start: var(--home-inset);
   padding: 24px;
   background: var(--page);
   border-radius: var(--panel-radius);
@@ -729,7 +729,7 @@ kbd {
   flex: none;
   width: min(640px, calc(100% - var(--inset) - 24px));
   min-height: 56px;
-  margin-block: 0 var(--edge);
+  margin-block: 0 var(--home-inset);
   margin-inline-start: var(--inset);
   display: flex;
   align-items: center;
