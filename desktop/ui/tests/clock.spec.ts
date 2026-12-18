@@ -1148,3 +1148,30 @@ test("the assistant names days in words", () => {
   for (const [said, bits] of Object.entries(days)) expect(readDays(said), said).toBe(bits);
   for (const said of ["someday", "mo", "constructor", "mon, never"]) expect(readDays(said), said).toBe(null);
 });
+
+test("on a 12-hour clock an hour without AM or PM is asked about, and set once it is answered", async ({ page }) => {
+  await open(page, twelve());
+  await line(page).fill("Weekdays at 7");
+  await page.keyboard.press("Enter");
+  const which = (question: string) => page.getByRole("group", { name: question });
+  await expect(which("Morning or evening?").getByRole("alert")).toHaveText("Morning or evening?");
+  await expect(button(page, "7:00 AM")).toBeFocused();
+  await expect(button(page, "7:00 PM")).toBeVisible();
+  // Nothing is set yet, and the sentence stays.
+  await expect(items(page, "Alarms")).toHaveCount(4);
+  await expect(line(page)).toHaveValue("Weekdays at 7");
+
+  await button(page, "7:00 PM").click();
+  await expect(which("Morning or evening?")).toHaveCount(0);
+  await expect(items(page, "Alarms")).toHaveCount(5);
+  await expect(line(page)).toHaveValue("");
+  await expect(line(page)).toBeFocused();
+  expect(await asked(page, "clock_say")).toEqual([{ text: "Weekdays at 7" }, { text: "Weekdays at 7", half: "pm" }]);
+
+  // Typing again takes the question away.
+  await line(page).fill("at 12");
+  await page.keyboard.press("Enter");
+  await expect(which("Noon or midnight?")).toBeVisible();
+  await line(page).fill("at 12 pm");
+  await expect(which("Noon or midnight?")).toHaveCount(0);
+});

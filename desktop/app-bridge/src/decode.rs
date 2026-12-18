@@ -418,7 +418,7 @@ fn check_clock(call: &AppCall) -> Result<(), AppError> {
     let bad = |why: &str| Err(AppError::Malformed(why.into()));
     let long = |text: &str, most: usize| text.chars().count() > most;
     match call {
-        AppCall::ClockSay { text } | AppCall::ClockFindCity { text }
+        AppCall::ClockSay { text, .. } | AppCall::ClockFindCity { text }
             if long(text, MAX_CLOCK_TEXT) =>
         {
             bad("text too long")

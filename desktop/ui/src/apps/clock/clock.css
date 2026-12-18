@@ -558,6 +558,13 @@ button.row-text:not([aria-disabled]):hover {
 .foot > .words {
   margin-top: 8px;
 }
+.foot > .which {
+  margin-top: 8px;
+}
+.which > p {
+  margin-bottom: 6px;
+  color: var(--ink);
+}
 .ask + .words {
   padding-inline: 20px;
 }

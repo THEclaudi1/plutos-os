@@ -618,6 +618,7 @@ fn bindings_are_current() {
     pikko_app_bridge::ClockEvent::export_all(&cfg).unwrap();
     pikko_app_bridge::ClockFoundReply::export_all(&cfg).unwrap();
     pikko_app_bridge::ClockMadeReply::export_all(&cfg).unwrap();
+    pikko_app_bridge::ClockSaidReply::export_all(&cfg).unwrap();
     pikko_app_bridge::OpenReply::export_all(&cfg).unwrap();
     pikko_app_bridge::Preview::export_all(&cfg).unwrap();
     pikko_app_bridge::ZipView::export_all(&cfg).unwrap();
@@ -905,6 +906,7 @@ fn the_clock_calls_belong_to_clock_alone() {
         call("clock_state", "null"),
         call("clock_try_again", "null"),
         call("clock_say", r#"{"text":"Wake me at 8 tomorrow"}"#),
+        call("clock_say", r#"{"text":"weekdays at 7","half":"pm"}"#),
         alarm(&[]),
         alarm(&[("id", 7.into()), ("days", 0.into())]),
         call("clock_switch_alarm", r#"{"id":7,"on":false}"#),
@@ -959,6 +961,7 @@ fn the_clock_calls_are_bounded() {
     }
     for raw in [
         call("clock_say", &text(201)),
+        call("clock_say", r#"{"text":"at 7","half":"evening"}"#),
         call("clock_find_city", &text(201)),
         alarm(&[("hour", 24.into())]),
         alarm(&[("minute", 60.into())]),

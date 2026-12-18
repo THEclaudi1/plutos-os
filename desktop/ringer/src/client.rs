@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use async_channel::{Receiver, Sender, bounded};
 use futures_util::stream::{self, StreamExt};
 use pikko_apps_core::clock::keeper::AlarmEdit;
+use pikko_apps_core::clock::phrases::Half;
 use pikko_bridge::{Call, RingAnswer, RingingView};
 use serde::de::DeserializeOwned;
 use zbus::{connection, fdo};
@@ -37,6 +38,7 @@ const TRIES: u32 = 5;
 )]
 pub trait Ringer {
     fn say(&self, said: &str) -> zbus::Result<u32>;
+    fn say_in(&self, said: &str, half: &str) -> zbus::Result<u32>;
     fn set_alarm(&self, edit: &str) -> zbus::Result<u32>;
     fn switch_alarm(&self, id: u32, on: bool) -> zbus::Result<()>;
     fn delete_alarm(&self, id: u32) -> zbus::Result<()>;
@@ -137,6 +139,16 @@ fn words_of(e: zbus::Error) -> String {
 /// Does what a typed sentence asks for; the id of the new alarm or timer.
 pub async fn say(said: &str) -> Result<u32, String> {
     change(async |r| r.say(said).await).await
+}
+
+/// The same, with the half of the day the person chose when they were asked "Morning or evening?"
+/// or about noon.
+pub async fn say_in(said: &str, half: Half) -> Result<u32, String> {
+    let half = match half {
+        Half::Am => "am",
+        Half::Pm => "pm",
+    };
+    change(async |r| r.say_in(said, half).await).await
 }
 
 /// Makes an alarm, or changes one; its id.
