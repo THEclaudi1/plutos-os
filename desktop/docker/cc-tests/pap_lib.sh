@@ -59,6 +59,7 @@ pap_app_bin() { # BIN
 #!/usr/bin/env bash
 case "\$1" in
   calculator) id=Calculator ;;
+  clock) id=Clock ;;
   notes) id=Notes ;;
   files) id=Files ;;
   viewer) id=Viewer ;;

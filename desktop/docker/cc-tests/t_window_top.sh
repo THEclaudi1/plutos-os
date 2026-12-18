@@ -20,6 +20,8 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/session-tests/shell.sh
 # shellcheck source=../app-tests/apphost.sh
 . desktop/docker/app-tests/apphost.sh
+# shellcheck source=pap_lib.sh
+. desktop/docker/cc-tests/pap_lib.sh
 
 T="$(mktemp -d /tmp/cc-window-top.XXXXXX)"
 # shellcheck disable=SC2154
@@ -27,15 +29,18 @@ trap 'rc=$?; [ "$rc" -eq 0 ] || tail -n 30 "$T"/*.err "$RIG_OUT/app-clock.log" >
 
 : "${RIG_LABWC:?run through desktop/docker/cc-tests/run.sh}"
 
-cargo build -q --manifest-path core/Cargo.toml -p pikko-input-helper --features test-hooks --bins --examples
+# The page's tree comes over a ring, as for every app; the app runs in
+# Clock's unit, as a session runs it (pap_lib.sh).
+pap_build "$T/pap"
 cargo build -q --manifest-path desktop/Cargo.toml -p rig-probe --bin rig-pointer
 app_build
-DRIVE="$PWD/core/target/debug/examples/drive"
+APP_BIN="$(pap_app_bin "$APP_BIN")"
 HAND="$PWD/desktop/target/debug/rig-pointer"
-export PIKKO_INPUT_HELPER="$PWD/core/target/debug/pikko-input-helper"
 
 export GTK_A11Y=atspi
 rig_up --trusted --labwc-config "$PWD/desktop/session/data/labwc"
+pap_admin_up
+pap_grant org.pikkoos.Clock 7
 export XDG_SESSION_TYPE=wayland HOME="$T/home"
 mkdir -p "$HOME"
 echo '{}' >"$T/guard.json"
@@ -54,15 +59,16 @@ press() {
 }
 
 # ---- the_pages_own_tree_is_where_it_is_drawn
-export PIKKO_PAP_INTERIM=1 PIKKO_PAP_INTERIM_APP_EXE
-PIKKO_PAP_INTERIM_APP_EXE="$(readlink -f "$APP_BIN")"
-"$DRIVE" --fake-guard "$T/guard.json" pap-dump focused 6000 >"$T/pap.jsonl" 2>"$T/pap.err"
-grep -q "1 window(s) and 0 shell surface(s) have their app's own tree" "$T/pap.err" ||
-  rig_assert_eq "no" "the app's own tree" "the page's tree reached the helper"
+rig_wait '[ "$(pap_hook "pap count" | jq ".live - .shell")" -ge 1 ]' 30 ||
+  rig_assert_eq "$(pap_hook "pap count")" "a ring" "Clock's page has a ring"
+got_tree() {
+  "$DRIVE" --fake-guard "$T/guard.json" pap-dump focused 6000 >"$T/pap.jsonl" 2>"$T/pap.err"
+  grep -q "1 window(s) and 0 shell surface(s) have their app's own tree" "$T/pap.err"
+}
+rig_wait got_tree 20 || rig_assert_eq "$(grep 'pap read' "$T/pap.err")" "the app's own tree" "the page's tree reached the helper"
 ADD="$(jq -r '.nodes[]? | select(.name == "Add one") | .bounds | "\(.x | round) \(.y | round) \(.w | round) \(.h | round)"' "$T/pap.jsonl" | head -n 1)"
 echo "by the page's own tree: $ADD"
 press "$ADD" "Add one, by its own tree"
-unset PIKKO_PAP_INTERIM
 
 # ---- the_accessibility_read_is_too
 "$DRIVE" --fake-guard "$T/guard.json" '{"op":"elements"}' >"$T/elements.json" 2>"$T/elements.err"
