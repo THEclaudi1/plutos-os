@@ -18,18 +18,27 @@
 //!
 //! What a level was is written to `sound.json` before it is changed. It is put back when the alarm
 //! ends, or later when its output or port comes back, unless someone has changed it since. A
-//! ringer that dies in the middle finds the note when it starts again.
+//! ringer that dies in the middle finds the note when it starts again. A note made while `pw-dump`
+//! didn't answer doesn't know its port: it learns it the next time the output is looked at, so it
+//! isn't taken for the output's other ports.
+//!
+//! The notes are written by a thread of their own, in the order they come. A disk can take
+//! seconds, or not answer at all: a new note is waited for a second at most, and then the level is
+//! changed all the same, since an alarm nobody hears is worse than a level that a crash leaves up.
+//! Nothing else waits for the disk, and the end of the ringer waits for it two seconds at most.
 //!
 //! A change takes two steps, the volume and the mute: one that took halfway is the ringer's own,
-//! and finished later. A level that isn't the one the ringer set is looked at once more a moment
-//! later before it counts as someone else's, since a port or a sign-in brings back a stored level
-//! in steps.
+//! and finished later, also when it wasn't read back. A change that can't be read back counts as
+//! made: the level it asked for is the one it is put back from. A level that isn't the one the
+//! ringer set is looked at once more a moment later before it counts as someone else's, since a
+//! port or a sign-in brings back a stored level in steps.
 
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -56,6 +65,10 @@ const NOTE_BYTES: u64 = 64 * 1024;
 const MOST_NOTES: usize = 8;
 /// A level that couldn't be put back in a day isn't the ringer's any more.
 const KEEP_NOTE_S: u64 = 24 * 60 * 60;
+/// A new note is waited for this long at most before the level is changed.
+const NOTE_WAITS: Duration = Duration::from_secs(1);
+/// When the ringer ends, the notes still to be written are waited for this long at most.
+const LAST_NOTES_WAIT: Duration = Duration::from_secs(2);
 
 /// How often it looks whether the chime has ended, while something rings.
 const TICK: Duration = Duration::from_millis(50);
@@ -289,7 +302,8 @@ struct Heard {
     check: bool,
 }
 
-/// The thread that makes the sound. Dropping it stops the sound and puts the levels back.
+/// The thread that makes the sound. Dropping it stops the sound and puts the levels back; it
+/// waits for the disk two seconds at most.
 pub struct Sound {
     tell: Option<Sender<Want>>,
     thread: Option<JoinHandle<()>>,
@@ -302,7 +316,7 @@ impl Sound {
         let player = Player {
             tools,
             notes: read_notes(&dir),
-            dir,
+            writer: Writer::start(dir),
             tried: None,
             tries: 0,
             heard: None,
@@ -339,9 +353,9 @@ impl Drop for Sound {
 
 struct Player {
     tools: Tools,
-    dir: PathBuf,
     /// Oldest first.
     notes: Vec<Note>,
+    writer: Writer,
     /// When putting levels back last left some, and how often in a row.
     tried: Option<Instant>,
     tries: u32,
@@ -396,6 +410,7 @@ impl Player {
                 Err(RecvTimeoutError::Disconnected) => {
                     self.hush();
                     self.put_back_all(None, true);
+                    // Dropping the writer gives the notes still to be written their moment.
                     return;
                 }
             }
@@ -476,8 +491,18 @@ impl Player {
             return; // The sound system doesn't answer yet.
         };
         // A note for this output learns its number: the output may come back under another one.
+        // One made while pw-dump didn't answer learns its port, so that it isn't taken for the
+        // output's other ports.
+        let mut learned = false;
         for note in self.notes.iter_mut().filter(|n| n.output.is(&output)) {
             note.number = Some(number.clone());
+            if note.output.route.is_none() && output.route.is_some() {
+                note.output.route.clone_from(&output.route);
+                learned = true;
+            }
+        }
+        if learned {
+            self.write_notes();
         }
         let again = match &mut self.heard {
             Some(h) if h.number == number && h.output.alike(&output) => {
@@ -513,9 +538,13 @@ impl Player {
         if again && !as_it_was {
             return; // Someone turned it down again: that is theirs.
         }
+        // Before it is heard, a level that is part what it was and part what it was turned up to
+        // is the ringer's too: a change that took halfway and wasn't read back.
+        let ours = as_it_was
+            || (!again && noted.is_some_and(|i| between(now, self.notes[i].was, self.notes[i].to)));
         let i = match noted {
             // Not turned up yet (it didn't take, or the ringer died): what it was before counts.
-            Some(i) if as_it_was => {
+            Some(i) if ours => {
                 self.notes[i].number = Some(number.clone());
                 i
             }
@@ -534,15 +563,24 @@ impl Player {
                 if self.notes.len() > MOST_NOTES {
                     self.notes.remove(0);
                 }
-                // Without the note a crash leaves the sound up. An alarm nobody hears is worse.
-                self.write_notes();
+                // Without the note a crash leaves the sound up. An alarm nobody hears is worse: a
+                // disk that is slow gets a moment, and then the level is changed all the same.
+                let note = self.write_notes();
+                let left = self.until.saturating_duration_since(Instant::now());
+                self.writer.wait(note, NOTE_WAITS.min(left));
                 self.notes.len() - 1
             }
         };
         self.set(&number, to);
         self.notes[i].differs = false;
         let Some(after) = self.level(&number) else {
-            return; // Tried again before the next chime.
+            // It may have taken, all of it: what was asked for is what it is put back from. Tried
+            // again before the next chime.
+            if self.notes[i].to != to {
+                self.notes[i].to = to;
+                self.write_notes();
+            }
+            return;
         };
         // What the card made of it, or of a change that took halfway (the volume and not the
         // mute, or the other way round): the ringer's doing. Far from both, it is someone else's
@@ -701,21 +739,140 @@ impl Player {
         self.until.min(Instant::now() + TOOL_TAKES)
     }
 
-    /// Writes the notes down, or takes the file away when there are none.
-    fn write_notes(&self) {
-        let written = if self.notes.is_empty() {
-            match fs::remove_file(self.dir.join(NOTE)) {
-                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-                _ => Ok(()),
-            }
-        } else {
-            serde_json::to_vec(&self.notes)
-                .map_err(io::Error::from)
-                .and_then(|text| write_private(&self.dir, NOTE, &text))
-        };
-        if let Err(e) = written {
-            eprintln!("pikko-ringer: the sound level can't be noted: {e}");
+    /// Has the notes written down, or the file taken away when there are none: the number to
+    /// wait for.
+    fn write_notes(&mut self) -> u64 {
+        self.writer.write(&self.notes)
+    }
+}
+
+/// Writes the notes on a thread of its own, in the order they come, so that a disk that is slow or
+/// doesn't answer keeps no chime and no Stop waiting. Notes that are already old when the disk is
+/// free again are skipped: each holds all of them.
+struct Writer {
+    dir: PathBuf,
+    /// What is to be written, and the bell rung when notes come, when they are written and at the
+    /// end.
+    shared: Arc<(Mutex<Queue>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+    /// The number of the notes given last.
+    given: u64,
+}
+
+#[derive(Default)]
+struct Queue {
+    /// The newest notes that aren't written yet, with their number: as JSON, or `None` when the
+    /// file goes.
+    next: Option<(u64, Option<Vec<u8>>)>,
+    /// The number of the notes written last, or tried.
+    written: u64,
+    /// The ringer ends: no more come.
+    end: bool,
+}
+
+impl Writer {
+    fn start(dir: PathBuf) -> Writer {
+        let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
+        let (theirs, at) = (shared.clone(), dir.clone());
+        let thread = thread::Builder::new()
+            .name("ringer-notes".to_owned())
+            .spawn(move || keep_writing(&theirs, &at))
+            .map_err(|e| eprintln!("pikko-ringer: the sound notes wait for the disk: {e}"))
+            .ok();
+        Writer {
+            dir,
+            shared,
+            thread,
+            given: 0,
         }
+    }
+
+    /// Has `notes` written, after those given before: the number to wait for.
+    fn write(&mut self, notes: &[Note]) -> u64 {
+        let text = if notes.is_empty() {
+            None
+        } else {
+            match serde_json::to_vec(notes) {
+                Ok(text) => Some(text),
+                Err(e) => {
+                    eprintln!("pikko-ringer: the sound level can't be noted: {e}");
+                    return self.given;
+                }
+            }
+        };
+        self.given += 1;
+        let (queue, bell) = &*self.shared;
+        let mut queue = lock(queue);
+        if self.thread.is_some() {
+            queue.next = Some((self.given, text));
+            bell.notify_all();
+        } else {
+            // Without a thread of its own, here and now.
+            put_down(&self.dir, text.as_deref());
+            queue.written = self.given;
+        }
+        self.given
+    }
+
+    /// Waits until the notes numbered `number`, or newer ones, are written, for `most` at most.
+    /// Whether they are.
+    fn wait(&self, number: u64, most: Duration) -> bool {
+        let (queue, bell) = &*self.shared;
+        let (queue, _) = bell
+            .wait_timeout_while(lock(queue), most, |q| q.written < number)
+            .unwrap_or_else(PoisonError::into_inner);
+        queue.written >= number
+    }
+}
+
+impl Drop for Writer {
+    /// What is left is written, if the disk answers within `LAST_NOTES_WAIT`: one that doesn't
+    /// doesn't keep the ringer from ending.
+    fn drop(&mut self) {
+        lock(&self.shared.0).end = true;
+        self.shared.1.notify_all();
+        if self.wait(self.given, LAST_NOTES_WAIT)
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn lock(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
+    queue.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The writer's thread: the newest notes, one after the other, until the ringer ends.
+fn keep_writing(shared: &(Mutex<Queue>, Condvar), dir: &Path) {
+    let (queue, bell) = shared;
+    let mut q = lock(queue);
+    loop {
+        if let Some((number, text)) = q.next.take() {
+            drop(q);
+            put_down(dir, text.as_deref());
+            q = lock(queue);
+            q.written = number;
+            bell.notify_all();
+        } else if q.end {
+            return;
+        } else {
+            q = bell.wait(q).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Writes the notes down, or takes the file away when there are none.
+fn put_down(dir: &Path, text: Option<&[u8]>) {
+    let written = match text {
+        Some(text) => write_private(dir, NOTE, text),
+        None => match fs::remove_file(dir.join(NOTE)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        },
+    };
+    if let Err(e) = written {
+        eprintln!("pikko-ringer: the sound level can't be noted: {e}");
     }
 }
 

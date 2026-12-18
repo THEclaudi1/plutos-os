@@ -163,8 +163,10 @@ expect_ground "$BLUE" "it still rings"
 expect_password "the keyboard with larger text"
 rig_shot lock-large
 # The page is 960 by 600 now. The field is 480 by 72, 672 from the top; without the scale it would
-# be 320 wide, 448 from the top.
-rig_assert_eq "$(rig_pixel lock-large 500 708) $(rig_pixel lock-large 400 470)" "#FFFFFF $BLUE" "the password field with larger text"
+# be 320 wide, 448 from the top. Its middle is the field's own white: at its left end the grey
+# "Password" begins 18 px in (the field's padding, which the text scale leaves alone), so 20 px in
+# is the P. At its right end is the eye.
+rig_assert_eq "$(rig_pixel lock-large 720 708) $(rig_pixel lock-large 400 470)" "#FFFFFF $BLUE" "the password field with larger text"
 # The planet's top is at 340. While it rises it begins 240 lower.
 rig_assert_eq "$(rig_pixel lock-large 1060 400)" "#3D6BDB" "the planet stands still with less motion"
 lock_type_and_enter "$PASSPHRASE"
