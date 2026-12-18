@@ -153,15 +153,15 @@ export function Detail({ entry, row, icon, pending, installed, onBack, onSource,
       ) : null}
 
       {error !== null ? (
-        <p class="error" role="alert">
+        <p key="error" class="error" role="alert">
           {error}
         </p>
       ) : detail === null ? (
-        <p class="hint" role="status">
+        <p key="hint" class="hint" role="status">
           Getting the details…
         </p>
       ) : (
-        <section class="part" aria-labelledby="store-can">
+        <section key="can" class="part" aria-labelledby="store-can">
           <h3 id="store-can">What it can do</h3>
           <ul class="lines perms" aria-labelledby="store-can">
             {detail.permissions.length === 0 ? <li class="line perm quiet-line">Nothing special.</li> : null}
@@ -179,7 +179,9 @@ export function Detail({ entry, row, icon, pending, installed, onBack, onSource,
         </section>
       )}
 
-      <section class="part" aria-labelledby="store-where">
+      {/* Keyed, as the part above it changes kind while the details load:
+          the rows stay the same nodes, so the chosen one keeps the focus. */}
+      <section key="where" class="part" aria-labelledby="store-where">
         <h3 id="store-where">Where to get it</h3>
         <Sources all={all} chosen={entry} onPick={onSource} />
         {detail !== null && (detail.download_text !== "" || detail.installed_text !== "") ? (

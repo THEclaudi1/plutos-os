@@ -76,12 +76,15 @@ async function results(page: Page) {
   await page.getByRole("searchbox", { name: "Search for apps" }).fill("photo");
   await page.getByRole("button", { name: "Search" }).click();
   await expect(page.getByRole("list", { name: "Results" }).getByRole("listitem")).toHaveCount(2);
+  // No hover over what is checked or drawn.
+  await page.mouse.move(0, 0);
 }
 
 async function photoPage(page: Page) {
   await results(page);
   await page.getByRole("button", { name: /^Photo editor/ }).click();
   await expect(page.getByRole("heading", { name: "What it can do" })).toBeVisible();
+  await page.mouse.move(0, 0);
 }
 
 test("the store is a white window, and a search lists apps as rows", async ({ page }) => {
@@ -151,7 +154,8 @@ test("installing: one call, the wait a --needs-you dot beside the words, then ho
   await photoPage(page);
   const install = page.getByRole("button", { name: "Install" });
   await install.click();
-  await install.click();
+  // The second click lands on a button that is now busy (aria-disabled).
+  await install.click({ force: true });
   const waiting = page.getByRole("status").filter({ hasText: "Waiting for your OK in the dock" });
   await expect(waiting).toBeVisible();
   expect(await waiting.evaluate((el) => getComputedStyle(el).color)).toBe(INK);
