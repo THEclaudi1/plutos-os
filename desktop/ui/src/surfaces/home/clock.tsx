@@ -19,8 +19,7 @@ type Props = {
 export function ClockRows({ text, rows, busy, onAct }: Props) {
   const one = rows.length === 1 && !text.includes("\n");
   return (
-    <div class="row a">
-      <span class="av" aria-hidden="true" />
+    <div class="card row a">
       <div class="body">
         {!one && text && <p class="said" dir="auto">{text}</p>}
         <ul class="clock" aria-label="Alarms and timers">

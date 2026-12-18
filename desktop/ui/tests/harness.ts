@@ -177,9 +177,9 @@ export function clearCalls(page: Page) {
   return page.evaluate(() => window.__mockBridge!.clear());
 }
 
-/** A token's value from src/lib/tokens.css, as `rgb(r, g, b)`. */
-export function tokenRgb(name: string): string {
-  const css = readFileSync(join(UI, "src/lib/tokens.css"), "utf8");
+/** A token's value from src/lib/tokens.css, as `rgb(r, g, b)`; from hc.css for the high-contrast one. */
+export function tokenRgb(name: string, file: "tokens.css" | "hc.css" = "tokens.css"): string {
+  const css = readFileSync(join(UI, "src/lib", file), "utf8");
   const m = new RegExp(`--${name}:\\s*#([0-9a-fA-F]{6})`).exec(css);
   if (!m) throw new Error(`no colour token --${name}`);
   const n = Number.parseInt(m[1]!, 16);

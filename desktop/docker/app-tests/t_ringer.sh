@@ -106,7 +106,7 @@ tell DeleteAlarm "$(ringer State | json 'v["alarms"][0]["id"]')"
 rm "$RIG_OUT/pw-play.calls"
 tell Hear
 rig_wait '[ -s "$RIG_OUT/pw-play.calls" ]' 4 || fail "no sound" "a chime" "Hear it"
-rig_assert_eq "$(cat "$RIG_OUT/pw-play.calls")" "[\"--volume\", \"1.000\", \"$CHIME\"]" "all of it"
+rig_assert_eq "$(cat "$RIG_OUT/pw-play.calls")" "$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' --volume 1.000 -P "$PROPS" "$CHIME")" "all of it"
 rig_wait '! player' 5 || fail "$(player)" "silence" "it ends by itself"
 
 # ------------------------------------------------------------- killed while it rings
