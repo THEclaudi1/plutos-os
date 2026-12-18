@@ -1,6 +1,8 @@
 // The launchpad (boards LaunchAll "Every app, over your wallpaper" and
-// LaunchFind "Type to find one"), opened by the dock's All apps button or the
-// command bar's "Apps". The wallpaper stays in view under a navy tint; Esc
+// LaunchFind "Type to find one"), opened by the command bar's "Apps", the
+// home's All apps, or the side panel's All apps. The dock's All apps opens
+// this page its other way, as the side panel (`?side=1`, board LaunchSide:
+// side.tsx). The wallpaper stays in view under a navy tint; Esc
 // closes it (the host sees Esc first and closes it from anywhere), and so
 // does a press on the tint itself.
 // - "Apps", a white search pill ("Find an app") and "Get more apps" (only
@@ -30,8 +32,13 @@ import { call, on, startShellProvider } from "../../lib/bridge";
 import type { AppGridItem } from "../../gen/AppGridItem";
 import { AppIcon, appIconKey } from "../../lib/components/AppIcon";
 import { Button } from "../../lib/components/Button";
+import { SidePanel } from "./side";
 
 export const APP_STORE_ID = "org.pikkoos.AppStore.desktop";
+
+/** Opened as the side panel (the dock's All apps): the host adds this to the
+ * page's address (desktop/shell/src/surfaces/appsgrid.rs, SIDE_QUERY). */
+const OPENS_AT_SIDE = new URLSearchParams(location.search).get("side") === "1";
 
 /** The remove question, in the exact words. */
 export function removeQuestion(name: string): string {
@@ -154,6 +161,8 @@ function AppsGrid() {
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
+  // The side panel until its All apps opens the whole grid, here on the page.
+  const [side, setSide] = useState(OPENS_AT_SIDE);
   const [removing, setRemoving] = useState<AppGridItem | null>(null);
   // The question stays drawn (as `leaving`) while its exit plays.
   const askPresence = usePresence(removing !== null);
@@ -176,12 +185,16 @@ function AppsGrid() {
         setLoaded(true);
       }),
     ];
-    // The pill has the focus as it opens, so typing finds an app at once; a
-    // screen reader says "Apps" (the page) and "Find an app".
-    findRef.current?.focus();
     call({ call: "surface_ready" }).catch(() => undefined);
     return () => offs.forEach((off) => off());
   }, []);
+
+  // The pill (the side panel's or the grid's) has the focus as it opens, so
+  // typing finds an app at once; a screen reader says "Apps" (the page) and
+  // "Find an app".
+  useEffect(() => {
+    findRef.current?.focus();
+  }, [side]);
 
   /** Esc closes the question first (the host closes the whole grid itself,
    * from anywhere). */
@@ -248,6 +261,29 @@ function AppsGrid() {
 
   const finding = query.trim() !== "";
   const found: Found[] = finding ? findApps(sections.flatMap((s) => s.apps.map((app) => ({ app, removable: s.removable }))), query) : [];
+
+  if (side) {
+    return (
+      <SidePanel
+        installed={[...builtin, ...made, ...web]}
+        store={store}
+        query={query}
+        setQuery={setQuery}
+        found={found.map((f) => f.app)}
+        findRef={findRef}
+        launch={launch}
+        setPinned={setPinned}
+        allApps={() => {
+          setNotice("");
+          setQuery("");
+          setSide(false);
+        }}
+        getMore={() => launch(APP_STORE_ID)}
+        close={close}
+        notice={notice}
+      />
+    );
+  }
 
   const keys = (e: KeyboardEvent) => {
     const t = e.target;
