@@ -229,10 +229,7 @@ impl AppEnv {
                 events: self.events.clone(),
                 tab: None,
             };
-            Top::new(&window, self.app, title_of(self.app), tabs, move |tab| {
-                let json = json!({"event": "tab", "data": {"tab": tab}}).to_string();
-                page.emit_tagged(&tab.to_string(), &json);
-            })
+            Top::new(&window, self.app, title_of(self.app), tabs, page)
         });
         if let Some(page) = launch.page {
             self.settings_page.set(Some(page));
@@ -811,6 +808,13 @@ pub async fn handle_message(
             if env.app == AppId::Clock {
                 reply["launch"] = json!({ "alarm": win.alarm.take() });
                 win.page_ready.set(false);
+            }
+            // A window that draws its own top tells its page the contrast,
+            // each time a page starts (a page made anew after the app was
+            // hidden or stopped too). Clock's page listens for it from its
+            // first line, so it hears this one before it can hear others.
+            if let Some(top) = &win.top {
+                top.tell_contrast();
             }
             Reply::ok(id, reply)
         }

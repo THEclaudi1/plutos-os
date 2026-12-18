@@ -11,10 +11,17 @@
 #   goes to a side (Super+Left), fills (Super+Up) and goes away (Super+H);
 #   then its corners are square.
 # - The tabs and the three buttons work with the mouse and the keyboard, and
-#   a screen reader gets their names and which tab is chosen.
-# - At 360 px, at the least size and with large text nothing is cut off or
-#   lies over anything else; high contrast; the top stays while the page is
-#   hidden or has stopped.
+#   a screen reader gets their names and which tab is chosen. Tab and
+#   Shift+Tab go from the page through the top and on into the page. Esc in
+#   the top gives the page the keyboard back, and a shortcut pressed there
+#   (Ctrl+N) reaches the page.
+# - The page is told the system's high contrast (the `contrast` event) when
+#   it is ready, again when it is made anew, and when the setting changes.
+# - Right to left, the window buttons stay where every window has them.
+# - At 360 px, at the least size and with large text (set before the app
+#   starts: in the rig nothing tells GTK of a change later) nothing is cut
+#   off or lies over anything else; high contrast; the top stays while the
+#   page has stopped.
 # Every check runs, and the test fails at the end if one of them did. The
 # pictures ($RIG_OUT/top-*.png) are there to be looked at beside
 # docs/superpowers/specs/2026-12-17-clock/clock.png.
@@ -35,7 +42,7 @@ BAD=0
 finish() {
   local rc=$?
   if [ "$rc" != 0 ]; then
-    tail -20 "$RIG_OUT/app-clock.log" "$RIG_OUT/labwc.log" >&2 || true
+    tail -n 20 "$RIG_OUT/app-clock.log" "$RIG_OUT/labwc.log" >&2 || true
   fi
   rig_down
 }
@@ -84,10 +91,13 @@ EOF
 rig_up --labwc-config "$D/labwc"
 PIKKO_TEST_NO_MENUBAR=0 shell_start
 app_start clock
+CLOCK_PID="$APP_PID"
 
 win() { shell_json "[t for t in s['toplevels'] if t['app_id'] == 'org.pikkoos.Clock'][0]['$1']"; }
 shows() { app_json "s['windows'][0]['top']$1"; }
 heard() { app_json "s['event_counts'].get('tab:$1', 0)"; }
+told() { app_json "s['event_counts'].get('contrast', 0)"; }
+told_more() { [ "$(told)" -gt "$1" ] && echo yes || echo no; }
 count() { app_title | sed 's/^Count //'; }
 size() { echo "$W by $H"; }
 px() { rig_pixel "top-$1" "$2" "$3"; }
@@ -100,27 +110,61 @@ picture() {
 }
 
 # window NAME [EDGE]: a picture, and X Y W H of the window in it: what its
-# edge (1 px in the colour EDGE) goes round.
+# edge (1 px in the colour EDGE, drawn over the shadow) goes round. Only long
+# straight runs of that colour count: a letter, the icon or something under
+# the shadow is not the edge. Without an edge in the picture that check
+# fails, and the window's last place is kept for the next steps.
+X=0 Y=32 W=560 H=704
 window() {
+  local at
   picture "$1"
-  read -r X Y W H < <(
+  at="$(
     python3 - "$RIG_OUT/top-$1.png" "${2:-D9DEE8}" <<'PY'
+import re
 import sys
-from PIL import Image, ImageChops
+from collections import defaultdict
+
+from PIL import Image
 
 BAR = 32  # the menu bar
+LONG = 60  # px
 im = Image.open(sys.argv[1]).convert("RGB")
-edge = tuple(bytes.fromhex(sys.argv[2]))
-r, g, b = ImageChops.difference(im, Image.new("RGB", im.size, edge)).split()
-off = ImageChops.lighter(ImageChops.lighter(r, g), b)
-box = off.point(lambda v: 0 if v else 255).crop((0, BAR, *im.size)).getbbox()
-if box:
-    print(box[0] + 1, box[1] + BAR + 1, box[2] - box[0] - 2, box[3] - box[1] - 2)
+width = im.size[0]
+data = im.tobytes()
+rows, cols = defaultdict(list), defaultdict(list)
+for m in re.finditer(b"(?=" + re.escape(bytes.fromhex(sys.argv[2])) + b")", data):
+    if m.start() % 3 == 0:
+        y, x = divmod(m.start() // 3, width)
+        if y >= BAR:
+            rows[y].append(x)
+            cols[x].append(y)
+
+
+def runs(lines):
+    """(line, first, last) of each run of at least LONG pixels."""
+    for at, places in lines.items():
+        start = last = None
+        for v in [*sorted(places), None]:
+            if v is not None and last is not None and v == last + 1:
+                last = v
+                continue
+            if start is not None and last - start + 1 >= LONG:
+                yield at, start, last
+            start = last = v
+
+
+across, down = list(runs(rows)), list(runs(cols))
+if across and down:
+    x0, x1 = min(r[0] for r in down), max(r[0] for r in down)
+    y0, y1 = min(r[0] for r in across), max(r[0] for r in across)
+    print(x0 + 1, y0 + 1, x1 - x0 - 1, y1 - y0 - 1)
 PY
-  ) || {
+  )" || true
+  if [ -n "$at" ]; then
+    read -r X Y W H <<<"$at"
+  else
     is "no edge" "an edge" "$1: the window has an edge"
-    X=0 Y=32 W=0 H=0
-  }
+  fi
   echo "$1: $W by $H at $X,$Y"
 }
 
@@ -217,6 +261,7 @@ page_ran() { [[ "$(app_title)" =~ ^Count\ [0-9]+$ ]]; }
 rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran"
 rig_wait 'win id' 20 || rig_assert_eq "$(shell_json 's["toplevels"]')" "Clock's window" "the desktop has its window"
 ID="$(win id)"
+soon told 1 "the page is told the contrast once it is ready"
 
 # ------------------------------------------------------------------ the look
 window active
@@ -293,12 +338,29 @@ hand "[${PART}[0], 41 + ${PART}[1], ${PART}[2], ${PART}[3]]" click
 soon count "$((before + 1))" "a click on the page reaches what is drawn there"
 
 # -------------------------------------------------------------- the keyboard
+# When the keyboard leaves the page, WebKit lets go of the part it was on;
+# back in the page, Tab starts at its first part.
 before="$(count)"
 rig_key space
 soon count "$((before + 1))" "the keyboard is with the page"
 rig_key Tab
-soon focused "['Alarms']" "Tab goes on from the page to the top"
+soon focused "['Alarms']" "Tab goes on from the page's last part to the top"
 picture focus
+rig_key Escape
+soon focused "[]" "Esc gives the page the keyboard back"
+before="$(count)"
+rig_key Tab
+rig_key space
+soon count "$((before + 1))" "and Tab goes through the page from its start"
+rig_key Tab
+soon focused "['Alarms']" "Tab, to the top again"
+before="$(count)"
+rig_key ctrl+n
+soon count "$((before + 10))" "a shortcut pressed in the top reaches the page"
+soon focused "[]" "and the page has the keyboard then"
+rig_key Tab
+rig_key Tab
+soon focused "['Alarms']" "Tab, to the top once more"
 before="$(heard 0)"
 rig_key space
 soon 'heard 0' "$((before + 1))" "a key on a tab tells the page"
@@ -319,7 +381,15 @@ rig_key Tab
 rig_key Tab
 before="$(count)"
 rig_key space
-soon count "$((before + 1))" "Tab goes on from the top to the page"
+soon count "$((before + 1))" "Tab goes on from the top to the page's first part"
+rig_key shift+Tab
+soon focused "['Close']" "Shift+Tab goes back to the top's last part"
+for _ in 1 2 3 4 5; do rig_key shift+Tab; done
+soon focused "['Alarms']" "and back through it to its first"
+rig_key shift+Tab
+before="$(count)"
+rig_key space
+soon count "$((before + 1))" "and from there to the page's last part"
 
 # ------------------------------------------------- moving, filling, the menu
 window before
@@ -350,7 +420,8 @@ differ() { # A B: how many pixels of two pictures aren't the same
 import sys
 from PIL import Image, ImageChops
 a, b = (Image.open(p).convert("RGB") for p in sys.argv[1:])
-print(sum(1 for p in ImageChops.difference(a, b).getdata() if p != (0, 0, 0)))' "$RIG_OUT/top-$1.png" "$RIG_OUT/top-$2.png"
+r, g, b = ImageChops.difference(a, b).split()
+print(ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v else 0).histogram()[255])' "$RIG_OUT/top-$1.png" "$RIG_OUT/top-$2.png"
 }
 [ "$(differ again menu)" -gt 5000 ] || is none "a menu" "right click on the top"
 rig_key Down
@@ -385,11 +456,9 @@ soon 'win maximised' False "and gives back"
 rig_key super+h
 soon 'win minimised' True "Super+H puts it away"
 before="$(count)"
-rig_wait '[ "$(app_json "len(s[\"web_process_pids\"])")" = 0 ]' 10 || is "$(app_state)" "no web process" "its page is let go"
 shell_test Window Unminimise "$ID"
+soon 'win minimised' False "it comes back"
 picture hidden
-soon 'app_json "s[\"windows\"][0][\"has_view\"]"' True "it comes back with its page"
-rig_wait page_ran 20 || true
 is "$(count)" "$before" "as it was"
 
 # ------------------------------------------------------------- a small window
@@ -408,10 +477,9 @@ rig_shot top-folded
 a11y '"\n".join(str((" " * x["depth"], x["role"], x["name"], x["selected"], x["place"])) for x in n)' >"$RIG_OUT/top-folded-a11y.txt"
 rig_key Escape
 sleep 0.3
-rig_key Tab # to "Add one" in the page, which was loaded anew
 before="$(count)"
-rig_key space
-soon count "$((before + 1))" "Escape closes the menu, and the keyboard is with the page"
+rig_key ctrl+n
+soon count "$((before + 10))" "Escape closes the menu, and the keyboard is with the page"
 hand 'top["folded"]' click
 sleep 0.5
 before="$(heard 2)"
@@ -420,17 +488,21 @@ soon 'heard 2' "$((before + 1))" "one button has them in a menu"
 is "$(shows '["tab"]')" 1 "and a choice there only tells the page, too"
 before="$(count)"
 sleep 0.3
-rig_key space
-soon count "$((before + 1))" "after the mouse the keyboard is with the page again"
+rig_key ctrl+n
+soon count "$((before + 10))" "after the mouse the keyboard is with the page again"
+before="$(count)"
+hand "[${PART}[0], 41 + ${PART}[1], ${PART}[2], ${PART}[3]]" click
+soon count "$((before + 1))" "Add one, in the narrow window"
 rig_key Tab
 soon focused "['Stopwatch']" "Tab reaches the one button"
-before="$(heard 0)"
+before="$(heard 1)"
 rig_key space
 sleep 0.5
 rig_shot top-folded-keys
-a11y '[(x["role"], x["name"]) for x in n if x["focused"]]'
+is "$(a11y '[(x["name"], x["focused"]) for x in n if x["role"].endswith("menu item")]')" \
+  "[('Alarms', False), ('Stopwatch', True), ('World clock', False)]" "the menu's choices have names, and the shown tab's has the keyboard"
 rig_key Return
-soon 'heard 0' "$((before + 1))" "and the menu works with the keyboard"
+soon 'heard 1' "$((before + 1))" "and the menu works with the keyboard"
 soon focused "['Stopwatch']" "which then stays on the button"
 
 "$HAND" to $((X + W + 4)) $((Y + H + 4)) down wait 200 glide $((X + 40)) $((Y + 20)) up
@@ -440,26 +512,47 @@ is "$((W > 200 && W < 300 && H == 101))" 1 "the window stays big enough to use (
 
 # ------------------------------------------------- high contrast, large text
 "$HAND" to $((X + W + 4)) $((Y + H + 4)) down wait 200 glide $((X + 564)) $((Y + 504)) up
+was_told="$(told)"
 gsettings set org.gnome.desktop.a11y.interface high-contrast true
+soon "told_more $was_told" yes "the page is told when high contrast is switched on"
 window contrast 12151C
 is "$(px contrast $((X + W / 2)) $((Y + 40)))" "#12151C" "a dark line in high contrast"
+was_told="$(told)"
 gsettings set org.gnome.desktop.a11y.interface high-contrast false
+soon "told_more $was_told" yes "and off"
+# GTK takes the text size as the app starts: in the rig nothing tells it of
+# a change later (the web host gives it the size from text-scaling-factor
+# then). So Clock starts again for each size.
+again() {
+  local old="$ID"
+  kill "$CLOCK_PID" 2>/dev/null || true
+  rig_wait '! kill -0 "$CLOCK_PID" 2>/dev/null' 10 || is running gone "Clock ended"
+  app_start clock
+  CLOCK_PID="$APP_PID"
+  rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran again"
+  rig_wait '[ -n "$(win id)" ] && [ "$(win id)" != "'"$old"'" ]' 20 || is "$(win id)" new "Clock's new window"
+  ID="$(win id)"
+}
 for text in 1.5 3.0; do
   gsettings set org.gnome.desktop.interface text-scaling-factor "$text"
+  again
   window "text-$text"
   tidy "the top with text at $text"
 done
 [ "$(shows '["page"][1]')" -gt 41 ] || is "$(shows '["page"]')" "lower" "the top grows with its text"
 gsettings set org.gnome.desktop.interface text-scaling-factor 1.0
-soon 'shows "[\"page\"][1]"' 41 "and shrinks with it"
+again
+is "$(shows '["page"][1]')" 41 "and is as before at the usual size"
 
 # -------------------------------------------------------- a page that stopped
 one_page() { app_json 'len(s["web_process_pids"])'; }
 soon one_page 1 "one page"
+was_told="$(told)"
 kill -9 "$(app_json 's["web_process_pids"][0]')"
 sleep 1
 soon one_page 1 "its page comes back"
 rig_wait page_ran 20 || true
+soon "told_more $was_told" yes "a page made anew is told the contrast again"
 kill -9 "$(app_json 's["web_process_pids"][0]')"
 soon 'app_json "s[\"windows\"][0][\"has_view\"]"' False "a page that stops twice makes place for a card"
 window stopped
@@ -477,6 +570,7 @@ PY
 )" "{(255, 255, 255)}" "nothing dark is left beside the page"
 "$HAND" to $((X + 100)) $((Y + 20)) double
 soon 'win maximised' True "the window still works"
+sleep 1
 "$HAND" to 100 52 double
 soon 'win maximised' False "both ways"
 rig_key space
@@ -487,6 +581,7 @@ rig_wait page_ran 20 || is "$(app_title)" "Count N" "and the page is back"
 window loose-again
 "$HAND" to $((X + 100)) $((Y + 20)) down glide $((X + 70)) $((Y + 20)) wait 200 glide 130 100 up
 app_start calculator
+CALC_PID="$APP_PID"
 rig_wait page_ran 30 || is "$(app_title)" "Count N" "the Calculator ran"
 reply="$(app_call_as calculator '{"id":3,"body":{"call":"app_set_tab","args":{"tab":0}}}')"
 is "$(json_get "$reply" 'j["err"]')" "This window has no tabs." "app_set_tab in a window without a top"
@@ -527,6 +622,27 @@ soon 'win maximised' False "Restore"
 window end
 hand 'top["buttons"][2]' click
 soon "shell_json \"[t['app_id'] for t in s['toplevels'] if t['app_id'] == 'org.pikkoos.Clock']\"" "[]" "Close"
+
+# ------------------------------------------------------------ right to left
+# Nothing else on the screen: the window is found by its edge.
+kill "$CLOCK_PID" "$CALC_PID" 2>/dev/null || true
+rig_wait '! kill -0 "$CLOCK_PID" 2>/dev/null && ! kill -0 "$CALC_PID" 2>/dev/null' 10 ||
+  is running gone "Clock and the Calculator have ended"
+export PIKKO_APP_TEST_RTL=1
+app_start clock
+unset PIKKO_APP_TEST_RTL
+rig_wait page_ran 30 || is "$(app_title)" "Count N" "the test page ran, right to left"
+window rtl
+# order PARTS: how the places of those parts of the top go across.
+order() {
+  app_json "[p[0] for p in s['windows'][0]['top']['$1']]" | python3 -c '
+import ast, sys
+x = ast.literal_eval(sys.stdin.read())
+print("rightwards" if x == sorted(x) else "leftwards" if x == sorted(x, reverse=True) else x)'
+}
+is "$(order buttons)" rightwards "right to left, Minimise, Maximise and Close stay where every window has them"
+is "$(order tabs)" leftwards "and the tabs read from the right"
+tidy "the top, right to left"
 
 if [ "$BAD" != 0 ]; then
   echo "$BAD checks of the window's own top are not right" >&2

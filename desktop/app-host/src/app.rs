@@ -118,6 +118,11 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
 
     let cell = env.clone();
     app.connect_startup(move |app| {
+        // Test builds: laid out as for a right-to-left language.
+        #[cfg(feature = "test-hooks")]
+        if std::env::var_os("PIKKO_APP_TEST_RTL").is_some() {
+            gtk4::Widget::set_default_direction(gtk4::TextDirection::Rtl);
+        }
         let views = match ShellViews::new() {
             Ok(v) => v,
             // pikko-web-host has logged why (an inspector variable is set).

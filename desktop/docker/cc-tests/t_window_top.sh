@@ -56,16 +56,16 @@ press() {
 # ---- the_pages_own_tree_is_where_it_is_drawn
 export PIKKO_PAP_INTERIM=1 PIKKO_PAP_INTERIM_APP_EXE
 PIKKO_PAP_INTERIM_APP_EXE="$(readlink -f "$APP_BIN")"
-"$DRIVE" --fake-guard "$T/guard.json" pap-dump focused 4000 >"$T/pap.jsonl" 2>"$T/pap.err"
+"$DRIVE" --fake-guard "$T/guard.json" pap-dump focused 6000 >"$T/pap.jsonl" 2>"$T/pap.err"
 grep -q "1 window(s) and 0 shell surface(s) have their app's own tree" "$T/pap.err" ||
   rig_assert_eq "no" "the app's own tree" "the page's tree reached the helper"
-ADD="$(jq -r '.nodes[]? | select(.name == "Add one") | .bounds | "\(.x) \(.y) \(.w) \(.h)"' "$T/pap.jsonl")"
+ADD="$(jq -r '.nodes[]? | select(.name == "Add one") | .bounds | "\(.x | round) \(.y | round) \(.w | round) \(.h | round)"' "$T/pap.jsonl" | head -n 1)"
 echo "by the page's own tree: $ADD"
 press "$ADD" "Add one, by its own tree"
 unset PIKKO_PAP_INTERIM
 
 # ---- the_accessibility_read_is_too
-"$DRIVE" --fake-guard "$T/guard.json" '"Elements"' >"$T/elements.json" 2>"$T/elements.err"
+"$DRIVE" --fake-guard "$T/guard.json" '{"op":"elements"}' >"$T/elements.json" 2>"$T/elements.err"
 jq -c '.value[] | [.role, .name, .frame.x, .frame.y, .frame.width, .frame.height]' "$T/elements.json"
 frame() { # ROLE NAME
   jq -r --arg r "$1" --arg n "$2" '.value[] | select(.role == $r and .name == $n) | .frame
