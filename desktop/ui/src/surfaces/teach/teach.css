@@ -1,4 +1,4 @@
-/* The teach layer: marks over everything, in the assistant's colour (haze)
+/* The teach layer: marks over everything, in the assistant's colour (--brand-on-dark)
    edged with ink so they read on any window. The page itself is
    transparent and lets every click through. Colours are tokens only. */
 
@@ -28,7 +28,7 @@
   margin: calc(-1 * (var(--ring-gap) + var(--ring-line)));
   box-sizing: content-box;
   padding: var(--ring-gap);
-  border: var(--ring-line) solid var(--haze);
+  border: var(--ring-line) solid var(--brand-on-dark);
   border-radius: 10px;
   box-shadow:
     0 0 0 1px var(--ink),
@@ -50,7 +50,7 @@
   place-items: center;
   border-radius: 13px;
   border: 2px solid var(--ink);
-  background: var(--haze);
+  background: var(--brand-on-dark);
   color: var(--ink);
   font-family: var(--font-ui);
   font-size: var(--fs-footnote);
@@ -69,7 +69,7 @@
   overflow: visible;
 }
 .arrow path {
-  fill: var(--haze);
+  fill: var(--brand-on-dark);
   stroke: var(--ink);
   stroke-width: 2;
   stroke-linejoin: round;
@@ -96,9 +96,9 @@
   max-width: var(--note-max);
   padding: 8px 12px;
   border-radius: 12px;
-  border: 1px solid var(--haze);
+  border: 1px solid var(--brand-on-dark);
   background: var(--ink);
-  color: var(--mist);
+  color: var(--on-dark);
   font-family: var(--font-ui);
   font-size: var(--fs-footnote);
   font-weight: var(--fw-medium);
@@ -108,25 +108,25 @@
   box-shadow: 0 8px 24px -12px var(--ink);
 }
 
-/* High contrast: thicker lines in mist on ink, and solid everything. */
+/* High contrast: thicker lines in --on-dark on ink, and solid everything. */
 [data-hc] #root {
   --ring-line: 5px;
 }
 [data-hc] .ring {
-  border-color: var(--mist);
+  border-color: var(--on-dark);
   box-shadow:
     0 0 0 2px var(--ink),
     inset 0 0 0 2px var(--ink);
 }
 [data-hc] .badge {
-  background: var(--mist);
+  background: var(--on-dark);
 }
 [data-hc] .arrow path {
-  fill: var(--mist);
+  fill: var(--on-dark);
   stroke-width: 3;
 }
 [data-hc] .note {
-  border: 2px solid var(--mist);
+  border: 2px solid var(--on-dark);
 }
 
 /* Reduced motion: the arrow stays still. */
