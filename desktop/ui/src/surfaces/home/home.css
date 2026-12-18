@@ -572,6 +572,8 @@ kbd {
   list-style: none;
   margin: 0;
   padding: 0;
+  /* The card's body keeps its pieces to their own width; the rows reach across it. */
+  align-self: stretch;
 }
 
 .clock li {
