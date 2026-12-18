@@ -878,8 +878,11 @@ fn fold(menu: &gio::Menu) -> gtk4::MenuButton {
 }
 
 /// When the one button's menu opens, its choices get their tabs' names for
-/// a screen reader (GTK gave them none), and the shown tab's choice gets the
-/// keyboard: GTK left that on the menu's frame, so Enter chose nothing.
+/// a screen reader (GTK 4.22 gave them none: it names a choice by its label,
+/// and keeps that label from a screen reader), and the shown tab's choice
+/// gets the keyboard: GTK left that on the menu's frame, so Enter chose
+/// nothing. GTK links the label again when the shown tab changes, so this is
+/// done on every opening.
 fn on_menu_open(
     folded: &gtk4::MenuButton,
     names: &'static [&'static str],
@@ -902,7 +905,10 @@ fn on_menu_open(
             let mut items = Vec::new();
             choices(p.upcast_ref(), &mut items);
             for (item, name) in items.iter().zip(names) {
-                item.update_property(&[Property::Label(*name)]);
+                // GTK names a choice by its label, which it hides from a
+                // screen reader, so the name came out empty: its own instead.
+                item.reset_relation(gtk4::AccessibleRelation::LabelledBy);
+                item.update_property(&[Property::Label(name)]);
             }
             if let Some(item) = items.get(shown).or_else(|| items.first()) {
                 item.grab_focus();
