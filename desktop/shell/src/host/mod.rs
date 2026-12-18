@@ -1149,7 +1149,7 @@ impl Host {
         let Some(view) =
             view.filter(|_| w.is_mapped() && !prefs.reduced_motion && prefs.enable_animations)
         else {
-            w.close();
+            close_now(w);
             return;
         };
         view::motion(&view, view::Motion::Exit);
@@ -4639,6 +4639,18 @@ pub fn handler(
         let host = host.upgrade();
         async move { handle(host, surface, envelope.body, window).await }.boxed_local()
     })
+}
+
+/// Closes `w` at once, as `close` does. GTK's `close` does nothing to a window it hasn't shown yet,
+/// such as one whose page is still loading: that page would show it once loaded, and nothing would
+/// close it then (a card that went at once came back so, and stayed). Such a window is told it
+/// closes all the same, so its close-request handlers forget it, and destroyed.
+fn close_now(w: &gtk4::Window) {
+    if w.is_realized() {
+        w.close();
+    } else if !w.emit_by_name::<bool>("close-request", &[]) {
+        w.destroy();
+    }
 }
 
 /// A protected kind of surface (cards, banners) is followed from the moment
