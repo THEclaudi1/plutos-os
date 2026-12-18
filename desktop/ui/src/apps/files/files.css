@@ -778,7 +778,7 @@ button:disabled {
   width: 7px;
   height: 7px;
   border-radius: 99px;
-  background: var(--sky);
+  background: var(--brand-on-dark);
 }
 .l-bar {
   flex: 0 0 100%;
@@ -796,10 +796,10 @@ button:disabled {
 .l-bar > div {
   width: 100%;
   height: 100%;
-  background: var(--coral);
+  background: var(--brand-on-dark);
   transition: translate var(--dur-base) var(--ease-standard);
 }
 .tool.next {
-  color: var(--coral);
+  color: var(--brand-on-dark);
   font-weight: var(--fw-semibold);
 }
