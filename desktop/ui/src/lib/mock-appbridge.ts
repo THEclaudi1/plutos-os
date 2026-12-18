@@ -467,6 +467,10 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
       }
       const now: MockItem = { ...it, token: newToken(), name: body.args.name };
       fs.items = fs.items.map((x) => (x === it ? now : x.parent === it.token ? { ...x, parent: now.token } : x));
+      // It is the same zip, and the job that made it still finds it.
+      const zip = fs.zips?.[it.token];
+      if (zip) fs.zips![now.token] = zip;
+      for (const [job, token] of Object.entries(fs.made ?? {})) if (token === it.token) fs.made![Number(job)] = now.token;
       return { ok: entryOf(now) };
     }
     case "files_trash": {
@@ -492,6 +496,9 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
       if (zip.ask !== undefined && !body.args.anyway) return { ok: { kind: "ask", message: zip.ask } };
       return { ok: { kind: body.call === "files_zip_extract_to" && zip.closed ? "cancelled" : "started" } };
     }
+    case "files_compress":
+      body.args.tokens.forEach((t) => itemOf(fs, t));
+      return { ok: { kind: "started" } };
     case "files_jobs": {
       const ended = fs.ended ?? [];
       fs.ended = [];

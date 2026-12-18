@@ -5,15 +5,18 @@
 #     there, Files says so, and Undo puts that folder in the Bin;
 #   - with Files already open, a zip from a folder Files can't show gets a
 #     window of its own, and its files go to Downloads;
+#   - Compress makes a zip that other programs read too; the name that is typed
+#     next is its name, and Undo puts the zip in the Bin;
 #   - the page: a zip is opened by looking at it; "Extract to…" uses the folder
 #     that was picked; a zip that grows huge asks first; other apps reach none
-#     of it; a Word file, which is a zip inside, isn't opened by Files;
-#   - the window closed halfway: the files still come out, a notification says
-#     so, and then Files ends; the same when it is closed while the zip is only
-#     being read;
-#   - Cancel halfway: it stops at once, and nothing is left;
-#   - killed halfway: what was half-made goes at the next start, and nothing of
-#     the person's own does.
+#     of it; a Word file, which is a zip inside, isn't opened by Files; a folder
+#     that was compressed comes out again as it was;
+#   - the window closed halfway: the files still come out, and a zip is still
+#     made; a notification says so, and then Files ends; the same when it is
+#     closed while the zip is only being read;
+#   - Cancel halfway, in both directions: it stops at once, and nothing is left;
+#   - killed halfway, in both directions: what was half-made goes at the next
+#     start, and nothing of the person's own does.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -79,7 +82,12 @@ PY
 # What the person has: every file and folder that isn't hidden.
 theirs() { find "$HOME" -mindepth 1 -name '.*' -prune -o -print | LC_ALL=C sort; }
 # What a job is making.
-parts() { find "$DOWN" "$DOCS" -maxdepth 1 -name '.Big.*.pikko-part'; }
+parts() { find "$DOWN" "$DOCS" -maxdepth 1 \( -name '.Big.*.pikko-part' -o -name '.Long.*.pikko-part' \); }
+# All there is in FOLDER but links: kinds, dates, and the rights and contents of
+# its files.
+inside() { # FOLDER
+  (cd "$1" && find . ! -type l -printf '%p %y %Ts\n' -type f -printf '%p %m\n' -exec sha256sum {} \; | LC_ALL=C sort)
+}
 
 # One line per accessible object on screen, "role:name:text".
 on_screen() {
@@ -153,6 +161,10 @@ expect() { # CMD SECONDS WHAT
 }
 
 files_windows() { shell_json '[t["id"] for t in s["toplevels"] if t["app_id"] == "org.pikkoos.Files"]'; }
+# Files has ended, and its name on the bus is free: a process that is gone can
+# still hold it for a moment, and the next start would ask that one to open a
+# window and get no answer.
+files_gone() { [ "$(app_procs files)" = 0 ] && ! rig_bus_has session org.pikkoos.Files; }
 has_keyboard() {
   [ "$(shell_json '[t["activated"] for t in s["toplevels"] if t["app_id"] == "org.pikkoos.Files"]')" = "[True]" ]
 }
@@ -166,6 +178,7 @@ call() { app_call_as files "{\"id\":1,\"body\":$1}"; } # JSON-body -> the Reply 
 err() { json_get "$1" 'j.get("err")'; }
 kind() { json_get "$1" 'j["ok"]["kind"]'; }
 zip_call() { call "{\"call\":\"$1\",\"args\":{\"token\":\"$2\",\"anyway\":$3}}"; } # CALL TOKEN ANYWAY
+compress() { call "{\"call\":\"files_compress\",\"args\":{\"tokens\":[\"$(token_of "$1")\"]}}"; } # NAME
 token_of() { # NAME: of a file in Downloads
   local down
   down="$(json_get "$(call '{"call":"files_places"}')" '[p["token"] for p in j["ok"] if p["id"] == "downloads"][0]')"
@@ -176,6 +189,12 @@ token_of() { # NAME: of a file in Downloads
 ended() {
   ENDED="$(json_get "$(call '{"call":"files_jobs"}')" '[(e["message"], e["undoable"]) for e in j["ok"]["ended"]]')"
   [ "$ENDED" != "[]" ]
+}
+# Presses Cancel for the job that runs.
+cancel_first() {
+  local job
+  job="$(json_get "$(call '{"call":"files_jobs"}')" 'j["ok"]["jobs"][0]["job"]')"
+  call "{\"call\":\"files_job_cancel\",\"args\":{\"job\":$job}}" >/dev/null
 }
 
 shell_start
@@ -215,8 +234,48 @@ rig_assert_eq "$(cat "$DOWN/Invoices/june.txt" "$DOWN/Invoices/july.txt")" 1234 
 rig_assert_eq "$(ls -A "$MAIL")" Invoices.zip "not in the mail program's folder"
 rig_assert_eq "$(app_json 's["refused_loads"]')" "[]" "nothing was loaded from outside pikko://"
 close_windows
-expect '[ "$(app_procs files)" = 0 ]' 20 "Files ends with its last window"
+expect files_gone 20 "Files ends with its last window"
 rm -r "$DOWN/Invoices"
+
+# ------------------------------------------------------------- making a zip
+mkdir -p "$DOWN/Recipes/Empty" "$DOWN/Recipes/.drafts"
+echo "Rice and lentils" >"$DOWN/Recipes/சாம்பார் 🍲.txt"
+echo "Secret" >"$DOWN/Recipes/.drafts/sauce.txt"
+printf '#!/bin/sh\necho dinner\n' >"$DOWN/Recipes/cook"
+chmod 755 "$DOWN/Recipes/cook"
+ln -s "$MAIL/Invoices.zip" "$DOWN/Recipes/Invoices.zip"
+touch -d "1975-05-01 10:00" "$DOWN/Recipes/.drafts/sauce.txt"
+touch -d "2019-03-04 05:06:07" "$DOWN/Recipes/Empty" "$DOWN/Recipes/cook"
+mine="$(theirs)"
+
+APP_PAGE="" app_start files "$DOWN/Goa trip.zip"
+expect 'about "Goa trip.zip" && has_keyboard' 60 "Files shows Downloads"
+expect 'rig_key Home; sleep 0.5; about Recipes' 30 "the folder is chosen"
+press Compress
+expect 'shows "Recipes\.zip is ready\. 1 link was left out\."' 30 "the folder is in a zip"
+# Its name is open: what is typed replaces it, and it stays a zip.
+sleep 1
+rig_type "For Priya"
+rig_key Return
+expect '[ -f "$DOWN/For Priya.zip" ]' 10 "the zip has the name that was typed"
+rig_assert_eq "$(theirs | grep -vxF "$DOWN/For Priya.zip")" "$mine" "and nothing else is new"
+press Undo
+expect '[ -f "$TRASH/For Priya.zip" ]' 20 "Undo finds the zip under its new name"
+rig_assert_eq "$(theirs)" "$mine" "and takes nothing else"
+python3 -I - "$TRASH/For Priya.zip" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.testzip() is None
+    names = ["", ".drafts/", ".drafts/sauce.txt", "Empty/", "cook", "சாம்பார் 🍲.txt"]
+    assert sorted(z.namelist()) == sorted(f"Recipes/{n}" for n in names), z.namelist()
+    assert z.read("Recipes/சாம்பார் 🍲.txt") == b"Rice and lentils\n"
+    assert z.getinfo("Recipes/cook").external_attr >> 16 == 0o100755
+    assert z.getinfo("Recipes/.drafts/sauce.txt").date_time[0] == 1980
+PY
+close_windows
+expect files_gone 20 "Files ends with its window"
 
 # ------------------------------------------------------ what a page may ask
 export PIKKO_TEST_PICK="$DOCS" # the folder the person picks
@@ -236,7 +295,8 @@ rig_assert_eq "$([ -e "$RIG_RUNTIME/started" ] && echo started || echo no)" no "
 
 for other in calculator notes viewer office; do
   for body in "{\"call\":\"files_zip_look\",\"args\":{\"token\":\"$goa\"}}" \
-    "{\"call\":\"files_zip_extract\",\"args\":{\"token\":\"$goa\",\"anyway\":true}}" '{"call":"files_jobs"}'; do
+    "{\"call\":\"files_zip_extract\",\"args\":{\"token\":\"$goa\",\"anyway\":true}}" \
+    "{\"call\":\"files_compress\",\"args\":{\"tokens\":[\"$goa\"]}}" '{"call":"files_jobs"}'; do
     r="$(app_call_as "$other" "{\"id\":1,\"body\":$body}")"
     rig_assert_eq "$(err "$r")" "This app can't do that." "$other may not: $body"
   done
@@ -246,7 +306,7 @@ r="$(zip_call files_zip_extract "$big" false)"
 rig_assert_eq "$(kind "$r")" ask "a zip that grows huge asks first"
 [[ "$(json_get "$r" 'j["ok"]["message"]')" =~ ^This\ [0-9.]+\ MB\ zip\ holds\ 1\.5\ GB\.\ Extract\ it\ anyway\?$ ]] ||
   rig_assert_eq "$r" "This … MB zip holds 1.5 GB. Extract it anyway?" "the question"
-rig_assert_eq "$(theirs)$(parts)" "$before" "nothing so far wrote anything"
+rig_assert_eq "$(theirs)$(parts)" "$mine" "nothing so far wrote anything"
 
 r="$(zip_call files_zip_extract_to "$goa" false)"
 rig_assert_eq "$(kind "$r")" started "Extract to…"
@@ -254,6 +314,16 @@ expect ended 30 "it is done"
 rig_assert_eq "$ENDED" "[('Goa trip is ready.', True)]" "what came of it"
 rig_assert_eq "$(cat "$DOCS/Goa trip/notes.txt")" "Bring the blue towel." "in the folder that was picked"
 rig_assert_eq "$([ -e "$DOWN/Goa trip" ] && echo there || echo no)" no "and not beside the zip"
+
+# There and back.
+rig_assert_eq "$(kind "$(compress Recipes)")" started "Compress"
+expect ended 30 "the zip is made"
+rig_assert_eq "$ENDED" "[('Recipes.zip is ready. 1 link was left out.', True)]" "what came of that"
+rig_assert_eq "$(kind "$(zip_call files_zip_extract_to "$(token_of Recipes.zip)" false)")" started "and its files taken out"
+expect ended 30 "they are out"
+rig_assert_eq "$(inside "$DOCS/Recipes")" "$(inside "$DOWN/Recipes")" "all of it came back as it was"
+rig_assert_eq "$(inside "$DOCS/Recipes" | wc -l)" 12 "and that is everything"
+rm -r "$DOWN/Recipes" "$DOWN/Recipes.zip"
 
 # ----------------------------------------------- the window closed halfway
 idle="$(rig_mem "$APP_PID")"
@@ -268,7 +338,7 @@ close_windows
 expect '[ -e "$DOWN/Big" ]' 180 "the files still come out"
 rig_assert_eq "$(stat -c %s "$DOWN/Big/zeros")" 1500000000 "all of them"
 expect 'notified "Big is ready\."' 20 "a notification says so"
-expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+expect files_gone 30 "and then Files ends"
 rig_assert_eq "$(parts)" "" "nothing half-made is left"
 
 # ------------------------------------------------------------ Cancel halfway
@@ -306,8 +376,7 @@ long="$(token_of Long.zip)"
 r="$(zip_call files_zip_extract "$big" true)"
 rig_assert_eq "$(kind "$r")" started "Extract anyway, again"
 expect '[ -n "$(parts)" ]' 20 "it begins"
-job="$(json_get "$(call '{"call":"files_jobs"}')" 'j["ok"]["jobs"][0]["job"]')"
-call "{\"call\":\"files_job_cancel\",\"args\":{\"job\":$job}}" >/dev/null
+cancel_first
 expect ended 5 "Cancel stops it at once"
 rig_assert_eq "$ENDED" "[('Stopped. Nothing was extracted.', False)]" "and it says so"
 rig_assert_eq "$(parts)$([ -e "$DOWN/Big" ] && echo there)" "" "nothing is left of it"
@@ -322,8 +391,47 @@ wait "$asking" || true
 rig_assert_eq "$(kind "$(cat "$RIG_OUT/files-zip-long.txt")")" started "a zip whose window is gone"
 expect 'notified "Long is ready\. .* links were left out\."' 60 "its file comes out all the same"
 rig_assert_eq "$(cat "$DOWN/Long/a.txt")" "Found." "and it is the right one"
-expect '[ "$(app_procs files)" = 0 ]' 30 "and then Files ends"
+expect files_gone 30 "and then Files ends"
 rm -r "$DOWN/Long" "$DOWN/Long.zip"
+
+# ------------------------------------------ the same two while a zip is made
+mkdir "$DOWN/Long"
+# Random bytes don't get smaller, so the zip is as big as the film.
+head -c 1G /dev/urandom >"$DOWN/Long/film"
+app_start files
+idle="$(rig_mem "$APP_PID")"
+rig_assert_eq "$(kind "$(compress Long)")" started "Compress"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+cancel_first
+expect ended 5 "Cancel stops that at once too"
+rig_assert_eq "$ENDED" "[('Stopped. No zip was made.', False)]" "and it says so"
+rig_assert_eq "$(parts)$([ -e "$DOWN/Long.zip" ] && echo there)" "" "nothing is left of it"
+
+rig_assert_eq "$(kind "$(compress Long)")" started "Compress, again"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+busy=0
+for _ in 1 2 3; do
+  now="$(rig_mem "$APP_PID")"
+  if [ "$now" -gt "$busy" ]; then busy="$now"; fi
+  sleep 0.5
+done
+echo "Files: $idle kB, and $busy kB while 1.1 GB go into a zip" | tee -a "$RIG_OUT/files-zip-mem.txt"
+[ $((busy - idle)) -lt 51200 ] || rig_assert_eq "$((busy - idle)) kB" "under 50 MB" "what making a zip takes"
+close_windows
+[ -n "$(parts)" ] || rig_assert_eq "over" "halfway" "the window closed while the zip was made"
+expect '[ -e "$DOWN/Long.zip" ]' 600 "the zip is still made"
+expect 'notified "Long\.zip is ready\."' 20 "a notification says so"
+expect files_gone 30 "and then Files ends"
+rig_assert_eq "$(parts)" "" "nothing half-made is left"
+python3 -I - "$DOWN/Long.zip" <<'PY'
+import sys
+import zipfile
+
+with zipfile.ZipFile(sys.argv[1]) as z:
+    assert z.testzip() is None
+    assert z.getinfo("Long/film").file_size == 1024**3
+PY
+rig_assert_eq "$(($(stat -c %s "$DOWN/Long.zip") > 1024 ** 3))" 1 "a zip of over a gigabyte"
 
 # ------------------------------------------------------------ killed halfway
 # The person's own, whatever they are called.
@@ -334,11 +442,21 @@ r="$(zip_call files_zip_extract "$(token_of Big.zip)" true)"
 rig_assert_eq "$(kind "$r")" started "once more"
 expect '[ -n "$(parts)" ]' 20 "it begins"
 kill -KILL "$APP_PID"
-expect '[ "$(app_procs files)" = 0 ]' 10 "Files was killed"
+expect files_gone 10 "Files was killed"
 [ -n "$(parts)" ] || rig_assert_eq "nothing" "a hidden folder" "what was half-made"
 rig_assert_eq "$([ -e "$DOWN/Big" ] && echo there || echo no)" no "never under the name it would get"
-APP_PAGE="" app_start files
+app_start files
+call '{"call":"files_places"}' >/dev/null
 expect '[ -z "$(parts)" ]' 30 "the next start removes what was half-made"
+
+rig_assert_eq "$(kind "$(compress Long)")" started "and a zip"
+expect '[ -n "$(parts)" ]' 20 "it begins"
+kill -KILL "$APP_PID"
+expect files_gone 10 "Files was killed"
+[ -f "$(parts)" ] || rig_assert_eq "nothing" "a hidden file" "what was half-made"
+rig_assert_eq "$([ -e "$DOWN/Long (2).zip" ] && echo there || echo no)" no "never under the name it would get"
+APP_PAGE="" app_start files
+expect '[ -z "$(parts)" ]' 30 "the next start removes that too"
 rig_assert_eq "$(cat "$DOWN/Mine.pikko-part/a" "$DOWN/.Holiday.0123.pikko-part/a" | tr '\n' ' ')" "mine mine " \
   "and nothing else"
 

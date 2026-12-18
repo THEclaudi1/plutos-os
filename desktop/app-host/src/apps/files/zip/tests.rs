@@ -1,6 +1,7 @@
 //! Zip files in Files, without a window: each test has a home folder, a Bin
 //! and drives of its own.
 
+mod making;
 #[path = "../../../../../apps-core/tests/zipmaker/mod.rs"]
 mod zipmaker;
 
@@ -389,6 +390,12 @@ impl Desk {
         let gate = self.files.jobs.gate.clone();
         let shut = gate.lock().unwrap();
         self.start(token);
+        self.once(files, what);
+        drop(shut);
+    }
+
+    /// Does `what` as soon as the first job is done with `files` files.
+    fn once(&self, files: u32, what: impl FnOnce(&Far) + Send + 'static) {
         let mut what = Some(what);
         let does = move |far: &Far, p: Progress| {
             if p.files >= files
@@ -399,7 +406,6 @@ impl Desk {
         };
         let far = self.files.jobs.line.borrow()[0].far.clone();
         *far.meanwhile.lock().unwrap() = Some(Box::new(does));
-        drop(shut);
     }
 
     /// Plugs a stick in, or pulls them all out.
@@ -871,12 +877,15 @@ fn what_a_crash_left_is_removed_and_nothing_else() {
             fs::create_dir_all(home.join(part)).unwrap();
             fs::write(home.join(part).join("a.txt"), "a").unwrap();
         }
-        fs::write(home.join(".file.pikko-part"), "a").unwrap();
+        fs::write(home.join(".Report.zip.1a2b.pikko-part"), "PK").unwrap();
+        let link = home.join(".link.pikko-part");
+        std::os::unix::fs::symlink(home.join("Documents"), link).unwrap();
         let list = [
             uri(&home.join(".Goa trip.1a2b.pikko-part")),
+            uri(&home.join(".Report.zip.1a2b.pikko-part")),
             uri(&home.join("Documents")),
             uri(&home.join("mine.pikko-part")),
-            uri(&home.join(".file.pikko-part")),
+            uri(&home.join(".link.pikko-part")),
             uri(&root.join("media/GONE/.Goa trip.1a2b.pikko-part")),
             "nonsense".to_owned(),
         ];
@@ -884,17 +893,17 @@ fn what_a_crash_left_is_removed_and_nothing_else() {
         let list = serde_json::to_vec(&list).unwrap();
         fs::write(root.join("state/files-jobs.json"), list).unwrap();
     });
-    assert_eq!(desk.parts().len(), 6);
+    assert_eq!(desk.parts().len(), 7);
     desk.call::<Value>(AppCall::FilesPlaces).unwrap();
-    desk.until("the list is short", |d| d.parts().len() < 6);
-    // A file isn't a job's folder, and the disk of the last one isn't there.
+    desk.until("the list is short", |d| d.parts().len() < 7);
+    // A link is no job's, and the disk of the last one isn't there.
     let left = [
-        uri(&desk.home.join(".file.pikko-part")),
+        uri(&desk.home.join(".link.pikko-part")),
         uri(&desk.root.join("media/GONE/.Goa trip.1a2b.pikko-part")),
     ];
     assert_eq!(desk.parts(), left);
     let there = [
-        ".file.pikko-part",
+        ".link.pikko-part",
         ".mine.pikko-part",
         ".mine.pikko-part/a.txt",
         "Documents",
@@ -1162,6 +1171,7 @@ fn nothing_is_reached_through_a_link() {
         no(disk.rename(&new, &at.join("a")));
         no(disk.rename(&at.join("keep.txt"), &desk.home.join("a")));
         no(disk.date_folder(&at, SystemTime::UNIX_EPOCH));
+        disk.remove_file(&at.join("keep.txt"));
         disk.remove_folder(&at.join("y"));
         disk.remove_folder(&at);
     }
@@ -1184,12 +1194,43 @@ fn a_new_name_never_replaces_anything() {
         ..Place::open(&desk.home).unwrap()
     };
     let [new, old, free] = ["new", "old", "free"].map(|n| desk.home.join(n));
-    fs::create_dir(&new).unwrap();
-    fs::create_dir(&old).unwrap();
-    let taken = disk.rename(&new, &old).unwrap_err();
-    assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
-    disk.rename(&new, &free).unwrap();
-    assert_eq!(desk.tree("home"), ["free", "old"]);
+    // Also on a disk that can't be told not to replace.
+    for slow in [false, true] {
+        let rename = |from: &Path, to: &Path| {
+            if !slow {
+                return disk.rename(from, to);
+            }
+            let ((from, old), (to, new)) = (disk.around(from)?, disk.around(to)?);
+            take_name(&from, old, &to, new)
+        };
+        fs::create_dir(&old).unwrap();
+        fs::create_dir(&new).unwrap();
+        let taken = rename(&new, &old).unwrap_err();
+        assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+        rename(&new, &free).unwrap();
+        assert!(free.is_dir());
+        assert_eq!(desk.tree("home"), ["free", "old"]);
+        // A zip, where there is a folder or a file.
+        fs::write(&new, "new").unwrap();
+        for (at, has) in [(&old, None), (&free, Some("mine"))] {
+            if let Some(text) = has {
+                fs::remove_dir(at).unwrap();
+                fs::write(at, text).unwrap();
+            }
+            let taken = rename(&new, at).unwrap_err();
+            assert_eq!(taken.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read_to_string(at).ok().as_deref(), has);
+        }
+        fs::remove_file(&free).unwrap();
+        rename(&new, &free).unwrap();
+        assert_eq!(fs::read_to_string(&free).unwrap(), "new");
+        assert_eq!(desk.tree("home"), ["free", "old"]);
+        fs::remove_file(&free).unwrap();
+        // Nothing is made when there is nothing to give a name to.
+        rename(&new, &free).unwrap_err();
+        assert_eq!(desk.tree("home"), ["old"]);
+        fs::remove_dir(&old).unwrap();
+    }
     assert!(Disk::free(&disk, &desk.home).is_some_and(|free| free > 0));
 
     let day = |month, day| LocalTime {
@@ -1202,4 +1243,8 @@ fn a_new_name_never_replaces_anything() {
     };
     assert_eq!(disk.local_time(day(7, 14)), Some(1_752_485_420));
     assert_eq!(disk.local_time(day(2, 30)), None);
+    // The other way round, also before 1970, and where no clock goes.
+    assert_eq!(disk.clock(1_752_485_420), Some(day(7, 14)));
+    assert_eq!(disk.clock(-1).map(|t| (t.year, t.second)), Some((1969, 59)));
+    assert_eq!(disk.clock(i64::MAX), None);
 }

@@ -60,8 +60,8 @@ pub use call::{
     ViewerInfoReply, ViewerPdfInfoReply, allowed,
 };
 pub use decode::{
-    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
-    MAX_TITLE_CHARS, decode, decode_pap_frame,
+    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_COMPRESS_ITEMS, MAX_MADE_MESSAGE_BYTES,
+    MAX_STATE_BYTES, MAX_TITLE_CHARS, decode, decode_pap_frame,
 };
 pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
 pub use files::{

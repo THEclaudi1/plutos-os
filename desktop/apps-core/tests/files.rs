@@ -88,7 +88,7 @@ fn display_name_strips_bidi_and_controls() {
     assert_eq!(s, "a\u{fffd}b");
     for c in [
         '\u{202a}', '\u{202d}', '\u{2066}', '\u{2069}', '\u{7f}', '\u{85}', '\u{9f}', '\n',
-        '\u{1b}',
+        '\u{1b}', '\u{200e}', '\u{200f}', '\u{61c}',
     ] {
         let s = display_name(OsStr::new(&format!("x{c}y")));
         assert_eq!(s, "x\u{fffd}y", "{:?}", c);
@@ -233,20 +233,83 @@ fn undo_stack_caps_at_20() {
 }
 
 #[test]
-fn one_step_can_be_taken_out_of_the_middle() {
-    let step = |n: u32| UndoStep::RemoveEmptyFolder {
-        path: PathBuf::from(format!("/h/{n}")),
+fn what_is_gone_takes_its_steps_off_the_list() {
+    let at = |p: &str| PathBuf::from(p);
+    let made = |p: &str| UndoStep::TrashCopies { paths: vec![at(p)] };
+    let moved = |from: &str, to: &str| UndoStep::MoveBack {
+        from: at(to),
+        to: at(from),
     };
-    let mut s = UndoStack::default();
-    for n in [1, 2, 3, 2] {
-        s.push(step(n));
+    let folder = UndoStep::RemoveEmptyFolder { path: at("/h/new") };
+    let left = |steps: &[UndoStep], gone: &str| {
+        let mut s = UndoStack::default();
+        steps.iter().for_each(|step| s.push(step.clone()));
+        s.forget(&at(gone));
+        let mut left: Vec<_> = std::iter::from_fn(|| s.pop()).collect();
+        left.reverse();
+        left
+    };
+    // The oldest step is the first here.
+    let mut steps = vec![made("/h/a.zip"), folder.clone(), made("/h/b.zip")];
+    assert_eq!(left(&steps, "/h/c.zip"), steps);
+    assert_eq!(left(&steps, "/h/a.zip"), steps[1..]);
+    assert_eq!(left(&steps, "/h/b.zip"), steps[..2]);
+    // A new name, another folder, and a new name for that folder.
+    steps.push(moved("/h/a.zip", "/h/x.zip"));
+    steps.push(moved("/h/x.zip", "/h/Post/x.zip"));
+    steps.push(moved("/h/Post", "/h/Mail"));
+    let others = [folder.clone(), made("/h/b.zip"), steps[5].clone()];
+    assert_eq!(left(&steps, "/h/Mail/x.zip"), others);
+    // Another one with the old name is another one.
+    steps.push(made("/h/a.zip"));
+    assert_eq!(left(&steps, "/h/a.zip"), steps[..6]);
+    let others = [others.as_slice(), &steps[6..]].concat();
+    assert_eq!(left(&steps, "/h/Mail/x.zip"), others);
+    // Moved or copied together with others.
+    let both = UndoStep::Batch(vec![
+        moved("/h/a.zip", "/h/Post/a.zip"),
+        moved("/h/b.zip", "/h/Post/b.zip"),
+    ]);
+    let one = UndoStep::Batch(vec![moved("/h/b.zip", "/h/Post/b.zip")]);
+    let steps = [made("/h/a.zip"), both];
+    assert_eq!(left(&steps, "/h/Post/a.zip"), [one]);
+    let copies = UndoStep::TrashCopies {
+        paths: vec![at("/h/a"), at("/h/b")],
+    };
+    assert_eq!(left(&[copies], "/h/a"), [made("/h/b")]);
+    // What a job made goes the same way.
+    let id = FileId {
+        dev: 1,
+        ino: 2,
+        born: None,
+    };
+    let job = |p: &str| UndoStep::TrashMade {
+        path: at(p),
+        id,
+        folder: false,
+    };
+    let steps = [
+        job("/h/a.zip"),
+        moved("/h/a.zip", "/h/x.zip"),
+        folder.clone(),
+    ];
+    assert_eq!(left(&steps, "/h/x.zip"), [folder]);
+    assert_eq!(left(&steps, "/h/y.zip"), steps);
+    assert!(left(&steps[..1], "/h/a.zip").is_empty());
+}
+
+#[test]
+fn a_thing_is_followed_to_where_it_went() {
+    for (at, from, to, now) in [
+        ("/h/a.zip", "/h/a.zip", "/h/b.zip", Some("/h/b.zip")),
+        ("/h/a/1.zip", "/h/a", "/m/c", Some("/m/c/1.zip")),
+        ("/h/ab.zip", "/h/a", "/h/c", None),
+        ("/h/a", "/h/a/1.zip", "/h/1.zip", None),
+    ] {
+        let found = follow(Path::new(at), Path::new(from), Path::new(to));
+        // As text: a path with a slash at its end counts as the same.
+        assert_eq!(found.as_deref().and_then(Path::to_str), now, "{at}");
     }
-    s.remove(&step(9));
-    assert_eq!(s.len(), 4);
-    // The newest one that is the same, and only that.
-    s.remove(&step(2));
-    let left: Vec<_> = std::iter::from_fn(|| s.pop()).collect();
-    assert_eq!(left, [step(3), step(2), step(1)]);
 }
 
 #[test]
@@ -264,8 +327,19 @@ fn what_was_done_on_a_drive_goes_with_it() {
         bin_uri: "trash:///a".into(),
     };
     let gone = UndoStep::DriveGone;
+    let job = |p: &str| UndoStep::TrashMade {
+        path: at(p),
+        id: FileId {
+            dev: 1,
+            ino: 2,
+            born: None,
+        },
+        folder: true,
+    };
     let mut s = UndoStack::default();
     for step in [
+        job("/media/me/STICK/Goa trip"),
+        job("/h/Goa trip"),
         binned.clone(),
         made("/media/me/STICK/new"),
         made("/media/me/STICK 2/new"),
@@ -289,8 +363,10 @@ fn what_was_done_on_a_drive_goes_with_it() {
         copied("/h/b"),
         gone.clone(),
         made("/media/me/STICK 2/new"),
-        gone,
+        gone.clone(),
         binned,
+        job("/h/Goa trip"),
+        gone,
     ];
     assert_eq!(left, want);
 }

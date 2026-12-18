@@ -533,6 +533,7 @@ impl AppBackend for Files {
             AppCall::FilesZipExtractTo { token, anyway } => {
                 to_value(&zip::extract(self, ctx, &token, zip::To::Picked, anyway).await?)
             }
+            AppCall::FilesCompress { tokens } => to_value(&zip::compress(self, ctx, &tokens)?),
             AppCall::FilesJobs => to_value(&self.jobs.view(ctx)),
             AppCall::FilesJobCancel { job } => {
                 self.jobs.cancel(job);

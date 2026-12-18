@@ -491,7 +491,7 @@ test("files_open_shows_a_zip_and_extracts_nothing", async ({ page }) => {
     const fs = window.__mockApp!.fs!;
     fs.jobs = [{ job: 2, state: "running", title: "Extracting big.zip", files: 1, of: 2, percent: 50 }];
     const made = { token: "a0000000000000000000000000000007", name: "old", kind: "folder", size: 0, modified: 0, is_dir: true, hidden: false, link_outside: false } as const;
-    fs.ended = [{ job: 1, message: "old is ready.", undoable: true, made, place: "a0000000000000000000000000000002" }];
+    fs.ended = [{ job: 1, message: "old is ready.", undoable: true, made, place: "a0000000000000000000000000000002", rename: false }];
   });
   await emitApp(page, { event: "files_jobs", data: null });
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
@@ -505,6 +505,17 @@ test("files_open_shows_a_zip_and_extracts_nothing", async ({ page }) => {
   }
   expect(await taken()).toEqual(before);
   expect(before).toEqual(["files_zip_extract"]);
+});
+
+test("files_compress_is_see_only", async ({ page }) => {
+  await mountFiles(page);
+  await page.getByRole("option", { name: /^notes\.txt/ }).click();
+  const button = async () => under(treeOf(await frames(page)), "files.compress").filter((n) => n.role === "Button");
+  await expect.poll(async () => (await button()).map((n) => n.name)).toEqual(["Compress"]);
+  const [n] = await button();
+  expect((n!.actions ?? []).filter((a) => !SCROLLING.has(a))).toEqual([]);
+  expect(await invoke(page, STANDARD_VERBS.press, {}, n!.id)).toMatchObject({ status: "refused" });
+  expect((await appCalls(page)).filter((c) => c.call === "files_compress")).toEqual([]);
 });
 
 test("files_network_server_and_eject_are_see_only", async ({ page }) => {
