@@ -161,6 +161,10 @@ pub struct Host {
     /// A panel the compositor closed (its screen went) while it was open:
     /// it opens again on the main display.
     panel_lost: RefCell<Option<(Surface, Option<gdk::Monitor>)>>,
+    /// How the Apps grid opens next (or shows now): as the side panel (the
+    /// dock's All apps) or as the whole grid. Its page is
+    /// [`crate::surfaces::appsgrid::page_query`] of this.
+    appsgrid_side: Cell<bool>,
     /// Notifications are held for presenting.
     presenting_held: Cell<bool>,
     /// The Slides app's slideshow hold (`Shell1.SetPresenting`): the bus name
@@ -389,6 +393,7 @@ impl Host {
             window_moves: RefCell::new(WindowMoves::default()),
             can_place: Cell::new(false),
             panel_lost: RefCell::new(None),
+            appsgrid_side: Cell::new(false),
             presenting_held: Cell::new(false),
             slide_show: RefCell::new(None),
             menubar: RefCell::new(MenuBarState::default()),
@@ -706,10 +711,46 @@ impl Host {
         self.toggle_panel(Surface::CommandBar, None);
     }
 
-    /// The dock's All apps: the Apps grid opens on the screen in use, or
-    /// closes when it is open.
+    /// The home's All apps: the whole Apps grid opens on the screen in use,
+    /// or closes when it is open.
     pub fn toggle_apps_grid(self: &Rc<Self>) {
+        self.toggle_appsgrid(false);
+    }
+
+    /// The dock's All apps: the Apps grid opens as the side panel on the
+    /// screen in use, or closes when it is open (either way: its own All
+    /// apps turns the panel into the whole grid on the page itself).
+    pub fn toggle_apps_side(self: &Rc<Self>) {
+        self.toggle_appsgrid(true);
+    }
+
+    fn toggle_appsgrid(self: &Rc<Self>, side: bool) {
+        let showing = self.panel_entry(Surface::AppsGrid).is_some_and(|(w, _)| {
+            w.is_visible() && !self.panel.borrow().is_closing(Surface::AppsGrid)
+        });
+        // Closing leaves the way it opened as it was.
+        if !showing {
+            self.appsgrid_side.set(side);
+        }
         self.toggle_panel(Surface::AppsGrid, None);
+    }
+
+    /// What follows a panel's page: for the Apps grid, the way it opens.
+    fn panel_query(&self, surface: Surface) -> &'static str {
+        if surface == Surface::AppsGrid {
+            crate::surfaces::appsgrid::page_query(self.appsgrid_side.get())
+        } else {
+            ""
+        }
+    }
+
+    /// The page a panel loads.
+    fn panel_page(&self, surface: Surface) -> String {
+        format!(
+            "{}{}",
+            scheme::surface_prefix(surface),
+            self.panel_query(surface)
+        )
     }
 
     fn toggle_panel(self: &Rc<Self>, surface: Surface, monitor: Option<gdk::Monitor>) {
@@ -741,6 +782,19 @@ impl Host {
             let here = layer::layer_spec(&w).map(|s| s.monitor);
             if here.as_ref() == Some(&monitor) {
                 match view {
+                    // Hidden a moment ago but asked for the other way (the
+                    // Apps grid as the side panel, or the whole grid): its
+                    // page loads again that way.
+                    Some(view)
+                        if surface == Surface::AppsGrid
+                            && view.uri().is_some_and(|u| {
+                                crate::surfaces::appsgrid::is_side_page(&u)
+                                    != self.appsgrid_side.get()
+                            }) =>
+                    {
+                        w.present();
+                        view.load_uri(&self.panel_page(surface));
+                    }
                     // Hidden a moment ago: back at once, as it was.
                     Some(view) => {
                         w.present();
@@ -757,7 +811,7 @@ impl Host {
                                 o.view = Some(view.clone());
                             }
                         }
-                        view.load_uri(&scheme::surface_prefix(surface));
+                        view.load_uri(&self.panel_page(surface));
                         self.panel_view_created(surface);
                     }
                 }
@@ -770,7 +824,13 @@ impl Host {
             w.destroy();
         }
         let size = panel::size(monitor.as_ref());
-        let window = self.open_web(surface, &panel::spec(surface, monitor.as_ref()), size, "");
+        let query = self.panel_query(surface);
+        let window = self.open_web(
+            surface,
+            &panel::spec(surface, monitor.as_ref()),
+            size,
+            query,
+        );
         self.panel_view_created(surface);
         // The user's ways of closing it (its keys, the page's Close, another
         // panel) hide it directly: a close asked of the window while it
@@ -3980,7 +4040,10 @@ impl Host {
                     // Files opens at the Bin, where Empty Bin asks first.
                     Command::EmptyBin => self.open_bin_window(),
                     // The grid opens on the bar's screen (the bar closed).
-                    Command::Apps => self.open_panel(Surface::AppsGrid, None),
+                    Command::Apps => {
+                        self.appsgrid_side.set(false);
+                        self.open_panel(Surface::AppsGrid, None);
+                    }
                 }
                 return Ok(json!(true));
             }
@@ -5637,10 +5700,16 @@ fn shell_open(
             host.toggle_overview();
             Ok(json!(true))
         }
-        // The dock's All apps: on the screen in use.
+        // The home's All apps: the whole grid, on the screen in use.
         ShellTarget::AppsGrid => {
             let host = host.ok_or(NOT_OPEN)?;
             host.toggle_apps_grid();
+            Ok(json!(true))
+        }
+        // The dock's All apps: the side panel, on the screen in use.
+        ShellTarget::AppsSide => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.toggle_apps_side();
             Ok(json!(true))
         }
         // Started as apps, in `handle`, which can wait for the launch.
