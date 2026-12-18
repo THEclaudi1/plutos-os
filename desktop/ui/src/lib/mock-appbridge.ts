@@ -621,11 +621,21 @@ function answerClock({ view, places, back }: MockClock, body: AppCall): { ok: un
       }, 50);
       return tell();
     case "clock_say": {
-      const minutes = /^(\d+) minutes?(?: for (.+))?$/i.exec(body.args.text);
-      const time = /\bat (\d{1,2})(?::(\d\d))?\b/i.exec(body.args.text);
-      if (minutes) return timer(Number(minutes[1]) * 60, minutes[2] ?? "");
-      if (time) return keep(alarm(freeId(), Number(time[1]), Number(time[2] ?? 0), 0, "", true, null));
-      throw new HostErr(NOT_CLEAR);
+      const { text, half } = body.args;
+      const said = (made: { ok: unknown }) => ({ ok: { ...(made.ok as { id: number }), which: null } });
+      const minutes = /^(\d+) minutes?(?: for (.+))?$/i.exec(text);
+      const time = /\bat (\d{1,2})(?::(\d\d))?(?: ?([ap])m)?\b/i.exec(text);
+      if (minutes) return said(timer(Number(minutes[1]) * 60, minutes[2] ?? ""));
+      if (!time) throw new HostErr(NOT_CLEAR);
+      const [hour, minute] = [Number(time[1]) % 24, Number(time[2] ?? 0)];
+      // As the ringer does on a 12-hour clock: an hour without AM or PM is asked about.
+      const pm = time[3] ? time[3].toLowerCase() === "p" : half ? half === "pm" : null;
+      if (view.h12 && hour <= 12 && pm === null) {
+        const question = hour % 12 === 0 ? "Noon or midnight?" : "Morning or evening?";
+        return { ok: { id: null, which: { question, am: clockTime(view, (hour % 12) * 60 + minute), pm: clockTime(view, (hour % 12 + 12) * 60 + minute) } } };
+      }
+      const at = view.h12 && hour <= 12 ? (hour % 12) + (pm ? 12 : 0) : hour;
+      return said(keep(alarm(freeId(), at, minute, 0, "", true, null)));
     }
     case "clock_set_alarm": {
       const { id, hour, minute, days, name, on } = body.args;

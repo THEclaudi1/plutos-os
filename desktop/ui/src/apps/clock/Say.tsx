@@ -1,5 +1,8 @@
 // The line at the bottom: an alarm or a timer in the person's own words. The ringer reads them; what
-// it doesn't understand stays here, with its answer below.
+// it doesn't understand stays here, with its answer below. An hour that could be in either half of
+// the day is asked about ("Morning or evening?"), with a button for each time, and nothing is set
+// until one is pressed.
+import { Button } from "../../lib/components/Button";
 import { Words } from "./parts";
 import { MAX_SENTENCE } from "./entry";
 import type { Clock } from "./state";
@@ -37,6 +40,19 @@ export function Say({ clock }: { clock: Clock }) {
         </button>
       </form>
       <Words clock={clock} at="line" />
+      {clock.which && (
+        <div class="which" role="group" aria-label={clock.which.question}>
+          <p role="alert">{clock.which.question}</p>
+          <div class="actions">
+            <Button data-at="which-am" data-pap-key="clock.line.am" onClick={() => clock.say(clock.which!.text, "am")}>
+              {clock.which.am}
+            </Button>
+            <Button data-at="which-pm" data-pap-key="clock.line.pm" onClick={() => clock.say(clock.which!.text, "pm")}>
+              {clock.which.pm}
+            </Button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

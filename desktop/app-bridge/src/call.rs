@@ -914,10 +914,15 @@ pub enum AppCall {
     ClockState,
     /// Clock: "Try again": ask the ringer once more, which also starts it.
     ClockTryAgain,
-    /// Clock: do what this sentence asks for (a [`crate::ClockMadeReply`]).
-    /// One that isn't clear is refused in words, and nothing is set.
+    /// Clock: do what this sentence asks for (a [`crate::ClockSaidReply`]).
+    /// One that isn't clear is refused in words, and nothing is set. An hour
+    /// that could be in either half of the day is asked about in the reply;
+    /// the same sentence with `half` is the answer.
     ClockSay {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        half: Option<crate::ClockHalf>,
     },
     /// Clock: a new alarm, or with `id` a changed one (a
     /// [`crate::ClockMadeReply`]). `days`: bit 0 is Monday; 0 is once.

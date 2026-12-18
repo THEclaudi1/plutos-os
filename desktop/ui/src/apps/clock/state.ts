@@ -5,7 +5,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { AppCall } from "../../gen/apps/AppCall";
 import type { ClockAlarm } from "../../gen/apps/ClockAlarm";
 import type { ClockEvent } from "../../gen/apps/ClockEvent";
+import type { ClockHalf } from "../../gen/apps/ClockHalf";
 import type { ClockMadeReply } from "../../gen/apps/ClockMadeReply";
+import type { ClockSaidReply } from "../../gen/apps/ClockSaidReply";
+import type { ClockWhich } from "../../gen/apps/ClockWhich";
 import type { ClockView } from "../../gen/apps/ClockView";
 import { appCall, onAppMenu, onHostEvent } from "../../lib/appbridge";
 import type { AppApi } from "../_shell";
@@ -145,6 +148,9 @@ export function useClock(app: AppApi) {
   });
   const [undo, setUndo] = useState<Undo>({});
   const [refusal, setRefusal] = useState<{ at: string; words: string } | null>(null);
+  /** The question about the half of the day for a typed hour that could be either, and the
+   * sentence it is about. Nothing is set until it is answered. */
+  const [which, setWhich] = useState<(ClockWhich & { text: string }) | null>(null);
   const [toOpen, setToOpen] = useState(launched);
   const [spoken, setSpoken] = useState({ count: 0, words: "" });
   /** Where a call is on its way from. */
@@ -266,10 +272,19 @@ export function useClock(app: AppApi) {
   const startTimer = (seconds: number, name: string) =>
     fromBox({ call: "clock_start_timer", args: { seconds, name } }, (id) => added("ring", id));
 
-  const say = (text: string) =>
-    ask("line", { call: "clock_say", args: { text } }, (reply) => {
+  /** Does what the line says. `half` answers the question about the half of the day. */
+  const say = (text: string, half?: ClockHalf) =>
+    ask("line", { call: "clock_say", args: half ? { text, half } : { text } }, (reply, move) => {
+      const { id, which: asked } = reply as ClockSaidReply;
+      if (asked) {
+        setWhich({ ...asked, text });
+        move("which-am");
+        return;
+      }
+      setWhich(null);
       setKept((k) => (k.line.trim() === text ? { ...k, line: "" } : k));
-      added("ring", (reply as ClockMadeReply).id, text);
+      if (id !== null) added("ring", id, text);
+      if (half) move("line");
     });
 
   /** Takes something away, so that it can come back. */
@@ -399,8 +414,12 @@ export function useClock(app: AppApi) {
     takeBack,
     /** Words for what the page itself can't take. */
     refuse: (at: string, words: string) => setRefusal({ at, words }),
+    which,
     /** The person types again: what was said about it goes. */
-    unsay: (at: string) => setRefusal((r) => (r?.at === at ? null : r)),
+    unsay: (at: string) => {
+      setRefusal((r) => (r?.at === at ? null : r));
+      if (at === "line") setWhich(null);
+    },
     isAsking: (at: string) => asking.current.has(at),
     /** Something has the keyboard now: nothing that is still to come takes it. */
     onFocus: (e: FocusEvent) => {

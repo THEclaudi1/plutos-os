@@ -22,12 +22,14 @@ use chrono::{DateTime, Local, NaiveDate, Offset, TimeZone, Timelike, Utc};
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
 use pikko_app_bridge::{
-    AppCall, AppId, ClockAlarm, ClockCity, ClockEvent, ClockFound, ClockFoundReply, ClockMadeReply,
-    ClockPress, ClockRinger, ClockTimer, ClockView, ClockWatch,
+    AppCall, AppId, ClockAlarm, ClockCity, ClockEvent, ClockFound, ClockFoundReply, ClockHalf,
+    ClockMadeReply, ClockPress, ClockRinger, ClockSaidReply, ClockTimer, ClockView, ClockWatch,
+    ClockWhich,
 };
 use pikko_apps_core::clock::cities::{self, City};
 use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_apps_core::clock::kept::Kept;
+use pikko_apps_core::clock::phrases::{Asked, Half, NotClear, understand_in};
 use pikko_apps_core::clock::{Days, Now, instant, words, world};
 use pikko_apps_core::private;
 use pikko_ringer::client::{self, Again, NO_ANSWER, Told};
@@ -705,6 +707,56 @@ fn made(id: u32) -> Result<Value, String> {
     to_value(&ClockMadeReply { id })
 }
 
+/// Does what a typed sentence asks for. When the ringer asks which half of the day an hour is in,
+/// nothing is set, and the reply has the question with the two times to choose from.
+async fn said(text: &str, half: Option<ClockHalf>) -> Result<Value, String> {
+    let made = match half {
+        None => client::say(text).await,
+        Some(ClockHalf::Am) => client::say_in(text, Half::Am).await,
+        Some(ClockHalf::Pm) => client::say_in(text, Half::Pm).await,
+    };
+    let reply = match made {
+        Ok(id) => ClockSaidReply {
+            id: Some(id),
+            which: None,
+        },
+        Err(refused) => match which(text, &refused, Utc::now(), &Local) {
+            Some(which) => ClockSaidReply {
+                id: None,
+                which: Some(which),
+            },
+            None => return Err(refused),
+        },
+    };
+    to_value(&reply)
+}
+
+/// The question in `refused`, when it is the ringer's question about the half of the day, with the
+/// two times `text` can mean. The ringer only asks it on a 12-hour clock.
+fn which<Z: TimeZone>(
+    text: &str,
+    refused: &str,
+    now: DateTime<Utc>,
+    zone: &Z,
+) -> Option<ClockWhich> {
+    let question = if refused == NotClear::MorningOrEvening.words() {
+        "Morning or evening?"
+    } else if refused == NotClear::NoonOrMidnight.words() {
+        "Noon or midnight?"
+    } else {
+        return None;
+    };
+    let time = |half| match understand_in(text, true, now, zone, Some(half)) {
+        Ok(Asked::Alarm(a)) => Some(words::time(a.hour, a.minute, true)),
+        _ => None,
+    };
+    Some(ClockWhich {
+        question: question.to_owned(),
+        am: time(Half::Am)?,
+        pm: time(Half::Pm)?,
+    })
+}
+
 #[async_trait(?Send)]
 impl AppBackend for ClockApp {
     fn app(&self) -> AppId {
@@ -724,7 +776,7 @@ impl AppBackend for ClockApp {
                 return to_value(&app.view());
             }
             AppCall::ClockTryAgain => app.try_again(),
-            AppCall::ClockSay { text } => return made(client::say(&text).await?),
+            AppCall::ClockSay { text, half } => return said(&text, half).await,
             AppCall::ClockSetAlarm {
                 id,
                 hour,
@@ -1350,5 +1402,34 @@ mod tests {
         let summer = Utc.with_ymd_and_hms(2026, 7, 1, 12, 0, 0).unwrap();
         assert_eq!(ahead("Europe/London", summer), Some(3600));
         assert_eq!(ahead("Asia/Kolkata", summer), Some(5 * 3600 + 1800));
+    }
+
+    #[test]
+    fn a_question_about_the_half_of_the_day_comes_with_both_times() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 17, 6, 0, 0).unwrap();
+        let zone = FixedOffset::east_opt(4 * 3600).unwrap();
+        let asked = which(
+            "weekdays at 7",
+            NotClear::MorningOrEvening.words(),
+            now,
+            &zone,
+        );
+        let asked = asked.unwrap();
+        assert_eq!(
+            (
+                asked.question.as_str(),
+                asked.am.as_str(),
+                asked.pm.as_str()
+            ),
+            ("Morning or evening?", "7:00 AM", "7:00 PM")
+        );
+        let noon = which("at 12:30", NotClear::NoonOrMidnight.words(), now, &zone).unwrap();
+        assert_eq!(
+            (noon.question.as_str(), noon.am.as_str(), noon.pm.as_str()),
+            ("Noon or midnight?", "12:30 AM", "12:30 PM")
+        );
+        // Any other refusal is passed on as it is.
+        assert!(which("8 or 9", NotClear::Unknown.words(), now, &zone).is_none());
+        assert!(which("at 7", NOT_SAVED, now, &zone).is_none());
     }
 }

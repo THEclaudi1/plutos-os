@@ -130,7 +130,35 @@ pub struct ClockFoundReply {
     pub cities: Vec<ClockFound>,
 }
 
-/// The reply to `ClockSay`, `ClockSetAlarm` and `ClockStartTimer`: the alarm or timer it made or
+/// Which half of the day an hour that could be either is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub enum ClockHalf {
+    Am,
+    Pm,
+}
+
+/// What Clock asks when a typed hour could be in either half of the day: the question, and the
+/// two times to choose from as the person reads them ("7:00 AM", "7:00 PM").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ClockWhich {
+    pub question: String,
+    pub am: String,
+    pub pm: String,
+}
+
+/// The reply to `ClockSay`: the alarm or timer it made, or the question to answer first, when
+/// nothing was set.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/apps/")]
+pub struct ClockSaidReply {
+    pub id: Option<u32>,
+    pub which: Option<ClockWhich>,
+}
+
+/// The reply to `ClockSetAlarm` and `ClockStartTimer`: the alarm or timer it made or
 /// changed. The view with it comes as an event, before or after this.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]

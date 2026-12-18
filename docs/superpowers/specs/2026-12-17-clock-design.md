@@ -59,7 +59,7 @@ The top of the window is the one every app gets: the icon and the name, then the
 
 **World clock** has the time here, then your cities: the time there, the day when it differs, and "5 hours 30 minutes behind you". The line at the bottom adds a city.
 
-Times follow the 12 or 24 hour setting. An hour typed without am or pm means that hour on a 24-hour clock. With 12-hour time it means whichever of the two comes next, and after "wake me" always the morning. Deleting an alarm, a timer or a city offers Undo. An app menu has the three pages, New alarm and New timer.
+Times follow the 12 or 24 hour setting. An hour typed without am or pm means that hour on a 24-hour clock. With 12-hour time it is asked about: "Morning or evening?" ("Noon or midnight?" for 12), with a button for each of the two times, and nothing is set until one is pressed. After "wake me" it is always the morning, and "evening walk at 7" or "tonight at 10" say the half themselves. (Decided 18 December, in place of taking whichever comes next.) Deleting an alarm, a timer or a city offers Undo. An app menu has the three pages, New alarm and New timer.
 
 **The sentence under the time** always says whether the next alarm can ring, and follows what is true at that moment:
 

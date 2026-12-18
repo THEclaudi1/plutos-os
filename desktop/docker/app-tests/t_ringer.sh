@@ -157,6 +157,11 @@ tell SetMachine true true true
 rig_wait 'ringer State | json "v[\"sentence\"][\"warn\"]" | grep -q True' 2 || fail "$(ringer State)" "a warning" "on battery an alarm tomorrow may not ring"
 ringer State | json 'v["sentence"]["text"]' | grep -qE '^Plug this computer in, or it may be asleep at [0-9]+:[0-9]{2} [AP]M\.$' ||
   fail "$(ringer State)" "Plug this computer in" "the sentence"
+# On a 12-hour clock an hour without AM or PM is asked about, and set once it is answered.
+rig_assert_eq "$(ringer Say "weekdays at 7")" "error: Morning or evening?" "an hour that could be either is asked about"
+EVENING="$(ringer SayIn "weekdays at 7" pm)"
+rig_assert_eq "$(ringer State | json "[a['time'] for a in v['alarms'] if a['id'] == $EVENING]")" "['7:00 PM']" "and set as answered"
+tell DeleteAlarm "$EVENING"
 tell DeleteAlarm "$ALARM"
 
 # ------------------------------------------------------------- a clock and a disk the test sets

@@ -21,7 +21,7 @@ use futures_util::task::AtomicWaker;
 use pikko_apps_core::clock::keeper::{
     AlarmEdit, Answer, Book, Keeper, Machine, Refusal, Ring, Sentence, What,
 };
-use pikko_apps_core::clock::phrases::{Asked, NotClear, understand};
+use pikko_apps_core::clock::phrases::{Asked, Half, NotClear, understand_in};
 use pikko_apps_core::clock::{Days, Now, words};
 use pikko_bridge::{MissedView, RingKind, RingView, RingingView};
 use serde::{Deserialize, Serialize};
@@ -408,12 +408,12 @@ fn not_saved(why: impl Display) -> fdo::Error {
 
 /// What `said` asks for, or why it isn't clear: in words for the person, and as `InvalidArgs` when
 /// the sentence is for somebody else.
-fn understood(said: &str, now: &Now, h12: bool) -> fdo::Result<Asked> {
-    understand(said, h12, now.wall, &Local).map_err(|why| {
+fn understood(said: &str, now: &Now, h12: bool, half: Option<Half>) -> fdo::Result<Asked> {
+    understand_in(said, h12, now.wall, &Local, half).map_err(|why| {
         let words = why.words().to_owned();
         match why {
             NotClear::Unknown => fdo::Error::InvalidArgs(words),
-            NotClear::NoonOrMidnight => fdo::Error::Failed(words),
+            NotClear::NoonOrMidnight | NotClear::MorningOrEvening => fdo::Error::Failed(words),
         }
     })
 }
@@ -484,10 +484,22 @@ impl Ringer {
     }
 
     // Does what a typed sentence asks for; the id of the alarm or timer. One that isn't understood
-    // is `InvalidArgs`, so the assistant can go on to something else.
+    // is `InvalidArgs`, so the assistant can go on to something else. An hour that could be in
+    // either half of the day is asked about in words ("Morning or evening?"), and nothing is set.
     async fn say(&self, said: &str) -> fdo::Result<u32> {
+        self.say_in(said, "").await
+    }
+
+    // The same, with the person's answer to that question: `half` is "am" or "pm" ("" for none).
+    async fn say_in(&self, said: &str, half: &str) -> fdo::Result<u32> {
+        let half = match half {
+            "" => None,
+            "am" => Some(Half::Am),
+            "pm" => Some(Half::Pm),
+            _ => return Err(fdo::Error::InvalidArgs("not a half of the day".to_owned())),
+        };
         let h12 = self.0.lock().machine.h12;
-        let asked = understood(said, &now(self.0.boot), h12)?;
+        let asked = understood(said, &now(self.0.boot), h12, half)?;
         let make = move |k: &mut Keeper, now: &Now| match asked {
             Asked::Alarm(edit) => k.set_alarm(edit, now, &Local),
             Asked::Timer { seconds, name } => k.start_timer(seconds, &name, now),
@@ -500,7 +512,7 @@ impl Ringer {
     fn read(&self, said: &str) -> fdo::Result<String> {
         let h12 = self.0.lock().machine.h12;
         let now = now(self.0.boot);
-        let asked = understood(said, &now, h12)?;
+        let asked = understood(said, &now, h12, None)?;
         json(&words::reading(&asked, &now, h12, &Local))
     }
 

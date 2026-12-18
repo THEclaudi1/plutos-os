@@ -37,6 +37,23 @@ pub enum NotClear {
     Unknown,
     /// "12", where both halves of the day are possible.
     NoonOrMidnight,
+    /// "At 7" on a 12-hour clock, where both halves of the day are possible. Nothing is set until
+    /// the person says which ([`understand_in`]).
+    MorningOrEvening,
+}
+
+/// Which half of the day an hour that could be either is in: before noon or after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Half {
+    Am,
+    Pm,
+}
+
+impl Half {
+    /// `minute`: of the day.
+    fn has(self, minute: i16) -> bool {
+        (minute < 12 * 60) == (self == Half::Am)
+    }
 }
 
 impl NotClear {
@@ -46,6 +63,7 @@ impl NotClear {
                 "I didn't get that. Try “Wake me at 8 tomorrow” or “10 minutes for rice”."
             }
             NotClear::NoonOrMidnight => "Is that noon or midnight? Say one of the two.",
+            NotClear::MorningOrEvening => "Morning or evening?",
         }
     }
 }
@@ -936,6 +954,18 @@ pub fn understand<Z: TimeZone>(
     now: DateTime<Utc>,
     zone: &Z,
 ) -> Result<Asked, NotClear> {
+    understand_in(said, h12, now, zone, None)
+}
+
+/// The same, with the answer to [`NotClear::MorningOrEvening`] or [`NotClear::NoonOrMidnight`]:
+/// `half` is the half of the day the person chose for an hour that could be either.
+pub fn understand_in<Z: TimeZone>(
+    said: &str,
+    h12: bool,
+    now: DateTime<Utc>,
+    zone: &Z,
+    half: Option<Half>,
+) -> Result<Asked, NotClear> {
     if said.chars().count() > MAX_SENTENCE {
         return Err(NotClear::Unknown);
     }
@@ -1054,7 +1084,7 @@ pub fn understand<Z: TimeZone>(
         let said = rest.0.iter().find_map(|w| Part::of(&w.low));
         said.filter(|_| at.either)
     });
-    let (minute, days, date) = place_it(at, &block, part, woken, h12, now, zone)?;
+    let (minute, days, date) = place_it(at, &block, part, woken, h12, half, now, zone)?;
     Ok(Asked::Alarm(AlarmEdit {
         id: None,
         hour: (minute / 60) as u8,
@@ -1070,12 +1100,14 @@ pub fn understand<Z: TimeZone>(
 type Rings = (i16, Days, Option<NaiveDate>);
 
 /// When what was typed rings.
+#[allow(clippy::too_many_arguments)]
 fn place_it<Z: TimeZone>(
     at: Typed,
     block: &Block,
     part: Option<Part>,
     wake: bool,
     h12: bool,
+    half: Option<Half>,
     now: DateTime<Utc>,
     zone: &Z,
 ) -> Result<Rings, NotClear> {
@@ -1092,12 +1124,20 @@ fn place_it<Z: TimeZone>(
         .map(|h| (h * 60 + at.minutes).rem_euclid(24 * 60))
         .filter(|m| part.is_none_or(|p| p.has(*m)))
         .collect();
+    // Asked once the rest is known to be clear: "31 November at 8" is no question about the hour.
+    let mut ask = None;
     if minutes.len() == 2 {
-        if minutes[0] / 60 % 12 == 0 && (wake || block.when.is_some()) {
-            return Err(NotClear::NoonOrMidnight);
+        if let Some(half) = half {
+            minutes.retain(|m| half.has(*m));
+        } else if minutes[0] / 60 % 12 == 0 {
+            ask = Some(NotClear::NoonOrMidnight);
+        } else if wake {
+            // "Wake me at 8" is always the morning.
+            minutes.retain(|m| *m < 12 * 60);
+        } else {
+            // "Weekdays at 7" typed at 10 in the morning: a guess would be wrong half the time.
+            ask = Some(NotClear::MorningOrEvening);
         }
-        // "Wake me at 8" is always the morning.
-        minutes.retain(|m| !wake || *m < 12 * 60);
     }
 
     let today = now.with_timezone(zone).date_naive();
@@ -1161,7 +1201,8 @@ fn place_it<Z: TimeZone>(
             best = Some((order, (minute, days, date)));
         }
     }
-    best.map(|(_, rings)| rings).ok_or(NotClear::Unknown)
+    let rings = best.map(|(_, rings)| rings).ok_or(NotClear::Unknown)?;
+    ask.map_or(Ok(rings), Err)
 }
 
 #[cfg(test)]
@@ -1177,11 +1218,17 @@ mod tests {
 
     /// What was understood, short enough for a table: "600 s, Rice", "8:00 Fri 18 Dec, Wake up",
     /// "8:30 M-W----, Gym"; "7:00 next" is the next time the clock shows it. "?" is what isn't
-    /// understood, "12?" the question about noon.
+    /// understood, "12?" the question about noon and "am/pm?" the one about the half of the day.
     fn short_at(said: &str, h12: bool, now: DateTime<Utc>) -> String {
-        let (what, name) = match understand(said, h12, now, &Kolkata) {
+        short_in(said, h12, now, None)
+    }
+
+    /// The same, with the person's answer to the question.
+    fn short_in(said: &str, h12: bool, now: DateTime<Utc>, half: Option<Half>) -> String {
+        let (what, name) = match understand_in(said, h12, now, &Kolkata, half) {
             Err(NotClear::Unknown) => return "?".to_owned(),
             Err(NotClear::NoonOrMidnight) => return "12?".to_owned(),
+            Err(NotClear::MorningOrEvening) => return "am/pm?".to_owned(),
             Ok(Asked::Timer { seconds, name }) => (format!("{seconds} s"), name),
             Ok(Asked::Alarm(a)) => {
                 assert!(a.id.is_none() && a.on, "{said}");
@@ -1210,12 +1257,18 @@ mod tests {
         short_at(said, h12, at(17, 21, 48))
     }
 
-    /// Looks at the whole table before it complains.
+    /// Looks at the whole table before it complains. A 12-hour clock may ask which half of the day
+    /// is meant instead, and then means the same with the half the 24-hour clock took.
     fn all_mean(table: &[(&str, &str)]) {
         let mut wrong = Vec::new();
         for (said, wanted) in table {
             for h12 in [false, true] {
-                let got = short(said, h12);
+                let mut got = short(said, h12);
+                if h12 && got == "am/pm?" {
+                    let hour: u32 = wanted.split(':').next().unwrap().parse().unwrap();
+                    let half = if hour < 12 { Half::Am } else { Half::Pm };
+                    got = short_in(said, true, at(17, 21, 48), Some(half));
+                }
                 if got != *wanted {
                     let clock = if h12 { 12 } else { 24 };
                     wrong.push(format!("{clock}h {said:?}: got {got:?}, want {wanted:?}"));
@@ -1483,20 +1536,50 @@ mod tests {
     fn a_24_hour_clock_and_a_12_hour_clock() {
         each_means(&[
             ("wake me at 8", "8:00 next, Wake up", "8:00 next, Wake up"),
-            ("at 12", "12:00 next", "0:00 next"),
+            ("at 12", "12:00 next", "12?"),
             ("wake me at 12", "12:00 next, Wake up", "12?"),
             ("lunch at 12 tomorrow", "12:00 Fri 18 Dec, Lunch", "12?"),
             ("wake me at quarter to 1", "0:45 next, Wake up", "12?"),
-            ("today at 10", "10:00 Thu 17 Dec", "22:00 Thu 17 Dec"),
-            ("on thursday at 10", "10:00 Thu 24 Dec", "22:00 Thu 17 Dec"),
-            ("every day at 10", "10:00 MTWTFSS", "22:00 MTWTFSS"),
+            ("today at 10", "10:00 Thu 17 Dec", "am/pm?"),
+            ("on thursday at 10", "10:00 Thu 24 Dec", "am/pm?"),
+            ("every day at 10", "10:00 MTWTFSS", "am/pm?"),
         ]);
-        // "At 8" in the morning is tonight on a 12-hour clock, and tomorrow on the other.
-        for (h12, wanted) in [(false, "8:00 next"), (true, "20:00 next")] {
-            assert_eq!(short_at("at 8", h12, at(17, 9, 0)), wanted);
+        // "At 8" is 8:00 on a 24-hour clock. On a 12-hour clock it is asked, at any time of the
+        // day, and the answer is taken as it is: 8 in the morning typed at 9 is tomorrow.
+        let (seven, nine) = (at(17, 7, 0), at(17, 9, 0));
+        assert_eq!(short_at("at 8", false, nine), "8:00 next");
+        for now in [seven, nine] {
+            assert_eq!(short_at("at 8", true, now), "am/pm?");
+            assert_eq!(short_in("at 8", true, now, Some(Half::Pm)), "20:00 next");
         }
+        assert_eq!(short_in("at 8", true, nine, Some(Half::Am)), "8:00 next");
+        assert_eq!(
+            short_in("today at 10", true, nine, Some(Half::Am)),
+            "10:00 Thu 17 Dec"
+        );
+        assert_eq!(
+            short_in("at 12:30", true, nine, Some(Half::Am)),
+            "0:30 next"
+        );
+        assert_eq!(
+            short_in("at 12:30", true, nine, Some(Half::Pm)),
+            "12:30 next"
+        );
+        assert_eq!(
+            short_in("wake me at 12", true, nine, Some(Half::Pm)),
+            "12:00 next, Wake up"
+        );
+        // A half that was chosen changes nothing that was clear already.
+        assert_eq!(
+            short_in("at 7 pm", true, nine, Some(Half::Am)),
+            "19:00 next"
+        );
+        assert_eq!(
+            short_in("at 19:00", false, nine, Some(Half::Am)),
+            "19:00 next"
+        );
+        assert_eq!(short_at("at 8", false, seven), "8:00 next");
         for h12 in [false, true] {
-            assert_eq!(short_at("at 8", h12, at(17, 7, 0)), "8:00 next");
             assert_eq!(
                 short_at("wake me at 8", h12, at(17, 9, 0)),
                 "8:00 next, Wake up"
