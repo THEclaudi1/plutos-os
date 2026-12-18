@@ -68,7 +68,7 @@ impl Host {
                         drop(ring);
                         host.ring_machine();
                     }
-                    Told::Ringing(view) => host.ring_changed(view),
+                    Told::Says(view) => host.ring_changed(view),
                     Told::Gone => {
                         host.ring.borrow_mut().ringer += 1;
                         host.ring_changed(RingingView::default());

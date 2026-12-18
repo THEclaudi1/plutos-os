@@ -1,9 +1,20 @@
 //! What alarms and timers are called, and the sentences about them. Clock, the assistant, the
 //! desktop and the lock screen all get them from `pikko-ringer`, so they always say the same.
 
-use chrono::{DateTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Months, NaiveDate, TimeZone, Timelike, Utc};
 
 use super::keeper::{Missed, What, Why};
+use super::{Alarm, Days, Now, Timer};
+
+const DAY_NAMES: [&str; 7] = [
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+];
 
 /// "7:00" or "15:20"; with `h12` "7:00 AM" or "3:20 PM".
 pub fn time(hour: u8, minute: u8, h12: bool) -> String {
@@ -59,6 +70,89 @@ fn join<const N: usize>(parts: [Option<String>; N]) -> String {
     parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
+/// When an alarm rings, as its row says it: "Weekdays", "Tomorrow", "Snoozed until 7:10".
+pub fn when<Z: TimeZone>(a: &Alarm, now: &Now, h12: bool, zone: &Z) -> String {
+    if let Some(until) = a.snoozed.filter(|m| m.left_ms(now) > 0) {
+        let until = time_of(until.on_the_wall(now), h12, zone);
+        return format!("Snoozed until {until}");
+    }
+    // One that rang this morning is off, and "Today" would sound as if it were still to come.
+    let over = !a.on && a.once_at(zone).is_some_and(|t| t <= now.wall);
+    let today = now.wall.with_timezone(zone).date_naive();
+    days(a.days, a.date.filter(|_| !over), today)
+}
+
+/// When a timer is ready: "Ready at 15:20", or "Paused".
+pub fn ready<Z: TimeZone>(t: &Timer, now: &Now, h12: bool, zone: &Z) -> String {
+    match t.ends {
+        Some(m) => format!("Ready at {}", time_of(m.on_the_wall(now), h12, zone)),
+        None => "Paused".to_owned(),
+    }
+}
+
+/// On which days: "Every day", "Monday and Thursday", "Friday 25 December". `date`: the day of a
+/// one-time alarm.
+pub fn days(days: Days, date: Option<NaiveDate>, today: NaiveDate) -> String {
+    if days.is_once() {
+        return date.map_or_else(|| "Once".to_owned(), |d| one_day(d, today));
+    }
+    let names: Vec<&str> = (0..)
+        .zip(DAY_NAMES)
+        .filter_map(|(i, name)| days.has(i).then_some(name))
+        .collect();
+    match (days, names.as_slice()) {
+        (Days::EVERY, _) => "Every day".to_owned(),
+        (Days::WEEKDAYS, _) => "Weekdays".to_owned(),
+        (_, [one]) => format!("Every {one}"),
+        (_, [first @ .., last]) => format!("{} and {last}", first.join(", ")),
+        (_, []) => String::new(),
+    }
+}
+
+/// A day in full: "Thursday 17 December".
+pub fn full_date(day: NaiveDate) -> String {
+    let name = DAY_NAMES[day.weekday().num_days_from_monday() as usize];
+    format!("{name} {}", day.format("%-d %B"))
+}
+
+/// A day, seen from `today`.
+pub fn one_day(day: NaiveDate, today: NaiveDate) -> String {
+    match (day - today).num_days() {
+        // One that has rung, and is kept to be switched on again.
+        ..0 => "Once".to_owned(),
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        // From a year on, the day and the month alone would mean an earlier one.
+        _ if today + Months::new(12) <= day => format!("{} {}", full_date(day), day.year()),
+        _ => full_date(day),
+    }
+}
+
+/// A city's clock, seen from here: "Tomorrow, 5 hours 30 minutes ahead of you". `here` and
+/// `there`: how far each clock is ahead of UTC, in seconds. `days`: how many days further the
+/// calendar is there.
+pub fn apart(here: i32, there: i32, days: i64) -> String {
+    let minutes = (i64::from(there) - i64::from(here)) / 60;
+    let way = match minutes {
+        0 => return "The same time as you".to_owned(),
+        1.. => "ahead of you",
+        _ => "behind you",
+    };
+    let by = minutes.unsigned_abs();
+    let by = join(
+        [(by / 60, "hour"), (by % 60, "minute")].map(|(n, unit)| (n > 0).then(|| count(n, unit))),
+    );
+    let day = match days {
+        0 => "",
+        1 => "Tomorrow, ",
+        -1 => "Yesterday, ",
+        // Where the first and the last clocks on Earth are more than a day apart.
+        2.. => "The day after tomorrow, ",
+        _ => "The day before yesterday, ",
+    };
+    format!("{day}{by} {way}")
+}
+
 /// What rings, without its name: all that the lock screen is ever told.
 pub fn label(what: &What) -> String {
     match what {
@@ -94,8 +188,10 @@ pub fn missed<Z: TimeZone>(m: &Missed, h12: bool, zone: &Z) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::Moment;
     use crate::clock::keeper::Source;
     use chrono_tz::Asia::Kolkata;
+    use uuid::Uuid;
 
     #[test]
     fn times_in_24_and_12_hours() {
@@ -141,6 +237,144 @@ mod tests {
             assert_eq!(label(&What::Timer { length_s: seconds }), words);
         }
         assert_eq!(label(&What::Alarm { hour: 7, minute: 0 }), "Alarm");
+    }
+
+    #[test]
+    fn on_which_days() {
+        let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).expect("a date");
+        let today = d(2026, 12, 17);
+        for (bits, words) in [
+            (0b111_1111, "Every day"),
+            (0b001_1111, "Weekdays"),
+            (0b110_0000, "Saturday and Sunday"),
+            (0b010_0000, "Every Saturday"),
+            (0b000_1001, "Monday and Thursday"),
+            (0b001_0101, "Monday, Wednesday and Friday"),
+            (
+                0b011_1111,
+                "Monday, Tuesday, Wednesday, Thursday, Friday and Saturday",
+            ),
+        ] {
+            assert_eq!(days(Days(bits), None, today), words);
+        }
+        for (date, words) in [
+            (Some(d(2026, 12, 17)), "Today"),
+            (Some(d(2026, 12, 18)), "Tomorrow"),
+            (Some(d(2026, 12, 19)), "Saturday 19 December"),
+            (Some(d(2027, 1, 1)), "Friday 1 January"),
+            (Some(d(2027, 12, 16)), "Thursday 16 December"),
+            (Some(d(2027, 12, 17)), "Friday 17 December 2027"),
+            // It rang, and is switched off.
+            (Some(d(2026, 12, 16)), "Once"),
+            (None, "Once"),
+        ] {
+            assert_eq!(days(Days::ONCE, date, today), words);
+        }
+        assert_eq!(full_date(today), "Thursday 17 December");
+        assert_eq!(full_date(d(2027, 8, 1)), "Sunday 1 August");
+    }
+
+    #[test]
+    fn when_an_alarm_rings() {
+        // 21:48 on Thursday 17 December in Kolkata.
+        let now = Now {
+            wall: Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 0).unwrap(),
+            boot: Uuid::from_u128(1),
+            up_ms: 60_000,
+        };
+        let alarm = |hour, days, day, on| Alarm {
+            id: 1,
+            hour,
+            minute: 0,
+            days,
+            date: day,
+            name: String::new(),
+            on,
+            done: !on,
+            after: now.wall,
+            snoozed: None,
+        };
+        let (today, tomorrow) = (
+            NaiveDate::from_ymd_opt(2026, 12, 17),
+            NaiveDate::from_ymd_opt(2026, 12, 18),
+        );
+        for (a, words) in [
+            (alarm(7, Days::WEEKDAYS, None, true), "Weekdays"),
+            (alarm(7, Days::WEEKDAYS, None, false), "Weekdays"),
+            (alarm(7, Days::ONCE, tomorrow, true), "Tomorrow"),
+            (alarm(7, Days::ONCE, tomorrow, false), "Tomorrow"),
+            (alarm(22, Days::ONCE, today, true), "Today"),
+            // It rang this morning.
+            (alarm(7, Days::ONCE, today, false), "Once"),
+            // It rings right now.
+            (alarm(21, Days::ONCE, today, true), "Today"),
+        ] {
+            assert_eq!(when(&a, &now, false, &Kolkata), words, "{a:?}");
+        }
+        let mut snoozed = alarm(21, Days::ONCE, today, true);
+        snoozed.snoozed = Some(Moment::after(&now, 10 * 60_000));
+        assert_eq!(when(&snoozed, &now, false, &Kolkata), "Snoozed until 21:58");
+        assert_eq!(
+            when(&snoozed, &now, true, &Kolkata),
+            "Snoozed until 9:58 PM"
+        );
+        // The snooze is over and it rings again.
+        snoozed.snoozed = Some(Moment::after(&now, 0));
+        assert_eq!(when(&snoozed, &now, false, &Kolkata), "Today");
+    }
+
+    #[test]
+    fn when_a_timer_is_ready() {
+        let now = Now {
+            wall: Utc.with_ymd_and_hms(2026, 12, 17, 16, 18, 18).unwrap(),
+            boot: Uuid::from_u128(1),
+            up_ms: 60_000,
+        };
+        let mut t = Timer {
+            id: 1,
+            name: String::new(),
+            length_s: 600,
+            ends: Some(Moment::after(&now, (7 * 60 + 42) * 1000)),
+            left_ms: 0,
+        };
+        assert_eq!(ready(&t, &now, false, &Kolkata), "Ready at 21:56");
+        assert_eq!(ready(&t, &now, true, &Kolkata), "Ready at 9:56 PM");
+        t.ends = None;
+        assert_eq!(ready(&t, &now, false, &Kolkata), "Paused");
+    }
+
+    #[test]
+    fn a_city_seen_from_here() {
+        const HOUR: i32 = 3600;
+        let kolkata = 5 * HOUR + HOUR / 2;
+        for (here, there, days, words) in [
+            (kolkata, 0, 0, "5 hours 30 minutes behind you"),
+            (kolkata, -5 * HOUR, 0, "10 hours 30 minutes behind you"),
+            (
+                kolkata,
+                11 * HOUR,
+                1,
+                "Tomorrow, 5 hours 30 minutes ahead of you",
+            ),
+            (kolkata, kolkata, 0, "The same time as you"),
+            (kolkata, kolkata + HOUR / 4, 0, "15 minutes ahead of you"),
+            (0, HOUR, 0, "1 hour ahead of you"),
+            (HOUR, -8 * HOUR, -1, "Yesterday, 9 hours behind you"),
+            (
+                -11 * HOUR,
+                14 * HOUR,
+                2,
+                "The day after tomorrow, 25 hours ahead of you",
+            ),
+            (
+                14 * HOUR,
+                -11 * HOUR,
+                -2,
+                "The day before yesterday, 25 hours behind you",
+            ),
+        ] {
+            assert_eq!(apart(here, there, days), words);
+        }
     }
 
     #[test]

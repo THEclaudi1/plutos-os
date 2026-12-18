@@ -3,13 +3,14 @@
 # at all. pw-play, wpctl and pw-dump are the rig's stand-ins.
 #
 # A timer rings and stops, and its name is told only to who asks for it. A
-# ringer that is killed while something rings starts ringing again. An alarm is
-# heard when the sound is off, and the level is put back when it stops, when the
-# ringer is stopped, and after it was killed. A file it can't read is set aside
-# and said. When nothing can be saved, setting an alarm says so, and stopping
-# one still works. Stop, questions and the sound don't wait for a slow disk:
-# an alarm turns a muted sound up within a moment all the same. An alarm that
-# came due while the computer was asleep rings as soon as it wakes.
+# typed sentence sets one, and Undo brings one back. A ringer that is killed
+# while something rings starts ringing again. An alarm is heard when the sound
+# is off, and the level is put back when it stops, when the ringer is stopped,
+# and after it was killed. A file it can't read is set aside and said. When
+# nothing can be saved, setting an alarm says so, and stopping one still works.
+# Stop, questions and the sound don't wait for a slow disk: an alarm turns a
+# muted sound up within a moment all the same. An alarm that came due while the
+# computer was asleep rings as soon as it wakes.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -83,6 +84,31 @@ rig_wait '[ "$(ringing)" = 0 ] && ! player' 2 || fail "$(player) $(ringer Ringin
 rig_assert_eq "$(ringer State | json '55000 < v["timers"][0]["left_ms"] <= 60000')" True "and a minute is left"
 tell StopTimer "$(ringer State | json 'v["timers"][0]["id"]')"
 
+# ------------------------------------------------------------- a typed sentence, Undo, Hear it
+RICE="$(ringer Say "10 minutes for rice")"
+rice() { ringer State | json '[(t["id"], t["name"], t["label"], t["when"][:9], t["paused"]) for t in v["timers"]]'; }
+IS="[($RICE, 'Rice', '10 minute timer', 'Ready at ', False)]"
+rig_assert_eq "$(rice)" "$IS" "a sentence starts a timer"
+rig_assert_eq "$(ringer Say "8 or 9" | cut -d. -f1)" "error: I didn't get that" "one that isn't clear"
+rig_assert_eq "$(rice)" "$IS" "sets nothing"
+tell StopTimer "$RICE"
+rig_assert_eq "$(rice)" "[]" "Stop"
+tell PutBack "$RICE"
+rig_assert_eq "$(rice)" "$IS" "Undo"
+rig_assert_eq "$(ringer PutBack "$RICE")" "error: That one isn't there any more." "once only"
+tell StopTimer "$RICE"
+tell SetAlarm '{"hour":13,"minute":45,"days":9,"name":"Call the bank"}'
+YOGA="$(ringer Say "yoga on saturdays at 8:30")"
+rig_assert_eq "$(ringer State | json '[(a["time"], a["name"], a["when"]) for a in v["alarms"]]')" \
+  "[('8:30', 'Yoga', 'Every Saturday'), ('13:45', 'Call the bank', 'Monday and Thursday')]" "alarms stand by the time of the day"
+tell DeleteAlarm "$YOGA"
+tell DeleteAlarm "$(ringer State | json 'v["alarms"][0]["id"]')"
+rm "$RIG_OUT/pw-play.calls"
+tell Hear
+rig_wait '[ -s "$RIG_OUT/pw-play.calls" ]' 4 || fail "no sound" "a chime" "Hear it"
+rig_assert_eq "$(cat "$RIG_OUT/pw-play.calls")" "[\"--volume\", \"1.000\", \"$CHIME\"]" "all of it"
+rig_wait '! player' 5 || fail "$(player)" "silence" "it ends by itself"
+
 # ------------------------------------------------------------- killed while it rings
 tell StartTimer 1 Rice
 rig_wait '[ "$(ringing)" = 1 ]' 4 || fail "$(ringer State)" "a ring" "the timer rings"
@@ -131,6 +157,11 @@ tell SetMachine true true true
 rig_wait 'ringer State | json "v[\"sentence\"][\"warn\"]" | grep -q True' 2 || fail "$(ringer State)" "a warning" "on battery an alarm tomorrow may not ring"
 ringer State | json 'v["sentence"]["text"]' | grep -qE '^Plug this computer in, or it may be asleep at [0-9]+:[0-9]{2} [AP]M\.$' ||
   fail "$(ringer State)" "Plug this computer in" "the sentence"
+# On a 12-hour clock an hour without AM or PM is asked about, and set once it is answered.
+rig_assert_eq "$(ringer Say "weekdays at 7")" "error: Morning or evening?" "an hour that could be either is asked about"
+EVENING="$(ringer SayIn "weekdays at 7" pm)"
+rig_assert_eq "$(ringer State | json "[a['time'] for a in v['alarms'] if a['id'] == $EVENING]")" "['7:00 PM']" "and set as answered"
+tell DeleteAlarm "$EVENING"
 tell DeleteAlarm "$ALARM"
 
 # ------------------------------------------------------------- a clock and a disk the test sets

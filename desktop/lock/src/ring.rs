@@ -15,7 +15,7 @@ pub fn follow(lock: Weak<Lock>) {
     client::follow("pikko-lock", move |told| {
         let view = match told {
             Told::Here => return true,
-            Told::Ringing(view) => view,
+            Told::Says(view) => view,
             Told::Gone => RingingView::default(),
         };
         tx.try_send(view).is_ok()

@@ -119,6 +119,11 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
 
     let cell = env.clone();
     app.connect_startup(move |app| {
+        // Test builds: laid out as for a right-to-left language.
+        #[cfg(feature = "test-hooks")]
+        if std::env::var_os("PIKKO_APP_TEST_RTL").is_some() {
+            gtk4::Widget::set_default_direction(gtk4::TextDirection::Rtl);
+        }
         let views = match ShellViews::new() {
             Ok(v) => v,
             // pikko-web-host has logged why (an inspector variable is set).
@@ -215,6 +220,7 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
             detail: args.detail,
             made: args.made,
             new_kind: args.new_kind,
+            alarm: args.alarm,
         };
         // A person who asks for the app again wants to see it.
         env.set_hidden(false);
@@ -241,6 +247,13 @@ pub fn build(app_id: AppId, made: Option<&str>) -> gtk4::Application {
             Some(win) if app_id == AppId::Settings => {
                 if let Some(page) = launch.page {
                     env.open_page(page);
+                }
+                win.window.present();
+            }
+            // So has Clock: a second launch shows the alarm asked for in it.
+            Some(win) if app_id == AppId::Clock => {
+                if let Some(alarm) = launch.alarm {
+                    win.open_alarm(alarm);
                 }
                 win.window.present();
             }

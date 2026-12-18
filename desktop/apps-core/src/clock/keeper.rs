@@ -214,7 +214,7 @@ pub struct Machine {
     pub lid_sleeps: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sentence {
     pub text: String,
     /// It may not ring as things are now.
@@ -302,7 +302,7 @@ fn clean_name(name: &str) -> Result<String, Refusal> {
 
 /// The day a one-time alarm rings: `wanted` if that is still to come, or without one the first
 /// day whose `hour:minute` is.
-fn day_for<Z: TimeZone>(
+pub(super) fn day_for<Z: TimeZone>(
     hour: u8,
     minute: u8,
     wanted: Option<NaiveDate>,
@@ -356,8 +356,24 @@ struct Before {
     missed: Option<Missed>,
 }
 
-/// What [`Over`], [`Late`] and [`Before`] hold is in memory only: it is for the minutes until the
-/// internet puts the clock right.
+/// What was deleted last, for Undo.
+#[derive(Debug, Clone)]
+struct Removed {
+    what: Taken,
+    /// Where it stood in its list.
+    place: usize,
+    /// When, by [`Now::up_ms`].
+    up_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+enum Taken {
+    Alarm(Alarm),
+    Timer(Timer),
+}
+
+/// Only the book is kept. [`Over`], [`Late`] and [`Before`] are for the minutes until the internet
+/// puts the clock right, and [`Removed`] for as long as Undo is there.
 #[derive(Debug, Clone, Default)]
 pub struct Keeper {
     book: Book,
@@ -368,6 +384,7 @@ pub struct Keeper {
     over: Vec<Over>,
     late: Vec<Late>,
     before: Vec<Before>,
+    removed: Option<Removed>,
 }
 
 impl Keeper {
@@ -889,9 +906,15 @@ impl Keeper {
         Ok(())
     }
 
-    pub fn delete_alarm(&mut self, id: u32) -> Result<(), Refusal> {
-        let i = self.alarm_at(id)?;
-        self.book.alarms.remove(i);
+    /// [`Keeper::put_back`] takes it back.
+    pub fn delete_alarm(&mut self, id: u32, now: &Now) -> Result<(), Refusal> {
+        let place = self.alarm_at(id)?;
+        self.stop_ringing(Source::Alarm(id));
+        self.removed = Some(Removed {
+            what: Taken::Alarm(self.book.alarms.remove(place)),
+            place,
+            up_ms: now.up_ms,
+        });
         self.forget(id);
         Ok(())
     }
@@ -937,11 +960,44 @@ impl Keeper {
         Ok(())
     }
 
-    pub fn stop_timer(&mut self, id: u32) -> Result<(), Refusal> {
-        self.timer(id)?;
-        self.book.timers.retain(|t| t.id != id);
-        self.silence(Source::Timer(id));
+    /// [`Keeper::put_back`] takes it back, unless it rang: then Stop was the answer.
+    pub fn stop_timer(&mut self, id: u32, now: &Now) -> Result<(), Refusal> {
+        if self.stop_ringing(Source::Timer(id)) {
+            return Ok(());
+        }
+        let place = self.book.timers.iter().position(|t| t.id == id);
+        let place = place.ok_or(Refusal::NotThere)?;
+        self.removed = Some(Removed {
+            what: Taken::Timer(self.book.timers.remove(place)),
+            place,
+            up_ms: now.up_ms,
+        });
         Ok(())
+    }
+
+    /// Undo: what was deleted last is there again as it was. Only for as long as it can still ring
+    /// if its time came meanwhile.
+    pub fn put_back(&mut self, id: u32, now: &Now) -> Result<(), Refusal> {
+        let r = self.removed.take_if(|r| match &r.what {
+            Taken::Alarm(a) => a.id == id,
+            Taken::Timer(t) => t.id == id,
+        });
+        let r = r
+            .filter(|r| now.up_ms.saturating_sub(r.up_ms) <= LATE_MS)
+            .ok_or(Refusal::NotThere)?;
+        let (alarms, timers) = (&mut self.book.alarms, &mut self.book.timers);
+        match r.what {
+            Taken::Alarm(_) if alarms.len() >= MAX_ALARMS => Err(Refusal::TooManyAlarms),
+            Taken::Timer(_) if timers.len() >= MAX_TIMERS => Err(Refusal::TooManyTimers),
+            Taken::Alarm(a) => {
+                alarms.insert(r.place.min(alarms.len()), a);
+                Ok(())
+            }
+            Taken::Timer(t) => {
+                timers.insert(r.place.min(timers.len()), t);
+                Ok(())
+            }
+        }
     }
 
     /// Answers what rings.
@@ -979,6 +1035,21 @@ impl Keeper {
 
     fn silence(&mut self, source: Source) {
         self.rings.retain(|r| r.source != source);
+    }
+
+    /// As if Stop were pressed. False when it doesn't ring.
+    fn stop_ringing(&mut self, source: Source) -> bool {
+        let Some(due) = self
+            .rings
+            .iter()
+            .find(|r| r.source == source)
+            .map(|r| r.due)
+        else {
+            return false;
+        };
+        self.done_with(source, due);
+        self.silence(source);
+        true
     }
 
     /// A person changed this alarm: what it was before no longer counts.
@@ -1410,7 +1481,7 @@ mod tests {
             .expect("there");
         assert!(d.rings().is_empty() && !d.pass(1));
         let (mut d, id) = ringing();
-        d.keeper.delete_alarm(id).expect("there");
+        d.keeper.delete_alarm(id, &d.now).expect("there");
         assert!(d.rings().is_empty() && !d.pass(1));
         let (mut d, id) = ringing();
         let edit = AlarmEdit {
@@ -1469,6 +1540,108 @@ mod tests {
             d.keeper.set_alarm(later, &d.now, &d.zone).expect("set");
             assert_eq!(d.keeper.book().alarms[0].snoozed, None, "{days:?}");
         }
+    }
+
+    // ------------------------------------------------ Undo
+
+    #[test]
+    fn what_was_deleted_comes_back_as_it_was() {
+        let mut d = Desk::at(6, 59);
+        let daily = d.alarm(7, 0, Days::EVERY);
+        let once = d.alarm(8, 0, Days::ONCE);
+        let rice = d.timer(30);
+        // Snoozed until 7:10.
+        d.pass(1);
+        d.answer(Answer::Snooze);
+        for id in [daily, once] {
+            let before = d.keeper.book().clone();
+            d.keeper.delete_alarm(id, &d.now).expect("there");
+            assert_eq!(d.keeper.book().alarms.len(), 1);
+            assert_eq!(d.keeper.put_back(id, &d.now), Ok(()));
+            assert_eq!(*d.keeper.book(), before, "in its place too");
+            assert_eq!(
+                d.keeper.put_back(id, &d.now),
+                Err(Refusal::NotThere),
+                "once only"
+            );
+        }
+        // A timer goes on as if it had never been stopped.
+        let before = d.keeper.book().clone();
+        d.keeper.stop_timer(rice, &d.now).expect("there");
+        d.pass(5);
+        assert_eq!(d.keeper.put_back(rice, &d.now), Ok(()));
+        assert_eq!(d.keeper.book().timers, before.timers);
+        d.pass(5);
+        assert_eq!(d.rings(), [Source::Alarm(daily)], "the snooze is over");
+        assert!(d.keeper.book().is_sound());
+    }
+
+    #[test]
+    fn only_the_last_one_comes_back_and_only_for_a_while() {
+        let mut d = Desk::at(12, 0);
+        let (tea, rice) = (d.alarm(7, 0, Days::EVERY), d.timer(60));
+        d.keeper.delete_alarm(tea, &d.now).expect("there");
+        d.keeper.stop_timer(rice, &d.now).expect("there");
+        assert_eq!(d.keeper.put_back(tea, &d.now), Err(Refusal::NotThere));
+        assert_eq!(d.keeper.put_back(999, &d.now), Err(Refusal::NotThere));
+        d.pass(11);
+        assert_eq!(d.keeper.put_back(rice, &d.now), Err(Refusal::NotThere));
+        assert!(d.keeper.book().timers.is_empty());
+    }
+
+    #[test]
+    fn one_whose_time_came_meanwhile_rings() {
+        let mut d = Desk::at(6, 59);
+        let id = d.alarm(7, 0, Days::ONCE);
+        d.keeper.delete_alarm(id, &d.now).expect("there");
+        assert!(!d.pass(10), "a deleted alarm is silent");
+        assert_eq!(d.keeper.put_back(id, &d.now), Ok(()));
+        assert!(d.look());
+        assert_eq!(d.rings(), [Source::Alarm(id)]);
+        assert!(d.missed().is_empty());
+    }
+
+    #[test]
+    fn what_rang_when_it_was_deleted_doesnt_ring_again() {
+        let mut d = Desk::at(6, 59);
+        let (daily, once) = (d.alarm(7, 0, Days::EVERY), d.alarm(7, 0, Days::ONCE));
+        let rice = d.timer(1);
+        d.pass(1);
+        assert_eq!(d.rings().len(), 3);
+        for id in [daily, once] {
+            d.keeper.delete_alarm(id, &d.now).expect("there");
+            assert_eq!(d.keeper.put_back(id, &d.now), Ok(()));
+        }
+        assert!(d.is_on(daily));
+        assert!(!d.is_on(once), "it rang, so it is off");
+        // Stopping a timer that rings is its answer, not a mistake.
+        d.keeper.stop_timer(rice, &d.now).expect("there");
+        assert_eq!(d.keeper.put_back(rice, &d.now), Err(Refusal::NotThere));
+        d.pass(1);
+        assert!(d.rings().is_empty() && d.missed().is_empty());
+    }
+
+    #[test]
+    fn it_comes_back_only_while_there_is_room() {
+        let mut d = Desk::at(12, 0);
+        let ids: Vec<u32> = (0..MAX_ALARMS)
+            .map(|_| d.alarm(7, 0, Days::EVERY))
+            .collect();
+        d.keeper.delete_alarm(ids[0], &d.now).expect("there");
+        let new = d.alarm(8, 0, Days::EVERY);
+        assert_eq!(
+            d.keeper.put_back(ids[0], &d.now),
+            Err(Refusal::TooManyAlarms)
+        );
+        let timers: Vec<u32> = (0..MAX_TIMERS).map(|_| d.timer(60)).collect();
+        d.keeper.stop_timer(timers[0], &d.now).expect("there");
+        d.timer(60);
+        assert_eq!(
+            d.keeper.put_back(timers[0], &d.now),
+            Err(Refusal::TooManyTimers)
+        );
+        assert!(d.keeper.book().alarms.iter().any(|a| a.id == new));
+        assert!(d.keeper.book().is_sound());
     }
 
     // ------------------------------------------------ a clock that is wrong
@@ -1980,9 +2153,9 @@ mod tests {
         d.pass(1);
         assert_eq!(d.rings(), [Source::Timer(id)]);
         assert_eq!(d.keeper.pause_timer(id, &d.now), Err(Refusal::NotNow));
-        d.keeper.stop_timer(id).expect("there");
+        d.keeper.stop_timer(id, &d.now).expect("there");
         assert!(d.rings().is_empty());
-        assert_eq!(d.keeper.stop_timer(id), Err(Refusal::NotThere));
+        assert_eq!(d.keeper.stop_timer(id, &d.now), Err(Refusal::NotThere));
     }
 
     #[test]

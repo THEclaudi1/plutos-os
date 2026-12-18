@@ -32,6 +32,9 @@
 //! made: the level it asked for is the one it is put back from. A level that isn't the one the
 //! ringer set is looked at once more a moment later before it counts as someone else's, since a
 //! port or a sign-in brings back a stored level in steps.
+//!
+//! "Hear it" in Clock plays one chime, all of it, and turns the sound up as an alarm does. What
+//! really rings comes first.
 
 use std::fs;
 use std::io::{self, Read};
@@ -42,9 +45,10 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pikko_apps_core::private;
 use serde::{Deserialize, Serialize};
 
-use crate::store::{read_private, write_private};
+use crate::store::read_private;
 
 const GROWS_MS: u64 = 30_000;
 const QUIETEST_DB: f64 = -24.0;
@@ -95,6 +99,8 @@ pub enum Want {
     Nothing,
     Timer,
     Alarm(u32),
+    /// One chime, to hear what an alarm is like. It ends by itself.
+    Sample,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -375,13 +381,17 @@ impl Player {
         self.put_back_all(None, false);
         loop {
             let next = match (want, self.retry_in()) {
-                (Want::Alarm(_), _) => told.recv_timeout(TICK),
+                (Want::Alarm(_) | Want::Sample, _) => told.recv_timeout(TICK),
                 (Want::Timer, retry) => told.recv_timeout(retry.map_or(TICK, |r| r.min(TICK))),
                 (Want::Nothing, Some(retry)) => told.recv_timeout(retry),
                 (Want::Nothing, None) => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match next {
                 Ok(new) if new == want => {}
+                // "Hear it" waits while something rings, and the ringer saying after every look
+                // that nothing rings doesn't end it.
+                Ok(Want::Sample) if want != Want::Nothing => {}
+                Ok(Want::Nothing) if want == Want::Sample => {}
                 Ok(new) => {
                     self.tries = 0;
                     match (want, new) {
@@ -398,10 +408,20 @@ impl Player {
                             since = None;
                             self.hush();
                         }
+                        (Want::Sample, Want::Timer) => {
+                            since = None;
+                            self.hush();
+                            self.put_back_all(None, false);
+                        }
                         (_, Want::Timer) => self.put_back_all(None, false),
                         (_, Want::Nothing) => {
                             self.hush();
                             self.put_back_all(None, false);
+                        }
+                        (_, Want::Sample) => {
+                            since = None;
+                            self.hush();
+                            self.heard = None;
                         }
                     }
                     want = new;
@@ -414,11 +434,15 @@ impl Player {
                     return;
                 }
             }
-            if !matches!(want, Want::Alarm(_)) && self.retry_in() == Some(Duration::ZERO) {
+            if !matches!(want, Want::Alarm(_) | Want::Sample)
+                && self.retry_in() == Some(Duration::ZERO)
+            {
                 self.put_back_all(None, false);
             }
-            if want != Want::Nothing {
-                self.keep_playing(want, &mut since);
+            if want != Want::Nothing && !self.keep_playing(want, &mut since) {
+                self.hush();
+                self.put_back_all(None, false);
+                want = Want::Nothing;
             }
         }
     }
@@ -439,25 +463,31 @@ impl Player {
         )
     }
 
-    /// Starts the chime when none is playing.
-    fn keep_playing(&mut self, want: Want, since: &mut Option<Instant>) {
+    /// Starts the chime when none is playing. False when that was all.
+    fn keep_playing(&mut self, want: Want, since: &mut Option<Instant>) -> bool {
         if let Some(child) = &mut self.playing {
             let stuck = self.started.is_some_and(|t| t.elapsed() >= PLAY_TAKES);
             if matches!(child.try_wait(), Ok(None)) && !stuck {
-                return;
+                return true;
             }
             self.stop_player();
         }
-        if self.started.is_some_and(|t| t.elapsed() < START_EVERY) {
-            return;
+        if want == Want::Sample && self.started.is_some() {
+            return false;
         }
-        if let Want::Alarm(_) = want {
+        if self.started.is_some_and(|t| t.elapsed() < START_EVERY) {
+            return true;
+        }
+        if matches!(want, Want::Alarm(_) | Want::Sample) {
             self.turn_up();
         }
         self.started = Some(Instant::now());
         // Turning the sound up takes a moment first, and the first chime is still the quietest.
         let begun = *since.get_or_insert_with(Instant::now);
-        let gain = gain(begun.elapsed().as_millis() as u64);
+        let gain = match want {
+            Want::Sample => 1.0,
+            _ => gain(begun.elapsed().as_millis() as u64),
+        };
         self.playing = Command::new(&self.tools.play)
             .arg("--volume")
             .arg(format!("{gain:.3}"))
@@ -470,6 +500,7 @@ impl Player {
             .spawn()
             .map_err(|e| eprintln!("pikko-ringer: the chime can't be played: {e}"))
             .ok();
+        true
     }
 
     fn hush(&mut self) {
@@ -865,7 +896,7 @@ fn keep_writing(shared: &(Mutex<Queue>, Condvar), dir: &Path) {
 /// Writes the notes down, or takes the file away when there are none.
 fn put_down(dir: &Path, text: Option<&[u8]>) {
     let written = match text {
-        Some(text) => write_private(dir, NOTE, text),
+        Some(text) => private::write(&dir.join(NOTE), text),
         None => match fs::remove_file(dir.join(NOTE)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),

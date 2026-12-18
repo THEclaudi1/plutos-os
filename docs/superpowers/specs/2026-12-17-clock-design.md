@@ -59,7 +59,7 @@ The top of the window is the one every app gets: the icon and the name, then the
 
 **World clock** has the time here, then your cities: the time there, the day when it differs, and "5 hours 30 minutes behind you". The line at the bottom adds a city.
 
-Times follow the 12 or 24 hour setting. An hour typed without am or pm means that hour on a 24-hour clock. With 12-hour time it means whichever of the two comes next, and after "wake me" always the morning. Deleting an alarm, a timer or a city offers Undo. An app menu has the three pages, New alarm and New timer.
+Times follow the 12 or 24 hour setting. An hour typed without am or pm means that hour on a 24-hour clock. With 12-hour time it is asked about: "Morning or evening?" ("Noon or midnight?" for 12), with a button for each of the two times, and nothing is set until one is pressed. After "wake me" it is always the morning, and "evening walk at 7" or "tonight at 10" say the half themselves. (Decided 18 December, in place of taking whichever comes next.) Deleting an alarm, a timer or a city offers Undo. An app menu has the three pages, New alarm and New timer.
 
 **The sentence under the time** always says whether the next alarm can ring, and follows what is true at that moment:
 
@@ -143,7 +143,7 @@ The screen still turns off and locks as usual, and closing the lid or choosing S
 - **Time.** It looks at the clock at least once a minute and right after the computer wakes, so a changed clock, zone or summer time is noticed. After a jump of more than a day forward, repeating alarms go on from the new time, and a one-time alarm that was skipped is said to be missed.
 - **Sound that must be put back** is written down before it is changed, so a crash can't leave the computer loud.
 - **If the shell is down,** the sound still plays and ends by itself.
-- **Cities.** A list of Clock's own: the 6,374 cities that have 100,000 people or are a capital, each with its country, time zone and older names, so "Bombay" and "Bangalore" find the city. A script makes it from GeoNames (CC BY 4.0, which the notices already credit for Photos). It is under 1 MB. The zone rules come from the system, so they stay right when a country changes them.
+- **Cities.** A list of Clock's own: the 5,900 cities that have 100,000 people or are a capital, each with its country, time zone and older names, so "Bombay" and "Bangalore" find the city. Where two have the same name in one country, the region is there too. A script makes it from GeoNames (CC BY 4.0, which the notices already credit for Photos). It is under 1 MB. The zone rules come from the system, so they stay right when a country changes them.
 - **Colours** come only from the shared tokens. Clock uses the light ones of the home screen from the start, so it isn't drawn twice. The other apps get the clean layout in step 2 of the blue design.
 - **The top of the window.** Today the compositor draws the same dark 40 px bar on every app. Clock is the first to draw the new one itself, as a part that every app can use in step 2. Nothing in Plutos does this yet, so it is tried first in the real desktop: moving, resizing, filling the screen, and the keyboard. If it doesn't hold up, Clock keeps the shared bar until step 2, and the founder sees a picture of that before it is merged.
 - **Names** start with `org.pikkoos.` like everything else, and join the table in the code-rename design.

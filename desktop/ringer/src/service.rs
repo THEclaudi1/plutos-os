@@ -7,7 +7,6 @@
 //! Stop and the sound never wait for it.
 
 use std::fmt::Display;
-use std::fs;
 use std::future::poll_fn;
 use std::io;
 use std::path::PathBuf;
@@ -17,36 +16,33 @@ use std::task::Poll;
 use std::thread;
 use std::time::Duration;
 
-use chrono::{DateTime, Local, NaiveDate, Utc};
+use chrono::{Local, NaiveDate};
 use futures_util::task::AtomicWaker;
 use pikko_apps_core::clock::keeper::{
     AlarmEdit, Answer, Book, Keeper, Machine, Refusal, Ring, Sentence, What,
 };
+use pikko_apps_core::clock::phrases::{Asked, Half, NotClear, understand_in};
 use pikko_apps_core::clock::{Days, Now, words};
 use pikko_bridge::{MissedView, RingKind, RingView, RingingView};
-use rustix::time::{ClockId, clock_gettime};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zbus::fdo;
 use zbus::object_server::SignalEmitter;
 
+use crate::now::{now, this_boot};
 use crate::sound::Want;
 use crate::store::Store;
 use crate::{NAME, PATH};
 
 pub const NOT_SAVED: &str = "Plutos couldn't save that. The disk may be full.";
 
-/// Goes on while the computer sleeps. (Elsewhere than on Linux only tests run.)
-#[cfg(target_os = "linux")]
-const SINCE_START: ClockId = ClockId::Boottime;
-#[cfg(not(target_os = "linux"))]
-const SINCE_START: ClockId = ClockId::Monotonic;
-
 /// Why the waiting ends early.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wake {
     /// Something was changed, or the computer woke up.
     Look,
+    /// Somebody wants to hear what an alarm is like.
+    Hear,
     Quit,
 }
 
@@ -105,45 +101,47 @@ fn sound_for(rings: &[Ring]) -> Want {
 }
 
 /// Everything Clock and the assistant show, names included.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct State {
     pub sentence: Sentence,
+    /// By the time of the day.
     pub alarms: Vec<AlarmState>,
+    /// In the order they were started.
     pub timers: Vec<TimerState>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AlarmState {
     pub id: u32,
     pub hour: u8,
     pub minute: u8,
+    /// "7:00", or "7:00 AM".
+    pub time: String,
+    /// "Weekdays", "Tomorrow" or "Snoozed until 7:10".
+    pub when: String,
     pub days: Days,
     pub date: Option<NaiveDate>,
     pub name: String,
     pub on: bool,
-    /// "7:10", while it is snoozed.
-    pub snoozed_until: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TimerState {
     pub id: u32,
     pub name: String,
     /// "10 minute timer".
     pub label: String,
+    /// "Ready at 15:20", or "Paused".
+    pub when: String,
+    pub paused: bool,
     pub length_s: u32,
     pub left_ms: u64,
-    /// "15:20"; `None` while it is paused.
-    pub ready: Option<String>,
 }
 
 impl Desk {
     /// Reads what was kept in `dir`. `wake` ends the wait after a change.
     pub fn open(dir: PathBuf, wake: Sender<Wake>) -> Desk {
-        let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")
-            .ok()
-            .and_then(|id| id.trim().parse().ok())
-            .unwrap_or_else(Uuid::new_v4);
+        let boot = this_boot();
         let store = Store::at(dir);
         let book = store.load(&now(boot));
         // A file that had to be set aside is gone, and the book says so: it differs from an empty
@@ -295,47 +293,41 @@ impl Desk {
 
     fn state(&self) -> State {
         let d = self.lock();
-        let now = now(self.boot);
-        let at = |t: DateTime<Utc>| words::time_of(t, d.machine.h12, &Local);
+        let (now, h12) = (now(self.boot), d.machine.h12);
+        let book = d.keeper.book();
+        let mut alarms: Vec<AlarmState> = book
+            .alarms
+            .iter()
+            .map(|a| AlarmState {
+                id: a.id,
+                hour: a.hour,
+                minute: a.minute,
+                time: words::time(a.hour, a.minute, h12),
+                when: words::when(a, &now, h12, &Local),
+                days: a.days,
+                date: a.date,
+                name: a.name.clone(),
+                on: a.on,
+            })
+            .collect();
+        alarms.sort_by_key(|a| (a.hour, a.minute, a.id));
+        let timers = book.timers.iter().map(|t| TimerState {
+            id: t.id,
+            name: t.name.clone(),
+            label: words::label(&What::Timer {
+                length_s: t.length_s,
+            }),
+            when: words::ready(t, &now, h12, &Local),
+            paused: t.ends.is_none(),
+            length_s: t.length_s,
+            left_ms: t
+                .ends
+                .map_or(t.left_ms, |m| u64::try_from(m.left_ms(&now)).unwrap_or(0)),
+        });
         State {
             sentence: d.keeper.sentence(d.machine, &now, &Local),
-            alarms: d
-                .keeper
-                .book()
-                .alarms
-                .iter()
-                .map(|a| AlarmState {
-                    id: a.id,
-                    hour: a.hour,
-                    minute: a.minute,
-                    days: a.days,
-                    date: a.date,
-                    name: a.name.clone(),
-                    on: a.on,
-                    snoozed_until: a
-                        .snoozed
-                        .filter(|m| m.left_ms(&now) > 0)
-                        .map(|m| at(m.on_the_wall(&now))),
-                })
-                .collect(),
-            timers: d
-                .keeper
-                .book()
-                .timers
-                .iter()
-                .map(|t| TimerState {
-                    id: t.id,
-                    name: t.name.clone(),
-                    label: words::label(&What::Timer {
-                        length_s: t.length_s,
-                    }),
-                    length_s: t.length_s,
-                    left_ms: t
-                        .ends
-                        .map_or(t.left_ms, |m| u64::try_from(m.left_ms(&now)).unwrap_or(0)),
-                    ready: t.ends.map(|m| at(m.on_the_wall(&now))),
-                })
-                .collect(),
+            alarms,
+            timers: timers.collect(),
         }
     }
 
@@ -375,15 +367,6 @@ impl Desk {
                 })
                 .collect(),
         }
-    }
-}
-
-fn now(boot: Uuid) -> Now {
-    let up = clock_gettime(SINCE_START);
-    Now {
-        wall: Utc::now(),
-        boot,
-        up_ms: up.tv_sec as u64 * 1000 + up.tv_nsec as u64 / 1_000_000,
     }
 }
 
@@ -436,7 +419,7 @@ impl Ringer {
     }
 
     async fn delete_alarm(&self, id: u32) -> fdo::Result<()> {
-        self.0.change(move |k, _| k.delete_alarm(id)).await
+        self.0.change(move |k, now| k.delete_alarm(id, now)).await
     }
 
     async fn start_timer(&self, seconds: u32, name: String) -> fdo::Result<u32> {
@@ -453,7 +436,48 @@ impl Ringer {
     }
 
     async fn stop_timer(&self, id: u32) -> fdo::Result<()> {
-        self.0.change(move |k, _| k.stop_timer(id)).await
+        self.0.change(move |k, now| k.stop_timer(id, now)).await
+    }
+
+    // Undo, for the alarm or timer that was deleted last.
+    async fn put_back(&self, id: u32) -> fdo::Result<()> {
+        self.0.change(move |k, now| k.put_back(id, now)).await
+    }
+
+    // Does what a typed sentence asks for; the id of the alarm or timer. One that isn't understood
+    // is `InvalidArgs`, so the assistant can go on to something else. An hour that could be in
+    // either half of the day is asked about in words ("Morning or evening?"), and nothing is set.
+    async fn say(&self, said: &str) -> fdo::Result<u32> {
+        self.say_in(said, "").await
+    }
+
+    // The same, with the person's answer to that question: `half` is "am" or "pm" ("" for none).
+    async fn say_in(&self, said: &str, half: &str) -> fdo::Result<u32> {
+        let half = match half {
+            "" => None,
+            "am" => Some(Half::Am),
+            "pm" => Some(Half::Pm),
+            _ => return Err(fdo::Error::InvalidArgs("not a half of the day".to_owned())),
+        };
+        let h12 = self.0.lock().machine.h12;
+        let wall = now(self.0.boot).wall;
+        let asked = understand_in(said, h12, wall, &Local, half).map_err(|why| {
+            let words = why.words().to_owned();
+            match why {
+                NotClear::Unknown => fdo::Error::InvalidArgs(words),
+                NotClear::NoonOrMidnight | NotClear::MorningOrEvening => fdo::Error::Failed(words),
+            }
+        })?;
+        let make = move |k: &mut Keeper, now: &Now| match asked {
+            Asked::Alarm(edit) => k.set_alarm(edit, now, &Local),
+            Asked::Timer { seconds, name } => k.start_timer(seconds, &name, now),
+        };
+        self.0.change(make).await
+    }
+
+    // Plays the chime once, as loud as an alarm gets.
+    fn hear(&self) {
+        let _ = self.0.wake.send(Wake::Hear);
     }
 
     // `how`: "stop", "snooze" or "add_minute".
@@ -516,6 +540,7 @@ pub async fn serve(desk: Arc<Desk>) -> zbus::Result<SignalEmitter<'static>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::Utc;
     use pikko_apps_core::clock::keeper::Source;
 
     fn ring(id: u32, source: Source) -> Ring {

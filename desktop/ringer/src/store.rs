@@ -1,14 +1,14 @@
 //! The file the alarms and timers are kept in: `clock.json`, in a folder only the person can
-//! open. A new one is written beside it and renamed into place, so a crash or a full disk never
-//! leaves half a file. One that can't be used is set aside, never deleted.
+//! open, written in one step. One that can't be used is set aside, never deleted.
 
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use pikko_apps_core::clock::Now;
 use pikko_apps_core::clock::keeper::Book;
+use pikko_apps_core::private;
 use rustix::fs::OFlags;
 
 const FILE: &str = "clock.json";
@@ -47,7 +47,7 @@ impl Store {
     }
 
     pub fn save(&self, book: &Book) -> io::Result<()> {
-        write_private(&self.dir, FILE, &serde_json::to_vec(book)?)
+        private::write(&self.dir.join(FILE), &serde_json::to_vec(book)?)
     }
 }
 
@@ -85,35 +85,12 @@ pub(crate) fn read_private(file: &Path, most: u64) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Writes `name` in `dir`, for the person only, in one step: what was there stays until the new
-/// one is safely on the disk.
-pub(crate) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-    let new = dir.join(format!("{name}.new"));
-    // Half a file, from a computer that lost power.
-    let _ = fs::remove_file(&new);
-    let written = (|| {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&new)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::rename(&new, dir.join(name))?;
-        File::open(dir)?.sync_all()
-    })();
-    if written.is_err() {
-        // On a full disk this gives back what little it took.
-        let _ = fs::remove_file(&new);
-    }
-    written
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
     use std::process::Command;
     use std::sync::mpsc::channel;
     use std::thread;

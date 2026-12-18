@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use futures_util::stream::StreamExt;
 use pikko_ringer::service::{Desk, Ringer, Wake, serve};
-use pikko_ringer::sound::{Sound, Tools};
+use pikko_ringer::sound::{Sound, Tools, Want};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use zbus::message::Type;
@@ -59,8 +59,12 @@ fn main() -> ExitCode {
         desk.save();
         // The next look is enough for everyone who has asked for one until then.
         let first = woken.recv_timeout(look.wait).into_iter();
-        if first.chain(woken.try_iter()).any(|w| w == Wake::Quit) {
+        let got: Vec<Wake> = first.chain(woken.try_iter()).collect();
+        if got.contains(&Wake::Quit) {
             break ExitCode::SUCCESS;
+        }
+        if got.contains(&Wake::Hear) {
+            sound.want(Want::Sample);
         }
     };
     // This stops the chime and puts the sound level back.
