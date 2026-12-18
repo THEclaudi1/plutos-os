@@ -10,8 +10,8 @@
 Say what you need in plain words. Plutos OS shows you what it will do, asks before anything risky, and can undo it.
 
 [![CI](https://github.com/plutos-operating-system/plutos-os/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/plutos-operating-system/plutos-os/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/plutos-operating-system/plutos-os?label=release&color=8E3B22)](https://github.com/plutos-operating-system/plutos-os/releases/latest)
-[![License: Apache 2.0](https://img.shields.io/github/license/plutos-operating-system/plutos-os?color=2E2B33)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/plutos-operating-system/plutos-os?label=release&color=1F4FC4)](https://github.com/plutos-operating-system/plutos-os/releases/latest)
+[![License: Apache 2.0](https://img.shields.io/github/license/plutos-operating-system/plutos-os?color=0E1116)](LICENSE)
 [![Built with Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)](core/)
 [![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04-E95420?logo=ubuntu&logoColor=white)](#ubuntu-2604)
 [![Pull requests welcome](https://img.shields.io/badge/PRs-welcome-3E7D5A)](CONTRIBUTING.md)
@@ -22,7 +22,7 @@ Say what you need in plain words. Plutos OS shows you what it will do, asks befo
 [Roadmap](#roadmap) ·
 [Contributing](#contributing)
 
-<img src="docs/images/home.png" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900">
+<img src="docs/images/home.jpg" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900">
 
 </div>
 
@@ -53,8 +53,8 @@ Plutos OS is a free desktop operating system for everyone, built on Ubuntu. Its 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/review.png" alt="A review card listing five changes to files, each with Open and Undo"></td>
-    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen with a large clock over rust-coloured hills"></td>
+    <td width="50%"><img src="docs/images/review.jpg" alt="A review card listing five changes to files, each with Open and Undo"></td>
+    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen: a large clock, a person’s name and the password field"></td>
   </tr>
   <tr>
     <td><b>Review</b>: check what a background job did, and undo one change or all of them. Part of agent mode, which is off by default while it is tested.</td>

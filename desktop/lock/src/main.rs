@@ -50,9 +50,10 @@ const EXIT_CANNOT_LOCK: u8 = 2;
 /// A page that died is made again at once, and one that dies again only this long after that.
 const PAGE_AGAIN: Duration = Duration::from_secs(60);
 // Square corners: a rounded window shows what is behind it at (5,5). While something rings the
-// page is blue (ui/src/surfaces/lock/lock.css), and the password field is a white bar on it.
+// page is blue (ui/src/surfaces/lock/lock.css), and the password field is a white bar on it. The
+// colours are the page's roles (ui/src/lib/tokens.css): --ground, then --page, --ink and --quiet.
 const CSS: &str = "
-window.pikko-lock { background-color: #16141A; border-radius: 0; box-shadow: none; }
+window.pikko-lock { background-color: #0E1116; border-radius: 0; box-shadow: none; }
 window.ringing entry {
   padding: 0 18px;
   border: none;
