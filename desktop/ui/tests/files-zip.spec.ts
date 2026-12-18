@@ -314,6 +314,18 @@ test("the question leaves the field someone types in alone", async ({ page }) =>
   await expect(ask).toBeFocused();
 });
 
+/** The background colour of Files' main button (`btn go`), as the page draws it now. */
+async function mainButtonColour(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const go = document.createElement("button");
+    go.className = "btn go";
+    document.body.append(go);
+    const colour = getComputedStyle(go).backgroundColor;
+    go.remove();
+    return colour;
+  });
+}
+
 // ---- while it runs ---------------------------------------------------------------------
 
 test("a job has one line: what it does, how far it is, and Cancel", async ({ page }) => {
@@ -331,6 +343,10 @@ test("a job has one line: what it does, how far it is, and Cancel", async ({ pag
     return (bar.firstElementChild!.getBoundingClientRect().right - whole.left) / whole.width;
   });
   expect(part).toBeCloseTo(0.35, 2);
+  // It is drawn in the main button's colour: a colour name that is gone would leave it empty.
+  const fill = await line.getByRole("progressbar").evaluate((bar) => getComputedStyle(bar.firstElementChild!).backgroundColor);
+  expect(fill).not.toBe("rgba(0, 0, 0, 0)");
+  expect(fill).toBe(await mainButtonColour(page));
   // The list is above it, not under it, and goes on working.
   const bottom = await page.locator(".listwrap").evaluate((el) => el.getBoundingClientRect().bottom);
   expect(bottom).toBeLessThanOrEqual((await lines(page).boundingBox())!.y);
@@ -391,6 +407,10 @@ test("the result has Open and Undo, and the new folder is chosen", async ({ page
   await expect(lines(page)).toContainText("Goa trip is ready.");
   await expect(lines(page).getByRole("button")).toHaveText(["Open", "Undo"]);
   await expect(lines(page).getByRole("progressbar")).toHaveCount(0);
+  // The dot and Open are in the main button's colour too.
+  const accent = await mainButtonColour(page);
+  expect(await lines(page).locator(".l-dot").evaluate((dot) => getComputedStyle(dot).backgroundColor)).toBe(accent);
+  expect(await lines(page).getByRole("button", { name: "Open" }).evaluate((open) => getComputedStyle(open).color)).toBe(accent);
   await expect(row(page, "Goa trip")).toHaveAttribute("aria-selected", "true");
   await expect(row(page, "Goa trip.zip")).toHaveAttribute("aria-selected", "false");
 
