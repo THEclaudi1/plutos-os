@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use pikko_appmenu::server::{AppMenuServer, ExeCheck, MenuEvent};
 use pikko_bridge::{
     AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind,
@@ -63,6 +63,7 @@ mod home;
 pub mod native;
 mod overview;
 mod power;
+mod ring;
 mod sharedot;
 mod shotbar;
 
@@ -299,6 +300,8 @@ pub struct Host {
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
+    /// What rings, and its card.
+    ring: RefCell<ring::RingState>,
     /// GNOME's accessibility settings as last read (Task 31), and what
     /// keeps them followed.
     a11y: Cell<A11yPrefs>,
@@ -448,6 +451,7 @@ impl Host {
             cc_watch: RefCell::new(None),
             cc_dog: RefCell::new(None),
             power: RefCell::new(power::PowerState::default()),
+            ring: RefCell::new(ring::RingState::default()),
             a11y: Cell::new(A11yPrefs::default()),
             a11y_watch: RefCell::new(None),
             spaces: RefCell::new(pikko_syscore::spaces::Spaces::new()),
@@ -1083,21 +1087,24 @@ impl Host {
         let showing = self.notifications.has_banners();
         if showing && !self.has_open(Surface::Banners) {
             if let Some(monitor) = self.main_monitor() {
-                self.open_web(
+                let window = self.open_web(
                     Surface::Banners,
                     &banners::spec(&monitor),
                     (banners::WIDTH, banners::START_HEIGHT),
                     "",
                 );
+                window.set_margin(Edge::Top, self.ring_above(&monitor));
             }
         } else if !showing {
             self.close_all(Surface::Banners);
         }
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
-        // A hold may have come on or gone (locked, presenting): the
-        // restart toast waits for it, and presenting keeps the screens on.
+        // A hold may have come on or gone (locked, presenting): presenting
+        // keeps the screens on, what rings is the lock screen's or shows no
+        // names, and the restart toast waits for the hold and for the card.
         idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
+        self.ring_sync();
         self.restart_toast_sync();
     }
 
@@ -1142,7 +1149,7 @@ impl Host {
         let Some(view) =
             view.filter(|_| w.is_mapped() && !prefs.reduced_motion && prefs.enable_animations)
         else {
-            w.close();
+            close_now(w);
             return;
         };
         view::motion(&view, view::Motion::Exit);
@@ -1556,8 +1563,10 @@ impl Host {
         // First-run's overlay follows the screens (it is made at start).
         self.sync_first_run(&current);
         self.wallpaper_changed();
-        // A restart toast waiting for a screen shows now.
+        // A restart toast or something that rings, waiting for a screen,
+        // shows now.
         self.restart_toast_sync();
+        self.ring_sync();
         // Only the main screen's menu bar publishes a PAP tree.
         crate::pap::follow_main_menubar(self);
     }
@@ -1570,9 +1579,9 @@ impl Host {
         }
     }
 
-    /// The banners and the OSD live on the main display: when theirs is
-    /// gone or no longer main, they close, and banners still showing open
-    /// again on the main display. So do the shut-down dialog (moved, still
+    /// The banners, the OSD and the card of what rings live on the main
+    /// display: when theirs is gone or no longer main, they close, and
+    /// banners and a card still showing open again on the main display. So do the shut-down dialog (moved, still
     /// asking) and the restart toast (closed here, opened again by
     /// `restart_toast_sync`).
     fn sync_main_screen_surfaces(self: &Rc<Self>, current: &[gdk::Monitor]) {
@@ -1584,8 +1593,10 @@ impl Host {
             .borrow()
             .iter()
             .filter(|o| {
-                matches!(o.surface, Surface::Banners | Surface::Osd)
-                    || self.toast_window.borrow().as_ref() == Some(&o.window)
+                matches!(
+                    o.surface,
+                    Surface::Banners | Surface::Osd | Surface::Ringing
+                ) || self.toast_window.borrow().as_ref() == Some(&o.window)
             })
             .filter(|o| layer::layer_monitor(&o.window).as_ref() != main)
             .map(|o| o.window.clone())
@@ -1995,6 +2006,12 @@ impl Host {
                 .as_ref()
                 .is_some_and(|s| s.heads().iter().any(|h| !h.internal)),
         );
+        let host = Rc::downgrade(self);
+        policy.on_change(move || {
+            if let Some(host) = host.upgrade() {
+                host.ring_machine();
+            }
+        });
         policy.start();
         *self.lid_policy.borrow_mut() = Some(policy);
         let host = Rc::downgrade(self);
@@ -2576,6 +2593,7 @@ impl Host {
             s.connect_changed(Some("clock-format"), move |_, _| {
                 if let Some(host) = host.upgrade() {
                     host.tick();
+                    host.ring_machine();
                 }
             });
         }
@@ -3323,6 +3341,7 @@ impl Host {
         };
         self.release_menubar_keyboard();
         self.release_desktop_keyboard();
+        self.release_ring_keyboard();
         self.dock_engaged.set(true);
         // labwc gives an on-demand surface the keyboard only on a click
         // (and takes it away when a surface goes from exclusive back to on
@@ -3374,6 +3393,7 @@ impl Host {
         };
         self.release_menubar_keyboard();
         self.release_desktop_keyboard();
+        self.release_ring_keyboard();
         self.dock_engaged.set(true);
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(v) = &view {
@@ -3388,16 +3408,21 @@ impl Host {
     pub fn focus_desktop(&self) {
         self.release_dock_keyboard();
         self.release_menubar_keyboard();
+        self.release_ring_keyboard();
         if let Some(icons) = self.icons() {
             icons.toggle_keyboard();
         }
     }
 
-    /// Super+P: the keyboard goes into the first-plug card while it is up
-    /// (the host's Esc closes it), or, while the card holds it, comes
-    /// back. Nothing when no card is up. The card never takes the keyboard
-    /// by itself (a plugged screen never takes the typing).
+    /// Super+P: the keyboard goes into the card of what rings while it is up
+    /// ([`Self::focus_ring`]), else into the first-plug card (the host's Esc
+    /// closes it), or, while the card holds it, comes back. Neither card
+    /// takes the keyboard by itself (an alarm or a plugged screen never
+    /// takes the typing).
     pub fn focus_card(self: &Rc<Self>) {
+        if self.focus_ring() {
+            return;
+        }
         let Some(w) = self.card_window.borrow().clone() else {
             // No card up: with two screens or more, Super+P asks about the
             // monitor now (Extend, Mirror, Use only the monitor), as a plug does.
@@ -3542,6 +3567,7 @@ impl Host {
         };
         self.release_dock_keyboard();
         self.release_desktop_keyboard();
+        self.release_ring_keyboard();
         *self.menubar_engaged.borrow_mut() = Some(window.clone());
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         if let Some(v) = &view {
@@ -4618,6 +4644,18 @@ pub fn handler(
     })
 }
 
+/// Closes `w` at once, as `close` does. GTK's `close` does nothing to a window it hasn't shown yet,
+/// such as one whose page is still loading: that page would show it once loaded, and nothing would
+/// close it then (a card that went at once came back so, and stayed). Such a window is told it
+/// closes all the same, so its close-request handlers forget it, and destroyed.
+fn close_now(w: &gtk4::Window) {
+    if w.is_realized() {
+        w.close();
+    } else if !w.emit_by_name::<bool>("close-request", &[]) {
+        w.destroy();
+    }
+}
+
 /// A protected kind of surface (cards, banners) is followed from the moment
 /// it maps: the 250 ms to report starts, the keyboard is tracked, and its
 /// rectangles go when it unmaps.
@@ -4833,6 +4871,7 @@ async fn handle(
                 (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
                 (Some(host), Some(w), Surface::FirstRun) => host.first_run_ready(w),
+                (Some(host), Some(w), Surface::Ringing) => host.ring_ready(w),
                 _ => {}
             }
             Ok(json!(true))
@@ -4840,6 +4879,12 @@ async fn handle(
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             layer::set_input_rects(&w, &rects);
+            // Now it is known where the card is: banners there already go below it.
+            if surface == Surface::Ringing
+                && let Some(host) = &host
+            {
+                host.ring_move_banners();
+            }
             Ok(json!(true))
         }
         Call::SurfaceSetProtectedRects { rects } => {
@@ -5246,6 +5291,11 @@ async fn handle(
         | Call::PowerRestartToast { .. }) => {
             let host = host.ok_or(NOT_OPEN)?;
             host.power_call(c, window.as_ref())
+        }
+        // What rings: the answers on its card.
+        c @ (Call::RingerAnswer { .. } | Call::RingerDismiss { .. }) => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.ring_call(c, window.as_ref()).await
         }
         Call::NetWifiList => {
             let host = host.ok_or(NOT_OPEN)?;

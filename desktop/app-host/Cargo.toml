@@ -67,7 +67,7 @@ tempfile = "3"
 # app (Calculator, Notes, Files, Viewer, Settings, Terminal, App Store, Docs, Sheets,
 # Slides, Photos, Music, made apps; plus the separate pikko-camera window), for amd64 and arm64. Built from the
 # shipped crates only: `cargo build --release --locked -p pikko-app-host -p
-# pikko-terminal -p pikko-camera-core` (never the test-hooks feature; the last
+# pikko-terminal -p pikko-ringer -p pikko-camera-core` (never the test-hooks feature; the last
 # is for pikko-scan, pikko-camera is the Camera window), then `cargo deb -p pikko-app-host --no-build`. See
 # desktop/docker/apps-package.Dockerfile. No maintainer scripts: installing,
 # upgrading or removing it never touches a home folder or restarts a running
@@ -97,6 +97,12 @@ assets = [
   ["target/release/pikko-drafts", "usr/bin/", "755"],
   ["../session/data/units/pikko-drafts.service", "usr/lib/systemd/user/", "644"],
   ["../session/data/units/pikko-session.target.d/pikko-drafts.conf", "usr/lib/systemd/user/pikko-session.target.d/", "644"],
+  # Alarms and timers: a program without a window, started with the session.
+  ["target/release/pikko-ringer", "usr/libexec/pikko/", "755"],
+  ["../ringer/data/chime.wav", "usr/share/pikko/sounds/", "644"],
+  ["../ringer/data/pikko-ringer.service", "usr/lib/systemd/user/", "644"],
+  ["../ringer/data/org.pikkoos.Ringer1.service", "usr/share/dbus-1/services/", "644"],
+  ["../session/data/units/pikko-session.target.d/pikko-ringer.conf", "usr/lib/systemd/user/pikko-session.target.d/", "644"],
   ["../apps/data/org.pikkoos.Camera.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Calculator.desktop", "usr/share/applications/", "644"],
   ["../apps/data/org.pikkoos.Files.desktop", "usr/share/applications/", "644"],

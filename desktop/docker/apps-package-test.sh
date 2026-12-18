@@ -145,7 +145,8 @@ gst-launch-1.0 -q -e videotestsrc num-buffers=30 ! videoconvert ! vp8enc deadlin
 [ "$(head -c4 /tmp/cam.webm | xxd -p)" = 1a45dfa3 ] || fail "camera smoke: not a WebM"
 echo "camera: JPEG and WebM smoke OK"
 
-for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan; do
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan \
+  /usr/libexec/pikko/pikko-ringer; do
   out="$(ldd "$b" 2>&1)" || fail "ldd $b: $out"
   ! grep -q 'not found' <<<"$out" || fail "$b misses a library: $out"
 done
@@ -155,7 +156,7 @@ done
 # PIKKO_PAP_HELPER_EXE among them: a shipped app talks to the installed
 # helper only).
 HOOKS='AppTest1|TerminalTest1|PIKKO_APP_TEST|PIKKO_TERMINAL_DATA|PIKKO_NOTIFY_AFTER_S|PIKKO_TEST|PIKKO_TEST_APPS_DIR|PIKKO_HIDE_AFTER_S|PIKKO_UI_TESTPAGE|PIKKO_PAP_HELPER_EXE|Plutos test app'
-for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts; do
+for b in /usr/bin/pikko-app /usr/bin/pikko-terminal /usr/bin/pikko-drafts /usr/libexec/pikko/pikko-ringer; do
   n="$(strings "$b" | grep -cE -- "$HOOKS" || true)"
   [ "$n" = 0 ] || fail "$b contains $n test hook strings: $(strings "$b" | grep -oE -- "$HOOKS" | sort -u | tr '\n' ' ')"
 done
@@ -240,6 +241,17 @@ grep -qx 'Wants=pikko-drafts.service' $U/pikko-session.target.d/pikko-drafts.con
 RUNTIME="$(mktemp -d)"
 chmod 700 "$RUNTIME"
 out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user $U/pikko-drafts.service 2>&1)" || fail "systemd-analyze verify pikko-drafts.service: $out"
+
+# Alarms and timers: a small program without GTK, started with the session and
+# again by the bus when someone calls it.
+R=/usr/libexec/pikko/pikko-ringer
+! ldd $R | grep -qiE 'gtk|glib|gobject|webkit' || fail "pikko-ringer links GTK or GLib: $(ldd $R)"
+[ "$(head -c4 /usr/share/pikko/sounds/chime.wav)" = RIFF ] || fail "the chime is missing"
+grep -qx 'Wants=pikko-ringer.service' $U/pikko-session.target.d/pikko-ringer.conf || fail "pikko-ringer's drop-in"
+out="$(XDG_RUNTIME_DIR="$RUNTIME" systemd-analyze verify --user $U/pikko-ringer.service 2>&1)" || fail "systemd-analyze verify pikko-ringer.service: $out"
+out="$(XDG_DATA_HOME="$(mktemp -d)" dbus-run-session -- gdbus call --session --dest org.pikkoos.Ringer1 \
+  --object-path /org/pikkoos/Ringer1 --method org.pikkoos.Ringer1.Ringing 2>&1)" || fail "a call doesn't start pikko-ringer: $out"
+grep -q '"rings":\[\]' <<<"$out" || fail "pikko-ringer answered: $out"
 
 # Purge: the package's files go, the home folder stays as it was.
 FILES="$(dpkg-query -L pikko-apps | while read -r f; do [ -f "$f" ] && echo "$f"; done)"

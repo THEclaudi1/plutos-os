@@ -607,6 +607,28 @@ pub enum Call {
     TimelineRestore {
         change_id: Uuid,
     },
+
+    /// Answers an alarm or a timer that rings. `id` is from the latest
+    /// `Event::Ringing`; one that has stopped meanwhile changes nothing.
+    RingerAnswer {
+        id: u32,
+        answer: RingAnswer,
+    },
+    /// OK on the quiet card, for the missed ones it showed.
+    RingerDismiss {
+        ids: Vec<u32>,
+    },
+}
+
+/// What [`Call::RingerAnswer`] may say: a closed list. `Snooze` is for an
+/// alarm only, `AddMinute` for a timer only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum RingAnswer {
+    Stop,
+    Snooze,
+    AddMinute,
 }
 
 /// What [`Call::GreeterPower`] may ask for: a closed list.
@@ -896,6 +918,7 @@ impl Call {
             | Call::SpacesUndoSort
             | Call::TimelineList
             | Call::TimelineRestore { .. } => Namespace::Spaces,
+            Call::RingerAnswer { .. } | Call::RingerDismiss { .. } => Namespace::Ringer,
         }
     }
 }

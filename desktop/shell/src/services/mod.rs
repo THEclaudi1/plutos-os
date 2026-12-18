@@ -33,6 +33,7 @@ pub mod overview;
 pub mod packagekit;
 pub mod polkit_ui;
 pub mod recorder;
+pub mod ringer;
 pub mod scheme;
 pub mod screensaver;
 pub mod sleep_timer;

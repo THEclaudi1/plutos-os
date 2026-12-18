@@ -20,19 +20,20 @@ mod surface;
 
 pub use call::{
     AccessSetting, AiPlaces, Call, CaptureMode, Envelope, GreeterPowerAction, NativeSlot,
-    PlugChoice, PowerAction, Rect, ResultAction, SearchMode, ShellTarget, Side, ToastChoice,
-    WindowAction,
+    PlugChoice, PowerAction, Rect, ResultAction, RingAnswer, SearchMode, ShellTarget, Side,
+    ToastChoice, WindowAction,
 };
 pub use decode::{BridgeError, MAX_MESSAGE_BYTES, decode};
 pub use event::{
     AccessView, AgentCard, AppGridItem, AppGroup, AppKind, BackgroundView, BatteryView, BinItem,
     ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, FirstRunStep,
     FirstRunView, GreeterAuth, GreeterState, IndicatorKind, IndicatorView, KeyboardLayoutView,
-    LockAuthState, LockCard, MediaAction, MediaState, MediaView, MenuGroup, MenuItem, MovedItem,
-    NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView, Reply,
-    ResultGroup, ResultItem, ResultKind, SleptCardView, SleptKind, SnippetView, SoundOutput,
-    SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind, TimelineEntry, TrayMenuRow, TrayView,
-    UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
+    LockAuthState, LockCard, MediaAction, MediaState, MediaView, MenuGroup, MenuItem, MissedView,
+    MovedItem, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView,
+    Reply, ResultGroup, ResultItem, ResultKind, RingKind, RingView, RingingView, SleptCardView,
+    SleptKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind,
+    TimelineEntry, TrayMenuRow, TrayView, UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView,
+    WindowView,
 };
 pub use home::{
     HomeAssistantMode, HomeChange, HomeConflict, HomeDay, HomeFile, HomeJob, HomeJobAct,

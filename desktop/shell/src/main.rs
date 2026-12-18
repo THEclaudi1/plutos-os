@@ -138,6 +138,8 @@ fn main() -> glib::ExitCode {
         // The restart toast (while /run/reboot-required exists) and "Pikko
         // was updated" (this binary replaced on disk).
         shell.start_power_watch();
+        // What rings: alarms and timers, kept by pikko-ringer.
+        shell.start_ring();
         shell.start_wayland_worker();
         shell.start_night_light_schedule();
         // Settings, Appearance: the colour scheme follows `scheme-mode`.

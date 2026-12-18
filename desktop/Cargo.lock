@@ -401,6 +401,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link 0.2.1",
 ]
@@ -2175,6 +2176,8 @@ name = "pikko-apps-core"
 version = "0.1.0"
 dependencies = [
  "chardetng",
+ "chrono",
+ "chrono-tz",
  "crc32fast",
  "deflate64",
  "encoding_rs",
@@ -2352,6 +2355,7 @@ dependencies = [
  "pikko-bridge",
  "pikko-ipc",
  "pikko-login",
+ "pikko-ringer",
  "pikko-shell-core",
  "pikko-signin-core",
  "pikko-web-host",
@@ -2494,6 +2498,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pikko-ringer"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "futures-util",
+ "pikko-apps-core",
+ "pikko-bridge",
+ "rustix",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "tempfile",
+ "uuid",
+ "zbus",
+]
+
+[[package]]
 name = "pikko-session"
 version = "0.1.0"
 dependencies = [
@@ -2551,6 +2572,7 @@ dependencies = [
  "pikko-keyring-prompter",
  "pikko-login",
  "pikko-polkit",
+ "pikko-ringer",
  "pikko-session",
  "pikko-shell-core",
  "pikko-signin-core",

@@ -443,10 +443,16 @@ fn a_subscriber_hanging_up_leaves_the_daemon_answering() {
     assert_eq!(c.line()["type"], "done");
 }
 
-/// A private copy of agentd, so the test can replace it (as tests/restart.rs does).
+/// A private copy of agentd, so the test can replace it (as tests/restart.rs does). `cp` writes it:
+/// a child another test starts meanwhile would hold this process's open copy for a moment, and
+/// starting it then fails with "Text file busy".
 fn copy_of_agentd(dir: &std::path::Path) -> std::path::PathBuf {
     let exe = dir.join("agentd");
-    std::fs::copy(env!("CARGO_BIN_EXE_agentd"), &exe).unwrap();
+    let copied = Command::new("cp")
+        .arg(env!("CARGO_BIN_EXE_agentd"))
+        .arg(&exe)
+        .status();
+    assert!(copied.unwrap().success());
     exe
 }
 
