@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 # App test: Clock is light. The shipped build (release, no test hooks), with the shell and
-# pikko-ringer beside it as on a real desktop: Clock's own process and its WebKit processes are at
-# most 100 MB together, on the page of alarms, and on the World clock with 30 cities while it finds
-# one more. The numbers go to $RIG_OUT/clock-mem.txt, with the Calculator's to compare with. The
-# World clock is chosen in the menu bar, as a person would.
+# pikko-ringer beside it as on a real desktop: Clock's own process and its WebKit processes, on the
+# page of alarms, and on the World clock with 30 cities while it finds one more. The World clock is
+# chosen in the menu bar, as a person would.
+#
+# The rule is at most 100 MB for an app on a real desktop. This rig can't judge that number: it has
+# no GPU, and PSS splits a page of a library only among the few processes here, so each of them
+# carries much of GTK and WebKit. The Calculator, the smallest web app, is about 185 MB here. So
+# Clock is measured against the Calculator, opened the same way in the same run: what the rig adds
+# is in both, and the difference is what Clock's own page and host add. That may be at most
+# OVER_MB, the room the Terminal has over an empty GTK window (t_terminal_mem.sh, ruling 1).
+# The 100 MB is read on real hardware. The numbers go to $RIG_OUT/clock-mem.txt.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -19,7 +26,7 @@ cd "$(dirname "$0")/../../.."
 . desktop/docker/session-tests/lib_appmem.sh
 trap rig_down EXIT
 
-LIMIT_MB=100
+OVER_MB=30
 
 shell_build
 ringer_build
@@ -41,11 +48,18 @@ printf '{"version":1,"stopwatch":{"since":null,"before_ms":0,"laps":[]},"cities"
 PIKKO_TEST_APPS_DIR="$PWD/desktop/target/release" PIKKO_TEST_NO_MENUBAR=0 shell_start
 
 : >"$RIG_OUT/clock-mem.txt"
-note() { echo "$1: $((APPMEM_HOST_KB + APPMEM_WEB_KB)) kB (host $APPMEM_HOST_KB, web $APPMEM_WEB_KB)" | tee -a "$RIG_OUT/clock-mem.txt"; }
+CALC_KB=""
+note() {
+  local total=$((APPMEM_HOST_KB + APPMEM_WEB_KB)) over=""
+  [ -z "$CALC_KB" ] || over=", $((total - CALC_KB)) kB over the Calculator"
+  echo "$1: $total kB (host $APPMEM_HOST_KB, web $APPMEM_WEB_KB; anonymous $APPMEM_ANON_KB," \
+    "shared memory $APPMEM_SHMEM_KB, files $APPMEM_FILE_KB)$over" | tee -a "$RIG_OUT/clock-mem.txt"
+}
 front() { shell_json '[t["app_id"] for t in s["toplevels"] if t["activated"]]'; }
 
 appmem_open calculator
 note "the Calculator"
+CALC_KB=$((APPMEM_HOST_KB + APPMEM_WEB_KB))
 kill "$APPMEM_PID"
 rig_wait '[ "$(front)" = "[]" ]' 10 || rig_assert_eq "$(front)" "[]" "the Calculator is closed"
 
@@ -69,6 +83,8 @@ sleep 5
 rig_shot clock-mem-world
 appmem_now
 note "world clock"
+echo "(release build, rig with no GPU, $(uname -m); transparent huge pages:" \
+  "$(cat /sys/kernel/mm/transparent_hugepage/enabled 2>/dev/null || echo unknown))" | tee -a "$RIG_OUT/clock-mem.txt"
 # A screen reader's look costs memory, so it comes last.
 found() {
   rig_atspi_dump | python3 -c '
@@ -84,7 +100,7 @@ print(sum(name.startswith("San ") for name in names) > 2)'
 }
 rig_wait '[ "$(found)" = True ]' 10 || rig_assert_eq "$(rig_atspi_dump | head -c 3000)" "cities called San" "it was finding a city"
 
-appmem_under "$LIMIT_MB" "Clock's World clock"
+appmem_over "$CALC_KB" "$OVER_MB" "Clock's World clock"
 APPMEM_HOST_KB=$ALARMS_HOST APPMEM_WEB_KB=$ALARMS_WEB
-appmem_under "$LIMIT_MB" "Clock's page of alarms"
+appmem_over "$CALC_KB" "$OVER_MB" "Clock's page of alarms"
 echo "clock_mem ok"
