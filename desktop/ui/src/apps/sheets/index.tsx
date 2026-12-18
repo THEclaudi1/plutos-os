@@ -1130,7 +1130,7 @@ function Sheets({ app }: { app: AppApi }) {
         }}>
           Charts
         </button>
-        <button type="button" class="quiet" aria-pressed={panel === "ask"} onClick={() => setPanel(panel === "ask" ? "none" : "ask")}>
+        <button type="button" class="quiet ask-button" aria-pressed={panel === "ask"} onClick={() => setPanel(panel === "ask" ? "none" : "ask")}>
           Ask the assistant
         </button>
         <button type="button" class="quiet" onClick={() => void closeWindow()}>
@@ -1300,4 +1300,4 @@ function Sheets({ app }: { app: AppApi }) {
   );
 }
 
-startApp((app) => <Sheets app={app} />);
+startApp((app) => <Sheets app={app} />, { look: "light" });
