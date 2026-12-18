@@ -14,6 +14,7 @@ const VALUES = {
   ink: "#12151C",
   quiet: "#666D7C",
   "soft-fill": "#F5F6F8",
+  "chosen-fill": "#E7EEFC",
   hairline: "#E8EAEF",
   brand: "#1F4FC4",
   "brand-on-dark": "#8FB0FF",
@@ -54,6 +55,8 @@ test("every text pair is readable", () => {
     ["quiet", "page"],
     ["brand", "page"],
     ["quiet", "soft-fill"],
+    ["ink", "chosen-fill"],
+    ["brand", "chosen-fill"],
     ["page", "brand"],
     ["ink", "brand-on-dark"],
     ...(["on-dark", "quiet-on-dark", "brand-on-dark", "working-on-dark", "needs-you-on-dark"] as const).flatMap(
