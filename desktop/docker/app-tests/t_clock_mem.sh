@@ -2,7 +2,8 @@
 # App test: Clock is light. The shipped build (release, no test hooks), with the shell and
 # pikko-ringer beside it as on a real desktop: Clock's own process and its WebKit processes are at
 # most 100 MB together, on the page of alarms, and on the World clock with 30 cities while it finds
-# one more. The numbers go to $RIG_OUT/clock-mem.txt, with the Calculator's to compare with.
+# one more. The numbers go to $RIG_OUT/clock-mem.txt, with the Calculator's to compare with. The
+# World clock is chosen in the menu bar, as a person would.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
 # shellcheck source-path=SCRIPTDIR
@@ -35,7 +36,9 @@ mkdir -p "$XDG_STATE_HOME/pikko/apps"
 IDS="$(head -30 desktop/apps-core/data/cities.tsv | cut -f1 | paste -sd, -)"
 printf '{"version":1,"stopwatch":{"since":null,"before_ms":0,"laps":[]},"cities":[%s]}' "$IDS" \
   >"$XDG_STATE_HOME/pikko/apps/clock.json"
-PIKKO_TEST_NO_MENUBAR=0 shell_start
+# The shell takes an app's menu only from the packaged programs (/usr/bin/pikko-app); a shell with
+# test hooks also from $PIKKO_TEST_APPS_DIR, here the release build this test runs.
+PIKKO_TEST_APPS_DIR="$PWD/desktop/target/release" PIKKO_TEST_NO_MENUBAR=0 shell_start
 
 : >"$RIG_OUT/clock-mem.txt"
 note() { echo "$1: $((APPMEM_HOST_KB + APPMEM_WEB_KB)) kB (host $APPMEM_HOST_KB, web $APPMEM_WEB_KB)" | tee -a "$RIG_OUT/clock-mem.txt"; }
@@ -53,8 +56,11 @@ appmem_now
 note "alarms"
 ALARMS_HOST=$APPMEM_HOST_KB ALARMS_WEB=$APPMEM_WEB_KB
 
-reply="$(shell_call_as menu_bar '{"id":1,"body":{"call":"shell_app_menu_activate","args":{"item":"view.world"}}}')"
-rig_assert_eq "$(json_get "$reply" 'j["err"]')" None "the menu bar's World clock"
+# Asked until the shell has Clock's menu: a choice it refuses ("That menu isn't open any more.")
+# reaches nothing.
+WORLD='{"id":1,"body":{"call":"shell_app_menu_activate","args":{"item":"view.world"}}}'
+menu_world() { json_get "$(shell_call_as menu_bar "$WORLD")" 'j["err"]'; }
+rig_wait '[ "$(menu_world)" = None ]' 10 || rig_assert_eq "$(menu_world)" None "the menu bar's World clock"
 sleep 1
 # From the page's title past the 30 cities' Remove to the line that finds one.
 for _ in $(seq 31); do rig_key Tab; done
