@@ -97,6 +97,7 @@ pub const BUILTIN_APPS: &[&str] = &[
     "org.pikkoos.AppStore",
     "org.pikkoos.Calculator",
     "org.pikkoos.Camera",
+    "org.pikkoos.Clock",
     "org.pikkoos.Docs",
     "org.pikkoos.Files",
     "org.pikkoos.Music",

@@ -150,7 +150,7 @@
 .ai-pap-app {
   padding: 0.5rem 0.75rem 0.75rem;
   border-radius: 0.5rem;
-  background: rgba(244, 230, 210, 0.06);
+  background: color-mix(in srgb, var(--on-dark) 6%, transparent);
 }
 .ai-pap-app.never {
   opacity: 0.55;
