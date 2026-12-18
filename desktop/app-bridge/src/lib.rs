@@ -19,6 +19,7 @@ mod ai;
 mod apps;
 mod bluetooth;
 mod call;
+mod clock;
 mod decode;
 mod displays;
 mod files;
@@ -59,14 +60,20 @@ pub use call::{
     SheetExportFormat, SheetFormat, SlideExportFormat, UnitGroup, UnitView, ViewerChunk,
     ViewerInfoReply, ViewerPdfInfoReply, allowed,
 };
+pub use clock::{
+    ClockAlarm, ClockCity, ClockEvent, ClockFound, ClockFoundReply, ClockHalf, ClockMadeReply,
+    ClockPress, ClockRinger, ClockSaidReply, ClockTimer, ClockView, ClockWatch, ClockWhich,
+    MAX_CLOCK_DAYS, MAX_CLOCK_NAME, MAX_CLOCK_TEXT, MAX_CLOCK_TIMER_S,
+};
 pub use decode::{
-    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_MADE_MESSAGE_BYTES, MAX_STATE_BYTES,
-    MAX_TITLE_CHARS, decode, decode_pap_frame,
+    AppError, MAX_CALC_EXPR_CHARS, MAX_CALC_HISTORY, MAX_COMPRESS_ITEMS, MAX_MADE_MESSAGE_BYTES,
+    MAX_STATE_BYTES, MAX_TITLE_CHARS, decode, decode_pap_frame,
 };
 pub use displays::{DisplayHeadView, DisplayModeView, DisplaysReply};
 pub use files::{
-    BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, FileKind, FilesDone, Listing,
-    MovedItem, OpenReply, OpenWithApp, Place, PlaceKind, Preview, SmartFolder,
+    BinEmptyAsk, BinItem, BinListReply, Crumb, DriveView, Entry, ExtractReply, FileKind, FilesDone,
+    JobEnd, JobState, JobView, JobsView, Listing, MovedItem, OpenReply, OpenWithApp, Place,
+    PlaceKind, Preview, SmartFolder, ZipView,
 };
 pub use input::{InputShortcutsReply, ShortcutRow};
 pub use language::{

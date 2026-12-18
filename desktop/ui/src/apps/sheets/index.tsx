@@ -14,8 +14,9 @@ import type { Where } from "../../gen/Where";
 import { appCall } from "../../lib/appbridge";
 import { registerUndoVerb, registerVerb, type VerbResult } from "../../lib/pap/verbs";
 import { type AppApi, startApp } from "../_shell";
+import { focusWhenHere } from "../_shell/keyboard";
 import { OnlyOfficeButton } from "../office/OnlyOffice";
-import { documentsChanged, done, failed, refused, startPap, UndoTokens, useSettle } from "../_shell/pap";
+import { documentsChanged, done, failed, OPENING, refused, startPap, UndoTokens, useSettle } from "../_shell/pap";
 import { word } from "../office/words";
 import { AskPanel, type AskResult } from "./Ask";
 import { Charts } from "./Charts";
@@ -78,7 +79,6 @@ export const LOOK_MS = 2000;
 export const CHANGED_OUTSIDE = "changed_outside";
 /** What the host says to edits for a workbook this window no longer holds: none was made. */
 const ANOTHER_BOOK = "Another workbook is open in this window now, so I left it as it is.";
-const OPENING = "Another file is being opened here. Try again once it is.";
 const LOST_TO_RELOAD = "Something else changed this file, so its new version is open. What you typed just now wasn't kept.";
 /** A verb's answer to a call that went wrong. */
 const notDone = (e: unknown): VerbResult => ([ANOTHER_BOOK, OPENING].includes(words(e)) ? refused(words(e)) : failed(words(e)));
@@ -279,22 +279,8 @@ function Sheets({ app }: { app: AppApi }) {
     view.current = { ...view.current };
     void fetchBlocks(view.current);
     if (panel === "charts") void refreshCharts(0);
-    takeKeyboard();
+    focusWhenHere(gridRef.current);
     return true;
-  };
-
-  /** A book that has opened takes the keyboard. Within Office (a frame) only if the keyboard is
-   * in this tab: opening takes a while, and the person may be on the tab bar by now. Then the
-   * grid has it once they come here. */
-  const takeKeyboard = () => {
-    if (window.parent === window || document.hasFocus()) {
-      gridRef.current?.focus();
-      return;
-    }
-    const here = () => {
-      if (document.activeElement === document.body) gridRef.current?.focus();
-    };
-    window.addEventListener("focus", here, { once: true });
   };
 
   /** Shows the file's newer version, which a look at it has opened. */

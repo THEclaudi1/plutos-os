@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::call::{AppCall, AppEnvelope, AppId, AppNs, allowed};
+use crate::clock::{MAX_CLOCK_DAYS, MAX_CLOCK_NAME, MAX_CLOCK_TEXT, MAX_CLOCK_TIMER_S};
 use crate::pap::MAX_PAP_MESSAGE_BYTES;
 use pikko_bridge::MAX_MESSAGE_BYTES;
 
@@ -127,6 +128,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
     check_sheets(&env.body)?;
     check_photos(&env.body)?;
     check_music(&env.body)?;
+    check_clock(&env.body)?;
     check_prefs(&env.body)?;
     check_ai(&env.body)?;
     check_phone(&env.body)?;
@@ -413,6 +415,32 @@ fn check_time(call: &AppCall) -> Result<(), AppError> {
     }
 }
 
+/// Clock: a time that exists, the seven days of the week, and short texts.
+/// The ringer checks them again.
+fn check_clock(call: &AppCall) -> Result<(), AppError> {
+    let bad = |why: &str| Err(AppError::Malformed(why.into()));
+    let long = |text: &str, most: usize| text.chars().count() > most;
+    match call {
+        AppCall::ClockSay { text, .. } | AppCall::ClockFindCity { text }
+            if long(text, MAX_CLOCK_TEXT) =>
+        {
+            bad("text too long")
+        }
+        AppCall::ClockSetAlarm { name, .. } | AppCall::ClockStartTimer { name, .. }
+            if long(name, MAX_CLOCK_NAME) =>
+        {
+            bad("name too long")
+        }
+        AppCall::ClockSetAlarm {
+            hour, minute, days, ..
+        } if *hour > 23 || *minute > 59 || *days > MAX_CLOCK_DAYS => bad("no such time"),
+        AppCall::ClockStartTimer { seconds, .. } if !(1..=MAX_CLOCK_TIMER_S).contains(seconds) => {
+            bad("no such timer")
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The longest queue name CUPS allows, and the longest token (32 characters).
 const MAX_PRINT_FIELD: usize = 127;
 
@@ -445,6 +473,9 @@ fn check_notify(call: &AppCall) -> Result<(), AppError> {
 
 /// The most items one Files call may name.
 pub const MAX_FILES_ITEMS: usize = 5_000;
+/// The most things one zip is made of: as many tokens of 32 characters as one
+/// message can hold. The page says so before it asks for more.
+pub const MAX_COMPRESS_ITEMS: usize = 1_800;
 /// The longest token, name or program id Files is sent, in characters
 /// (a name may be 255 bytes; the host checks that itself).
 const MAX_FILES_FIELD_CHARS: usize = 255;
@@ -468,8 +499,14 @@ fn check_files(call: &AppCall) -> Result<(), AppError> {
             }
             Ok(())
         }
-        AppCall::FilesTrash { tokens } | AppCall::FilesDeleteForever { tokens } => {
-            if tokens.len() > MAX_FILES_ITEMS {
+        AppCall::FilesTrash { tokens }
+        | AppCall::FilesDeleteForever { tokens }
+        | AppCall::FilesCompress { tokens } => {
+            let most = match call {
+                AppCall::FilesCompress { .. } => MAX_COMPRESS_ITEMS,
+                _ => MAX_FILES_ITEMS,
+            };
+            if tokens.len() > most {
                 return bad("too many items");
             }
             if tokens.iter().any(|t| too_long(t)) {
@@ -510,6 +547,13 @@ fn check_files(call: &AppCall) -> Result<(), AppError> {
             if too_long(token) || text.chars().count() > MAX_FILES_SEARCH_CHARS =>
         {
             bad("search too long")
+        }
+        AppCall::FilesZipLook { token }
+        | AppCall::FilesZipExtract { token, .. }
+        | AppCall::FilesZipExtractTo { token, .. }
+            if too_long(token) =>
+        {
+            bad("token too long")
         }
         _ => Ok(()),
     }

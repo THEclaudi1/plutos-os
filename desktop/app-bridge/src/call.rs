@@ -15,6 +15,7 @@ use pikko_syscore::prefs::PrefValue as SysValue;
 use crate::ai::{AiEvent, AiPapSwitches, AiPrefChoice, AiTierChoice};
 use crate::apps::{DefaultKind, PermTable};
 use crate::bluetooth::BtPromptView;
+use crate::clock::ClockPress;
 use crate::displays::DisplayHeadView;
 use crate::files::SmartFolder;
 use crate::language::LangSource;
@@ -59,6 +60,9 @@ pub enum AppId {
     /// spreadsheet or presentation (`pikko-app office`). `pikko-app docs`,
     /// `sheets` and `slides` are aliases that run this app.
     Office,
+    /// Alarms, timers, a stopwatch and the time in other cities. What rings
+    /// is kept by `pikko-ringer`, not here.
+    Clock,
 }
 
 impl AppId {
@@ -81,6 +85,7 @@ impl AppId {
             AppId::Camera => "org.pikkoos.Camera",
             AppId::Settings => "org.pikkoos.Settings",
             AppId::Office => "org.pikkoos.Office",
+            AppId::Clock => "org.pikkoos.Clock",
         }
     }
 }
@@ -154,6 +159,12 @@ pub enum AppCall {
     /// the page is gone, and the next `app_ready` reply hands this text back.
     AppSaveState {
         state: String,
+    },
+    /// For an app that draws the top of its window itself: which of its tabs
+    /// the page shows now, 0 for the first. A click on one comes to the page
+    /// as `{"event": "tab", "data": {"tab": 1}}`, and the page decides.
+    AppSetTab {
+        tab: u8,
     },
     /// PAP: the page's tree is starting (or starting again after the host
     /// refused a frame). The host forgets what it had from this page, and the
@@ -371,6 +382,42 @@ pub enum AppCall {
     /// window, never in the page).
     FilesConnect {
         address: String,
+    },
+    /// Files: what is inside a zip (a [`ZipView`]). Nothing is taken out. A
+    /// new look ends the one before.
+    FilesZipLook {
+        token: String,
+    },
+    /// Files: the zip is no longer the one that is chosen.
+    FilesZipLookStop,
+    /// Files: take everything out of a zip, into a new folder beside it, or
+    /// in Downloads for one in a place Files can't show (an
+    /// [`ExtractReply`]). `anyway`: the person read the question and said yes.
+    FilesZipExtract {
+        token: String,
+        anyway: bool,
+    },
+    /// Files: the same, in the folder the person chooses in the system's own
+    /// dialog.
+    FilesZipExtractTo {
+        token: String,
+        anyway: bool,
+    },
+    /// Files: make a zip of these, beside the first one (an [`ExtractReply`],
+    /// and never a question).
+    FilesCompress {
+        tokens: Vec<String>,
+    },
+    /// Files: this window's jobs, and those that ended since it last asked (a
+    /// [`JobsView`]). The `files_jobs` event says when to ask.
+    FilesJobs,
+    FilesJobCancel {
+        job: u32,
+    },
+    /// Files: take back what one job made, whatever was done since (a
+    /// [`FilesDone`]).
+    FilesJobUndo {
+        job: u32,
     },
     /// Store: get the app list ready (`refresh all` in the module). The reply
     /// says which sources could not be reached (`{offline, snap_down}`).
@@ -861,6 +908,75 @@ pub enum AppCall {
     },
     /// Music: look through the Music folder again.
     MusicRescan,
+    /// Clock: the page begins. The reply is everything it shows (a
+    /// [`crate::ClockView`]), and from now on it gets the event `clock` after
+    /// every change and at each full minute.
+    ClockState,
+    /// Clock: "Try again": ask the ringer once more, which also starts it.
+    ClockTryAgain,
+    /// Clock: do what this sentence asks for (a [`crate::ClockSaidReply`]).
+    /// One that isn't clear is refused in words, and nothing is set. An hour
+    /// that could be in either half of the day is asked about in the reply;
+    /// the same sentence with `half` is the answer.
+    ClockSay {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        half: Option<crate::ClockHalf>,
+    },
+    /// Clock: a new alarm, or with `id` a changed one (a
+    /// [`crate::ClockMadeReply`]). `days`: bit 0 is Monday; 0 is once.
+    ClockSetAlarm {
+        id: Option<u32>,
+        hour: u8,
+        minute: u8,
+        days: u8,
+        name: String,
+        on: bool,
+    },
+    ClockSwitchAlarm {
+        id: u32,
+        on: bool,
+    },
+    ClockDeleteAlarm {
+        id: u32,
+    },
+    /// Clock: a timer starts (a [`crate::ClockMadeReply`]).
+    ClockStartTimer {
+        seconds: u32,
+        name: String,
+    },
+    ClockPauseTimer {
+        id: u32,
+    },
+    ClockResumeTimer {
+        id: u32,
+    },
+    ClockStopTimer {
+        id: u32,
+    },
+    /// Clock: Undo, for the alarm or timer that was deleted or stopped last.
+    ClockPutBack {
+        id: u32,
+    },
+    /// Clock: "Hear it": the chime, once.
+    ClockHear,
+    ClockStopwatch {
+        press: ClockPress,
+    },
+    /// Clock: the cities this may be the beginning of (a
+    /// [`crate::ClockFoundReply`]).
+    ClockFindCity {
+        text: String,
+    },
+    /// Clock: a city joins the list, at the end or, for Undo, at this place.
+    ClockAddCity {
+        id: u32,
+        at: Option<u8>,
+    },
+    ClockRemoveCity {
+        id: u32,
+    },
     /// Camera: open the camera and show the preview. The camera is held only
     /// while the window is visible and the mode needs it.
     CameraStart,
@@ -1389,46 +1505,52 @@ pub enum SlideExportFormat {
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "../../ui/src/gen/apps/")]
 pub enum OfficeTemplate {
-    /// A spreadsheet: a week of study blocks.
-    RevisionTimetable,
-    /// A document: aim, method, results, conclusion.
-    LabReport,
-    /// A document: introduction, arguments, conclusion.
-    Essay,
+    /// A document: addresses, what it is about, what happens next.
+    Letter,
+    /// A document: about you, experience, skills.
+    Cv,
+    /// A spreadsheet: lines, subtotal, tax, total.
+    Invoice,
     /// A spreadsheet: money in, money out, what is left.
     Budget,
-    /// A slide deck: a short talk to the class.
-    ClassPresentation,
+    /// A slide deck: a short talk.
+    Presentation,
+    /// A document: introduction, arguments, conclusion.
+    Essay,
 }
 
 impl OfficeTemplate {
-    pub const ALL: [OfficeTemplate; 5] = [
-        OfficeTemplate::RevisionTimetable,
-        OfficeTemplate::LabReport,
-        OfficeTemplate::Essay,
+    /// Every template, in the order Home shows them.
+    pub const ALL: [OfficeTemplate; 6] = [
+        OfficeTemplate::Letter,
+        OfficeTemplate::Cv,
+        OfficeTemplate::Invoice,
         OfficeTemplate::Budget,
-        OfficeTemplate::ClassPresentation,
+        OfficeTemplate::Presentation,
+        OfficeTemplate::Essay,
     ];
 
     /// The template's file name in the package's templates folder.
     pub fn file_name(self) -> &'static str {
         match self {
-            OfficeTemplate::RevisionTimetable => "revision-timetable.pikkosheet",
-            OfficeTemplate::LabReport => "lab-report.pikkodoc",
-            OfficeTemplate::Essay => "essay.pikkodoc",
+            OfficeTemplate::Letter => "letter.pikkodoc",
+            OfficeTemplate::Cv => "cv.pikkodoc",
+            OfficeTemplate::Invoice => "invoice.pikkosheet",
             OfficeTemplate::Budget => "budget.pikkosheet",
-            OfficeTemplate::ClassPresentation => "class-presentation.pikkoslides",
+            OfficeTemplate::Presentation => "presentation.pikkoslides",
+            OfficeTemplate::Essay => "essay.pikkodoc",
         }
     }
 
     /// What the new file is called until it is saved.
     pub fn title(self) -> &'static str {
         match self {
-            OfficeTemplate::RevisionTimetable => "Revision timetable",
-            OfficeTemplate::LabReport => "Lab report",
-            OfficeTemplate::Essay => "Essay",
+            OfficeTemplate::Letter => "Letter",
+            OfficeTemplate::Cv => "CV",
+            OfficeTemplate::Invoice => "Invoice",
             OfficeTemplate::Budget => "Budget",
-            OfficeTemplate::ClassPresentation => "Class presentation",
+            OfficeTemplate::Presentation => "Presentation",
+            OfficeTemplate::Essay => "Essay",
         }
     }
 }
@@ -1921,6 +2043,7 @@ pub enum AppNs {
     Office,
     Photos,
     Music,
+    Clock,
     MadeApp,
     Camera,
     /// Settings' own calls, and the namespaces each of its pages uses (every
@@ -1980,7 +2103,8 @@ impl AppCall {
             AppCall::AppReady
             | AppCall::AppSetTitle { .. }
             | AppCall::AppRequestClose
-            | AppCall::AppSaveState { .. } => AppNs::App,
+            | AppCall::AppSaveState { .. }
+            | AppCall::AppSetTab { .. } => AppNs::App,
             AppCall::PapOpen
             | AppCall::PapClose
             | AppCall::PapFrame { .. }
@@ -2031,7 +2155,15 @@ impl AppCall {
             | AppCall::FilesDrives
             | AppCall::FilesMount { .. }
             | AppCall::FilesEject { .. }
-            | AppCall::FilesConnect { .. } => AppNs::Files,
+            | AppCall::FilesConnect { .. }
+            | AppCall::FilesZipLook { .. }
+            | AppCall::FilesZipLookStop
+            | AppCall::FilesZipExtract { .. }
+            | AppCall::FilesZipExtractTo { .. }
+            | AppCall::FilesCompress { .. }
+            | AppCall::FilesJobs
+            | AppCall::FilesJobCancel { .. }
+            | AppCall::FilesJobUndo { .. } => AppNs::Files,
             AppCall::StoreRefresh
             | AppCall::StoreSearch { .. }
             | AppCall::StoreDetail { .. }
@@ -2128,6 +2260,22 @@ impl AppCall {
             | AppCall::MusicShuffle { .. }
             | AppCall::MusicRepeat { .. }
             | AppCall::MusicRescan => AppNs::Music,
+            AppCall::ClockState
+            | AppCall::ClockTryAgain
+            | AppCall::ClockSay { .. }
+            | AppCall::ClockSetAlarm { .. }
+            | AppCall::ClockSwitchAlarm { .. }
+            | AppCall::ClockDeleteAlarm { .. }
+            | AppCall::ClockStartTimer { .. }
+            | AppCall::ClockPauseTimer { .. }
+            | AppCall::ClockResumeTimer { .. }
+            | AppCall::ClockStopTimer { .. }
+            | AppCall::ClockPutBack { .. }
+            | AppCall::ClockHear
+            | AppCall::ClockStopwatch { .. }
+            | AppCall::ClockFindCity { .. }
+            | AppCall::ClockAddCity { .. }
+            | AppCall::ClockRemoveCity { .. } => AppNs::Clock,
             AppCall::CameraStart
             | AppCall::CameraStop
             | AppCall::CameraMode { .. }
@@ -2297,6 +2445,7 @@ pub fn allowed(a: AppId, ns: AppNs) -> bool {
         ),
         AppId::Photos => matches!(ns, AppNs::App | AppNs::Photos),
         AppId::Music => matches!(ns, AppNs::App | AppNs::Music),
+        AppId::Clock => matches!(ns, AppNs::App | AppNs::Clock),
         AppId::MadeApp => matches!(ns, AppNs::App | AppNs::MadeApp),
         AppId::Camera => matches!(ns, AppNs::App | AppNs::Camera),
         AppId::Settings => matches!(

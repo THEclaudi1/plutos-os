@@ -35,11 +35,13 @@ const TITLES = {
   osd: "Volume and brightness",
   overview: "Overview",
   teach: "Teaching marks",
+  ringing: "Alarms and timers",
   testpage: "Plutos test page",
   wallpaper: "Wallpaper",
   // The apps' (dist/apps/<name>).
   calculator: "Calculator",
   camera: "Camera",
+  clock: "Clock",
   docs: "Docs",
   files: "Files",
   music: "Music",

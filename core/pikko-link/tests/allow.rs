@@ -74,6 +74,7 @@ fn every_request() -> Vec<Request> {
         Request::OnBehalf {
             from: "x".into(),
             request: Box::new(Request::Status),
+            phone: None,
         },
     ]
 }

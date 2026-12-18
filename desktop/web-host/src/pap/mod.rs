@@ -44,8 +44,8 @@ use pap_schema::{
 use pap_tree::{Action, Mirror, Node, Role, States};
 use pikko_app_bridge::{
     AppError, MAX_PAP_DOCUMENTS, MAX_PAP_REQUEST_ID, MAX_PAP_RESULT_MESSAGE_BYTES, PapDiffFrame,
-    PapPageFrame, PapPageInvoke, PapPageResult, PapParam, PapSnapshotFrame, pap_invoke_event,
-    pap_observed_event, pap_resync_event,
+    PapPageFrame, PapPageInvoke, PapPageNode, PapPageResult, PapParam, PapSnapshotFrame,
+    pap_invoke_event, pap_observed_event, pap_resync_event,
 };
 
 mod encode;
@@ -192,6 +192,8 @@ type Resolver = Rc<dyn Fn(&str) -> Option<String>>;
 struct Inner {
     app_id: String,
     layout: Layout,
+    /// Where the page starts in the surface ([`PapSurface::set_origin`]).
+    origin: (i32, i32),
     carrier: Rc<dyn Carrier>,
     /// The surface stream's string table.
     strings: StringTable,
@@ -297,6 +299,7 @@ impl PapSurface {
         let inner = Rc::new(RefCell::new(Inner {
             app_id: app_id.to_owned(),
             layout,
+            origin: (0, 0),
             carrier: carrier.clone(),
             strings: StringTable::default(),
             mirror: Mirror::new(),
@@ -389,6 +392,15 @@ impl PapSurface {
     /// Where events for a page go: `f(source, event JSON)`.
     pub fn set_page_sink(&self, f: impl Fn(u16, &str) + 'static) {
         self.inner.borrow_mut().sink = Some(Rc::new(f));
+    }
+
+    /// Where the page starts in the surface (default: its corner). A window
+    /// that draws its own top shows the page below that, but the page gives
+    /// the places of its parts from its own corner, and the helper reads them
+    /// from the surface's: this is added to each. When it changes while a
+    /// tree is out, its page starts over.
+    pub fn set_origin(&self, origin: (i32, i32)) {
+        self.run(|i| i.set_origin(origin));
     }
 
     /// How a page's document tokens become paths. Without one, or for a
@@ -594,11 +606,43 @@ impl Inner {
         }
     }
 
+    fn set_origin(&mut self, origin: (i32, i32)) {
+        if std::mem::replace(&mut self.origin, origin) == origin {
+            return;
+        }
+        let begun: Vec<u16> = self
+            .sources
+            .iter()
+            .filter(|(_, s)| matches!(s.phase, Phase::InSnapshot | Phase::Live))
+            .map(|(&source, _)| source)
+            .collect();
+        for source in begun {
+            self.start_over(source);
+        }
+    }
+
+    /// Drops what `source` has begun and asks its page for a fresh tree.
+    fn start_over(&mut self, source: u16) {
+        let src = self.source_mut(source);
+        src.scratch = None;
+        src.held.clear();
+        src.held_cost = 0;
+        src.held_since = None;
+        src.phase = Phase::Broken;
+        self.fail_waiting(source);
+        self.emit_page_event(source, &pap_resync_event());
+    }
+
     // ---- frames -------------------------------------------------------------
 
     /// Takes one page frame. An error refuses it: the source is then broken
     /// until it opens again, and nothing of the frame was sent.
-    fn frame(&mut self, source: u16, f: PapPageFrame) -> Result<(), String> {
+    fn frame(&mut self, source: u16, mut f: PapPageFrame) -> Result<(), String> {
+        match &mut f {
+            PapPageFrame::Snapshot(s) => shift(&mut s.nodes, self.origin),
+            PapPageFrame::Diff(d) => shift(&mut d.upserts, self.origin),
+            _ => {}
+        }
         let src = self.sources.entry(source).or_default();
         let seq = f.seq();
         let next = seq == src.last.wrapping_add(1);
@@ -1402,6 +1446,26 @@ fn cut(mut s: String, max: usize) -> String {
         s.truncate(at);
     }
     s
+}
+
+/// Moves the places `nodes` give by `by`, from the page's corner to the
+/// surface's. The window's own top lies above the page then: what is scrolled
+/// partly out over the page's edge is cut there, so that its middle isn't a
+/// place on the top. What is out whole stays outside, and all zeros (no
+/// place at all) stay zeros.
+fn shift(nodes: &mut [PapPageNode], by: (i32, i32)) {
+    if by == (0, 0) {
+        return;
+    }
+    let cut = |at: i32, len: i32, by: i32| match at.saturating_add(len) {
+        ..=0 => (at, len),
+        end => (at.max(0).saturating_add(by), end - at.max(0)),
+    };
+    for b in nodes.iter_mut().filter_map(|n| n.bounds.as_mut()) {
+        let (x, w) = cut(b.x, b.w, by.0);
+        let (y, h) = cut(b.y, b.h, by.1);
+        (b.x, b.y, b.w, b.h) = (x, y, w, h);
+    }
 }
 
 /// Page seq `page` is shown by surface frame `surface`; old entries go.

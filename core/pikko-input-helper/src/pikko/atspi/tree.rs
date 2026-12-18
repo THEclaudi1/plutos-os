@@ -17,11 +17,17 @@
 //! The compositor may say which accessibility object a window is
 //! (`set_window_refs`, from GTK's `gtk_surface1.set_a11y_properties`):
 //! that window is then matched to its own tree, never by its title.
+//!
+//! A web page in a window is another process on the bus, hung under the
+//! widget that shows it, and WebKit gives the places of its parts from that
+//! widget's corner. In a window with something above the page (a top of its
+//! own, a browser's bar) that isn't the window's corner. What is scrolled out
+//! of the page is cut off there: a click on it would land on what is above.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use pikko_agent::computer::Point;
+use pikko_agent::computer::{Point, Rect};
 
 use super::{AtspiApp, AtspiRead, Changes, NodeRef, Raw, is_secure, may_read_text};
 use crate::logic::{NameParts, element_name};
@@ -102,6 +108,16 @@ pub struct ReadStats {
     pub full: bool,
 }
 
+/// What a node's extents count from on the screen.
+#[derive(Debug, Clone, Copy, Default)]
+struct Place {
+    /// The corner of its window, or of its page. `None` when the window did
+    /// not check out.
+    origin: Option<Point>,
+    /// The page it is in, when that is a process of its own.
+    page: Option<Rect>,
+}
+
 pub struct AtspiTree<R: AtspiRead> {
     reader: R,
     windows: Vec<CompWindow>,
@@ -111,9 +127,7 @@ pub struct AtspiTree<R: AtspiRead> {
     dead: HashSet<String>,
     /// This read's answers, so nothing is asked twice.
     raws: HashMap<NodeRef, Option<Raw>>,
-    /// The screen origin of the window each node is drawn in; `None` when
-    /// that window did not check out.
-    origin: HashMap<NodeRef, Option<Point>>,
+    places: HashMap<NodeRef, Place>,
     /// This read asks for detail (the PAP bridge), and so follows children
     /// on their parent's own bus only (`followed`).
     detail: bool,
@@ -146,7 +160,7 @@ impl<R: AtspiRead> AtspiTree<R> {
             pids: HashMap::new(),
             dead: HashSet::new(),
             raws: HashMap::new(),
-            origin: HashMap::new(),
+            places: HashMap::new(),
             detail: false,
             detailed: HashSet::new(),
             kept: HashMap::new(),
@@ -200,7 +214,7 @@ impl<R: AtspiRead> AtspiTree<R> {
         self.kept = std::mem::take(&mut self.raws);
         self.kept_detailed = std::mem::take(&mut self.detailed);
         self.last_used = std::mem::take(&mut self.used);
-        self.origin.clear();
+        self.places.clear();
         self.reader.begin_read();
         self.set_detail(false);
     }
@@ -478,8 +492,8 @@ impl<R: AtspiRead> AtspiTree<R> {
 
     /// The compositor window an AT-SPI window is, if it is exactly one and the
     /// sizes agree: its screen origin.
-    fn window_origin(&self, n: &NodeRef, raw: &Raw, is_sheet: bool) -> Option<Point> {
-        let inherited = self.origin.get(n).copied().flatten();
+    fn window_place(&self, n: &NodeRef, raw: &Raw, is_sheet: bool) -> Option<Place> {
+        let inherited = self.places.get(n).copied();
         let rel = raw.rel_extents?;
         // The window the compositor says this object is (a window of the
         // same process): that one or none.
@@ -492,9 +506,12 @@ impl<R: AtspiRead> AtspiTree<R> {
                 .filter(|w| pid.is_some_and(|p| w.pid == p))
         });
         if let Some(w) = claimed {
-            return window_origin_ok(w.rect, (rel.width, rel.height)).then_some(Point {
-                x: w.rect.x,
-                y: w.rect.y,
+            return window_origin_ok(w.rect, (rel.width, rel.height)).then_some(Place {
+                origin: Some(Point {
+                    x: w.rect.x,
+                    y: w.rect.y,
+                }),
+                page: None,
             });
         }
         // A window the compositor says is another object isn't this one.
@@ -523,10 +540,28 @@ impl<R: AtspiRead> AtspiTree<R> {
         if fits.iter().any(|w| w.rect != first.rect) {
             return None;
         }
-        Some(Point {
-            x: first.rect.x,
-            y: first.rect.y,
+        Some(Place {
+            origin: Some(Point {
+                x: first.rect.x,
+                y: first.rect.y,
+            }),
+            page: None,
         })
+    }
+}
+
+/// What of `f` is inside `page`: no area when it is scrolled out whole.
+fn cut(f: Rect, page: Rect) -> Rect {
+    let (x, y) = (f.x.max(page.x), f.y.max(page.y));
+    let (right, bottom) = (
+        (f.x + f.width).min(page.x + page.width),
+        (f.y + f.height).min(page.y + page.height),
+    );
+    Rect {
+        x,
+        y,
+        width: (right - x).max(0.0),
+        height: (bottom - y).max(0.0),
     }
 }
 
@@ -542,17 +577,31 @@ impl<R: AtspiRead> Tree for AtspiTree<R> {
         let multi_line = raw.states.iter().any(|s| s == "multi line");
         let role = translate_role_with_states(&raw.role, multi_line);
         let secure = is_secure_role(&raw.role);
-        let origin = if is_window(role) {
-            self.window_origin(n, &raw, role == "AXSheet")
+        let place = if is_window(role) {
+            self.window_place(n, &raw, role == "AXSheet")
         } else {
-            self.origin.get(n).copied().flatten()
-        };
-        for k in &raw.children {
-            self.origin.insert(k.clone(), origin);
+            self.places.get(n).copied()
         }
-        let frame = origin
+        .unwrap_or_default();
+        let frame = place
+            .origin
             .zip(raw.rel_extents)
             .and_then(|(o, rel)| screen_frame(o, rel));
+        let page = frame
+            .filter(|f| f.width > 0.0 && f.height > 0.0)
+            .map(|f| Place {
+                origin: Some(Point { x: f.x, y: f.y }),
+                page: Some(f),
+            });
+        for k in &raw.children {
+            let own = if k.bus == n.bus { None } else { page };
+            self.places.insert(k.clone(), own.unwrap_or(place));
+        }
+        // A password box is covered whole, wherever it is.
+        let frame = match (frame, place.page) {
+            (Some(f), Some(page)) if !secure => Some(cut(f, page)),
+            _ => frame,
+        };
         let name = element_name(&NameParts {
             role,
             title: &raw.name,

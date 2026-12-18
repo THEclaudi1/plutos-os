@@ -17,7 +17,7 @@
 //
 // A tab that closes for good is forgotten by the host (`office_tab_closed`),
 // with what was kept for it: its number is another file's later.
-import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { hostCall, onHostEvent } from "../../lib/appbridge";
 import type { AppCall } from "../../gen/apps/AppCall";
 import { type AppApi, startApp } from "../_shell";
@@ -149,15 +149,13 @@ function Office({ app }: { app: AppApi }) {
     );
   }, [st.active]);
 
-  // The keyboard goes to what shows, or to its tab while the arrow keys move
-  // along the tabs. As it is drawn, not in an effect after it: that would take
-  // the keyboard back from where the person has put it in the meantime.
-  const arrowing = useRef(false);
-  useLayoutEffect(() => {
-    if (arrowing.current) {
-      arrowing.current = false;
-      document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-    } else if (st.active === "home") homeRef.current?.querySelector<HTMLElement>("h1")?.focus();
+  // The keyboard goes to what shows, unless the arrow keys picked it: then it stays on
+  // the tab bar. Each state they picked is kept, as a second key can come before this
+  // has run for the first.
+  const arrowed = useRef(new WeakSet<M.State>());
+  useEffect(() => {
+    if (arrowed.current.has(st)) return;
+    if (st.active === "home") homeRef.current?.querySelector<HTMLElement>("h1")?.focus();
     else frames.current.get(st.active)?.contentWindow?.focus();
   }, [st.active]);
 
@@ -337,9 +335,11 @@ function Office({ app }: { app: AppApi }) {
     }
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
     e.preventDefault();
-    const was = stRef.current.active;
-    // With one tab open nothing is drawn, so nothing would end `arrowing`.
-    arrowing.current = change((s) => M.cycle(s, e.key === "ArrowRight" ? 1 : -1)).active !== was;
+    const next = change((s) => M.cycle(s, e.key === "ArrowRight" ? 1 : -1));
+    arrowed.current.add(next);
+    // The keyboard moves with the selection now, not at the next frame: a busy
+    // computer can take seconds to draw one, and until then keys would go to the old tab.
+    document.getElementById(`office-tab-${next.active}`)?.focus();
   };
 
   const asking = ask !== null;

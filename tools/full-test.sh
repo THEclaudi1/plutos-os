@@ -45,8 +45,8 @@ st_core() {
     cargo clippy --workspace --all-targets --locked -- -D warnings'
 }
 st_desktop-logic() {
-  $RIG bash -c 'cd /src && cargo test --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge &&
-    cargo clippy --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge --all-targets -- -D warnings &&
+  $RIG bash -c 'cd /src && cargo test --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge -p pikko-office -p pikko-ringer -p pikko-signin-core &&
+    cargo clippy --manifest-path desktop/Cargo.toml --locked -p pikko-shell-core -p pikko-apps-core -p pikko-app-bridge -p pikko-office -p pikko-ringer -p pikko-signin-core --all-targets -- -D warnings &&
     bash desktop/bridge/run-tests.sh' || return 1
   # The rig has no git; the committed-copy check of the generated TypeScript runs here.
   git diff --exit-code -- desktop/ui/src/gen &&
@@ -60,7 +60,7 @@ st_notices() {
     git diff --exit-code -- core/packaging/THIRD-PARTY-NOTICES.txt
 }
 st_ui() {
-  ui_deps && $UI npm run lint && $UI npm run typecheck && $UI npx playwright test
+  ui_deps && $UI node --test /src/tools/old-colours.test.mjs && $UI node /src/tools/old-colours.mjs && $UI npm run lint && $UI npm run typecheck && $UI npx playwright test
 }
 st_session() {
   ui_deps && $UI npm run build:test &&

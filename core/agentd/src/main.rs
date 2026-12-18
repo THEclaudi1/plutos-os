@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
 use clap::Parser;
+use pikko_agent::clock::Clock;
 use pikko_agent::computer::consent::GsettingsAccess;
 use pikko_agent::computer::service::{
     ChooserVision, ComputerService, DEFAULT_IDLE_CLOSE, RemoteHelperFactory, VisionSource,
@@ -61,6 +62,10 @@ struct Args {
     /// on-device model in this release, so without it grouping is refused.
     #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
     fake_local_groups: Option<PathBuf>,
+    /// With --fake-system: alarms and timers come from the real pikko-ringer on
+    /// the session bus (test builds only). Without it there are none.
+    #[arg(long, requires = "fake_system", hide = !cfg!(debug_assertions))]
+    ringer: bool,
     /// With --fake-system: screen looks are answered by a pretend model in this
     /// process, which writes the picture it was given to DIR/last.png (the only
     /// way a screenshot reaches disk; test builds only).
@@ -144,6 +149,20 @@ fn system_lock() -> Arc<dyn LockWatch> {
     #[cfg(not(target_os = "linux"))]
     {
         Arc::new(pikko_agent::lock::NeverLocked)
+    }
+}
+
+/// The alarms and timers of this session. Only Linux has a ringer.
+fn session_alarms() -> Option<Arc<Clock>> {
+    #[cfg(target_os = "linux")]
+    {
+        Some(Clock::new(Arc::new(
+            pikko_agent::clock::SessionRinger::default(),
+        )))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
     }
 }
 
@@ -318,6 +337,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             runner.clone(),
         );
         pikko_agent::tools::media::register(&mut registry, Arc::new(fake::FakeMedia));
+        let clock = session_alarms().filter(|_| args.ringer && cfg!(debug_assertions));
+        if let Some(clock) = &clock {
+            pikko_agent::tools::clock::register(&mut registry, clock);
+        }
         let made = Arc::new(
             Store::new(base.join("fake-home/.local/share/pikko/apps"))
                 .with_launchers(base.join("fake-home/.local/share/applications")),
@@ -373,6 +396,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .with_prefs_file(prefs_path)
             .with_cloud_log(CloudLog::load(&base.join("cloud-log.json")));
         service.files_home = Some(home_for_files);
+        service.clock = clock;
         if let Some(j) = journal {
             service = service.with_journal(j);
         }
@@ -401,6 +425,10 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
     }
     let staging = data.join("staging");
     let mut registry = default_registry(Arc::new(SystemRunner), staging.clone());
+    let clock = session_alarms();
+    if let Some(clock) = &clock {
+        pikko_agent::tools::clock::register(&mut registry, clock);
+    }
     let home_dir = std::env::var_os("HOME").map(PathBuf::from);
     let late = LateChooser::new();
     let journal = match (agent_mode_on(&config), home_dir.clone()) {
@@ -505,6 +533,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
             .filter(|h| !h.is_empty())
             .map(PathBuf::from),
         cap_path: Some(cap_path),
+        clock,
         jobs: pikko_agent::standing::JobManager::open(
             data.join("jobs.json"),
             Arc::new(pikko_agent::standing::SystemClock),
@@ -512,6 +541,7 @@ fn build_service(args: &Args, socket: &Path) -> std::io::Result<(Service, Option
         ..Service::new(executor, chooser, system_lock()).with_made_apps(made)
     }
     .with_prefs(prefs, Some(prefs_path))
+    .with_never_show_file(config.join("never-show.toml"))
     .with_cloud_log(CloudLog::load(&data.join("cloud-log.json")));
     let service = match journal {
         Some(j) => service.with_journal(j),

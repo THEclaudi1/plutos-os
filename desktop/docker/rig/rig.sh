@@ -29,7 +29,7 @@
 #                                              exits 0 when RIG_HOTPLUG_LOCKED (rig.env) is none (R17)
 # rig_window_to NAME                           move the focused window to HEADLESS-1..4
 # rig_mem PID…                                 summed PSS in kB (vanished PIDs count 0)
-# rig_atspi_dump                               AT-SPI tree as JSON on stdout
+# rig_atspi_dump                               AT-SPI tree as JSON on stdout: role, name, text, children
 # rig_mock_start TEMPLATE…                     python3-dbusmock templates on a private system bus
 # rig_mock_start_file PATH BUS_NAME            a python3-dbusmock template file on the private system bus;
 #                                              calls go to $RIG_OUT/mock-<basename without _mock>.calls
@@ -398,16 +398,25 @@ import sys
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi
+from gi.repository import Atspi, GLib
 
 MAX_DEPTH, MAX_NODES = 64, 20000
 count = 0
 
 
+def text_of(acc):
+    """What it says, which for a live region isn't its name."""
+    try:
+        t = acc.get_text_iface()
+        return Atspi.Text.get_text(t, 0, Atspi.Text.get_character_count(t)) if t else ""
+    except GLib.Error:  # it went away meanwhile
+        return ""
+
+
 def node(acc, depth):
     global count
     count += 1
-    out = {"role": acc.get_role_name(), "name": acc.get_name() or ""}
+    out = {"role": acc.get_role_name(), "name": acc.get_name() or "", "text": text_of(acc)}
     if depth < MAX_DEPTH and count < MAX_NODES:
         kids = []
         for i in range(acc.get_child_count()):

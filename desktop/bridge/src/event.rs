@@ -5,7 +5,7 @@ use pikko_ipc::Where;
 use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
-use crate::home::{HomeAssistantMode, HomeFile, HomeJob, HomeJobEventKind};
+use crate::home::{HomeAssistantMode, HomeClockRow, HomeFile, HomeJob, HomeJobEventKind};
 use crate::teach::{TeachMark, TeachRect};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -49,11 +49,11 @@ impl Reply {
 pub enum IndicatorKind {
     /// Dim sky.
     Device,
-    /// Half sky, half coral.
+    /// Half green, half red.
     DeviceAndCloud,
     /// Pulsing sky.
     WorkingDevice,
-    /// Pulsing coral (held 3 s after it ends).
+    /// Pulsing red (held 3 s after it ends).
     UsingCloud,
     /// Grey, before agentd names the route.
     Thinking,
@@ -655,6 +655,14 @@ pub enum Event {
         #[ts(as = "Option<WhereTs>")]
         place: Option<Where>,
     },
+    /// The alarms and timers an ask is about (the answer to `home_ask`).
+    /// `message` is what to say with them, perhaps nothing.
+    HomeClock {
+        message: String,
+        rows: Vec<HomeClockRow>,
+        #[ts(as = "Option<WhereTs>")]
+        place: Option<Where>,
+    },
     /// How the assistant runs, for the composer, and whether the computer is
     /// online.
     HomeAssistant {
@@ -674,6 +682,11 @@ pub enum Event {
     /// to an app the person opened from a card.
     HomeLayout {
         panel: bool,
+    },
+    /// The bundled wallpaper behind the home (`None`: a picture of the
+    /// person's own), so the words on it can be read.
+    HomeWallpaper {
+        name: Option<String>,
     },
     /// Whether this is the live session from the install medium
     /// (`boot=casper`), where the home offers "Install Plutos OS".
@@ -1007,6 +1020,52 @@ pub enum Event {
     /// PAP: the page opens again (`pap_open`) and sends a fresh snapshot
     /// (the host dropped a change it never finished, or the surface moved).
     PapResync,
+    /// What rings now and what was missed, whole, whenever that changes: for
+    /// the ringing card and the lock screen.
+    Ringing(RingingView),
+}
+
+/// What rings, alarms first, and what was missed. The lock screen's copy
+/// never has a name in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct RingingView {
+    pub rings: Vec<RingView>,
+    pub missed: Vec<MissedView>,
+}
+
+/// An alarm can be snoozed, a timer can have a minute more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub enum RingKind {
+    Alarm,
+    Timer,
+}
+
+/// One alarm or timer that rings. `time` is when it was due, `label` what it
+/// is called without its name ("Alarm", "10 minute timer"); `name` is the
+/// person's own text, shown as a text node only. `alarm` is the number of the
+/// alarm that rings, for the assistant: two alarms can have the same time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct RingView {
+    pub id: u32,
+    pub kind: RingKind,
+    pub time: String,
+    pub label: String,
+    pub name: Option<String>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub alarm: Option<u32>,
+}
+
+/// One that was missed, as the sentence to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct MissedView {
+    pub id: u32,
+    pub text: String,
 }
 
 /// What an app in the Apps grid is.

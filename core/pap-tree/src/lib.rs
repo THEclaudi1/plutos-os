@@ -19,6 +19,7 @@ mod mirror;
 mod node;
 mod outline;
 mod risk;
+mod risk_words;
 mod roles;
 pub mod waitfor;
 
@@ -32,7 +33,10 @@ pub use outline::{
     Change, DEFAULT_MAX_CHILDREN, DEFAULT_MAX_LINES, Refs, Shape, compact_outline,
     compact_outline_finding, is_element_id, outline_diff, outline_line,
 };
-pub use risk::{plutos_risk, risk_name, wire_text};
+pub use risk::{
+    amount_words, plutos_risk, readings, risk_in_other_languages, risk_in_spaced_languages,
+    risk_name, risky_list_words, wire_text,
+};
 pub use roles::{is_control, role_name};
 pub use waitfor::{
     CANT_WAIT, Cond, Found, StateWord, WaitOutcome, WaitView, Waiter, parse, ref_id,
