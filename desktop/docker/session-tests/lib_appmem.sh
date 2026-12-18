@@ -11,16 +11,18 @@
 #                    (zero for camera, which has no web view), and what that
 #                    PSS is made of. Sets APPMEM_HOST_KB, APPMEM_WEB_KB and
 #                    APPMEM_PID, and APPMEM_ANON_KB, APPMEM_SHMEM_KB and
-#                    APPMEM_FILE_KB: of host+web, the anonymous pages (heaps,
-#                    the page's script and layout), the shared memory (frames
-#                    the web process hands to the app) and the share of files
-#                    (libraries, fonts). The app stays open; rig_down stops it.
+#                    APPMEM_FILE_KB: of host+web, the anonymous pages (what
+#                    the processes wrote: heaps, the page's script and layout,
+#                    libraries' relocated data), shared memory (the window's
+#                    frames) and the share of files (libraries, the program).
+#                    The app stays open; rig_down stops it.
 # appmem_now         measure the app that is open again, and print the same.
 # appmem_under MB WHAT
 #                    exit 1 if the last measured host+web is over MB megabytes
-#                    (1 MB = 1024 kB). Only a gate: the rig has no GPU, so PSS
-#                    charges whole shared GTK/WebKit libraries to few
-#                    processes. A web app is about 185 MB here before it does
+#                    (1 MB = 1024 kB). Only a gate: the rig has no GPU, so
+#                    Mesa's software renderer is in the app and its web
+#                    process, and the share of files differs from runner to
+#                    runner. A web app is 150-190 MB here before it does
 #                    anything (the Calculator), so for one, use appmem_over.
 # appmem_over BASE_KB MB WHAT
 #                    exit 1 if the last measured host+web is more than MB
