@@ -392,6 +392,11 @@ pub enum AppCall {
         token: String,
         anyway: bool,
     },
+    /// Files: make a zip of these, beside the first one (an [`ExtractReply`],
+    /// and never a question).
+    FilesCompress {
+        tokens: Vec<String>,
+    },
     /// Files: this window's jobs, and those that ended since it last asked (a
     /// [`JobsView`]). The `files_jobs` event says when to ask.
     FilesJobs,
@@ -2063,6 +2068,7 @@ impl AppCall {
             | AppCall::FilesZipLookStop
             | AppCall::FilesZipExtract { .. }
             | AppCall::FilesZipExtractTo { .. }
+            | AppCall::FilesCompress { .. }
             | AppCall::FilesJobs
             | AppCall::FilesJobCancel { .. }
             | AppCall::FilesJobUndo { .. } => AppNs::Files,

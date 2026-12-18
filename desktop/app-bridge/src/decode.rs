@@ -442,6 +442,9 @@ fn check_notify(call: &AppCall) -> Result<(), AppError> {
 
 /// The most items one Files call may name.
 pub const MAX_FILES_ITEMS: usize = 5_000;
+/// The most things one zip is made of: as many tokens of 32 characters as one
+/// message can hold. The page says so before it asks for more.
+pub const MAX_COMPRESS_ITEMS: usize = 1_800;
 /// The longest token, name or program id Files is sent, in characters
 /// (a name may be 255 bytes; the host checks that itself).
 const MAX_FILES_FIELD_CHARS: usize = 255;
@@ -465,8 +468,14 @@ fn check_files(call: &AppCall) -> Result<(), AppError> {
             }
             Ok(())
         }
-        AppCall::FilesTrash { tokens } | AppCall::FilesDeleteForever { tokens } => {
-            if tokens.len() > MAX_FILES_ITEMS {
+        AppCall::FilesTrash { tokens }
+        | AppCall::FilesDeleteForever { tokens }
+        | AppCall::FilesCompress { tokens } => {
+            let most = match call {
+                AppCall::FilesCompress { .. } => MAX_COMPRESS_ITEMS,
+                _ => MAX_FILES_ITEMS,
+            };
+            if tokens.len() > most {
                 return bad("too many items");
             }
             if tokens.iter().any(|t| too_long(t)) {

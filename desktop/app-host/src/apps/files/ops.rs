@@ -19,7 +19,9 @@ use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{Entry, FilesDone, OpenReply, OpenWithApp, PasteMode};
-use pikko_apps_core::files::{Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name};
+use pikko_apps_core::files::{
+    FileId, Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name,
+};
 
 use super::trash::{RestoreError, TrashError};
 use super::zip::ZIP;
@@ -248,6 +250,7 @@ pub async fn rename(files: &Files, ctx: &AppCtx, token: &str, name: &str) -> Res
         .0
         .await
         .map_err(|e| gio_words(&e))?;
+    files.jobs.moved(&item, &dest);
     files.undo.borrow_mut().push(UndoStep::MoveBack {
         from: dest.clone(),
         to: item,
@@ -442,17 +445,23 @@ async fn one(
                 .0
                 .await;
             match moved {
-                Ok(()) => Ok(Some(UndoStep::MoveBack {
-                    from: target,
-                    to: src.to_path_buf(),
-                })),
+                Ok(()) => {
+                    files.jobs.moved(src, &target);
+                    Ok(Some(UndoStep::MoveBack {
+                        from: target,
+                        to: src.to_path_buf(),
+                    }))
+                }
                 // A folder across drives: GIO can't move it in one go. Copy
                 // it whole, then send the original to the Bin (never
                 // delete it), so nothing is lost if anything fails.
                 Err(e) if e.matches(gio::IOErrorEnum::WouldRecurse) && md.is_dir() => {
                     copy_any(src, &target, &md).await?;
                     match files.trash.trash(&[src.to_path_buf()]).await.pop() {
-                        Some(Ok(_)) => Ok(None),
+                        Some(Ok(_)) => {
+                            files.jobs.moved(src, &target);
+                            Ok(None)
+                        }
                         _ => Err("I copied it, but couldn't remove the original.".into()),
                     }
                 }
@@ -763,7 +772,9 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
                 )
                 .0
                 .await
-                .map_err(|e| gio_words(&e))
+                .map_err(|e| gio_words(&e))?;
+            files.jobs.moved(&from, &to);
+            Ok(())
         }
         UndoStep::Restore { bin_uri } => {
             let item = files
@@ -791,6 +802,24 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
                 }
             }
             Ok(())
+        }
+        UndoStep::TrashMade { path, id, folder } => {
+            let name = path.file_name().map(display_name).unwrap_or_default();
+            let gone = || format!("{name} is already gone.");
+            let at = check(&ctx.roots, &path, Via::Link)
+                .map_err(|e| if e == NOT_THERE { gone() } else { e })?;
+            // Something else can have its name by now. That one stays.
+            let now = std::fs::symlink_metadata(&at).map_err(|_| gone())?;
+            if FileId::of(&now) != id {
+                let what = if folder { "folder" } else { "zip" };
+                return Err(format!(
+                    "{name} isn't the {what} that was made, so it was left as it is."
+                ));
+            }
+            match files.trash.trash(&[at]).await.pop() {
+                Some(Ok(_)) => Ok(()),
+                _ => Err(format!("Plutos couldn't move {name} to the Bin.")),
+            }
         }
         UndoStep::RemoveEmptyFolder { path } => {
             let path = check(&ctx.roots, &path, Via::Link)

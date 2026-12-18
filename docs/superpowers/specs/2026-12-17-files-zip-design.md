@@ -1,6 +1,6 @@
 # Files: open and make zip files: design
 
-Status: approved by the founder on 17 December 2026 (zip files as drawn). Looking inside a zip and extracting it are built; making one comes next. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
+Status: approved by the founder on 17 December 2026 (zip files as drawn). All of it is built: looking inside a zip, extracting it and making one. Issue [#78](https://github.com/plutos-operating-system/plutos-os/issues/78).
 Drawings: [click a zip](2026-12-17-files-zip/zip-look.png), [double-click it](2026-12-17-files-zip/zip-extracting.png), [done](2026-12-17-files-zip/zip-done.png).
 
 ## Why
@@ -22,7 +22,7 @@ Checked in the code on `main` (f468d3e3).
 - Files has no right-click menu. Actions are in the menu bar, the toolbar and the keyboard. The preview panel has none yet.
 - Files only shows places in your home folder and on your drives. Anything else shows Home with a notice.
 - Undo is one list, newest first, and it ends when Files closes.
-- The library for zip files that Office uses (`zip` 2.6) is fine for making them. For reading strangers' zips it isn't: it reads the whole list before any limit applies, drops a file whose name comes twice, and searches the entire file for a list when the last one is broken.
+- The library for zip files that Office uses (`zip` 2.6) doesn't fit here. For reading strangers' zips it doesn't, because it reads the whole list before any limit applies, drops a file whose name comes twice, and searches the entire file for a list when the last one is broken. For making them it doesn't either, as it turned out: it keeps every path three times until the zip is done, which is more than the 50 MB a job may use.
 
 ## Goals
 
@@ -53,7 +53,7 @@ Only real zip files work this way. Word files and e-books are zips inside too, a
 
 **While it runs,** one line at the bottom, where messages already show: "Extracting Goa trip.zip", a thin line for how far it is, "42 of 120 files" and Cancel. A second job waits its turn and says so. If the window is closed, the job finishes and a notification says "Goa trip is ready."
 
-**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it, and never a folder that another job made under the same name. Closing Files ends Undo, as it does today. Taking a drive out ends it for what was done on that drive.
+**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it, and never a folder that another job made under the same name. Undo, and Ctrl+Z too, takes only the zip or folder that was made: if that went away and something else has its name now, it says "Report.zip isn't the zip that was made, so it was left as it is." Closing Files ends Undo, as it does today. Taking a drive out ends it for what was done on that drive.
 
 ## Zips that want to do harm
 
@@ -88,7 +88,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 - Work is written to a `.pikko-part` folder or file beside the result and renamed when whole, never over something that is there. Cancel or a full disk removes it.
 - A crash, a power cut or a pulled stick can leave one behind. Files keeps a short list of its running jobs on the computer, and removes what they left the next time it starts with that disk present. It removes only what is on that list.
 - Dates are kept. Names are written as UTF-8.
-- **Compress** leaves out links and says so, and includes hidden files. If one file can't be read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none.
+- **Compress** leaves out links and says so, and includes hidden files. It reads from a folder it holds open and through no link, also when another program puts one there meanwhile: nothing private from elsewhere gets into a zip that is sent to someone. If one file can't be read, or changes while it is read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none. Nobody may read the zip who may not read all that is in it. One zip is of at most 1,800 chosen things (a folder is one), as many as one message from the page holds, and the page says so before it asks.
 - Zips over 4 GB work in both directions. Windows packs very large files in a variant called Deflate64; reading it takes one more small library (MIT licence).
 - A job uses under 50 MB of memory whatever the zip's size, because data is streamed.
 
@@ -97,7 +97,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 | Part | What it does |
 |---|---|
 | `desktop/apps-core/src/zips.rs` | Look, extract and compress, with the limits above. It is given an open zip, a folder, a way to report progress, a way to stop, the free space, and ways to write that follow no link and never replace anything (Files has them; Rust's own library doesn't). So every rule is tested without a window |
-| Its reader | Our own, about 300 lines, for the zip's list only, so the limits hold while it reads. Unpacking uses the same decompression library as today. Making zips uses `zip` 2.6 |
+| Its reader and its writer | Our own, about 300 lines each, for the zip's list and what stands before each file, so the limits hold while it reads and the memory it needs is known. Packing and unpacking use the same compression library as today |
 | `desktop/app-host/src/apps/files/zip.rs` | Runs one job at a time on a worker thread, keeps the app alive until it ends, sends progress to the page at most five times a second, keeps the list of running jobs, and adds the undo step |
 | `desktop/app-bridge` | Calls to look, extract, extract to, compress, cancel, undo one job, and list running jobs, and one progress event. The page still only holds tokens, never paths |
 | `desktop/ui/src/apps/files` | What the side panel shows for a zip, its buttons, and the progress line. A page that comes back after Files was hidden asks which jobs are running |

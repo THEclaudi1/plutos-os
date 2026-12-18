@@ -6,11 +6,12 @@ import type { JobState } from "./JobState";
  */
 export type JobView = { job: number, state: JobState, 
 /**
- * "Extracting Goa trip.zip".
+ * "Extracting Goa trip.zip", "Compressing 3 items".
  */
 title: string, 
 /**
- * Files that are done, of how many.
+ * Files that are done, of how many. Of none, while what goes into a zip
+ * is still being counted.
  */
 files: number, of: number, 
 /**

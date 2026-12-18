@@ -12,4 +12,8 @@ undoable: boolean,
 /**
  * What it made, and the place that is in (a token `FilesList` takes).
  */
-made: Entry | null, place: string | null, };
+made: Entry | null, place: string | null, 
+/**
+ * It is a new zip, and its name is ready to be changed.
+ */
+rename: boolean, };

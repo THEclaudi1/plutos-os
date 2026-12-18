@@ -1,14 +1,16 @@
 // Zip files in Files: what is inside one, for the side panel, and the lines
 // above Ask Files: the question about a zip that grows huge, how far a job is,
-// and what came of it. The host reads the zip and decides what may come out of
-// it and where that goes; this only draws what it says. The names are from
-// inside somebody's zip, so they are text nodes only.
+// and what came of it. The host reads and writes the zips and decides what may
+// come out of one and where that goes; this only draws what it says. The names
+// are from inside somebody's zip, so they are text nodes only.
 //
 // A person takes the files out: with a double-click, Enter, a button or the
-// menu. Opening a zip never does. The agent may read all of this and press
+// menu. Opening a zip never does. Making one is the page's (index.tsx); its
+// job has a line here like any other. The agent may read all of this and press
 // none of it (data-pap-see-only).
 import type { RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { Entry } from "../../gen/apps/Entry";
 import type { ExtractReply } from "../../gen/apps/ExtractReply";
 import type { FilesDone } from "../../gen/apps/FilesDone";
 import type { JobEnd } from "../../gen/apps/JobEnd";
@@ -107,6 +109,8 @@ export interface Zips {
   load(): Promise<void>;
   /** "Don't extract", when that is being asked. */
   dismiss(): boolean;
+  /** What had the token `from` is `to` now. */
+  renamed(from: string, to: Entry): void;
 }
 
 interface LinesProps {
@@ -117,16 +121,19 @@ interface LinesProps {
   focusList(): void;
   /** The files of this zip are being taken out. */
   onStarted(token: string): void;
-  /** A job is over. */
-  onEnded(end: JobEnd): void;
-  onOpen(folder: string): void;
+  /** A job is over. `last`: no other one runs or waits. */
+  onEnded(end: JobEnd, last: boolean): void;
+  /** Shows what `end` made. */
+  onOpen(end: JobEnd): void;
+  /** When a new name that someone just gave is there, or was refused. */
+  named(): Promise<unknown>;
   /** What `end` made is in the Bin again. */
   onUndone(end: JobEnd, done: FilesDone): void;
 }
 
 /** The lines have their own state: how far a job is changes five times a
  * second, and the list isn't drawn again for that. */
-export function ZipLines({ zips, onFail, focusList, onStarted, onEnded, onOpen, onUndone }: LinesProps) {
+export function ZipLines({ zips, onFail, focusList, onStarted, onEnded, onOpen, named, onUndone }: LinesProps) {
   const [question, setQuestion] = useState<{ token: string; to: To; message: string } | null>(null);
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [ended, setEnded] = useState<JobEnd[]>([]);
@@ -155,7 +162,7 @@ export function ZipLines({ zips, onFail, focusList, onStarted, onEnded, onOpen, 
         const now = (await appCall({ call: "files_jobs" })) as JobsView;
         setJobs(now.jobs);
         setEnded((all) => [...all, ...now.ended]);
-        now.ended.forEach(onEnded);
+        now.ended.forEach((end, i) => onEnded(end, now.jobs.length === 0 && i === now.ended.length - 1));
       } catch (e) {
         console.log(`files: files_jobs failed: ${words(e)}`);
       }
@@ -170,7 +177,10 @@ export function ZipLines({ zips, onFail, focusList, onStarted, onEnded, onOpen, 
     return true;
   };
 
-  zips.current = { extract: (token, to) => void extract(token, to), load, dismiss };
+  /** The result of a job stays about what the job made. */
+  const renamed = (from: string, to: Entry) => setEnded((all) => all.map((x) => (x.made?.token === from ? { ...x, made: to } : x)));
+
+  zips.current = { extract: (token, to) => void extract(token, to), load, dismiss, renamed };
   useEffect(
     () =>
       onHostEvent((e) => {
@@ -182,7 +192,9 @@ export function ZipLines({ zips, onFail, focusList, onStarted, onEnded, onOpen, 
   const drop = (end: JobEnd) => setEnded((all) => all.filter((x) => x.job !== end.job));
   const undo = async (end: JobEnd) => {
     drop(end);
+    // If its name was being changed, that is done now.
     focusList();
+    await named();
     try {
       onUndone(end, (await appCall({ call: "files_job_undo", args: { job: end.job } })) as FilesDone);
     } catch (e) {
@@ -242,7 +254,8 @@ function Question({ message, onNo, onYes }: { message: string; onNo: () => void;
 
 function Job({ job, onCancel }: { job: JobView; onCancel: (job: number) => void }) {
   const { state, title, files, of, percent } = job;
-  const far = state === "waiting" ? "Waiting its turn" : state === "stopping" ? "Stopping…" : `${files} of ${count(of, "file")}`;
+  const counted = of > 0 ? `${files} of ${count(of, "file")}` : "Getting ready…";
+  const far = state === "waiting" ? "Waiting its turn" : state === "stopping" ? "Stopping…" : counted;
   return (
     <div class="line" role="group" aria-label={title}>
       <span class="l-title" role="status" title={title}>
@@ -265,7 +278,7 @@ function Job({ job, onCancel }: { job: JobView; onCancel: (job: number) => void 
 
 /** What came of a job. It goes after a while, which begins when someone can see
  * it: a long job is often done behind another window. */
-function Result({ end, onOpen, onUndo, onOver }: { end: JobEnd; onOpen: (folder: string) => void; onUndo: (end: JobEnd) => void; onOver: (end: JobEnd) => void }) {
+function Result({ end, onOpen, onUndo, onOver }: { end: JobEnd; onOpen: (end: JobEnd) => void; onUndo: (end: JobEnd) => void; onOver: (end: JobEnd) => void }) {
   useEffect(() => {
     let timer = 0;
     const seen = () => {
@@ -287,7 +300,7 @@ function Result({ end, onOpen, onUndo, onOver }: { end: JobEnd; onOpen: (folder:
       </span>
       <div class="l-do">
         {made !== null && (
-          <button type="button" class="tool next" onClick={() => onOpen(made.token)}>
+          <button type="button" class="tool next" onClick={() => onOpen(end)}>
             Open
           </button>
         )}
