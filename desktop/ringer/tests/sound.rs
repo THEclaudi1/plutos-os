@@ -8,7 +8,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -424,6 +424,62 @@ fn a_level_put_back_halfway_is_finished() {
     });
 }
 
+/// A raise takes halfway and is read back so; the next one takes all of it, and reading that back
+/// fails: what it asked for is what the level is put back from.
+#[test]
+fn a_raise_that_cant_be_read_back_is_put_back() {
+    let c = Computer::new("0.40", true);
+    c.write("wpctl.stuck", "set-mute");
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("two chimes", |c| c.chimes().len() == 2);
+    assert_eq!(
+        c.level(""),
+        "0.50 muted",
+        "the volume took and the mute didn't"
+    );
+    c.write("wpctl.unread", "");
+    c.remove("wpctl.stuck");
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    // A chime begins once the raise was read back.
+    let n = c.chimes().len();
+    c.wait("the chime after it", |c| c.chimes().len() > n);
+    c.remove("wpctl.unread");
+    sound.want(Want::Nothing);
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+}
+
+/// The first raise takes halfway and isn't read back, as when the time for it runs out between
+/// the two steps: the next chime finds the ringer's own doing, and what it was at first counts.
+#[test]
+fn a_raise_that_took_halfway_unseen_keeps_what_it_was() {
+    let c = Computer::new("0.40", true);
+    c.write("wpctl.stuck", "set-mute");
+    c.write("wpctl.unread", "");
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("two chimes", |c| c.chimes().len() == 2);
+    assert_eq!(
+        c.level(""),
+        "0.50 muted",
+        "the volume took and the mute didn't"
+    );
+    assert_eq!(
+        c.notes()[0].2,
+        level(40, true),
+        "what it was at first counts"
+    );
+    c.remove("wpctl.stuck");
+    c.remove("wpctl.unread");
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    sound.want(Want::Nothing);
+    c.wait("it is as it was", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+}
+
 /// The sound system puts back the level it remembered right after it was turned up, as it may
 /// at signing in: once, it is turned up again. A person who turns it down after that keeps it.
 #[test]
@@ -540,6 +596,47 @@ fn headphones_put_in_keep_the_speakers_noted_until_they_play_again() {
     );
     assert_eq!(c.level(""), "0.50", "the speakers don't play now");
     assert_eq!(c.notes().len(), 1);
+    c.headphones(false);
+    c.wait("the speakers are as they were", |c| {
+        c.level("") == "0.40 muted" && !c.note()
+    });
+    drop(sound);
+}
+
+/// The speakers are turned up while pw-dump doesn't answer, so their note doesn't know its port.
+/// It learns it at the next chime: headphones put in before the end are left alone, though they
+/// are at the level the speakers were turned up to, and the speakers are put back when they play
+/// again.
+#[test]
+fn a_note_made_without_its_port_learns_it() {
+    let speakers = |route: Option<&str>| {
+        vec![(
+            "alsa_output.analog".to_owned(),
+            route.map(str::to_owned),
+            level(40, true),
+        )]
+    };
+    let c = Computer::new("0.40", true);
+    c.set_level(".headphones", "0.50", false);
+    c.write("pw-dump.fails", "");
+    let sound = c.ringer();
+    sound.want(Want::Alarm(1));
+    c.wait("the speakers are up", |c| c.level("") == "0.50");
+    c.wait("the first chime", |c| c.chimes().len() == 1);
+    assert_eq!(c.notes(), speakers(None), "the port isn't known");
+    c.remove("pw-dump.fails");
+    c.wait("the next chime", |c| c.chimes().len() == 2);
+    c.headphones(true);
+    c.wait("the chime after it", |c| c.chimes().len() == 3);
+    sound.want(Want::Nothing);
+    sleep(Duration::from_secs(1));
+    assert_eq!(
+        c.level(".headphones"),
+        "0.50",
+        "the headphones are left alone"
+    );
+    assert_eq!(c.level(""), "0.50", "the speakers don't play now");
+    assert_eq!(c.notes(), speakers(Some(SPEAKERS)), "the port is learned");
     c.headphones(false);
     c.wait("the speakers are as they were", |c| {
         c.level("") == "0.40 muted" && !c.note()
@@ -688,6 +785,98 @@ fn a_ringer_to_kill() {
     let sound = Sound::start(tools(&dir), dir.join("clock"));
     sound.want(Want::Alarm(1));
     sleep(Duration::from_secs(120));
+    drop(sound);
+}
+
+/// Put in front of the C library's fsync: a disk that doesn't answer for ten minutes.
+const NO_ANSWER: &str = "#include <unistd.h>
+int fsync(int fd) { (void)fd; sleep(600); return 0; }
+";
+
+/// Where `a_ringer_on_a_disk_that_doesnt_answer` finds its computer.
+const ON_NO_DISK: &str = "PIKKO_RINGER_ON_NO_DISK";
+
+/// A process the test started, ended with the test, also when the test fails.
+struct Started(Child);
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// The disk doesn't answer, so the note can't be written: the alarm is heard a moment later all
+/// the same, Stop puts the level back, and the ringer ends without waiting for the disk.
+#[test]
+fn a_disk_that_doesnt_answer_keeps_no_alarm_quiet() {
+    let c = Computer::new("0.40", true);
+    c.write("no-answer.c", NO_ANSWER);
+    let made = Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(c.path("no-answer.so"))
+        .arg(c.path("no-answer.c"))
+        .status()
+        .expect("cc");
+    assert!(made.success(), "the C library's fsync can be stood in for");
+    let began = Instant::now();
+    let mut ringer = Started(
+        Command::new(std::env::current_exe().expect("this program"))
+            .args([
+                "--exact",
+                "a_ringer_on_a_disk_that_doesnt_answer",
+                "--ignored",
+            ])
+            .env(ON_NO_DISK, c.0.path())
+            .env("LD_PRELOAD", c.path("no-answer.so"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("started"),
+    );
+    c.wait("the sound is up", |c| c.level("") == "0.50");
+    // A second for the note, and the stand-ins.
+    assert!(
+        began.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        began.elapsed()
+    );
+    assert!(!c.note(), "the disk doesn't answer");
+    c.wait("the first chime", |c| !c.chimes().is_empty());
+    c.write("stop", "");
+    c.wait_for(Duration::from_secs(2), "Stop puts it back", |c| {
+        c.level("") == "0.40 muted"
+    });
+    c.write("end", "");
+    let ending = Instant::now();
+    while ringer.0.try_wait().expect("a process").is_none() {
+        assert!(
+            ending.elapsed() < Duration::from_secs(5),
+            "the ringer ends without the disk"
+        );
+        sleep(Duration::from_millis(20));
+    }
+}
+
+/// Started by `a_disk_that_doesnt_answer_keeps_no_alarm_quiet`, whose fsync never ends: an alarm
+/// rings until "stop" is written beside the stand-ins, and the ringer ends when "end" is.
+#[test]
+#[ignore = "a ringer for another test, on a disk that doesn't answer"]
+fn a_ringer_on_a_disk_that_doesnt_answer() {
+    let Some(dir) = std::env::var_os(ON_NO_DISK).map(PathBuf::from) else {
+        return;
+    };
+    let when = |name: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !dir.join(name).exists() && Instant::now() < end {
+            sleep(Duration::from_millis(5));
+        }
+    };
+    let sound = Sound::start(tools(&dir), dir.join("clock"));
+    sound.want(Want::Alarm(1));
+    when("stop");
+    sound.want(Want::Nothing);
+    when("end");
     drop(sound);
 }
 
