@@ -12,7 +12,7 @@ use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_apps_core::clock::words;
 use pikko_bridge::{Call, RingAnswer, RingKind, RingingView};
 use serde::de::DeserializeOwned;
-use zbus::{connection, fdo};
+use zbus::{DBusError, connection, fdo};
 
 use crate::service::{SnoozedAlarm, State};
 
@@ -259,10 +259,25 @@ fn no_answer(e: zbus::Error) -> String {
     NO_ANSWER.to_owned()
 }
 
+/// The name and the words of an error that came as the answer; `None` when no answer came. zbus
+/// gives one that the D-Bus specification names (`Failed`, `InvalidArgs`, `NoReply`, …) as an
+/// `fdo::Error`, with empty words when it had none, and any other as it came.
+fn answered(e: &zbus::Error) -> Option<(String, Option<String>)> {
+    match e {
+        zbus::Error::MethodError(name, words, _) => Some((name.to_string(), words.clone())),
+        zbus::Error::FDO(e) => {
+            let words = e.description().filter(|words| !words.is_empty());
+            Some((e.name().to_string(), words.map(str::to_owned)))
+        }
+        _ => None,
+    }
+}
+
 /// The words for a change that was sent: the ringer's own when it refused. When no answer came,
 /// it may have happened.
 fn sent(e: zbus::Error) -> String {
-    if let zbus::Error::MethodError(name, Some(words), _) = &e
+    let answer = answered(&e);
+    if let Some((name, Some(words))) = &answer
         && matches!(
             name.as_str(),
             "org.freedesktop.DBus.Error.Failed" | "org.freedesktop.DBus.Error.InvalidArgs"
@@ -271,8 +286,8 @@ fn sent(e: zbus::Error) -> String {
         return words.clone();
     }
     eprintln!("the ringer didn't make a change: {e}");
-    match &e {
-        zbus::Error::MethodError(name, ..) => match name.as_str() {
+    match answer {
+        Some((name, _)) => match name.as_str() {
             "org.freedesktop.DBus.Error.NoReply"
             | "org.freedesktop.DBus.Error.Disconnected"
             | "org.freedesktop.DBus.Error.Timeout"
@@ -281,7 +296,7 @@ fn sent(e: zbus::Error) -> String {
             _ => NO_ANSWER.to_owned(),
         },
         // It was sent, and no answer came in time.
-        _ => LOST.to_owned(),
+        None => LOST.to_owned(),
     }
 }
 
@@ -433,25 +448,32 @@ mod tests {
 
     #[test]
     fn a_change_without_an_answer_may_have_happened() {
-        let refused = |name: &str, words: Option<&str>| {
-            let name = zbus::names::OwnedErrorName::try_from(name.to_owned()).expect("a name");
-            let message = zbus::Message::method_call("/", "Ping")
-                .build(&())
-                .expect("a message");
-            zbus::Error::MethodError(name, words.map(str::to_owned), message)
+        let call = zbus::Message::method_call("/org/pikkoos/Ringer1", "SwitchAlarm")
+            .build(&(3u32, false))
+            .expect("a call");
+        // An answer that is an error, as zbus gives it.
+        let refused = |name: &str, words: &str| {
+            let reply = zbus::Message::error(&call.header(), name)
+                .build(&(words,))
+                .expect("an answer");
+            zbus::Error::from(reply)
         };
-        let failed = refused(
-            "org.freedesktop.DBus.Error.Failed",
-            Some("That time has passed."),
-        );
+        let failed = refused("org.freedesktop.DBus.Error.Failed", "That time has passed.");
+        assert!(matches!(failed, zbus::Error::FDO(_)), "{failed:?}");
         assert_eq!(sent(failed), "That time has passed.");
-        let gone = refused("org.freedesktop.DBus.Error.ServiceUnknown", None);
-        assert_eq!(sent(gone), NO_ANSWER);
-        assert_eq!(
-            sent(refused("org.freedesktop.DBus.Error.NoReply", None)),
-            LOST
+        let gone = refused(
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "not activatable",
         );
-        let slow = std::io::Error::from(std::io::ErrorKind::TimedOut);
-        assert_eq!(sent(zbus::Error::InputOutput(slow.into())), LOST);
+        assert_eq!(sent(gone), NO_ANSWER);
+        let slow = refused("org.freedesktop.DBus.Error.NoReply", "no reply");
+        assert_eq!(sent(slow), LOST);
+        let empty = refused("org.freedesktop.DBus.Error.Failed", "");
+        assert_eq!(sent(empty), NO_ANSWER);
+        let other = refused("org.freedesktop.systemd1.NoSuchUnit", "no such unit");
+        assert!(matches!(other, zbus::Error::MethodError(..)), "{other:?}");
+        assert_eq!(sent(other), NO_ANSWER);
+        let late = std::io::Error::from(std::io::ErrorKind::TimedOut);
+        assert_eq!(sent(zbus::Error::InputOutput(late.into())), LOST);
     }
 }

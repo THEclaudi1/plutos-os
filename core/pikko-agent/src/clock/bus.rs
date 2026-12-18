@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use tokio::time::timeout;
 use zbus::zvariant::DynamicType;
-use zbus::{Connection, Message};
+use zbus::{Connection, DBusError, Message};
 
 use super::{Reading, Ring, Ringer, RingerError, Snoozed, State};
 
@@ -134,12 +134,14 @@ impl SessionRinger {
         let reply = conn.call_method(Some(NAME), PATH, Some(NAME), method, args);
         match timeout(within, reply).await {
             Ok(Ok(reply)) => Ok(reply),
-            Ok(Err(zbus::Error::MethodError(name, words, _))) => Err(refusal(name.as_str(), words)),
-            Ok(Err(_)) => {
-                // The connection may have broken: the next one is new.
-                *self.bus.lock().await = None;
-                Err(RingerError::Lost)
-            }
+            Ok(Err(e)) => match answer_error(&e) {
+                Some(refused) => Err(refused),
+                None => {
+                    // No answer came: the connection may have broken, and the next one is new.
+                    *self.bus.lock().await = None;
+                    Err(RingerError::Lost)
+                }
+            },
             // Slow, which says nothing about the connection.
             Err(_) => Err(RingerError::Lost),
         }
@@ -155,7 +157,21 @@ impl SessionRinger {
     }
 }
 
-/// What an error that came as the answer means.
+/// What an error that came as the answer means; `None` when no answer came. zbus gives an error
+/// that the D-Bus specification names (`InvalidArgs`, `Failed`, `ServiceUnknown`, …) as an
+/// `fdo::Error`, with empty words when it had none, and any other as it came.
+fn answer_error(e: &zbus::Error) -> Option<RingerError> {
+    match e {
+        zbus::Error::MethodError(name, words, _) => Some(refusal(name.as_str(), words.clone())),
+        zbus::Error::FDO(e) => {
+            let words = e.description().filter(|words| !words.is_empty());
+            Some(refusal(e.name().as_str(), words.map(str::to_owned)))
+        }
+        _ => None,
+    }
+}
+
+/// What an error that came as the answer means, by its name.
 fn refusal(name: &str, words: Option<String>) -> RingerError {
     match (name.strip_prefix("org.freedesktop.DBus.Error."), words) {
         (Some("InvalidArgs"), Some(words)) => RingerError::NotUnderstood(words),
@@ -229,5 +245,48 @@ mod tests {
             refusal("org.freedesktop.systemd1.NoSuchUnit", words()),
             RingerError::NotThere
         );
+    }
+
+    /// Errors as zbus gives them, from answers as the ringer sends them.
+    #[test]
+    fn an_error_is_read_as_zbus_gives_it() {
+        let call = Message::method_call(PATH, "Read")
+            .build(&("wake me every other monday at 7",))
+            .expect("a call");
+        let answer = |name: &str, words: &str| {
+            let reply = Message::error(&call.header(), name)
+                .build(&(words,))
+                .expect("an answer");
+            zbus::Error::from(reply)
+        };
+        let hint = "I didn't get that. Try “Wake me at 8 tomorrow”.";
+        let not_clear = answer("org.freedesktop.DBus.Error.InvalidArgs", hint);
+        assert!(matches!(not_clear, zbus::Error::FDO(_)), "{not_clear:?}");
+        let means = |e: zbus::Error| answer_error(&e);
+        assert_eq!(
+            means(not_clear),
+            Some(RingerError::NotUnderstood(hint.to_owned()))
+        );
+        let noon = "Noon or midnight?";
+        assert_eq!(
+            means(answer("org.freedesktop.DBus.Error.Failed", noon)),
+            Some(RingerError::Refused(noon.to_owned()))
+        );
+        let gone = answer(
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "not activatable",
+        );
+        assert_eq!(means(gone), Some(RingerError::NotThere));
+        let slow = answer("org.freedesktop.DBus.Error.NoReply", "no reply");
+        assert_eq!(means(slow), Some(RingerError::Lost));
+        // Without words it isn't the ringer's.
+        let empty = answer("org.freedesktop.DBus.Error.InvalidArgs", "");
+        assert_eq!(means(empty), Some(RingerError::NotThere));
+        let other = answer("org.freedesktop.systemd1.NoSuchUnit", "no such unit");
+        assert!(matches!(other, zbus::Error::MethodError(..)), "{other:?}");
+        assert_eq!(means(other), Some(RingerError::NotThere));
+        // No answer at all.
+        let broken = std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        assert_eq!(means(zbus::Error::InputOutput(broken.into())), None);
     }
 }
