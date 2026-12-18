@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 use futures_util::FutureExt;
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use pikko_appmenu::server::{AppMenuServer, ExeCheck, MenuEvent};
 use pikko_bridge::{
     AgentCard, Call, CannedAsk, Event, IndicatorKind, NetworkKind, OpenWithApp, OsdKind,
@@ -1087,24 +1087,25 @@ impl Host {
         let showing = self.notifications.has_banners();
         if showing && !self.has_open(Surface::Banners) {
             if let Some(monitor) = self.main_monitor() {
-                self.open_web(
+                let window = self.open_web(
                     Surface::Banners,
                     &banners::spec(&monitor),
                     (banners::WIDTH, banners::START_HEIGHT),
                     "",
                 );
+                window.set_margin(Edge::Top, self.ring_above(&monitor));
             }
         } else if !showing {
             self.close_all(Surface::Banners);
         }
         self.emit_to(Surface::Banners, &self.notifications.banners());
         self.emit_to(Surface::NotificationHistory, &self.notifications.history());
-        // A hold may have come on or gone (locked, presenting): the
-        // restart toast waits for it, presenting keeps the screens on, and
-        // what rings is the lock screen's or shows no names.
+        // A hold may have come on or gone (locked, presenting): presenting
+        // keeps the screens on, what rings is the lock screen's or shows no
+        // names, and the restart toast waits for the hold and for the card.
         idle::set_presenting(self.notifications.holding(HoldReason::Presenting));
-        self.restart_toast_sync();
         self.ring_sync();
+        self.restart_toast_sync();
     }
 
     /// Closes (and forgets) every surface of kind `surface`.
@@ -1148,7 +1149,7 @@ impl Host {
         let Some(view) =
             view.filter(|_| w.is_mapped() && !prefs.reduced_motion && prefs.enable_animations)
         else {
-            w.close();
+            close_now(w);
             return;
         };
         view::motion(&view, view::Motion::Exit);
@@ -2647,6 +2648,7 @@ impl Host {
                 host.glass_version.set(version);
                 host.emit_to(Surface::MenuBar, &Event::Glass { version });
                 host.emit_to(Surface::Dock, &Event::Glass { version });
+                host.emit_to(Surface::Home, &host.home_wallpaper());
             }
         });
 
@@ -2738,7 +2740,7 @@ impl Host {
     }
 
     /// Starts the app menu service: the name `org.pikkoos.AppMenu1` on the
-    /// session bus, for the five built-in apps (and only them: the caller's
+    /// session bus, for the built-in apps (and only them: the caller's
     /// executable is checked). Menus come in on the bus's thread and are
     /// handed to this one.
     pub fn start_app_menus(self: &Rc<Self>) {
@@ -3496,6 +3498,7 @@ impl Host {
         });
         *self.a11y_watch.borrow_mut() = Some(watch);
         self.a11y.set(prefs);
+        Wallpapers::set_motion(!prefs.reduced_motion && prefs.enable_animations);
         set_font_dpi(prefs.text_scaling_factor);
         crate::hc::set(prefs.high_contrast);
         // Whoever changes GTK's font DPI (this, or the session's own
@@ -3515,6 +3518,7 @@ impl Host {
     }
 
     fn a11y_changed(&self, prefs: A11yPrefs) {
+        Wallpapers::set_motion(!prefs.reduced_motion && prefs.enable_animations);
         if prefs == self.a11y.get() {
             return;
         }
@@ -4640,6 +4644,18 @@ pub fn handler(
     })
 }
 
+/// Closes `w` at once, as `close` does. GTK's `close` does nothing to a window it hasn't shown yet,
+/// such as one whose page is still loading: that page would show it once loaded, and nothing would
+/// close it then (a card that went at once came back so, and stayed). Such a window is told it
+/// closes all the same, so its close-request handlers forget it, and destroyed.
+fn close_now(w: &gtk4::Window) {
+    if w.is_realized() {
+        w.close();
+    } else if !w.emit_by_name::<bool>("close-request", &[]) {
+        w.destroy();
+    }
+}
+
 /// A protected kind of surface (cards, banners) is followed from the moment
 /// it maps: the 250 ms to report starts, the keyboard is tracked, and its
 /// rectangles go when it unmaps.
@@ -4863,6 +4879,12 @@ async fn handle(
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             layer::set_input_rects(&w, &rects);
+            // Now it is known where the card is: banners there already go below it.
+            if surface == Surface::Ringing
+                && let Some(host) = &host
+            {
+                host.ring_move_banners();
+            }
             Ok(json!(true))
         }
         Call::SurfaceSetProtectedRects { rects } => {

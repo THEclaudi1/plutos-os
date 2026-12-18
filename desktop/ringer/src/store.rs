@@ -1,14 +1,15 @@
 //! The file the alarms and timers are kept in: `clock.json`, in a folder only the person can
-//! open. A new one is written beside it and renamed into place, so a crash or a full disk never
-//! leaves half a file. One that can't be used is set aside, never deleted.
+//! open, written in one step. One that can't be used is set aside, never deleted.
 
-use std::fs::{self, DirBuilder, File, OpenOptions, Permissions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use pikko_apps_core::clock::Now;
 use pikko_apps_core::clock::keeper::Book;
+use pikko_apps_core::private;
+use rustix::fs::OFlags;
 
 const FILE: &str = "clock.json";
 /// As many alarms and timers as fit, with the longest names, are under 100 KB.
@@ -46,24 +47,17 @@ impl Store {
     }
 
     pub fn save(&self, book: &Book) -> io::Result<()> {
-        write_private(&self.dir, FILE, &serde_json::to_vec(book)?)
+        private::write(&self.dir.join(FILE), &serde_json::to_vec(book)?)
     }
 }
 
 /// `None` when there is no file yet.
 fn read(file: &Path) -> Result<Option<Book>, String> {
-    let open = match File::open(file) {
-        Ok(f) => f,
+    let text = match read_private(file, MAX_BYTES) {
+        Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("the alarms can't be read: {e}")),
     };
-    let mut text = Vec::new();
-    open.take(MAX_BYTES + 1)
-        .read_to_end(&mut text)
-        .map_err(|e| format!("the alarms can't be read: {e}"))?;
-    if text.len() as u64 > MAX_BYTES {
-        return Err("the alarms' file is far too big".to_owned());
-    }
     let book: Book =
         serde_json::from_slice(&text).map_err(|e| format!("the alarms' file is broken: {e}"))?;
     if book.is_sound() {
@@ -73,34 +67,35 @@ fn read(file: &Path) -> Result<Option<Book>, String> {
     }
 }
 
-/// Writes `name` in `dir`, for the person only, in one step: what was there stays until the new
-/// one is safely on the disk.
-pub(crate) fn write_private(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
-    fs::set_permissions(dir, Permissions::from_mode(0o700))?;
-    let new = dir.join(format!("{name}.new"));
-    let written = (|| {
-        let mut f = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&new)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::rename(&new, dir.join(name))?;
-        File::open(dir)?.sync_all()
-    })();
-    if written.is_err() {
-        // On a full disk this gives back what little it took.
-        let _ = fs::remove_file(&new);
+/// What is in `file`, if that is an ordinary one of at most `most` bytes. A pipe in its place would
+/// keep whoever opens it waiting for good, so it is opened without waiting.
+pub(crate) fn read_private(file: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let open = OpenOptions::new()
+        .read(true)
+        .custom_flags(OFlags::NONBLOCK.bits() as i32)
+        .open(file)?;
+    if !open.metadata()?.is_file() {
+        return Err(io::Error::other("it isn't a file"));
     }
-    written
+    let mut bytes = Vec::new();
+    open.take(most + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(io::Error::other("it is far too big"));
+    }
+    Ok(bytes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
+
+    use std::process::Command;
+    use std::sync::mpsc::channel;
+    use std::thread;
+    use std::time::Duration;
+
     use chrono::{TimeZone, Utc};
     use pikko_apps_core::clock::keeper::{AlarmEdit, Keeper, Why};
     use pikko_apps_core::clock::{Days, MAX_ALARMS, MAX_TIMERS};
@@ -152,6 +147,19 @@ mod tests {
             .collect();
         all.sort();
         all
+    }
+
+    fn make_pipe(at: &Path) {
+        let made = Command::new("mkfifo").arg(at).status().expect("mkfifo");
+        assert!(made.success());
+    }
+
+    /// What `f` gives. Opening a pipe that nobody else has open would never end.
+    fn soon<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tell, told) = channel();
+        thread::spawn(move || tell.send(f()));
+        told.recv_timeout(Duration::from_secs(5))
+            .expect("it doesn't wait")
     }
 
     #[test]
@@ -234,6 +242,34 @@ mod tests {
             assert_eq!(store.load(&now()), book, "{what}");
             assert_eq!(names(tmp.path()).len(), 2, "{what}");
         }
+    }
+
+    #[test]
+    fn what_isnt_a_file_is_set_aside_too() {
+        for what in ["a pipe", "a folder"] {
+            let tmp = tempfile::tempdir().expect("a folder");
+            let file = tmp.path().join("clock.json");
+            if what == "a pipe" {
+                make_pipe(&file);
+            } else {
+                fs::create_dir(&file).expect("made");
+            }
+            let store = Store::at(tmp.path().to_owned());
+            let book = soon(move || store.load(&now()));
+            assert_eq!(book.missed[0].why, Why::Lost, "{what}");
+            let store = Store::at(tmp.path().to_owned());
+            store.save(&book).expect("saved");
+            assert_eq!(store.load(&now()), book, "{what}");
+        }
+    }
+
+    #[test]
+    fn a_pipe_where_the_new_file_goes_holds_nothing_up() {
+        let tmp = tempfile::tempdir().expect("a folder");
+        make_pipe(&tmp.path().join("clock.json.new"));
+        let store = Store::at(tmp.path().to_owned());
+        soon(move || store.save(&full_book())).expect("saved");
+        assert_eq!(names(tmp.path()), ["clock.json"]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! One app window: an undecorated `gtk::ApplicationWindow` (the compositor
-//! draws the 40 px title bar) with one web view at `pikko://app/<page>/`,
-//! a title the page sets, and a focus that returns to the page.
+//! draws the 40 px title bar, unless the app asks for a top of its own:
+//! [`Top`]) with one web view at `pikko://app/<page>/`, a title the page
+//! sets, and a focus that returns to the page.
 //!
 //! The window shows only after `LoadEvent::Finished` (no white flash). While
 //! the app is hidden its view is destroyed (the web process exits with the
@@ -15,7 +16,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::token::TokenTable;
-use pikko_app_bridge::{AppCall, AppEnvelope, AppId, MAX_OFFICE_TABS, Reply, decode};
+use pikko_app_bridge::{AppCall, AppEnvelope, AppId, ClockEvent, MAX_OFFICE_TABS, Reply, decode};
 use pikko_shell_core::agent::AgentClient;
 use pikko_web_host::pap::PapSurface;
 use pikko_web_host::pap_interim;
@@ -28,10 +29,15 @@ use crate::apps::office::{self, Kind};
 use crate::backend::{AppBackend, AppCtx, AppShared, TokenTarget};
 use crate::cli::Place;
 use crate::events::{self, EventLog};
+use crate::top::Top;
 
 /// What a page may not do is refused with these words, and a page that is
 /// gone gets no answer worth giving.
 const GONE: &str = "This window is closing.";
+
+/// What a page hears that marks a tab (`app_set_tab`) in a window whose bar
+/// the compositor draws.
+const NO_TABS: &str = "This window has no tabs.";
 
 /// A window as a backend sees it: enough to close it, or send its page an
 /// event, and nothing that keeps it alive.
@@ -81,6 +87,19 @@ impl WindowHandle {
         self.window.upgrade().map(|w| w.upcast())
     }
 
+    /// Whether there is a page to see something on: none while the app is
+    /// hidden, and none once the window is closed.
+    pub fn has_page(&self) -> bool {
+        self.view.borrow().is_some()
+    }
+
+    /// Whether the window is still there.
+    pub fn is_open(&self) -> bool {
+        self.window
+            .upgrade()
+            .is_some_and(|w| w.application().is_some())
+    }
+
     /// An event for the page (JSON text, see `view::emit_json`); nothing when
     /// the page is not loaded (the app is hidden).
     pub fn emit(&self, json: &str) {
@@ -127,6 +146,8 @@ pub struct Launch {
     /// Office: the kind of blank file to start (`pikko-app docs` and the
     /// other old words).
     pub new_kind: Option<Kind>,
+    /// `clock --alarm`: the alarm to show, ready to change.
+    pub alarm: Option<u32>,
 }
 
 /// Everything one `pikko-app` process shares.
@@ -199,13 +220,24 @@ impl AppEnv {
             .backend
             .window_title()
             .unwrap_or_else(|| title_of(self.app).to_owned());
+        let tabs = self.backend.top_tabs();
         let window = gtk4::ApplicationWindow::builder()
             .application(app)
             .title(title)
-            .decorated(false)
+            .decorated(tabs.is_some())
             .default_width(w)
             .default_height(h)
             .build();
+        let view = Rc::new(RefCell::new(None));
+        let top = tabs.map(|tabs| {
+            let page = WindowHandle {
+                window: window.downgrade(),
+                view: view.clone(),
+                events: self.events.clone(),
+                tab: None,
+            };
+            Top::new(&window, self.app, title_of(self.app), tabs, page)
+        });
         if let Some(page) = launch.page {
             self.settings_page.set(Some(page));
         }
@@ -224,10 +256,12 @@ impl AppEnv {
             id,
             page,
             window,
-            view: Rc::new(RefCell::new(None)),
+            top,
+            view,
             state: RefCell::new(None),
             last_death: Cell::new(None),
             tokens: Rc::new(RefCell::new(tokens)),
+            alarm: Cell::new(launch.alarm),
             launch,
             events: self.events.clone(),
             shown: Cell::new(false),
@@ -384,6 +418,8 @@ pub struct AppWindow {
     /// backend chose for how the window was launched (the Viewer's PDF page).
     page: String,
     pub window: gtk4::ApplicationWindow,
+    /// The top the window draws itself, for an app that asks for one.
+    pub top: Option<Top>,
     view: Rc<RefCell<Option<webkit6::WebView>>>,
     /// What the page last kept (`app_save_state`).
     state: RefCell<Option<String>>,
@@ -392,9 +428,11 @@ pub struct AppWindow {
     pub launch: Launch,
     events: Rc<EventLog>,
     shown: Cell<bool>,
-    /// Office: the page is listening for events (its first `office_dirty`
-    /// since its view was made).
+    /// Office and Clock: the page is listening for events (its first
+    /// `office_dirty` or `clock_state` since its view was made).
     page_ready: Cell<bool>,
+    /// Clock: the alarm that was asked for, until the page hears of it.
+    alarm: Cell<Option<u32>>,
     /// Office: files asked for (a second launch) while the page could not hear
     /// them; its first `office_dirty` (it is listening) gets them.
     pending_open: RefCell<Vec<Value>>,
@@ -470,6 +508,31 @@ impl AppWindow {
         } else {
             self.pending_open.borrow_mut().push(view);
         }
+    }
+
+    /// Clock: an alarm was asked for (`--alarm`). The page hears it as the
+    /// `open_alarm` event; one that can't hear yet gets it with its
+    /// `app_ready`, or when it begins to listen.
+    pub fn open_alarm(&self, id: u32) {
+        if self.page_ready.get() && self.has_view() {
+            self.handle()
+                .emit(&json!(ClockEvent::OpenAlarm { id }).to_string());
+        } else {
+            self.alarm.set(Some(id));
+        }
+    }
+
+    /// Shows `what` in the window: below its own top, if it draws one.
+    fn set_content(&self, what: Option<&gtk4::Widget>) {
+        match &self.top {
+            Some(top) => top.set_page(what),
+            None => self.window.set_child(what),
+        }
+    }
+
+    /// Where the page starts in the window (px).
+    fn page_origin(&self) -> (i32, i32) {
+        (0, self.top.as_ref().map_or(0, Top::height))
     }
 
     pub fn focus_page(&self) {
@@ -558,7 +621,7 @@ impl AppWindow {
             .start_page()
             .unwrap_or_else(|| "index.html".to_owned());
         web.load_uri(&format!("{prefix}{page}"));
-        self.window.set_child(Some(&web));
+        self.set_content(Some(web.upcast_ref()));
         *self.view.borrow_mut() = Some(web);
     }
 
@@ -566,6 +629,7 @@ impl AppWindow {
     /// Reload button, which clears the count and makes the view again.
     fn show_crash_card(self: &Rc<Self>, env: &Rc<AppEnv>) {
         let card = gtk4::Box::new(gtk4::Orientation::Vertical, 12);
+        card.add_css_class("stopped");
         card.set_valign(gtk4::Align::Center);
         card.set_halign(gtk4::Align::Center);
         let title = gtk4::Label::new(Some("This app stopped working"));
@@ -581,12 +645,13 @@ impl AppWindow {
         reload.connect_clicked(move |_| {
             if let (Some(win), Some(env)) = (weak.upgrade(), weak_env.upgrade()) {
                 win.last_death.set(None);
-                win.window.set_child(None::<&gtk4::Widget>);
+                win.set_content(None);
                 win.attach_view(&env);
             }
         });
-        self.window.set_child(Some(&card));
+        self.set_content(Some(card.upcast_ref()));
         self.window.present();
+        reload.grab_focus();
     }
 
     /// Destroys the view; the window stays. `terminate`: every view of the
@@ -614,7 +679,7 @@ impl AppWindow {
                 }
             });
         }
-        self.window.set_child(None::<&gtk4::Widget>);
+        self.set_content(None);
         if let Some(v) = self.view.borrow_mut().take()
             && terminate
         {
@@ -679,6 +744,9 @@ fn with_pap<R>(env: &AppEnv, win: &Rc<AppWindow>, f: impl FnOnce(&mut PapSurface
         });
         surface
     });
+    // The helper reads a window's places from the window's corner, and the
+    // page gives its own from the page's.
+    surface.set_origin(win.page_origin());
     f(surface)
 }
 
@@ -704,8 +772,10 @@ pub async fn handle_message(
             // Files also learns how its window was asked for (--place, a
             // folder argument), as tokens and words, never paths.
             if env.app == AppId::Files {
+                env.backend.starting(&env.shared);
                 let roots = env.roots.with_drives(env.shared.drives.borrow().clone());
-                reply["launch"] = crate::apps::files::launch_view(&win.launch, &roots, &win.tokens);
+                reply["launch"] =
+                    crate::apps::files::launch_view(&win.launch, &roots, &win.tokens).await;
             }
             // The store learns which app's page it opens on (`--detail`): a
             // source word and an id that `AppRef::parse` already passed.
@@ -741,11 +811,35 @@ pub async fn handle_message(
             if env.app == AppId::Settings {
                 reply["launch"] = json!({ "page": env.settings_page.get() });
             }
+            // Clock learns which alarm it was asked to show, once: a page that
+            // starts again doesn't open it anew. As above, it can't hear yet:
+            // its first `clock_state` says when it can.
+            if env.app == AppId::Clock {
+                reply["launch"] = json!({ "alarm": win.alarm.take() });
+                win.page_ready.set(false);
+            }
+            // A window that draws its own top tells its page the contrast,
+            // each time a page starts (a page made anew after the app was
+            // hidden or stopped too). Clock's page listens for it from its
+            // first line, so it hears this one before it can hear others.
+            if let Some(top) = &win.top {
+                top.tell_contrast();
+            }
             Reply::ok(id, reply)
         }
         AppCall::AppSetTitle { title } => {
             win.window.set_title(Some(&title));
             Reply::ok(id, Value::Null)
+        }
+        AppCall::AppSetTab { tab: shown } => {
+            let marked = match &win.top {
+                Some(top) => top.mark(shown),
+                None => Err(NO_TABS),
+            };
+            match marked {
+                Ok(()) => Reply::ok(id, Value::Null),
+                Err(why) => Reply::err(id, why.to_owned()),
+            }
         }
         AppCall::AppRequestClose => {
             // Office: the page has asked the person and the answer is to go.
@@ -824,6 +918,14 @@ pub async fn handle_message(
             Reply::ok(id, Value::Null)
         }
         other => {
+            // Clock's page listens by now: what was asked for since its
+            // `app_ready` comes here.
+            if matches!(other, AppCall::ClockState) {
+                win.page_ready.set(true);
+                if let Some(alarm) = win.alarm.take() {
+                    win.open_alarm(alarm);
+                }
+            }
             // Office: every call has a tab or is Home's; a tab is held to the
             // one editor it first used, and has a session of its own.
             let mut session = win.id;

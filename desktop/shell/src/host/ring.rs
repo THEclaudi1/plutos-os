@@ -5,8 +5,11 @@
 //! - **The card is there** while something rings or was missed, whatever else is on the screen.
 //!   Focus and quiet hours don't hold it back: the person set it for that moment. Only a locked
 //!   screen does, which shows what rings itself (`pikko-lock`).
-//! - **Names** come from the ringer one by one, and stay off the card while others look at the
-//!   screen (presenting, a slideshow).
+//! - **Names** come from the ringer one by one, after the card, and stay off it while others look
+//!   at the screen (presenting, a slideshow).
+//! - **The same place** is where the restart toast and the assistant's bar go. The toast waits, and
+//!   the card goes below the bar. Banners go below the card where a small screen has no room beside
+//!   it, also those that were there first, and back up when it closes.
 //! - **It never takes the keyboard.** Super+P puts it on the card, and Super+P or Esc (seen here
 //!   first, in case the page is stuck) gives it back.
 //! - **Dark screens come on** when something begins to ring (`services::idle`).
@@ -17,16 +20,16 @@ use std::rc::Rc;
 
 use gtk4::prelude::*;
 use gtk4::{gdk, glib};
-use gtk4_layer_shell::{KeyboardMode, LayerShell};
+use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use pikko_bridge::{Call, Event, RingingView, Surface};
 use pikko_ringer::client::{self, Told};
 use pikko_shell_core::notify::HoldReason;
 use serde_json::{Value, json};
 
-use super::{Host, release_keyboard};
+use super::{Host, layer, release_keyboard};
 use crate::services::idle;
 use crate::services::ringer::{self, Machine};
-use crate::surfaces::{menubar, ringing};
+use crate::surfaces::{banners, ccbar, menubar, ringing};
 
 /// An answer from anywhere but the card.
 const NOT_THE_CARD: &str = "Nothing rings there.";
@@ -35,8 +38,11 @@ const NOT_THE_CARD: &str = "Nothing rings there.";
 pub struct RingState {
     /// What the ringer said last, which is without names.
     view: RingingView,
-    /// The name of each one that rings, if it has one.
-    names: HashMap<u32, Option<String>>,
+    /// The names the ringer has told, empty for one that has none.
+    names: HashMap<u32, String>,
+    /// One more each time a ringer comes or goes. A name asked for before that is dropped when it
+    /// comes: the next ringer numbers its rings from 1 again, so it may be another ring's number.
+    ringer: u64,
     /// The card, and what its page was sent last.
     window: Option<gtk4::Window>,
     shown: Option<RingingView>,
@@ -56,11 +62,17 @@ impl Host {
                 let Some(host) = host.upgrade() else { return };
                 match told {
                     Told::Here => {
-                        host.ring.borrow_mut().told = None;
+                        let mut ring = host.ring.borrow_mut();
+                        ring.told = None;
+                        ring.ringer += 1;
+                        drop(ring);
                         host.ring_machine();
                     }
-                    Told::Says(view) => host.ring_changed(view).await,
-                    Told::Gone => host.ring_changed(RingingView::default()).await,
+                    Told::Says(view) => host.ring_changed(view),
+                    Told::Gone => {
+                        host.ring.borrow_mut().ringer += 1;
+                        host.ring_changed(RingingView::default());
+                    }
                 }
             }
         });
@@ -93,28 +105,95 @@ impl Host {
         }
     }
 
-    async fn ring_changed(self: &Rc<Self>, view: RingingView) {
-        let new = {
-            let ring = self.ring.borrow();
-            let known = |id| ring.view.rings.iter().any(|r| r.id == id);
-            view.rings.iter().any(|r| !known(r.id))
+    fn ring_changed(self: &Rc<Self>, view: RingingView) {
+        let ids: Vec<u32> = view.rings.iter().map(|r| r.id).collect();
+        let (new, unnamed) = {
+            let mut ring = self.ring.borrow_mut();
+            let before = std::mem::replace(&mut ring.view, view);
+            ring.names.retain(|id, _| ids.contains(id));
+            let known = |id| before.rings.iter().any(|r| r.id == id);
+            let new = ids.iter().any(|id| !known(*id));
+            let named = |id: &u32| ring.names.contains_key(id);
+            (new, ids.into_iter().filter(|id| !named(id)).collect())
         };
         if new {
             idle::ring();
         }
-        for id in view.rings.iter().map(|r| r.id) {
-            if !self.ring.borrow().names.contains_key(&id) {
-                let name = client::name(id).await;
-                self.ring.borrow_mut().names.insert(id, name);
+        self.ring_sync();
+        self.ring_names(unnamed);
+    }
+
+    /// Asks for the names of `ids` while the card is there already. A ringer that doesn't answer is
+    /// asked again when something changes. Names that come after a ringer came or went are dropped
+    /// (`RingState::ringer`).
+    fn ring_names(self: &Rc<Self>, ids: Vec<u32>) {
+        let ringer = self.ring.borrow().ringer;
+        let host = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            for id in ids {
+                let Some(name) = client::name(id).await else {
+                    return;
+                };
+                let Some(host) = host.upgrade() else { return };
+                let mut ring = host.ring.borrow_mut();
+                if ring.ringer != ringer {
+                    return;
+                }
+                ring.names.insert(id, name);
+                drop(ring);
+                host.ring_sync();
+            }
+        });
+    }
+
+    /// Whether the card is there.
+    pub(super) fn ring_shows(&self) -> bool {
+        self.ring.borrow().window.is_some()
+    }
+
+    /// Puts the card below the assistant's bar, if there is one. It stays there when the bar goes:
+    /// a button mustn't move away from under a click.
+    pub(super) fn ring_make_room(&self) {
+        if self.cc.borrow().view().bar
+            && let Some(w) = &self.ring.borrow().window
+        {
+            w.set_margin(Edge::Top, ccbar::SIZE.1);
+        }
+    }
+
+    /// How far down the banners begin on `monitor`: below the card where a small screen has no room
+    /// beside it, for they would lie over Stop.
+    pub(super) fn ring_above(&self, monitor: &gdk::Monitor) -> i32 {
+        let ring = self.ring.borrow();
+        let Some(w) = &ring.window else { return 0 };
+        let card = layer::input_rects(w).first().copied();
+        let (Some(at), Some(card)) = (layer::surface_origin(w), card) else {
+            return 0;
+        };
+        let screen = monitor.geometry();
+        let right = at.x as i32 + card.x + card.width as i32;
+        if right <= screen.x() + screen.width() - banners::WIDTH {
+            return 0;
+        }
+        at.y as i32 - screen.y() + card.y + card.height as i32
+    }
+
+    /// Puts banners that are there already where [`Host::ring_above`] says. That needs the card on
+    /// the screen and its page's word on where the card is, so this is called when each of those
+    /// comes, and again when the card closes, which takes them back up.
+    pub(super) fn ring_move_banners(&self) {
+        let banners: Vec<gtk4::Window> = self
+            .open
+            .borrow()
+            .iter()
+            .filter(|o| o.surface == Surface::Banners)
+            .map(|o| o.window.clone())
+            .collect();
+        for w in banners {
+            if let Some(monitor) = layer::layer_monitor(&w) {
+                w.set_margin(Edge::Top, self.ring_above(&monitor));
             }
         }
-        {
-            let mut ring = self.ring.borrow_mut();
-            let rings = &view.rings;
-            ring.names.retain(|id, _| rings.iter().any(|r| r.id == *id));
-            ring.view = view;
-        }
-        self.ring_sync();
     }
 
     /// Opens the card, changes it or closes it. Called when what rings changed, when a hold did
@@ -134,9 +213,10 @@ impl Host {
                 self.close_with_exit(&w);
             }
             Some(w) => self.ring_show(&w, false),
-            None if nothing || held(HoldReason::Locked) => {}
+            None if nothing || held(HoldReason::Locked) => return,
             None => self.ring_open(),
         }
+        self.restart_toast_sync();
     }
 
     fn ring_open(self: &Rc<Self>) {
@@ -150,6 +230,7 @@ impl Host {
             "",
         );
         self.ring.borrow_mut().window = Some(window.clone());
+        self.ring_make_room();
         let keys = gtk4::EventControllerKey::new();
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let host = Rc::downgrade(self);
@@ -164,12 +245,20 @@ impl Host {
         });
         window.add_controller(keys);
         let host = Rc::downgrade(self);
+        window.connect_map(move |_| {
+            if let Some(host) = host.upgrade() {
+                host.ring_move_banners();
+            }
+        });
+        let host = Rc::downgrade(self);
         window.connect_close_request(move |w| {
             if let Some(host) = host.upgrade() {
                 let mut ring = host.ring.borrow_mut();
                 if ring.window.as_ref() == Some(w) {
                     ring.window = None;
                 }
+                drop(ring);
+                host.ring_move_banners();
             }
             glib::Propagation::Proceed
         });
@@ -191,7 +280,7 @@ impl Host {
         let mut view = ring.view.clone();
         if !watched {
             for r in &mut view.rings {
-                r.name = ring.names.get(&r.id).cloned().flatten();
+                r.name = ring.names.get(&r.id).filter(|n| !n.is_empty()).cloned();
             }
         }
         if !asked && ring.shown.as_ref() == Some(&view) {

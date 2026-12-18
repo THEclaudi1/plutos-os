@@ -2,11 +2,14 @@
 //! and the lock screen (what rings), and Clock (everything).
 //!
 //! The ringer may be slow, gone or about to start again. Nothing here waits for it longer than
-//! [`ANSWER_WITHIN`], and without it nothing rings.
+//! [`ANSWER_WITHIN`], and without it nothing rings. A change is the exception: the ringer writes it
+//! down before it answers, and a disk can be slow.
 
+use std::pin::pin;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use async_channel::{Receiver, Sender, bounded};
 use futures_util::stream::{self, StreamExt};
 use pikko_apps_core::clock::keeper::AlarmEdit;
 use pikko_apps_core::clock::words;
@@ -17,10 +20,11 @@ use zbus::{DBusError, connection, fdo};
 use crate::service::{SnoozedAlarm, State};
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(2);
+const CHANGE_WITHIN: Duration = Duration::from_secs(20);
 /// What a page says when the ringer didn't take its answer.
 const NOT_TAKEN: &str = "That didn't work. Try again.";
-/// What Clock says when there is no ringer to make a change.
-const NO_ANSWER: &str = "Alarms aren't working right now.";
+/// What Clock says when there is no ringer, or none that makes a change.
+pub const NO_ANSWER: &str = "Alarms aren't working right now.";
 /// What a row says whose alarm was changed after it was drawn.
 const CHANGED: &str = "That one was changed. Choose “Change” to see it.";
 /// What a row says when the ringer took a change and didn't say in time whether it made it.
@@ -57,9 +61,9 @@ pub trait Ringer {
     fn changed(&self) -> zbus::Result<()>;
 }
 
-async fn ringer() -> zbus::Result<RingerProxy<'static>> {
+async fn ringer(within: Duration) -> zbus::Result<RingerProxy<'static>> {
     let conn = connection::Builder::session()
-        .method_timeout(ANSWER_WITHIN)
+        .method_timeout(within)
         .build()
         .await?;
     RingerProxy::new(&conn).await
@@ -79,37 +83,34 @@ pub async fn take(who: &str, call: Call) -> Result<(), &'static str> {
     })
 }
 
-/// Stop, Snooze or Add a minute. One that has stopped already is no error.
+/// Stop, Snooze or Add a minute. To stop one that has stopped already is no error.
 async fn answer(ring: u32, answer: RingAnswer) -> zbus::Result<()> {
     let how = match answer {
         RingAnswer::Stop => "stop",
         RingAnswer::Snooze => "snooze",
         RingAnswer::AddMinute => "add_minute",
     };
-    ringer().await?.answer(ring, how).await
+    ringer(CHANGE_WITHIN).await?.answer(ring, how).await
 }
 
 /// OK on the quiet card, for the ones it showed.
 async fn dismiss(missed: &[u32]) -> zbus::Result<()> {
-    ringer().await?.dismiss(missed).await
+    ringer(CHANGE_WITHIN).await?.dismiss(missed).await
 }
 
-/// The name of what rings. Not for the lock screen.
+/// The name of what rings, empty if it has none; `None` without an answer. Not for the lock screen.
 pub async fn name(ring: u32) -> Option<String> {
-    let name = ringer().await.ok()?.name(ring).await.ok()?;
-    Some(name).filter(|n| !n.is_empty())
+    ringer(ANSWER_WITHIN).await.ok()?.name(ring).await.ok()
 }
 
-/// Whether the computer should stay awake. Without an answer it sleeps as it always did.
-pub async fn keep_awake(on_battery: bool) -> bool {
-    match ringer().await {
-        Ok(r) => r.keep_awake(on_battery).await.unwrap_or(false),
-        Err(_) => false,
-    }
+/// Whether the computer should stay awake; `None` without an answer.
+pub async fn keep_awake(on_battery: bool) -> Option<bool> {
+    let ringer = ringer(ANSWER_WITHIN).await.ok()?;
+    ringer.keep_awake(on_battery).await.ok()
 }
 
 pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> zbus::Result<()> {
-    ringer()
+    ringer(CHANGE_WITHIN)
         .await?
         .set_machine(h12, battery_sleeps, lid_sleeps)
         .await
@@ -120,24 +121,23 @@ pub async fn set_machine(h12: bool, battery_sleeps: bool, lid_sleeps: bool) -> z
 async fn change<T>(
     what: impl AsyncFnOnce(RingerProxy<'static>) -> zbus::Result<T>,
 ) -> Result<T, String> {
-    let done = match ringer().await {
+    let done = match ringer(CHANGE_WITHIN).await {
         Ok(ringer) => what(ringer).await,
         Err(e) => Err(e),
     };
-    done.map_err(|e| match e {
-        zbus::Error::MethodError(name, Some(words), _)
-            if matches!(
-                name.as_str(),
-                "org.freedesktop.DBus.Error.Failed" | "org.freedesktop.DBus.Error.InvalidArgs"
-            ) =>
-        {
-            words
-        }
-        e => {
-            eprintln!("the ringer didn't make a change: {e}");
-            NO_ANSWER.to_owned()
-        }
-    })
+    done.map_err(words_of)
+}
+
+/// The ringer's own words when it refused, else that there is no ringer that makes a change. It
+/// refuses with `Failed` or `InvalidArgs`, which zbus gives back as its `fdo` errors.
+fn words_of(e: zbus::Error) -> String {
+    if let zbus::Error::FDO(refused) = &e
+        && let fdo::Error::Failed(words) | fdo::Error::InvalidArgs(words) = refused.as_ref()
+    {
+        return words.clone();
+    }
+    eprintln!("the ringer didn't make a change: {e}");
+    NO_ANSWER.to_owned()
 }
 
 /// Does what a typed sentence asks for; the id of the new alarm or timer.
@@ -188,7 +188,7 @@ pub enum Row {
 /// What has become of the one a row shows as `title` ("7:00", "10 minute timer"). A row can be
 /// old: numbers begin again when the ringer had to set its file aside, and times change in Clock.
 pub async fn look(kind: RingKind, id: u32, title: &str) -> Result<Row, String> {
-    let ringer = ringer().await.map_err(no_answer)?;
+    let ringer = ringer(CHANGE_WITHIN).await.map_err(no_answer)?;
     let state: State = question(&ringer, "State").await?;
     Ok(row_now(&state, kind, id, title))
 }
@@ -197,7 +197,7 @@ pub async fn look(kind: RingKind, id: u32, title: &str) -> Result<Row, String> {
 /// stopped, so its next days still count, and one that waits for its time is switched off. A timer
 /// is stopped. The answer is "off", "stopped", or "gone" when there is no such one any more.
 pub async fn turn_off(kind: RingKind, id: u32, title: &str) -> Result<&'static str, String> {
-    let ringer = ringer().await.map_err(no_answer)?;
+    let ringer = ringer(CHANGE_WITHIN).await.map_err(no_answer)?;
     let state: State = question(&ringer, "State").await?;
     match row_now(&state, kind, id, title) {
         Row::Gone => return Ok("gone"),
@@ -329,12 +329,20 @@ impl Said for State {
 /// What the ringer says, on a thread of its own: now and after each change, for as long as `tell`
 /// returns true. When the ringer is gone nothing rings; while it is only slow, what it said last
 /// stays. `who` is for the log.
-pub fn follow<T: Said>(who: &'static str, tell: impl Fn(Told<T>) -> bool + Send + 'static) {
+///
+/// Nobody else should ask the ringer for the same: there is one question at a time here, so an
+/// older answer never comes after a newer one.
+pub fn follow<T: Said>(
+    who: &'static str,
+    tell: impl Fn(Told<T>) -> bool + Send + 'static,
+) -> Again {
+    // One question answers everybody who asked before it.
+    let (ask, asked) = bounded(1);
     let run = move || {
         let mut wait = SOON;
         loop {
             let began = Instant::now();
-            match zbus::block_on(watch(&tell)) {
+            match zbus::block_on(watch(&tell, asked.clone())) {
                 Ok(()) => return,
                 Err(e) => eprintln!("{who}: can't hear the ringer: {e}"),
             }
@@ -344,15 +352,52 @@ pub fn follow<T: Said>(who: &'static str, tell: impl Fn(Told<T>) -> bool + Send 
             if began.elapsed() > LATE {
                 wait = SOON;
             }
-            thread::sleep(wait);
+            pause(wait, &asked);
             wait = (wait * 2).min(LATE);
         }
     };
-    if let Err(e) = thread::Builder::new()
+    let thread = thread::Builder::new()
         .name("ringer-watch".to_owned())
-        .spawn(run)
+        .spawn(run);
+    Again {
+        ask,
+        thread: match thread {
+            Ok(handle) => Some(handle.thread().clone()),
+            Err(e) => {
+                eprintln!("{who}: can't follow the ringer: {e}");
+                None
+            }
+        },
+    }
+}
+
+/// Waits before the bus is tried again, unless somebody asks in the meantime. The next try begins
+/// with that question, so it is taken here.
+fn pause(wait: Duration, asked: &Receiver<()>) {
+    let until = Instant::now() + wait;
+    while asked.try_recv().is_err()
+        && let Some(left) = until.checked_duration_since(Instant::now())
     {
-        eprintln!("{who}: can't follow the ringer: {e}");
+        thread::park_timeout(left);
+    }
+}
+
+/// For who follows the ringer and wants to hear it again before something changes: its sentences
+/// grow old by themselves ("Next alarm in 9 hours 12 minutes"). Dropping it ends nothing.
+pub struct Again {
+    ask: Sender<()>,
+    thread: Option<thread::Thread>,
+}
+
+impl Again {
+    /// Returns at once; what the ringer says is told as ever. Like any question, it also starts a
+    /// ringer that isn't running.
+    pub fn ask(&self) {
+        // When it is full, a question is on its way already.
+        let _ = self.ask.try_send(());
+        if let Some(thread) = &self.thread {
+            thread.unpark();
+        }
     }
 }
 
@@ -366,13 +411,25 @@ pub enum Told<T> {
     Gone,
 }
 
+/// Why [`watch`] goes on.
+enum News {
+    /// There is something new to hear, or somebody wants to hear it again.
+    Ask,
+    /// The ringer left. Asking would start it again, which is the session's job.
+    Left,
+    /// The bus is gone, and nothing will be heard on it any more.
+    NoBus,
+}
+
 /// Until nobody listens any more. An error when the bus goes away.
-async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool) -> zbus::Result<()> {
-    let ringer = ringer().await?;
-    let changed = ringer.receive_changed().await?.map(|_| true);
+async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool, asked: Receiver<()>) -> zbus::Result<()> {
+    let ringer = ringer(ANSWER_WITHIN).await?;
+    let changed = ringer.receive_changed().await?.map(|_| News::Ask);
     let owner = ringer.inner().receive_owner_changed().await?;
-    // Whether there is a ringer to ask, each time something happened to it.
-    let mut news = stream::select(changed, owner.map(|o| o.is_some()));
+    let owner = owner.map(|o| if o.is_some() { News::Ask } else { News::Left });
+    // It ends with the bus, whoever may still ask.
+    let bus = stream::select(changed, owner).chain(stream::iter([News::NoBus]));
+    let mut news = pin!(stream::select(bus, asked.map(|()| News::Ask)));
     let mut here = false;
     loop {
         let view = ask(&ringer).await?;
@@ -385,15 +442,16 @@ async fn watch<T: Said>(tell: &impl Fn(Told<T>) -> bool) -> zbus::Result<()> {
         }
         loop {
             match news.next().await {
-                Some(true) => break,
-                // It left. Asking would start it again, which is the session's job.
-                Some(false) => {
+                Some(News::Ask) => break,
+                Some(News::Left) => {
                     here = false;
                     if !tell(Told::Gone) {
                         return Ok(());
                     }
                 }
-                None => return Err(zbus::Error::Failure("the bus is gone".to_owned())),
+                Some(News::NoBus) | None => {
+                    return Err(zbus::Error::Failure("the bus is gone".to_owned()));
+                }
             }
         }
     }
@@ -427,6 +485,69 @@ async fn ask<T: Said>(ringer: &RingerProxy<'_>) -> zbus::Result<Option<T>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zbus::message::Message;
+
+    /// What comes back from the bus when the ringer refused, or answered with something else.
+    fn reply(name: &str, words: &str) -> zbus::Error {
+        let call = Message::method_call("/org/pikkoos/Ringer1", "PauseTimer")
+            .build(&())
+            .expect("a call");
+        let reply = Message::error(&call.header(), name).build(&(words,));
+        zbus::Error::from(reply.expect("a reply"))
+    }
+
+    #[test]
+    fn a_refusal_is_said_in_the_ringers_own_words() {
+        let gone = "That one isn't there any more.";
+        let failed = reply("org.freedesktop.DBus.Error.Failed", gone);
+        assert_eq!(words_of(failed), gone);
+        let unclear = reply(
+            "org.freedesktop.DBus.Error.InvalidArgs",
+            "I didn't get that.",
+        );
+        assert_eq!(words_of(unclear), "I didn't get that.");
+        // No ringer, one that doesn't answer, or an answer that isn't a refusal.
+        for name in [
+            "org.freedesktop.DBus.Error.ServiceUnknown",
+            "org.freedesktop.DBus.Error.NoReply",
+            "org.freedesktop.DBus.Error.UnknownMethod",
+            "org.pikkoos.Ringer1.Error.Other",
+        ] {
+            assert_eq!(words_of(reply(name, "details")), NO_ANSWER, "{name}");
+        }
+        let no_bus = zbus::Error::InputOutput(std::io::Error::other("no bus").into());
+        assert_eq!(words_of(no_bus), NO_ANSWER);
+    }
+
+    #[test]
+    fn a_question_ends_the_wait_and_nothing_else_does() {
+        let (ask, asked) = bounded(1);
+        let again = Again {
+            ask,
+            thread: Some(thread::current()),
+        };
+        // A wake-up that is left over from something else isn't a question.
+        thread::current().unpark();
+        let began = Instant::now();
+        pause(Duration::from_millis(50), &asked);
+        assert!(began.elapsed() >= Duration::from_millis(50));
+        // Asked before the wait began, twice: one answer is enough for both.
+        again.ask();
+        again.ask();
+        pause(Duration::from_secs(60), &asked);
+        assert!(
+            asked.is_empty(),
+            "or a bus that is gone would be tried without a pause"
+        );
+        // Asked while it waits.
+        let asker = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(50));
+            again.ask();
+        });
+        pause(Duration::from_secs(60), &asked);
+        asker.join().expect("it asked");
+        assert!(began.elapsed() < Duration::from_secs(30));
+    }
 
     #[test]
     fn a_row_is_known_by_its_number_its_kind_and_its_time() {

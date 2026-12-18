@@ -215,6 +215,7 @@ impl Host {
             );
             ccbar::protect_window(&window, &connector);
         }
+        self.ring_make_room();
         if let Some(ev) = bar_event(&view) {
             self.emit_to(Surface::ComputerControlBar, &ev);
         }

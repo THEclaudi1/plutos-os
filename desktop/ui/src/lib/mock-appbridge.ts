@@ -8,11 +8,19 @@
 import type { AppCall } from "../gen/apps/AppCall";
 import type { AppEnvelope } from "../gen/apps/AppEnvelope";
 import type { CalcState } from "../gen/apps/CalcState";
+import type { ClockAlarm } from "../gen/apps/ClockAlarm";
+import type { ClockFound } from "../gen/apps/ClockFound";
+import type { ClockTimer } from "../gen/apps/ClockTimer";
+import type { ClockView } from "../gen/apps/ClockView";
 import type { ConvCategory } from "../gen/apps/ConvCategory";
 import type { HistoryRow } from "../gen/apps/HistoryRow";
+import type { JobEnd } from "../gen/apps/JobEnd";
+import type { JobView } from "../gen/apps/JobView";
 import type { NotesSummary } from "../gen/apps/NotesSummary";
 import type { Recovered } from "../gen/apps/Recovered";
 import type { UnitGroup } from "../gen/apps/UnitGroup";
+import type { ZipView } from "../gen/apps/ZipView";
+import { DAYS, readTime, timeText } from "../apps/clock/entry";
 import { cellRef } from "../apps/sheets/types";
 
 export interface MockNote {
@@ -56,6 +64,18 @@ export interface MockItem {
   is_dir: boolean;
 }
 
+/** Files: a zip, and what the host says about it. */
+export interface MockZip {
+  /** The answer to a look: what is inside, or why it can't be opened. */
+  inside: ZipView | { err: string };
+  /** What is asked before its files are taken out, until `anyway`. */
+  ask?: string;
+  /** Why its files can't be taken out, when they can't. */
+  refuse?: string;
+  /** The person closes the folder dialog of "Extract to…". */
+  closed?: boolean;
+}
+
 /** Files: what the host has. Every `files_*` call works on it, when set. */
 export interface MockFs {
   /** Sidebar places, each a folder among `items` (Home first). */
@@ -67,6 +87,24 @@ export interface MockFs {
   opened: string[];
   /** What `files_drives` lists (none when unset). */
   drives?: { label: string; token: string; mounted: boolean; removable: boolean; network: boolean }[];
+  /** The zips, by token. One that isn't among `items` is in a place Files can't show. */
+  zips?: Record<string, MockZip>;
+  /** What `files_jobs` says: a test sets these and sends the `files_jobs` event. */
+  jobs?: JobView[];
+  /** Each result is given once, as the host does. */
+  ended?: JobEnd[];
+  /** The token of what each job made, for its Undo. */
+  made?: Record<number, string>;
+}
+
+/** Clock: what the host has. Every `clock_*` call works on it, when set. A change is told with a
+ * `clock` event after the call's answer, or before it when `delays` holds the answer back. */
+export interface MockClock {
+  view: ClockView;
+  /** What `clock_find_city` finds, by the beginning of a name. */
+  places: ClockFound[];
+  /** Whether the ringer is there again after `clock_try_again`, as it is unless this is false. */
+  back?: boolean;
 }
 
 export interface MockApp {
@@ -99,6 +137,8 @@ export interface MockApp {
   made: string[];
   /** Files: the folders and files the host has, when set. */
   fs: MockFs | null;
+  /** Clock: the alarms, timers, stopwatch and cities the host has, when set. */
+  clock: MockClock | null;
   clear(): void;
 }
 
@@ -248,6 +288,7 @@ const mock: MockApp = {
   book: null,
   made: [],
   fs: null,
+  clock: null,
   clear() {
     mock.calls.length = 0;
     mock.tabs.length = 0;
@@ -378,7 +419,7 @@ function itemOf(fs: MockFs, token: string): MockItem {
 
 function entryOf(it: MockItem) {
   const ext = /\.([a-z0-9]+)$/i.exec(it.name)?.[1]?.toLowerCase();
-  const kind = it.is_dir ? "folder" : ext === "pdf" ? "pdf" : ext === "txt" ? "text" : ext === "docx" ? "document" : "other";
+  const kind = it.is_dir ? "folder" : ext === "pdf" ? "pdf" : ext === "txt" ? "text" : ext === "docx" ? "document" : ext === "zip" ? "archive" : "other";
   return { token: it.token, name: it.name, kind, size: it.is_dir ? 0 : 1200, modified: 1_700_000_000, is_dir: it.is_dir, hidden: it.name.startsWith("."), link_outside: false };
 }
 
@@ -399,6 +440,11 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
   const named = (name: string) => {
     if (name.trim() === "" || name.includes("/") || name === "." || name === "..") throw new HostErr("That name can't be used.");
   };
+  const zipOf = (token: string): MockZip => {
+    const zip = fs.zips?.[token];
+    if (!zip) throw new HostErr("That isn't there any more.");
+    return zip;
+  };
   switch (body.call) {
     case "files_places":
       return { ok: fs.places.map((p) => ({ ...p, kind: p.id === "home" ? "home" : "documents" })) };
@@ -407,16 +453,18 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
     case "files_bin_list":
       return { ok: { items: fs.bin.map((b) => ({ token: b.token, name: b.name, original_dir: "~", deleted_at: null, goes_in_days: 30 })), moved: [] } };
     case "files_list": {
-      const dir = itemOf(fs, body.args.token);
-      if (!dir.is_dir) throw new HostErr("That isn't a folder.");
+      // A file's token lists the folder it is in.
+      const it = itemOf(fs, body.args.token);
+      const dir = it.is_dir ? it : itemOf(fs, it.parent!);
       return { ok: { crumbs: crumbs(dir.token), entries: fs.items.filter((x) => x.parent === dir.token).map(entryOf), next_offset: null } };
     }
     case "files_preview":
-      itemOf(fs, body.args.token);
+      if (fs.zips?.[itemOf(fs, body.args.token).token]) return { ok: { kind: "zip" } };
       return { ok: { kind: "none", reason: "No preview." } };
     case "files_open": {
       const it = itemOf(fs, body.args.token);
       if (it.is_dir) return { ok: { kind: "folder" } };
+      if (fs.zips?.[it.token]) return { ok: { kind: "zip" } };
       fs.opened.push(it.token);
       return { ok: { kind: "opened" } };
     }
@@ -437,6 +485,10 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
       }
       const now: MockItem = { ...it, token: newToken(), name: body.args.name };
       fs.items = fs.items.map((x) => (x === it ? now : x.parent === it.token ? { ...x, parent: now.token } : x));
+      // It is the same zip, and the job that made it still finds it.
+      const zip = fs.zips?.[it.token];
+      if (zip) fs.zips![now.token] = zip;
+      for (const [job, token] of Object.entries(fs.made ?? {})) if (token === it.token) fs.made![Number(job)] = now.token;
       return { ok: entryOf(now) };
     }
     case "files_trash": {
@@ -450,8 +502,194 @@ function answerFs(fs: MockFs, body: AppCall): { ok: unknown } | null {
       }
       return { ok: { message: count === 1 ? "Moved 1 item to the Bin." : `Moved ${count} items to the Bin.`, count, failed: body.args.tokens.length - count, undoable: count > 0 } };
     }
+    case "files_zip_look": {
+      const { inside } = zipOf(body.args.token);
+      if ("err" in inside) throw new HostErr(inside.err);
+      return { ok: inside };
+    }
+    case "files_zip_extract":
+    case "files_zip_extract_to": {
+      const zip = zipOf(body.args.token);
+      if (zip.refuse !== undefined) throw new HostErr(zip.refuse);
+      if (zip.ask !== undefined && !body.args.anyway) return { ok: { kind: "ask", message: zip.ask } };
+      return { ok: { kind: body.call === "files_zip_extract_to" && zip.closed ? "cancelled" : "started" } };
+    }
+    case "files_compress":
+      body.args.tokens.forEach((t) => itemOf(fs, t));
+      return { ok: { kind: "started" } };
+    case "files_jobs": {
+      const ended = fs.ended ?? [];
+      fs.ended = [];
+      fs.made ??= {};
+      for (const e of ended) if (e.made) fs.made[e.job] = e.made.token;
+      return { ok: { jobs: fs.jobs ?? [], ended } };
+    }
+    case "files_job_cancel":
+      fs.jobs = (fs.jobs ?? []).map((j) => (j.job === body.args.job ? { ...j, state: "stopping" } : j));
+      return { ok: null };
+    case "files_job_undo": {
+      const it = itemOf(fs, fs.made?.[body.args.job] ?? "");
+      fs.items = fs.items.filter((x) => x !== it);
+      fs.bin.push(it);
+      return { ok: { message: "Undone.", count: 1, failed: 0, undoable: false } };
+    }
   }
   return null;
+}
+
+/** The calls that need the ringer. */
+const RINGER = /^clock_(say|hear|put_back|set_alarm|switch_alarm|delete_alarm|(start|pause|resume|stop)_timer)$/;
+const NO_RINGER = "Alarms aren't working right now.";
+const NOT_THERE = "That one isn't there any more.";
+const NOT_CLEAR = "I didn't get that. Try “Wake me at 8 tomorrow” or “10 minutes for rice”.";
+const NEXT = "Next alarm in 9 hours 12 minutes. Keep the lid open.";
+/** As the host says them (desktop/apps-core/src/clock/stopwatch.rs, kept.rs). */
+const TOO_MANY_LAPS = "That's 99 laps, the most Clock can keep.";
+const TOO_MANY_CITIES = "That's 30 cities, the most Clock can keep. Remove one first.";
+
+/** When `view` was last brought up to now. */
+let clockAt: number | null = null;
+/** The last alarm or timer that was taken away: the only one that can be put back. */
+let taken: ClockAlarm | ClockTimer | null = null;
+// A message comes after the promise the call is answered with, also while a test has the timers stand.
+const clockChanged = new MessageChannel();
+clockChanged.port1.onmessage = () => window.__pikko?.onEvent(JSON.stringify({ event: "clock", data: mock.clock?.view }));
+
+function clockTime({ h12 }: ClockView, minutes: number): string {
+  const at = minutes % (24 * 60);
+  return timeText(at, h12) + (h12 ? (at >= 12 * 60 ? " PM" : " AM") : "");
+}
+
+function daysText(days: number): string {
+  if (days === 0b111_1111) return "Every day";
+  if (days === 0b001_1111) return "Weekdays";
+  return DAYS.filter((_, i) => days & (1 << i)).join(" and ");
+}
+
+function answerClock({ view, places, back }: MockClock, body: AppCall): { ok: unknown } | null {
+  if (!body.call.startsWith("clock_")) return null;
+  if (view.ringer !== "here" && RINGER.test(body.call)) throw new HostErr(NO_RINGER);
+  const now = Date.now();
+  const passed = Math.max(0, now - (clockAt ?? now));
+  clockAt = now;
+  for (const t of view.timers) if (!t.paused) t.left_ms = Math.max(0, t.left_ms - passed);
+  if (view.stopwatch.runs) view.stopwatch.elapsed_ms += passed;
+
+  const tell = (ok: unknown = null) => {
+    clockChanged.port2.postMessage(null);
+    return { ok };
+  };
+  const inList = <T extends { id: number }>(list: T[], id: number): T => {
+    const it = list.find((x) => x.id === id);
+    if (!it) throw new HostErr(NOT_THERE);
+    return it;
+  };
+  const freeId = () => Math.max(0, ...view.alarms.map((a) => a.id), ...view.timers.map((t) => t.id), taken?.id ?? 0) + 1;
+  const keep = (alarm: ClockAlarm) => {
+    const rest = view.alarms.filter((a) => a.id !== alarm.id);
+    view.alarms = [...rest, alarm].sort((a, b) => a.hour * 60 + a.minute - b.hour * 60 - b.minute);
+    return tell({ id: alarm.id });
+  };
+  /** Whether that time of the day is still to come today. */
+  const later = (minutes: number) => minutes > (readTime(view.time, false, false) ?? 0);
+  const alarm = (id: number, hour: number, minute: number, days: number, name: string, on: boolean, date: string | null): ClockAlarm => {
+    const day = days === 0 ? (date ?? (later(hour * 60 + minute) ? "Today" : "Tomorrow")) : null;
+    return { id, hour, minute, time: clockTime(view, hour * 60 + minute), when: day ?? daysText(days), days, date: day, name, on };
+  };
+  const ready = (seconds: number) => {
+    const [hour = 0, minute = 0] = view.time.split(":").map((n) => Number.parseInt(n, 10));
+    return `Ready at ${clockTime(view, hour * 60 + minute + Math.round(seconds / 60))}`;
+  };
+  const timer = (seconds: number, name: string) => {
+    const id = freeId();
+    const label = `${Math.round(seconds / 60)} minute timer`;
+    view.timers.push({ id, name, label, when: ready(seconds), paused: false, length_s: seconds, left_ms: seconds * 1000 });
+    return tell({ id });
+  };
+
+  switch (body.call) {
+    case "clock_state":
+      return { ok: view };
+    case "clock_try_again":
+      // As the host does: it asks, and tells what it heard.
+      view.ringer = "asked";
+      view.sentence = "";
+      setTimeout(() => {
+        view.ringer = back === false ? "gone" : "here";
+        view.sentence = back === false ? NO_RINGER : NEXT;
+        clockChanged.port2.postMessage(null);
+      }, 50);
+      return tell();
+    case "clock_say": {
+      const minutes = /^(\d+) minutes?(?: for (.+))?$/i.exec(body.args.text);
+      const time = /\bat (\d{1,2})(?::(\d\d))?\b/i.exec(body.args.text);
+      if (minutes) return timer(Number(minutes[1]) * 60, minutes[2] ?? "");
+      if (time) return keep(alarm(freeId(), Number(time[1]), Number(time[2] ?? 0), 0, "", true, null));
+      throw new HostErr(NOT_CLEAR);
+    }
+    case "clock_set_alarm": {
+      const { id, hour, minute, days, name, on } = body.args;
+      const was = id === null ? null : inList(view.alarms, id);
+      // As the host does: a one-time alarm keeps its day while that is still to come at the new time.
+      const ahead = was?.date === "Today" ? later(hour * 60 + minute) : true;
+      const date = was?.days === 0 && days === 0 && ahead ? was.date : null;
+      return keep(alarm(id ?? freeId(), hour, minute, days, name, on, date));
+    }
+    case "clock_switch_alarm":
+      inList(view.alarms, body.args.id).on = body.args.on;
+      return tell();
+    case "clock_delete_alarm":
+      taken = inList(view.alarms, body.args.id);
+      view.alarms = view.alarms.filter((a) => a !== taken);
+      return tell();
+    case "clock_start_timer":
+      return timer(body.args.seconds, body.args.name);
+    case "clock_pause_timer":
+    case "clock_resume_timer": {
+      const t = inList(view.timers, body.args.id);
+      t.paused = body.call === "clock_pause_timer";
+      t.when = t.paused ? "Paused" : ready(t.left_ms / 1000);
+      return tell();
+    }
+    case "clock_stop_timer":
+      taken = inList(view.timers, body.args.id);
+      view.timers = view.timers.filter((t) => t !== taken);
+      return tell();
+    case "clock_put_back": {
+      if (taken?.id !== body.args.id) throw new HostErr(NOT_THERE);
+      const back = taken;
+      taken = null;
+      if ("hour" in back) keep(back);
+      else view.timers.push(back);
+      return tell();
+    }
+    case "clock_stopwatch": {
+      const w = view.stopwatch;
+      const { press } = body.args;
+      if (press === "lap") {
+        if (w.laps.length >= 99) throw new HostErr(TOO_MANY_LAPS);
+        w.laps.push(w.elapsed_ms - w.laps.reduce((sum, ms) => sum + ms, 0));
+      } else if (press === "reset") view.stopwatch = { runs: false, elapsed_ms: 0, laps: [] };
+      else w.runs = press === "start";
+      return tell();
+    }
+    case "clock_find_city": {
+      const text = body.args.text.toLowerCase();
+      return { ok: { cities: places.filter((p) => p.name.toLowerCase().startsWith(text)).slice(0, 6) } };
+    }
+    case "clock_add_city": {
+      const { id, at } = body.args;
+      if (!view.cities.some((c) => c.id === id)) {
+        if (view.cities.length >= 30) throw new HostErr(TOO_MANY_CITIES);
+        view.cities.splice(at ?? view.cities.length, 0, { id, name: inList(places, id).name, time: view.time, apart: "The same time as you" });
+      }
+      return tell();
+    }
+    case "clock_remove_city":
+      view.cities = view.cities.filter((c) => c.id !== body.args.id);
+      return tell();
+  }
+  return { ok: null };
 }
 
 /** The document or deck each tab holds, by the tab's number; another number
@@ -491,6 +729,10 @@ function answer(body: AppCall): unknown {
   }
   if (mock.fs) {
     const r = answerFs(mock.fs, body);
+    if (r) return r.ok;
+  }
+  if (mock.clock) {
+    const r = answerClock(mock.clock, body);
     if (r) return r.ok;
   }
   switch (body.call) {

@@ -17,7 +17,7 @@ use chrono::{
 };
 
 use super::keeper::{AlarmEdit, day_for};
-use super::{Alarm, Days, instant};
+use super::{Alarm, Days, MAX_GAP_MINUTES, instant};
 
 /// In characters.
 pub const MAX_SENTENCE: usize = 200;
@@ -805,7 +805,8 @@ fn be_direct(all: &mut Vec<Word>) -> bool {
 const NOT_IN_A_NAME: &str = "\
     no not don't dont doesn't won't never every each until till instead yesterday ago later once \
     twice times only just day days weekday week weeks weekly weekend month months monthly year \
-    years yearly mornings afternoons evenings nights alarm alarms timer timers am pm ish";
+    years yearly hourly biweekly fortnightly alternate alternating excluding starting mornings \
+    afternoons evenings nights alarm alarms timer timers am pm ish";
 /// A question, a change to something that is there already, or a word that belongs to the time.
 const NOT_FIRST: &str = "\
     what what's whats when where who why how which is are does did was should could can will \
@@ -819,12 +820,25 @@ const NOT_AT_THE_END: &str = "\
 /// Orders, when they stand alone, or with a word for the alarm itself.
 const ORDERS: &str = "\
     stop clear remove pause resume turn switch mute move change edit rename end kill shut reset \
-    check show list find see push postpone extend off on";
+    check show list find see push postpone extend make set off on";
 const POINTERS: &str = "it that this them all everything one";
+/// Time zones. Behind the time, a name that is one says that the time is another place's.
+const ZONES: &str = "\
+    utc gmt est edt cst cdt mst mdt pst pdt akst akdt hst bst ist cet cest eet eest wet msk jst \
+    kst hkt sgt aest aedt acst acdt awst nzst nzdt pacific eastern central mountain atlantic";
+/// What may follow a zone: "Pacific standard", "GMT+1".
+const WITH_A_ZONE: &str = "standard daylight summer winter and -";
 
 /// The words of the name in `t`, without the ones that lead to it. `None` when they aren't just a
-/// name. `named_thing`: "alarm" or "timer" stood somewhere in the sentence.
-fn name<'a>(mut t: Text<'a>, how: Beginning, block: &Block, named_thing: bool) -> Option<Text<'a>> {
+/// name. `named_thing`: "alarm" or "timer" stood somewhere in the sentence. `behind`: the name
+/// comes after the time.
+fn name<'a>(
+    mut t: Text<'a>,
+    how: Beginning,
+    block: &Block,
+    named_thing: bool,
+    behind: bool,
+) -> Option<Text<'a>> {
     let counts = |t: Text<'_>, i: usize| t.is_digits(i) || number(t, i).is_some();
     // "8 am - yoga". But "yoga 8 - 9 am" is from eight to nine.
     while t.is(0, &["-"]) && !counts(t, 1) {
@@ -867,12 +881,21 @@ fn name<'a>(mut t: Text<'a>, how: Beginning, block: &Block, named_thing: bool) -
         || order
         // "In January", "on Christmas". But a cake can be "in the oven" for ten minutes.
         || (block.length.is_none() && t.is(0, &["in", "on", "at"]))
+        // "8 am London time", "at 7 UTC", "9 am GMT+1": another place's time. ("Tea time at 4" is
+        // a name.)
+        || (behind && (t.is(end, &["time"]) || is_a_zone(t)))
         // "Rice and 5 for eggs", "yoga 7/8", "the 24th".
         || all().any(|i| {
             let joined = |j| among(t.low(j), "for at on in and or to - / st nd rd th");
             number(t, i).is_some_and(|(_, j)| joined(j))
         });
     (!refused).then_some(t)
+}
+
+/// Whether `t` names a time zone: "Pacific", "UTC", "Pacific standard", "GMT+1".
+fn is_a_zone(t: Text<'_>) -> bool {
+    let with = |i: usize| among(t.low(i), ZONES) || among(t.low(i), WITH_A_ZONE) || t.is_digits(i);
+    among(t.low(0), ZONES) && (1..t.len()).all(with)
 }
 
 /// Whether a time, a length or a day begins at `i`, also one with a typing slip.
@@ -941,6 +964,7 @@ pub fn understand<Z: TimeZone>(
         ..Block::default()
     };
     let mut rest: Option<Range<usize>> = None;
+    let mut behind = false;
     let mut i = 0;
     while i < text.len() {
         if let Some(j) = block.take(text, i) {
@@ -950,18 +974,39 @@ pub fn understand<Z: TimeZone>(
         match &mut rest {
             Some(words) if words.end == i => words.end += 1,
             Some(_) => return Err(NotClear::Unknown),
-            None => rest = Some(i..i + 1),
+            None => {
+                rest = Some(i..i + 1);
+                behind = block.time.is_some();
+            }
         }
         i += 1;
     }
-    let rest = match rest {
+    let thing_named = on_the_way.is_some();
+    let mut rest = match rest {
         Some(words) => {
-            name(Text(&all[words]), how, &block, on_the_way.is_some()).ok_or(NotClear::Unknown)?
+            let words = Text(&all[words]);
+            name(words, how, &block, thing_named, behind).ok_or(NotClear::Unknown)?
         }
         None => Text(&[]),
     };
+    // "Set an alarm to wake me up at 7", "I need to wake up at 6:30": as if it began with that.
+    let mut woken = how == Beginning::Wake;
+    if let Some(j) = rest.after_any(0, WAKE) {
+        woken = true;
+        rest = Text(&rest.0[j..]);
+        if rest.len() > 0 {
+            let how = Beginning::Wake;
+            rest = name(rest, how, &block, thing_named, behind).ok_or(NotClear::Unknown)?;
+        }
+    }
+    let what = match what {
+        // Being woken is an alarm, never a timer.
+        Some(Thing::Timer) if woken => return Err(NotClear::Unknown),
+        _ if woken => Some(Thing::Alarm),
+        what => what,
+    };
     let title = match as_typed(rest, said) {
-        none if none.is_empty() && how == Beginning::Wake => WAKE_UP.to_owned(),
+        none if none.is_empty() && woken => WAKE_UP.to_owned(),
         title => title,
     };
 
@@ -980,8 +1025,17 @@ pub fn understand<Z: TimeZone>(
         // It rings at the next full minute, never too early.
         let ahead = Some(seconds).filter(|s| *s <= MAX_AHEAD_S);
         let ahead = TimeDelta::seconds(ahead.ok_or(NotClear::Unknown)? as i64);
-        let at = now + ahead + TimeDelta::milliseconds(59_999);
-        let at = at.with_timezone(zone);
+        let due = now + ahead;
+        let mut at = (due + TimeDelta::milliseconds(59_999)).with_timezone(zone);
+        // When summer time ends the clock shows an hour twice, and an alarm rings at the first of
+        // the two: in the second one it waits for the first minute after them.
+        for _ in 0..MAX_GAP_MINUTES {
+            let rings = instant(at.date_naive(), at.hour() as u8, at.minute() as u8, zone);
+            if rings.is_none_or(|t| t >= due) {
+                break;
+            }
+            at += TimeDelta::minutes(1);
+        }
         return Ok(Asked::Alarm(AlarmEdit {
             id: None,
             hour: at.hour() as u8,
@@ -1000,7 +1054,7 @@ pub fn understand<Z: TimeZone>(
         let said = rest.0.iter().find_map(|w| Part::of(&w.low));
         said.filter(|_| at.either)
     });
-    let (minute, days, date) = place_it(at, &block, part, how == Beginning::Wake, h12, now, zone)?;
+    let (minute, days, date) = place_it(at, &block, part, woken, h12, now, zone)?;
     Ok(Asked::Alarm(AlarmEdit {
         id: None,
         hour: (minute / 60) as u8,
@@ -1373,6 +1427,16 @@ mod tests {
             ("wake me in 20 minutes", "22:08 Thu 17 Dec, Wake up"),
             ("wake me in 8 hours", "5:48 Fri 18 Dec, Wake up"),
             ("alarm in 2 hours", "23:48 Thu 17 Dec"),
+            // Further on in the sentence.
+            ("I need to wake up in 8 hours", "5:48 Fri 18 Dec, Wake up"),
+            (
+                "set an alarm to wake me in 8 hours",
+                "5:48 Fri 18 Dec, Wake up",
+            ),
+            (
+                "set an alarm to wake me up for school at 7",
+                "7:00 next, School",
+            ),
         ]);
         let half_a_minute_later = at(17, 21, 48) + TimeDelta::milliseconds(30_001);
         assert_eq!(
@@ -1408,6 +1472,10 @@ mod tests {
                 "9:00 Fri 18 Dec, Pay rent",
             ),
             ("make tea at 4 pm", "16:00 next, Make tea"),
+            ("set the table at 7 pm", "19:00 next, Set the table"),
+            // A name that ends in "time" before the time, and one with a zone's word in it.
+            ("tea time at 4 pm", "16:00 next, Tea time"),
+            ("6 am mountain hike", "6:00 next, Mountain hike"),
         ]);
     }
 
@@ -1434,6 +1502,58 @@ mod tests {
                 "8:00 next, Wake up"
             );
         }
+        // Being woken is in the morning, wherever "wake me" stands, at any time of the day.
+        let mut wrong = Vec::new();
+        for (said, wanted) in [
+            ("wake me at 7", "7:00 next, Wake up"),
+            ("Set an alarm to wake me up at 7", "7:00 next, Wake up"),
+            ("set an alarm to wake me at 7", "7:00 next, Wake up"),
+            ("I need to wake up at 6:30", "6:30 next, Wake up"),
+            ("remind me to wake up at 6:30", "6:30 next, Wake up"),
+            ("at 7 wake me up", "7:00 next, Wake up"),
+            (
+                "set an alarm to wake me up at 7 tomorrow",
+                "7:00 Fri 18 Dec, Wake up",
+            ),
+        ] {
+            for (hour, minute) in [(7, 1), (10, 0), (13, 0), (18, 59)] {
+                let got = short_at(said, true, at(17, hour, minute));
+                if got != wanted {
+                    let w = format!("{said:?} at {hour}:{minute:02}: got {got:?}, want {wanted:?}");
+                    wrong.push(w);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// When summer time ends in Berlin the clock shows 2:00 to 2:59 twice, on 25 October 2026.
+    #[test]
+    fn wake_me_in_a_while_across_the_hour_that_comes_twice() {
+        use chrono_tz::Europe::Berlin;
+        let rings = |hour: u32, minute: u32| {
+            let now = Berlin
+                .with_ymd_and_hms(2026, 10, 24, hour, minute, 0)
+                .unwrap();
+            let now = now.to_utc();
+            let Ok(Asked::Alarm(a)) = understand("wake me in 8 hours", false, now, &Berlin) else {
+                panic!("an alarm");
+            };
+            let date = a.date.expect("a date");
+            let at = instant(date, a.hour, a.minute, &Berlin).expect("a time");
+            assert!(at >= now + TimeDelta::hours(8), "never too early");
+            (
+                date.format("%-d %b").to_string(),
+                a.hour,
+                a.minute,
+                (at - now).num_minutes(),
+            )
+        };
+        // In the first of the two.
+        assert_eq!(rings(18, 30), ("25 Oct".to_owned(), 2, 30, 8 * 60));
+        // In the second: 2:30 again would be an hour early, so it is the first minute after it.
+        assert_eq!(rings(19, 30), ("25 Oct".to_owned(), 3, 0, 8 * 60 + 30));
+        assert_eq!(rings(20, 30), ("25 Oct".to_owned(), 3, 30, 8 * 60));
     }
 
     #[test]
@@ -1498,6 +1618,9 @@ mod tests {
             "is there an alarm at 7?",
             "what rings at 7",
             "8 pm?",
+            // A change to an alarm that is there.
+            "make it 8 am",
+            "set it 8 am",
             // A change to a timer that runs.
             "10 more minutes",
             "10 minutes more",
@@ -1518,6 +1641,23 @@ mod tests {
             "in january at 8",
             "on christmas at 8",
             "on the 24th at 8",
+            "alternate mondays at 7",
+            "alternating mondays at 7",
+            "biweekly monday at 7",
+            "bi-weekly monday at 7",
+            "fortnightly on monday at 7",
+            "hourly chime at 9",
+            "weekdays at 7 excluding holidays",
+            "starting monday at 7",
+            // Another place's time.
+            "8 am london time",
+            "at 7 UTC",
+            "8 am pacific",
+            "8 am Pacific standard",
+            "9 am GMT+1",
+            "at 9 utc-5",
+            // Woken by a timer.
+            "set a timer to wake me in 20 minutes",
             // Around it, not at it.
             "around 7 pm",
             "before 7 pm",

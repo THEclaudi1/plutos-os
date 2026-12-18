@@ -14,10 +14,13 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { AppGroup } from "../src/gen/AppGroup";
 import type { Call } from "../src/gen/Call";
 import type { Event } from "../src/gen/Event";
+import type { HomeChange } from "../src/gen/HomeChange";
+import type { HomeReview } from "../src/gen/HomeReview";
 import type { NotificationView } from "../src/gen/NotificationView";
 import type { PowerView } from "../src/gen/PowerView";
 import type { ResultGroup } from "../src/gen/ResultGroup";
-import { calls, clearCalls, emit, mount, type MountOptions } from "./harness";
+import { clockWith } from "./clock-view";
+import { calls, clearCalls, emit, emitApp, mount, mountApp, type MountOptions } from "./harness";
 
 // ---------------------------------------------------------------- fixtures
 
@@ -165,6 +168,39 @@ const WALLPAPER: Event = {
   },
 };
 
+const HOME_ASSISTANT: Event = {
+  event: "home_assistant",
+  data: { mode: "cloud", name: "Plutos", provider: "Aster", person: "Asha", cloud_configured: true, online: true },
+};
+const HOME_THREAD = {
+  v: 1,
+  items: [{ id: `review-${ID}`, at: 2, kind: "review", run: ID, job: CHANGE, name: "Downloads tidy-up", rev: 0 }],
+};
+/** A line of every kind: each has a badge in its own colours. */
+const KINDS: HomeChange[] = ["created", "edited", "moved", "ran", "screen", "drafted", "scheduled", "trashed"];
+const HOME_REVIEW: HomeReview = {
+  run: ID,
+  job: CHANGE,
+  label: "Downloads tidy-up",
+  state: "open",
+  lines: KINDS.map((what, n) => ({
+    id: `0000000${n}-0000-4000-8000-000000000000`,
+    what,
+    label: `file ${n}`,
+    app: "Files",
+    state: "kept",
+    summary_line: "Changed",
+    from_dir: "Downloads",
+    to_dir: "Documents",
+    size_kb: 12,
+    preview: null,
+  })),
+  damaged: false,
+  keep_until_unix: null,
+  ask: null,
+  notice: "",
+};
+
 type Fixture = {
   name: string;
   surface: string;
@@ -255,6 +291,18 @@ const FIXTURES: Fixture[] = [
     opts: { query: "?kind=toast" },
   },
   { name: "wallpaper picker", surface: "wallpaper", events: [WALLPAPER] },
+  {
+    name: "home, with changes to check",
+    surface: "home",
+    events: [HOME_ASSISTANT, { event: "home_jobs", data: { jobs: [] } }],
+    opts: {
+      replies: {
+        home_thread_load: { ok: { json: JSON.stringify(HOME_THREAD), damaged: false } },
+        review_open: { ok: HOME_REVIEW },
+      },
+    },
+    settle: (page) => expect(page.getByRole("region", { name: "Changes from Downloads tidy-up" })).toBeVisible(),
+  },
   {
     name: "what rings",
     surface: "ringing",
@@ -402,14 +450,15 @@ function moving(page: Page) {
   });
 }
 
-/** The font size of every visible piece of text, in page order. */
+/** The font size of every visible piece of text, in page order. The logo is a drawing, so its letters keep their size. */
 function textSizes(page: Page) {
   return page.evaluate(() =>
     Array.from(document.body.querySelectorAll("*"))
       .filter(
         (el) =>
           Array.from(el.childNodes).some((n) => n.nodeType === Node.TEXT_NODE && n.textContent!.trim() !== "") &&
-          el.getBoundingClientRect().width > 0,
+          el.getBoundingClientRect().width > 0 &&
+          !el.closest(".logo-word"),
       )
       .map((el) => ({
         what: `${el.tagName.toLowerCase()} "${el.textContent!.trim().slice(0, 30)}"`,
@@ -647,3 +696,50 @@ test("screen readers hear a combo box, menu buttons and the history's name", asy
   await mount(page, "history", [{ event: "history", data: HISTORY }]);
   await expect(page.getByRole("heading", { name: "Notifications" })).toBeFocused();
 });
+
+// ---------------------------------------------------------- an app's page
+
+const CLOCK = {
+  alarms: {},
+  "a new alarm": { item: "file.new_alarm" },
+  "a new timer": { item: "file.new_timer" },
+  stopwatch: { item: "view.stopwatch" },
+  "world clock": { item: "view.world" },
+  "no ringer": { view: { ringer: "gone", warn: true, sentence: "Alarms aren't working right now." } },
+  // Marked on the chosen fill, where the quiet colour is too faint.
+  "a new alarm that is off": { off: true },
+} as const;
+
+for (const [name, shown] of Object.entries(CLOCK)) {
+  // An app's page is sent no a11y event: it reads the system's settings itself.
+  test(`Clock, ${name}: axe, high contrast, no motion`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountApp(page, "clock", { clock: clockWith("view" in shown ? shown.view : {}) });
+    if ("item" in shown) await emitApp(page, { event: "menu", data: { item: shown.item } });
+    if (name === "alarms") {
+      // With one that was just added.
+      await page.getByPlaceholder("Wake me at 8 tomorrow").fill("Wake me at 8 tomorrow");
+      await page.keyboard.press("Enter");
+      await expect(page.locator(".added")).toBeVisible();
+    }
+    if ("off" in shown) {
+      await page.getByRole("button", { name: "New alarm", exact: true }).click();
+      await page.getByRole("form").getByRole("switch").click();
+      await page.getByRole("button", { name: "Save", exact: true }).click();
+      await expect(page.locator(".added.off")).toBeVisible();
+    }
+    if (name === "world clock") {
+      await page.getByRole("combobox").fill("L");
+      await expect(page.getByRole("option")).toHaveCount(4);
+    }
+    expect(await serious(page)).toEqual([]);
+    expect(await faintText(page, 4.5)).toEqual([]);
+    expect(await moving(page)).toEqual([]);
+    await page.emulateMedia({ contrast: "more" });
+    await expect(page.locator("html")).toHaveAttribute("data-hc", "");
+    expect(await serious(page)).toEqual([]);
+    expect(await faintText(page, 7)).toEqual([]);
+    await page.emulateMedia({ contrast: "no-preference" });
+    await expect(page.locator("html")).not.toHaveAttribute("data-hc");
+  });
+}

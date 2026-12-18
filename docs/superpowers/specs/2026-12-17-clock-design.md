@@ -78,6 +78,7 @@ An open alarm adds "Rings while you're signed in, even when the screen is locked
 - **While you use the computer,** a white bar at the top of the main screen, over everything, full-screen windows too. It has the shape of the bar that shows when the assistant works: the name, the time, "Snooze 10 minutes" and a blue "Stop". A timer has "Add a minute" in place of Snooze.
   - Focus, quiet hours, presenting and slideshows don't hold it back: the person set it for that moment. While presenting or in a slideshow it leaves the name out.
   - It never takes the keyboard from what is being typed. Super+P puts the keyboard in it, with Stop chosen. That key goes to the card about a new screen today; while something rings, it goes to the alarm first. A screen reader says the alarm and that key.
+  - Nothing covers it, and it covers nothing that matters: it goes below the assistant's bar and stays there when the bar goes, the question about a restart waits until it is answered, and on a small screen notifications go below it.
   - The assistant can't press it. It joins the list of protected ones (`desktop/shell-core/src/protected.rs`), which a new one isn't on by itself.
 - **On the lock screen,** the whole screen turns Plutos blue. The wallpaper's planet, low at the right, rises while the sound grows. There is the time, a large "Stop" and "Snooze 10 minutes", and never the name. A timer says "10 minute timer" where the date is. The password field is white and as wide as the buttons. It stays in its place and keeps the keyboard, and Tab goes to Stop first, every time. The ask line and "While you slept" step aside until it is answered. With Reduce motion on, the planet is simply there.
   - The canvas has a round arrow in the password field. It isn't built here: the field is the lock screen's own and not its page's, so the arrow comes with the new lock screen.
@@ -95,7 +96,7 @@ One soft chime, made by a script in the repository, so there is no licence to ch
 - **Plugged in:** while any alarm or timer is on, Plutos doesn't put itself to sleep. A shorter rule, such as "only the last 12 hours before it", breaks the promise: a computer left alone on Friday evening would be asleep long before Monday's alarm.
 - **On battery:** only while something is due within the hour. For anything later, the sentence above says to plug it in.
 
-The screen still turns off and locks as usual, and closing the lid or choosing Sleep still sleeps. If the ringing part doesn't answer, the computer sleeps as it does today.
+The screen still turns off and locks as usual, and closing the lid or choosing Sleep still sleeps. If the ringing part doesn't answer three times in a row, the computer sleeps as it does today.
 
 ### Late and missed
 
@@ -104,7 +105,7 @@ The screen still turns off and locks as usual, and closing the lid or choosing S
 | Up to 10 minutes late (the computer just woke, or someone just signed in) | It rings at once |
 | Later than that | It doesn't ring. A quiet line says "Your 7:00 alarm didn't ring. The computer was asleep or off." |
 | The clock or the time zone is set past it | It doesn't ring. The line says "Your 7:00 alarm didn't ring. The clock was moved past it." |
-| The computer starts with the wrong time, and is put right a minute later | What was said about a time that is still to come is taken back, and what was stopped stays stopped |
+| The computer starts with the wrong time, and is put right a minute later | What was said about a time that is still to come is taken back, and what was stopped stays stopped. What it called too late rings then, if by the right time it is at most 10 minutes late |
 | Nobody answers an alarm | It rings for 10 minutes, then the line says "You missed the 7:00 alarm." |
 | Nobody answers a timer | It rings for 2 minutes, then the line says "Your 10 minute timer ended at 15:20." |
 | A one-time alarm that rang or was missed | It is switched off and stays in the list |
