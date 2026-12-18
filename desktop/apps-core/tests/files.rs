@@ -293,7 +293,7 @@ fn what_is_gone_takes_its_steps_off_the_list() {
         moved("/h/a.zip", "/h/x.zip"),
         folder.clone(),
     ];
-    assert_eq!(left(&steps, "/h/x.zip"), [folder.clone()]);
+    assert_eq!(left(&steps, "/h/x.zip"), [folder]);
     assert_eq!(left(&steps, "/h/y.zip"), steps);
     assert!(left(&steps[..1], "/h/a.zip").is_empty());
 }

@@ -2579,8 +2579,6 @@ fn what_is_too_much_for_one_zip() {
     );
 }
 
-/// From here on the number of entries doesn't fit where it used to be.
-#[cfg(target_os = "linux")] // only because it is slow on a Mac
 /// The same with names that have to change in the zip, which are kept as they
 /// are on the disk too. `cargo test --release -p pikko-apps-core --test zips
 /// -- --ignored odd_names`
@@ -2618,6 +2616,8 @@ fn odd_names_in_little_memory() {
     assert_eq!(not_made(&[things.at("d")], &Plain, &mut |_| true), too_many);
 }
 
+/// From here on the number of entries doesn't fit where it used to be.
+#[cfg(target_os = "linux")] // only because it is slow on a Mac
 #[test]
 fn a_zip_of_65_535_things() {
     let things = Things::new(&[("d/", b"")]);
