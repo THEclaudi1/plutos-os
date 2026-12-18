@@ -12,7 +12,7 @@
 # is measured against the Calculator, opened the same way in the same run: what the rig and the
 # runner add is in both, and the difference is what Clock's own page and host add. That may be at
 # most OVER_MB, the room the Terminal has over an empty GTK window (t_terminal_mem.sh, ruling 1).
-# In December 2026 Clock added 9-14 MB on its page of alarms and 14-23 MB on the World clock with
+# In December 2026 Clock added 9-15 MB on its page of alarms and 14-25 MB on the World clock with
 # its search open. The 100 MB is read on real hardware. The numbers go to $RIG_OUT/clock-mem.txt.
 # rig_wait takes its command in single quotes on purpose; it is eval'd later.
 # shellcheck disable=SC2016
