@@ -95,6 +95,8 @@ test("Get more apps opens the App Store", async ({ page }) => {
 
 test("typing finds apps as you type, and says how many and what Return opens", async ({ page }) => {
   await mount(page, "appsgrid", [grid()]);
+  // Camera comes before Calculator in the grid; found, they are in the order
+  // of their names, as the board has them.
   // The pill has the focus as the grid opens: typing starts at once.
   await expect(find(page)).toBeFocused();
   await page.keyboard.type("ca");
@@ -115,11 +117,13 @@ test("typing finds apps as you type, and says how many and what Return opens", a
   // Any word of a name, any case.
   await find(page).fill("STORE");
   expect(await names(page)).toEqual(["App store"]);
+  // Names that start with it first, then names with a word that does.
   await find(page).fill("ma");
-  expect(await names(page)).toEqual(["Maps"]);
+  expect(await names(page)).toEqual(["Maps", "Bakery mail"]);
+  await expect(line).toHaveText("2 apps. Press Return to open Maps.");
   await find(page).fill("b");
-  expect(await names(page)).toEqual(["Bread timer", "Bakery mail"]);
-  await expect(line).toHaveText("2 apps. Press Return to open Bread timer.");
+  expect(await names(page)).toEqual(["Bakery mail", "Bread timer"]);
+  await expect(line).toHaveText("2 apps. Press Return to open Bakery mail.");
 
   await find(page).fill("zq");
   await expect(tiles(page)).toHaveCount(0);

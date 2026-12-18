@@ -9,8 +9,9 @@
 //   web" (only when they have apps: agentd phase 2). An empty section is not
 //   drawn at all.
 // - Typing in the pill shows only the apps whose name, or a word in it,
-//   starts with what is typed, and says how many and what Return opens: "2
-//   apps. Press Return to open Calculator." Return opens the first one.
+//   starts with what is typed (whole names first, each by name), and says
+//   how many and what Return opens: "2 apps. Press Return to open
+//   Calculator." Return opens the first one.
 // - Each app is a tile: Open (the tile itself) starts it and the grid closes.
 //   Pointing at a tile or moving the focus into it shows a small white card
 //   under its name with the pin switch ("Pin {name} to the dock"), which
@@ -42,13 +43,29 @@ function fold(s: string): string {
   return s.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase();
 }
 
-/** Whether `name` is found by `query`: the name, or one of its words, starts
- * with what was typed ("ca" finds Calculator and Camera, "st" App store). */
-export function matches(name: string, query: string): boolean {
+/** How well `name` is found by `query`: 0 when the name starts with what was
+ * typed, 1 when one of its words does ("st" finds App store), null when
+ * neither ("ca" finds Calculator and Camera, not Notes). */
+export function match(name: string, query: string): 0 | 1 | null {
   const q = fold(query.trim());
-  if (q === "") return true;
   const n = fold(name);
-  return n.startsWith(q) || n.split(/[\s\-_.]+/).some((w) => w.startsWith(q));
+  if (n.startsWith(q)) return 0;
+  return n.split(/[\s\-_.]+/).some((w) => w.startsWith(q)) ? 1 : null;
+}
+
+const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+
+/** The apps found: names that start with what was typed first, then names
+ * with a word that does, each in the order of their names (the board's
+ * "ca": Calculator, then Camera). */
+export function findApps<T extends { app: { name: string } }>(all: T[], query: string): T[] {
+  return all
+    .flatMap((f) => {
+      const m = match(f.app.name, query);
+      return m === null ? [] : [{ f, m }];
+    })
+    .sort((a, b) => a.m - b.m || byName.compare(a.f.app.name, b.f.app.name))
+    .map(({ f }) => f);
 }
 
 function message(e: unknown): string {
@@ -230,9 +247,7 @@ function AppsGrid() {
   ].filter((s) => s.apps.length > 0);
 
   const finding = query.trim() !== "";
-  const found: Found[] = finding
-    ? sections.flatMap((s) => s.apps.filter((a) => matches(a.name, query)).map((app) => ({ app, removable: s.removable })))
-    : [];
+  const found: Found[] = finding ? findApps(sections.flatMap((s) => s.apps.map((app) => ({ app, removable: s.removable }))), query) : [];
 
   const keys = (e: KeyboardEvent) => {
     const t = e.target;
