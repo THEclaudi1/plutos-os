@@ -744,8 +744,9 @@ for (const [name, shown] of Object.entries(CLOCK)) {
   });
 }
 
-// Notes, a white window (board PvNotes): a note chosen with its checklist
-// and a summary, a recovery, and the delete toast.
+// Notes and the Viewer, white windows (boards PvNotes and PvViewer): a note
+// chosen with its checklist and a summary, a recovery, the delete toast, and
+// the Viewer's page of text with find and Show more open.
 const A11Y_NOTES = [
   { id: "n-shop", body: "Shopping list\n- [ ] Milk\n- [x] Eggs\n- [ ] Bread", pinned: true, updated: 1_796_380_200 },
   { id: "n-trip", body: "Trip plan\nBook the train", pinned: false, updated: 1_796_376_600 },
@@ -791,3 +792,27 @@ for (const [name, show] of Object.entries(NOTES_APP)) {
     await expect(page.locator("html")).not.toHaveAttribute("data-hc");
   });
 }
+
+test("Viewer, a page of text with find and Show more: axe, high contrast, no motion", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const text = "Oven guide\n\nHeat the oven for 40 minutes before the first tray.\n\nLet the oven cool before you clean it.";
+  await mountApp(page, "viewer", {
+    replies: {
+      viewer_info: { name: "Oven guide.txt", encoding: "UTF-8", binary: false, size: text.length },
+      viewer_text: { text, next: 2 * 1024 * 1024, lossy: true },
+    },
+  });
+  await expect(page.getByRole("region", { name: "File text" })).toContainText("Let the oven cool");
+  await page.keyboard.press("Control+f");
+  await page.getByLabel("Find in this page").fill("oven");
+  await expect(page.getByRole("status").filter({ hasText: /^1 of 3$/ })).toBeVisible();
+  expect(await serious(page)).toEqual([]);
+  expect(await faintText(page, 4.5)).toEqual([]);
+  expect(await moving(page)).toEqual([]);
+  await page.emulateMedia({ contrast: "more" });
+  await expect(page.locator("html")).toHaveAttribute("data-hc", "");
+  expect(await serious(page)).toEqual([]);
+  expect(await faintText(page, 7)).toEqual([]);
+  await page.emulateMedia({ contrast: "no-preference" });
+  await expect(page.locator("html")).not.toHaveAttribute("data-hc");
+});
