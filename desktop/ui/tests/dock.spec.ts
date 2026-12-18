@@ -574,14 +574,15 @@ test("apps open, raise and minimise", async ({ page }) => {
   ]);
 });
 
-test("All apps opens the command bar", async ({ page }) => {
+test("All apps slides the apps in from the side", async ({ page }) => {
   await open(page);
   await clearCalls(page);
   // The last thing in the dock, after the apps.
   const all = page.getByRole("button", { name: "All apps" });
   await expect(all).toBeVisible();
   await all.click();
-  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "apps_grid" } }]);
+  // The side panel (board LaunchSide); its own All apps opens the whole grid.
+  expect(await calls(page)).toEqual([{ call: "shell_open", args: { target: "apps_side" } }]);
   // With no apps at all it is still there.
   await emit(page, { event: "dock", data: { pinned: [], running: [] } });
   await expect(all).toBeVisible();

@@ -1,6 +1,6 @@
 // The dock, on the main screen: the ask bar (with suggestion chips while it
 // is empty), the microphone, pinned apps, running apps and All apps (which
-// opens the command bar), and above it the
+// slides the apps in from the side: the Apps grid's side panel), and above it the
 // assistant's card: Working, Done (with Undo), Needs your OK (agentd's exact
 // lists, its approve label and Not now), Refused, an error (Try again), or
 // the assistant being off (Start it) or in safe mode (Check my settings).
@@ -657,10 +657,11 @@ function Dock() {
     }, START_MS);
   };
 
-  /** All apps: the Apps grid opens (and takes the keyboard). */
+  /** All apps: the apps slide in from the side (the Apps grid's side panel,
+   * whose own All apps opens the whole grid), and take the keyboard. */
   const openAppsGrid = () => {
     release();
-    call({ call: "shell_open", args: { target: "apps_grid" } }).catch((e: unknown) => say(message(e)));
+    call({ call: "shell_open", args: { target: "apps_side" } }).catch((e: unknown) => say(message(e)));
   };
 
   /** Overview: the spaces and "Go back in time" open (and take the keyboard). */
