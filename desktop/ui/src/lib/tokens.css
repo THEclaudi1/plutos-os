@@ -35,13 +35,6 @@
   --needs-you: #E5484D;
   --needs-you-on-dark: #FF8E88;
 
-  /* What rings (docs/superpowers/specs/2026-12-17-clock-design.md): the edge
-     of a white card that lies over something, and the wallpaper's planet and
-     its heart, which rise on the blue lock screen. */
-  --edge: #D9DEE8;
-  --planet: #3D6BDB;
-  --planet-heart: #5F88EA;
-
   /* Fonts. Inter carries all the interface text. Ubuntu's fonts-inter ships
      Inter 4.1 as static cuts, not the variable file, so optical sizing is
      done by hand: "Inter" (the text cut) below 20px, "Inter Display" (drawn

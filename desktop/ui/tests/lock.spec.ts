@@ -404,6 +404,10 @@ test("the planet rises for half a minute, and with Reduce motion it is simply th
   expect(await planet()).toEqual([500, 340, 1120]);
   await page.setViewportSize({ width: 1920, height: 1080 });
   expect(await planet()).toEqual([667, 393, 1493]);
+  // In the wallpaper's blues: the lock screen's own --planet and --planet-heart (lock.css).
+  const fills = () =>
+    page.locator(".planet").evaluate((s) => ["circle", "path"].map((t) => getComputedStyle(s.querySelector(t)!).fill));
+  expect(await fills()).toEqual(["rgb(61, 107, 219)", "rgb(95, 136, 234)"]);
 });
 
 test("what was missed is a quiet card on the dark screen, one at a time", async ({ page }) => {

@@ -2,6 +2,10 @@
    password field, the ask box and the status line. Nothing here moves when
    the password words come and go: every line has its room. */
 .lock {
+  /* The lock screen's own colours: the wallpaper's planet and its heart, which rise while something
+     rings. pikko-lock never turns on high contrast here, so they have no other form. */
+  --planet: #3D6BDB;
+  --planet-heart: #5F88EA;
   position: fixed;
   inset: 0;
   background: var(--ground);

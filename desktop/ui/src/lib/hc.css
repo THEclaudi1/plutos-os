@@ -16,7 +16,6 @@
   --quiet: #4A5060;
   --quiet-on-dark: #C8CED9;
   --hairline: var(--ink);
-  --edge: var(--ink);
   --tint-opacity: 1;
   --soft: var(--on-dark);
   --line: var(--on-dark);
