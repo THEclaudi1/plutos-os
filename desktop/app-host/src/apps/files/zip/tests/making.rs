@@ -298,6 +298,56 @@ fn undo_takes_nothing_else_for_the_zip() {
     assert_eq!(desk.tree("home"), ["Report.pdf", "Report.zip"]);
 }
 
+/// The zip went away without Files, and another one has its name now: Undo
+/// leaves that one alone, Ctrl+Z too.
+#[test]
+fn undo_leaves_another_zip_with_its_name_alone() {
+    const OTHER: &str = "Report.zip isn't the zip that was made, so it was left as it is.";
+    for (gone, pasted, own) in [
+        ("moved", false, true),
+        ("deleted", false, true),
+        ("moved", true, true),
+        ("deleted", false, false),
+        ("moved", false, false),
+    ] {
+        let mut desk = Desk::new();
+        desk.file("home/Report.pdf", "r");
+        desk.file("home/Other/Report.zip", "someone else's");
+        let job = desk.made(&["home/Report.pdf"]).job;
+        let zip = desk.home.join("Report.zip");
+        // A new file can get the number of one that was removed: its birth
+        // tells them apart, and that clock moves a few times a second.
+        std::thread::sleep(Duration::from_millis(20));
+        match gone {
+            "moved" => fs::rename(&zip, desk.home.join("Other/Kept.zip")).unwrap(),
+            _ => fs::remove_file(&zip).unwrap(),
+        }
+        if pasted {
+            let items = vec![desk.token(&desk.home.join("Other/Report.zip"))];
+            let mode = PasteMode::Copy;
+            desk.call::<Value>(AppCall::FilesClipboardSet { items, mode })
+                .unwrap();
+            let dest = desk.token(&desk.home);
+            let done: FilesDone = desk.call(AppCall::FilesPaste { dest }).unwrap();
+            assert_eq!(done.message, "Copied 1 item.");
+        } else {
+            fs::write(&zip, "someone else's").unwrap();
+        }
+        let undo = match own {
+            true => AppCall::FilesJobUndo { job },
+            false => AppCall::FilesUndo,
+        };
+        let case = format!("{gone}, pasted {pasted}, its own Undo {own}");
+        assert_eq!(desk.undo(undo), (OTHER.to_owned(), 0), "{case}");
+        assert_eq!(
+            fs::read_to_string(&zip).unwrap(),
+            "someone else's",
+            "{case}"
+        );
+        assert!(desk.tree("bin").is_empty(), "{case}");
+    }
+}
+
 #[test]
 fn what_is_gone_when_its_turn_comes() {
     let mut desk = Desk::new();

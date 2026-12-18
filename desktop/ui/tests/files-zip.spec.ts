@@ -664,12 +664,13 @@ test("the name opens only for someone who is still waiting for the zip", async (
   await expect(row(page, "Archive.zip")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("option", { selected: true })).toHaveCount(1);
 
-  // Something else is chosen by now.
+  // Something else is chosen by now, and stays chosen.
   await row(page, "Electricity bill.pdf").click();
   await compress(page).click();
   await row(page, "Downloads").click();
   await news(page, [], [zip(2, "Two.zip")]);
-  await expect(row(page, "Two.zip")).toHaveAttribute("aria-selected", "true");
+  await expect(row(page, "Two.zip")).toHaveAttribute("aria-selected", "false");
+  await expect(row(page, "Downloads")).toHaveAttribute("aria-selected", "true");
   await expect(newName(page)).toHaveCount(0);
 
   // Someone types in another field.
@@ -707,6 +708,39 @@ test("the name opens only for someone who is still waiting for the zip", async (
   await expect(lines(page)).toContainText("Six.zip is ready.");
   await expect(page.getByRole("option")).toHaveCount(0);
   await expect(newName(page)).toHaveCount(0);
+});
+
+test("a zip that is ready doesn't take the place of what was chosen meanwhile", async ({ page }) => {
+  await mountFiles(page);
+  await row(page, "Electricity bill.pdf").click();
+  await compress(page).click();
+  await expect.poll(() => compresses(page)).toEqual([pack(BILL)]);
+  await row(page, "Downloads").click();
+  await news(page, [], [packed]);
+  await expect(row(page, "Electricity bill.zip")).toHaveAttribute("aria-selected", "false");
+  await expect(newName(page)).toHaveCount(0);
+  // Delete is for what was chosen, not for the new zip.
+  await page.keyboard.press("Delete");
+  await expect.poll(() => calls(page, /^files_trash$/)).toEqual([{ call: "files_trash", args: { tokens: [DOWNLOADS] } }]);
+});
+
+test("one zip is of at most 1,800 things, and the page says so first", async ({ page }) => {
+  const fs = home();
+  for (let i = 1; i <= 1_797; i++) {
+    fs.items.push({ token: `c${String(i).padStart(31, "0")}`, name: `photo ${i}.jpg`, parent: HOME, is_dir: false });
+  }
+  await mountFiles(page, fs);
+  await menu(page, "edit.select_all");
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1_801);
+  await menu(page, "file.compress");
+  await expect(message(page)).toContainText("Choose at most 1,800 things, or compress the folder they are in.");
+  await settle(page);
+  expect(await compresses(page)).toEqual([]);
+  await row(page, "Electricity bill.pdf").click({ modifiers: ["ControlOrMeta"] });
+  await expect(page.getByRole("option", { selected: true })).toHaveCount(1_800);
+  await menu(page, "file.compress");
+  const sent = async () => (await compresses(page)).map((c) => (c as { args: { tokens: string[] } }).args.tokens.length);
+  await expect.poll(sent).toEqual([1_800]);
 });
 
 // ---- opened by another program ---------------------------------------------------------------

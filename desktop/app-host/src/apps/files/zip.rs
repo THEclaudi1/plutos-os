@@ -34,7 +34,7 @@ use gtk4::glib;
 use pikko_app_bridge::roots::Roots;
 use pikko_app_bridge::{ExtractReply, FilesDone, JobEnd, JobState, JobView, JobsView, ZipView};
 use pikko_apps_common::notify::banner;
-use pikko_apps_core::files::{UNDO_CAPACITY, UndoStack, UndoStep, display_name, follow};
+use pikko_apps_core::files::{FileId, UNDO_CAPACITY, UndoStack, UndoStep, display_name, follow};
 use pikko_apps_core::zips::{self, Disk, LocalTime, PART, Plan, Progress, ZipError};
 use rustix::fs::{
     AtFlags, CWD, FileType, Mode, OFlags, RenameFlags, ResolveFlags, StatVfs, fstat, openat,
@@ -425,7 +425,7 @@ pub struct Jobs {
     ended: RefCell<Vec<Ended>>,
     /// What each job made and where that is now, the newest first: a
     /// message's Undo takes back its own job.
-    made: RefCell<VecDeque<(u32, PathBuf)>>,
+    made: RefCell<VecDeque<Made>>,
     /// Each window's look at a zip. True ends it.
     looks: RefCell<HashMap<u32, Arc<AtomicBool>>>,
     /// Tells a window's page that its jobs changed. The page then asks.
@@ -435,6 +435,15 @@ pub struct Jobs {
     /// Tests hold the worker thread here.
     #[cfg(test)]
     gate: Arc<Mutex<()>>,
+}
+
+/// What a job made, and where it is now.
+struct Made {
+    job: u32,
+    at: PathBuf,
+    /// Which it is, under any name: Undo takes nothing else for it.
+    id: FileId,
+    folder: bool,
 }
 
 /// Keeps the app running, also when its last window closes.
@@ -603,10 +612,10 @@ impl Jobs {
 
     fn end(&self, job: Job, outcome: Result<Done, String>) {
         let (message, made) = match outcome {
-            Ok(Done { made, left_out }) => {
+            Ok(Done { made, id, left_out }) => {
                 let name = made.file_name().map(display_name).unwrap_or_default();
                 let left_out = left_out.map(|l| format!(" {l}")).unwrap_or_default();
-                (format!("{name} is ready.{left_out}"), Some(made))
+                (format!("{name} is ready.{left_out}"), Some((made, id)))
             }
             Err(words) => (words, None),
         };
@@ -616,23 +625,31 @@ impl Jobs {
                 None => format!("{}: {message}", job.task.name),
             });
         }
-        if let Some(made) = &made {
-            let step = UndoStep::TrashCopies {
-                paths: vec![made.clone()],
+        if let Some((at, id)) = &made {
+            let folder = matches!(job.task.work, Work::Extract(_));
+            let step = UndoStep::TrashMade {
+                path: at.clone(),
+                id: *id,
+                folder,
             };
             // Its name was free, so what an earlier job made there is gone: that
-            // job's Undo would take this one for it.
+            // job's Undo has nothing left to take back.
             self.taken_back(&step);
             self.undo.borrow_mut().push(step);
             let mut all = self.made.borrow_mut();
-            all.push_front((job.id, made.clone()));
+            all.push_front(Made {
+                job: job.id,
+                at: at.clone(),
+                id: *id,
+                folder,
+            });
             all.truncate(UNDO_CAPACITY);
         }
         self.ended.borrow_mut().push(Ended {
             win_id: job.win_id,
             job: job.id,
             message,
-            made,
+            made: made.map(|(at, _)| at),
             rename: matches!(job.task.work, Work::Compress(_)),
         });
         (self.tell)(&job.window);
@@ -686,9 +703,9 @@ impl Jobs {
     pub fn moved(&self, from: &Path, to: &Path) {
         let mut made = self.made.borrow_mut();
         // The name was free: what a job made there before is gone.
-        made.retain(|(_, at)| !at.starts_with(to));
+        made.retain(|m| !m.at.starts_with(to));
         let mut ended = self.ended.borrow_mut();
-        let of_jobs = made.iter_mut().map(|(_, at)| at);
+        let of_jobs = made.iter_mut().map(|m| &mut m.at);
         for at in of_jobs.chain(ended.iter_mut().filter_map(|e| e.made.as_mut())) {
             if let Some(now) = follow(at, from, to) {
                 *at = now;
@@ -699,8 +716,11 @@ impl Jobs {
     /// `step` was taken back, or is about something that is gone: no message
     /// takes it back again.
     pub fn taken_back(&self, step: &UndoStep) {
-        if let UndoStep::TrashCopies { paths } = step {
-            self.made.borrow_mut().retain(|(_, at)| !paths.contains(at));
+        let mut made = self.made.borrow_mut();
+        match step {
+            UndoStep::TrashCopies { paths } => made.retain(|m| !paths.contains(&m.at)),
+            UndoStep::TrashMade { path, .. } => made.retain(|m| m.at != *path),
+            _ => {}
         }
     }
 
@@ -709,7 +729,7 @@ impl Jobs {
     pub fn drive_gone(&self, drive: &Path) {
         self.undo.borrow_mut().drive_gone(drive);
         let mut made = self.made.borrow_mut();
-        made.retain(|(_, at)| !at.starts_with(drive));
+        made.retain(|m| !m.at.starts_with(drive));
     }
 }
 
@@ -717,13 +737,21 @@ impl Jobs {
 pub async fn undo(files: &Files, ctx: &AppCtx, id: u32) -> Result<FilesDone, String> {
     let made = {
         let mut made = files.jobs.made.borrow_mut();
-        let at = made.iter().position(|(job, _)| *job == id);
-        at.and_then(|at| made.remove(at)).map(|(_, made)| made)
+        let at = made.iter().position(|m| m.job == id);
+        at.and_then(|at| made.remove(at))
     };
     let step = made.map(|made| {
         // Its new name is gone with it, so Ctrl+Z has no use for that step.
-        files.undo.borrow_mut().forget(&made);
-        UndoStep::TrashCopies { paths: vec![made] }
+        // Something else that has its name now keeps the steps about it.
+        let other = fs::symlink_metadata(&made.at).is_ok_and(|now| FileId::of(&now) != made.id);
+        if !other {
+            files.undo.borrow_mut().forget(&made.at);
+        }
+        UndoStep::TrashMade {
+            path: made.at,
+            id: made.id,
+            folder: made.folder,
+        }
     });
     ops::undo_step(files, ctx, step).await
 }
@@ -754,6 +782,7 @@ async fn pulled_out(hub: &Hub, task: &Task) -> bool {
 
 struct Done {
     made: PathBuf,
+    id: FileId,
     left_out: Option<String>,
 }
 
@@ -829,17 +858,17 @@ fn work(task: &Task, far: &Far, parts: &Parts) -> Result<Done, ZipError> {
         Err(e) if !task.own_disk && of_a_disk(e) => {}
         _ => parts.forget(&part),
     }
-    done.map(|made| Done { made, left_out })
+    done.map(|(made, id)| Done { made, id, left_out })
 }
 
-/// Gives what is whole its name.
+/// Gives what is whole its name. Where it is, and which it is.
 fn name_it(
     task: &Task,
     name: &str,
     part: &Path,
     disk: &Place,
     go_on: &dyn Fn() -> bool,
-) -> Result<PathBuf, ZipError> {
+) -> Result<(PathBuf, FileId), ZipError> {
     if task.own_disk {
         // Or a power cut could leave a folder that looks whole and is full of
         // empty files. (A stick is written out when it is ejected.)
@@ -855,7 +884,12 @@ fn name_it(
     // Ubuntu runs programs from a folder called bin in the home folder, and
     // programs from its store keep what they know in one called snap.
     let taken = |name: &str| task.home && matches!(name, "bin" | "snap");
-    zips::finish(part, name, folder, disk, &taken).map_err(ZipError::Io)
+    let id = disk.id_of(part).map_err(ZipError::Io)?;
+    let at = zips::finish(part, name, folder, disk, &taken, go_on).map_err(|e| match go_on() {
+        true => ZipError::Io(e),
+        false => ZipError::Stopped,
+    })?;
+    Ok((at, id))
 }
 
 /// What `slow` gives, or `Stopped` as soon as `go_on` says no: a slow disk can
@@ -937,6 +971,14 @@ impl Place {
         } else {
             Err(io::ErrorKind::NotFound.into())
         }
+    }
+
+    /// Which file or folder `at` is: a new name keeps that.
+    fn id_of(&self, at: &Path) -> io::Result<FileId> {
+        let (folder, name) = self.around(at)?;
+        let how = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let it = File::from(openat(&folder, name, how, Mode::empty())?);
+        Ok(FileId::of(&it.metadata()?))
     }
 
     /// The folder that `at` is in, and the name `at` has there.
@@ -1039,7 +1081,8 @@ impl Disk for Place {
 /// not to replace what is there, as in network folders and on some drives.
 fn take_name(from: &OwnedFd, old: &OsStr, to: &OwnedFd, new: &OsStr) -> io::Result<()> {
     let stat = |folder: &OwnedFd, name: &OsStr| statat(folder, name, AtFlags::SYMLINK_NOFOLLOW);
-    if FileType::from_raw_mode(stat(from, old)?.st_mode) == FileType::Directory {
+    let part = stat(from, old)?;
+    if FileType::from_raw_mode(part.st_mode) == FileType::Directory {
         // A folder takes the place of nothing but an empty one.
         return match stat(to, new) {
             Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
@@ -1047,13 +1090,29 @@ fn take_name(from: &OwnedFd, old: &OsStr, to: &OwnedFd, new: &OsStr) -> io::Resu
         };
     }
     // A file takes the place of any other. So the name gets an empty file
-    // first, which never replaces anything, and that one is replaced.
-    drop(new_file(to, new, 0o600)?);
-    let done = renameat(from, old, to, new);
-    if done.is_err() {
-        let _ = unlinkat(to, new, AtFlags::empty());
+    // first, which never replaces anything, and that one is replaced. (Another
+    // program can still put a file of its own there in between: only a disk
+    // that can be told not to replace anything keeps that one.)
+    let empty = fstat(new_file(to, new, 0o600)?)?;
+    let Err(e) = renameat(from, old, to, new) else {
+        return Ok(());
+    };
+    let same =
+        |a: &rustix::fs::Stat, b: &rustix::fs::Stat| (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino);
+    match stat(to, new) {
+        // On a network folder the answer can be lost after the name was given.
+        Ok(now) if same(&now, &part) => return Ok(()),
+        // Only the empty file goes again, never what is in its place now.
+        Ok(now) if same(&now, &empty) && now.st_size == 0 => {
+            let _ = unlinkat(to, new, AtFlags::empty());
+        }
+        _ => {}
     }
-    Ok(done?)
+    Err(match e {
+        // A disk that won't replace even an empty file can't give it its name.
+        Errno::EXIST => io::ErrorKind::Unsupported.into(),
+        e => e.into(),
+    })
 }
 
 // ------------------------------------------------------ what isn't whole yet

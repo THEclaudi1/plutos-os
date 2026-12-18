@@ -288,6 +288,10 @@ fn one_case(name: &str) -> String {
     name.to_lowercase().to_uppercase()
 }
 
+/// More tries than a folder of one zip can have names: a disk that says
+/// every name is taken can't keep [`Names::find`] going for ever.
+const MOST_TRIES: usize = MAX_ENTRIES + 2;
+
 /// Names that are taken get a number. One counter for each folder and name,
 /// so a zip with the same name 100,000 times is no slower than another.
 #[derive(Default)]
@@ -300,7 +304,7 @@ impl Names {
     /// `make`s something called `wanted` in folder `place`, or the first of
     /// `wanted (2)`, `wanted (3)`… that is free; `make` says which are
     /// taken. A name the disk refuses is made plainer once. Also gives the
-    /// name it got.
+    /// name it got. After [`MOST_TRIES`] names that are taken it gives up.
     fn find<T>(
         &mut self,
         place: u32,
@@ -313,6 +317,7 @@ impl Names {
         let mut name = wanted.to_owned();
         let mut most = NAME_BYTES;
         let mut number = None;
+        let mut tries = 0;
         loop {
             // `photo.jpg`, `photo (2).jpg` -> `photo`, `.jpg` and 2.
             let (stem, ending) = match split_ext(&name) {
@@ -336,6 +341,10 @@ impl Names {
                     return Ok((made, this));
                 }
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                    tries += 1;
+                    if tries == MOST_TRIES {
+                        return Err(e);
+                    }
                     number = Some(match number {
                         Some(n) => after(n),
                         None => self.next.get(&key).copied().unwrap_or(2).max(after(first)),
@@ -1255,15 +1264,21 @@ pub fn extract<R: Read + Seek>(
 
 /// Gives what is whole in `part`, a folder or a file, its name, or that name
 /// with a number when it is taken or `taken` says so. Where it is now.
+/// `go_on` is asked before every name it tries; false stops it
+/// (`Interrupted`).
 pub fn finish(
     part: &Path,
     name: &str,
     folder: bool,
     disk: &dyn Disk,
     taken: &dyn Fn(&str) -> bool,
+    go_on: &dyn Fn() -> bool,
 ) -> io::Result<PathBuf> {
     let beside = part.parent().ok_or(io::ErrorKind::NotFound)?;
     let (to, _) = Names::default().find(NONE, name, folder, &mut |name| {
+        if !go_on() {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if taken(name) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
@@ -1314,7 +1329,13 @@ impl Watch<'_> {
         if now.bytes - seen.bytes < ROOM_BYTES && now.files - seen.files < ROOM_FILES {
             return Ok(());
         }
-        self.room_seen = now;
+        self.room()
+    }
+
+    /// Fails when what is still to be written, with what has to stay free
+    /// besides, is more than is free.
+    fn room(&mut self) -> Result<(), ZipError> {
+        self.room_seen = self.done;
         let least = self.rest.saturating_add(self.keep);
         match self.disk.free(self.part) {
             Some(free) if free < least => Err(ZipError::Io(io::ErrorKind::StorageFull.into())),

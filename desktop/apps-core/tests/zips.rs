@@ -694,7 +694,7 @@ fn take_from(
     let plan = look(zip, stem, &|| true)?;
     let part = place.dest.join(part_name(plan.folder_name(), "1f2e"));
     extract(zip, &plan, &part, false, disk, tick)?;
-    finish(&part, plan.folder_name(), true, disk, &|_| false).map_err(ZipError::Io)
+    finish(&part, plan.folder_name(), true, disk, &|_| false, &|| true).map_err(ZipError::Io)
 }
 
 fn take_on(zip: &Maker, place: &Place, disk: &dyn Disk) -> Result<PathBuf, ZipError> {
@@ -849,7 +849,7 @@ fn finish_gives_the_first_free_name() {
     let part = place.dest.join(".x.pikko-part");
     let finish = |name: &str, taken: &dyn Fn(&str) -> bool| {
         fs::create_dir(&part).unwrap();
-        let to = finish(&part, name, true, &Plain, taken).unwrap();
+        let to = finish(&part, name, true, &Plain, taken, &|| true).unwrap();
         assert!(!part.exists());
         to.file_name().unwrap().to_str().unwrap().to_owned()
     };
@@ -858,6 +858,47 @@ fn finish_gives_the_first_free_name() {
     // A folder has no ending to keep.
     assert_eq!(finish("v1.2", &|_| false), "v1.2 (2)");
     assert_eq!(finish("v1.2 (2)", &|_| false), "v1.2 (3)");
+}
+
+/// A disk that says every name is taken.
+struct AllTaken(Cell<u32>);
+
+impl Disk for AllTaken {
+    fn free(&self, _: &Path) -> Option<u64> {
+        None
+    }
+    fn rename(&self, _: &Path, _: &Path) -> io::Result<()> {
+        self.0.set(self.0.get() + 1);
+        Err(io::ErrorKind::AlreadyExists.into())
+    }
+    fn local_time(&self, _: LocalTime) -> Option<i64> {
+        None
+    }
+    fn clock(&self, _: i64) -> Option<LocalTime> {
+        None
+    }
+}
+
+#[test]
+fn finish_gives_up_and_hears_cancel() {
+    let place = Place::new();
+    let part = place.dest.join(".x.pikko-part");
+    fs::write(&part, "zip").unwrap();
+    let disk = AllTaken(Cell::new(0));
+    let e = finish(&part, "Report.zip", false, &disk, &|_| false, &|| true).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+    let tries = disk.0.get();
+    assert!((100_000..=100_002).contains(&tries), "{tries}");
+    // Cancel is heard between one name and the next.
+    let asked = Cell::new(0);
+    let go_on = || {
+        asked.set(asked.get() + 1);
+        asked.get() < 3
+    };
+    let e = finish(&part, "Report.zip", false, &disk, &|_| false, &go_on).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(disk.0.get(), tries + 2);
+    assert!(part.exists());
 }
 
 #[test]
@@ -1727,7 +1768,7 @@ fn make(
     let name = zip_name(items, items[0].is_dir());
     let part = place.dest.join(part_name(&name, "1f2e"));
     compress(load, from, &part, false, disk, tick)?;
-    finish(&part, &name, false, disk, &|_| false).map_err(ZipError::Io)
+    finish(&part, &name, false, disk, &|_| false, &|| true).map_err(ZipError::Io)
 }
 
 fn made(items: &[PathBuf], place: &Place) -> PathBuf {
@@ -2020,6 +2061,51 @@ fn names_that_are_no_text() {
     assert_eq!(zip_name(&[old(b"caf\xe9.txt")], false), "caf_.zip");
 }
 
+/// Also the marks that only say which way to read: they turn `exe.pdf`
+/// around as well.
+#[test]
+fn marks_that_turn_text_around_go() {
+    for c in ['\u{200e}', '\u{200f}', '\u{61c}', '\u{202e}', '\u{2067}'] {
+        let name = format!("Report{c}.pdf");
+        assert_eq!(
+            zip_name(&[PathBuf::from(name)], false),
+            "Report_.zip",
+            "{c:?}"
+        );
+    }
+    let things = Things::new(&[("d/a\u{200f}b.txt", b"1")]);
+    assert_eq!(inside(&[things.at("d")]), texts([("a_b.txt", Some("1"))]));
+}
+
+/// A file that is gone as soon as it was listed.
+struct Gone(&'static str);
+
+impl Origin for Gone {
+    fn facts(&self, at: &Path) -> io::Result<Metadata> {
+        if at.ends_with(self.0) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Plain.facts(at)
+    }
+    fn list(&self, at: &Path, each: &mut dyn FnMut(OsString, Metadata) -> bool) -> io::Result<()> {
+        Plain.list(at, each)
+    }
+    fn open(&self, at: &Path) -> io::Result<File> {
+        Plain.open(at)
+    }
+}
+
+/// `a_b.txt` went away after the list was read, so `a\b.txt` could have
+/// its name: a zip has every name once.
+#[test]
+fn a_name_is_in_a_zip_once() {
+    let things = Things::new(&[("d/a_b.txt", b"1"), ("d/a\\b.txt", b"2")]);
+    assert_eq!(
+        not_made(&[things.at("d")], &Gone("a_b.txt"), &mut |_| true),
+        "d changed while Plutos was reading it, so no zip was made."
+    );
+}
+
 /// One file or folder that the person may not read.
 struct Shut(&'static str);
 
@@ -2148,6 +2234,14 @@ fn a_file_that_grows_meanwhile() {
         date(&a, 1_500_000_001);
     };
     assert_eq!(once(&other).err().as_deref(), changed);
+    // And with its date set back: the time of the change can't be. (The
+    // clock of a file moves on a few times a second.)
+    let back_dated = || {
+        std::thread::sleep(Duration::from_millis(20));
+        fs::write(&a, vec![8u8; 400_000]).unwrap();
+        date(&a, 1_500_000_000);
+    };
+    assert_eq!(once(&back_dated).err().as_deref(), changed);
     // One whose turn has not come is taken as it is then.
     let got = once(&|| add(&b)).unwrap();
     assert_eq!(got["b.txt"].as_deref(), Some(&b"b and more"[..]));
@@ -2272,6 +2366,23 @@ fn room_is_checked_while_compressing() {
     assert_eq!(compress_on(&short, 200_000_000, true).0, Ok(()));
 }
 
+/// The list at the end of a zip can be long too: there has to be room for it
+/// before it is written.
+#[test]
+fn room_is_checked_for_the_list() {
+    let things = Things::new(&[("d/", b"")]);
+    for i in 0..200 {
+        File::create(things.at("d").join(format!("{i:0>200}"))).unwrap();
+    }
+    let d = [things.at("d")];
+    let (place, disk) = (Place::new(), Free(10_000));
+    let e = make(&d, &Plain, &place, &disk, &mut |_| true);
+    assert_eq!(kind(e.unwrap_err()), io::ErrorKind::StorageFull);
+    assert!(place.is_empty());
+    let (place, disk) = (Place::new(), Free(200_000));
+    assert!(make(&d, &Plain, &place, &disk, &mut |_| true).is_ok());
+}
+
 /// A disk with this much free, whatever is written to it.
 struct Free(u64);
 
@@ -2379,6 +2490,52 @@ fn dates_in_a_new_zip() {
     }
 }
 
+/// Nobody may read or change a zip who may not read or change all that is in
+/// it.
+#[test]
+fn a_zip_is_as_private_as_what_is_in_it() {
+    let things = Things::new(&[("d/a.txt", b"a"), ("d/b.txt", b"b")]);
+    let set = |name: &str, mode| {
+        fs::set_permissions(things.at(name), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let place = Place::new();
+    let mask = mask(&place);
+    let mode_of = |zip: &Path| fs::metadata(zip).unwrap().permissions().mode() & 0o777;
+    set("d/b.txt", 0o666);
+    for (a, d, want) in [
+        (0o666, 0o777, 0o666),
+        (0o644, 0o755, 0o644),
+        (0o640, 0o755, 0o640),
+        (0o600, 0o755, 0o600),
+        // A folder the others can't look into or open.
+        (0o644, 0o700, 0o600),
+        (0o644, 0o711, 0o600),
+        (0o644, 0o751, 0o640),
+    ] {
+        set("d/a.txt", a);
+        set("d", d);
+        let zip = made(&[things.at("d")], &place);
+        assert_eq!(mode_of(&zip), want & !mask, "{a:o} in {d:o}");
+        fs::remove_file(zip).unwrap();
+    }
+    // One file alone.
+    set("d", 0o755);
+    set("d/a.txt", 0o600);
+    let zip = made(&[things.at("d/a.txt")], &place);
+    assert_eq!(mode_of(&zip), 0o600 & !mask);
+    fs::remove_file(zip).unwrap();
+    // Made more private while it is read.
+    set("d/a.txt", 0o644);
+    let once = Cell::new(false);
+    let zip = make(&[things.at("d")], &Plain, &place, &Plain, &mut |_| {
+        if !once.replace(true) {
+            set("d/a.txt", 0o600);
+        }
+        true
+    });
+    assert_eq!(mode_of(&zip.unwrap()), 0o600 & !mask);
+}
+
 #[test]
 fn a_program_goes_in_without_extra_rights() {
     let things = Things::new(&[("run", b"#!"), ("d/", b"")]);
@@ -2424,6 +2581,43 @@ fn what_is_too_much_for_one_zip() {
 
 /// From here on the number of entries doesn't fit where it used to be.
 #[cfg(target_os = "linux")] // only because it is slow on a Mac
+/// The same with names that have to change in the zip, which are kept as they
+/// are on the disk too. `cargo test --release -p pikko-apps-core --test zips
+/// -- --ignored odd_names`
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "measures the whole program"]
+fn odd_names_in_little_memory() {
+    let things = Things::new(&[("long/", b""), ("d/", b"")]);
+    let file = |folder: &str, name: String| File::create(things.at(folder).join(name)).unwrap();
+    for i in 1..100_000 {
+        // A `\` is between folders to Windows.
+        file("d", format!("{i:0>99}\\"));
+        file("long", format!("{i:0>254}\\"));
+    }
+    let before = most_memory();
+    let place = Place::new();
+    let zip = made(&[things.at("d")], &place);
+    let used = most_memory();
+    println!("100,000 names that change in: {used} MB of memory ({before} MB before)");
+    assert!(used < 50, "{used} MB");
+    let files = look(&mut File::open(zip).unwrap(), "x", &|| true)
+        .unwrap()
+        .files();
+    assert_eq!(files, 99_999);
+    let too_many = "There are too many files for one zip, so no zip was made.";
+    // Of the longest, it stops before the memory is used up.
+    assert_eq!(
+        not_made(&[things.at("long")], &Plain, &mut |_| true),
+        too_many
+    );
+    let used = most_memory();
+    println!("and as many of the longest as fit: {used} MB");
+    assert!(used < 50, "{used} MB");
+    file("d", format!("{:0>99}\\", 0));
+    assert_eq!(not_made(&[things.at("d")], &Plain, &mut |_| true), too_many);
+}
+
 #[test]
 fn a_zip_of_65_535_things() {
     let things = Things::new(&[("d/", b"")]);

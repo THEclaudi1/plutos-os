@@ -4,8 +4,9 @@
 use std::cmp::Ordering;
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Kind {
@@ -184,7 +185,17 @@ pub fn sort_by_meta<T>(v: &mut [T], s: SortSpec, meta: impl Fn(&T) -> &EntryMeta
 }
 
 pub(crate) fn is_hostile(c: char) -> bool {
-    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{0}'..='\u{1F}' | '\u{7F}'..='\u{9F}')
+    matches!(
+        c,
+        // What turns text around, or marks one way to read it.
+        '\u{202A}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{200E}'
+            | '\u{200F}'
+            | '\u{061C}'
+            | '\u{0}'..='\u{1F}'
+            | '\u{7F}'..='\u{9F}'
+    )
 }
 
 /// A name safe to show as text: bidi and control characters and invalid bytes become U+FFFD.
@@ -365,6 +376,26 @@ pub const SMART_BUDGET: ScanBudget = ScanBudget {
     max_time: Duration::from_millis(800),
 };
 
+/// Which file or folder something is on its disk, whatever it is called now:
+/// the disk's number for it, and when it was made where the disk keeps that
+/// (a number can be given to another file once this one is deleted).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileId {
+    pub dev: u64,
+    pub ino: u64,
+    pub born: Option<SystemTime>,
+}
+
+impl FileId {
+    pub fn of(m: &std::fs::Metadata) -> FileId {
+        FileId {
+            dev: m.dev(),
+            ino: m.ino(),
+            born: m.created().ok(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoStep {
     MoveBack {
@@ -376,6 +407,13 @@ pub enum UndoStep {
     },
     TrashCopies {
         paths: Vec<PathBuf>,
+    },
+    /// What a job made, a zip or the folder that came out of one, goes to the
+    /// Bin: only that one, never something else that has its name now.
+    TrashMade {
+        path: PathBuf,
+        id: FileId,
+        folder: bool,
     },
     RemoveEmptyFolder {
         path: PathBuf,
@@ -395,7 +433,7 @@ impl UndoStep {
         let gone = match self {
             UndoStep::MoveBack { from, to } => on_it(from) || on_it(to),
             UndoStep::TrashCopies { paths } => paths.iter().any(on_it),
-            UndoStep::RemoveEmptyFolder { path } => on_it(path),
+            UndoStep::TrashMade { path, .. } | UndoStep::RemoveEmptyFolder { path } => on_it(path),
             UndoStep::Batch(steps) => {
                 steps.iter_mut().for_each(|step| step.drive_gone(drive));
                 false
@@ -431,6 +469,13 @@ impl UndoStep {
                     *at = None;
                 }
                 !paths.is_empty()
+            }
+            UndoStep::TrashMade { path, .. } => {
+                let itself = path == now;
+                if itself {
+                    *at = None;
+                }
+                !itself
             }
             UndoStep::Batch(steps) => {
                 // The last of them was done last.

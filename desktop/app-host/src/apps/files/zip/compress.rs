@@ -31,6 +31,10 @@ pub(super) fn words(e: &ZipError) -> String {
             io::ErrorKind::NotFound => {
                 "The folder isn't there any more, so no zip was made.".to_owned()
             }
+            // It won't replace even the empty file that holds the name.
+            io::ErrorKind::Unsupported => {
+                "That disk can't give the zip its name, so no zip was made.".to_owned()
+            }
             _ => io_words(e),
         },
         e => e.making_words().unwrap_or_default(),

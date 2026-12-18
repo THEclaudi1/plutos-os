@@ -53,7 +53,7 @@ Only real zip files work this way. Word files and e-books are zips inside too, a
 
 **While it runs,** one line at the bottom, where messages already show: "Extracting Goa trip.zip", a thin line for how far it is, "42 of 120 files" and Cancel. A second job waits its turn and says so. If the window is closed, the job finishes and a notification says "Goa trip is ready."
 
-**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it, and never a folder that another job made under the same name. Closing Files ends Undo, as it does today. Taking a drive out ends it for what was done on that drive.
+**After,** the same line says "Goa trip is ready." with Open and Undo. The new folder is chosen, if you are still looking at the same place. Undo moves the new folder to the Bin with whatever was put in it since. Undo after Compress moves the new zip to the Bin. The Undo in a message takes back its own job, even if something else was done after it, and never a folder that another job made under the same name. Undo, and Ctrl+Z too, takes only the zip or folder that was made: if that went away and something else has its name now, it says "Report.zip isn't the zip that was made, so it was left as it is." Closing Files ends Undo, as it does today. Taking a drive out ends it for what was done on that drive.
 
 ## Zips that want to do harm
 
@@ -88,7 +88,7 @@ Only the list is read when a zip is selected or opened. Nothing inside is unpack
 - Work is written to a `.pikko-part` folder or file beside the result and renamed when whole, never over something that is there. Cancel or a full disk removes it.
 - A crash, a power cut or a pulled stick can leave one behind. Files keeps a short list of its running jobs on the computer, and removes what they left the next time it starts with that disk present. It removes only what is on that list.
 - Dates are kept. Names are written as UTF-8.
-- **Compress** leaves out links and says so, and includes hidden files. It reads from a folder it holds open and through no link, also when another program puts one there meanwhile: nothing private from elsewhere gets into a zip that is sent to someone. If one file can't be read, or changes while it is read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none.
+- **Compress** leaves out links and says so, and includes hidden files. It reads from a folder it holds open and through no link, also when another program puts one there meanwhile: nothing private from elsewhere gets into a zip that is sent to someone. If one file can't be read, or changes while it is read, it stops, says which one, and leaves no zip: a zip with something silently missing is worse than none. Nobody may read the zip who may not read all that is in it. One zip is of at most 1,800 chosen things (a folder is one), as many as one message from the page holds, and the page says so before it asks.
 - Zips over 4 GB work in both directions. Windows packs very large files in a variant called Deflate64; reading it takes one more small library (MIT licence).
 - A job uses under 50 MB of memory whatever the zip's size, because data is streamed.
 

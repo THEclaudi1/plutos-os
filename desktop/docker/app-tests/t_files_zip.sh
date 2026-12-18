@@ -396,7 +396,8 @@ rm -r "$DOWN/Long" "$DOWN/Long.zip"
 
 # ------------------------------------------ the same two while a zip is made
 mkdir "$DOWN/Long"
-truncate -s 1G "$DOWN/Long/film" # a file that takes no room itself
+# Random bytes don't get smaller, so the zip is as big as the film.
+head -c 1G /dev/urandom >"$DOWN/Long/film"
 app_start files
 idle="$(rig_mem "$APP_PID")"
 rig_assert_eq "$(kind "$(compress Long)")" started "Compress"
@@ -430,6 +431,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     assert z.getinfo("Long/film").file_size == 1024**3
 PY
+rig_assert_eq "$(($(stat -c %s "$DOWN/Long.zip") > 1024 ** 3))" 1 "a zip of over a gigabyte"
 
 # ------------------------------------------------------------ killed halfway
 # The person's own, whatever they are called.

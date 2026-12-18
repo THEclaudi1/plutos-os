@@ -19,7 +19,9 @@ use gtk4::gio::{self, prelude::*};
 use gtk4::glib;
 use pikko_app_bridge::token::TokenTable;
 use pikko_app_bridge::{Entry, FilesDone, OpenReply, OpenWithApp, PasteMode};
-use pikko_apps_core::files::{Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name};
+use pikko_apps_core::files::{
+    FileId, Kind, UndoStep, display_name, kind_of, unique_name, valid_new_name,
+};
 
 use super::trash::{RestoreError, TrashError};
 use super::zip::ZIP;
@@ -800,6 +802,24 @@ async fn undo_one(files: &Files, ctx: &AppCtx, step: UndoStep) -> Result<(), Str
                 }
             }
             Ok(())
+        }
+        UndoStep::TrashMade { path, id, folder } => {
+            let name = path.file_name().map(display_name).unwrap_or_default();
+            let gone = || format!("{name} is already gone.");
+            let at = check(&ctx.roots, &path, Via::Link)
+                .map_err(|e| if e == NOT_THERE { gone() } else { e })?;
+            // Something else can have its name by now. That one stays.
+            let now = std::fs::symlink_metadata(&at).map_err(|_| gone())?;
+            if FileId::of(&now) != id {
+                let what = if folder { "folder" } else { "zip" };
+                return Err(format!(
+                    "{name} isn't the {what} that was made, so it was left as it is."
+                ));
+            }
+            match files.trash.trash(&[at]).await.pop() {
+                Some(Ok(_)) => Ok(()),
+                _ => Err(format!("Plutos couldn't move {name} to the Bin.")),
+            }
         }
         UndoStep::RemoveEmptyFolder { path } => {
             let path = check(&ctx.roots, &path, Via::Link)

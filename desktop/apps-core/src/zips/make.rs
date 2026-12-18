@@ -9,9 +9,11 @@
 
 use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::Metadata;
+use std::fs::{Metadata, Permissions};
 use std::io::BufWriter;
-use std::os::unix::fs::MetadataExt;
+use std::ops::Range;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
@@ -31,6 +33,10 @@ const MADE_BY: u16 = 3 << 8 | 45;
 const HEAD_SIGN: [u8; 4] = *b"PK\x03\x04";
 /// A path longer than this is said without its folders.
 const MAX_SAID: usize = 80;
+/// The names kept while a zip is made: as they are in it and, where that
+/// differs, as they are on the disk. With the most files there can be, this
+/// keeps a job under its 50 MB.
+const MAX_NAME_BYTES: usize = 32_000_000;
 
 /// Where the files of a new zip come from. Another program can put a link in
 /// the place of a folder or a file at any moment, so the one Files gives
@@ -96,15 +102,80 @@ pub fn zip_name(items: &[PathBuf], folder: bool) -> String {
 #[derive(Debug, Default)]
 pub struct Load {
     tree: Tree,
-    /// What something is called on the disk when that isn't its name in the
-    /// zip, and the whole path of what was chosen; by `Node::start`.
-    on_disk: HashMap<u32, PathBuf>,
+    /// What things are called on the disk where that isn't their name in the
+    /// zip, and the whole paths of what was chosen, one after the other.
+    disk_names: Vec<u8>,
+    /// Whose those are: `Node::start`, which only grows, and where the name
+    /// is in `disk_names`.
+    on_disk: Vec<(u32, u32, u32)>,
+    /// What waits for its name in the zip until all of its folder is seen.
+    waiting: Waiting,
     /// The bytes of the files that are put in as they are.
     stored: u64,
     /// What the list takes at most.
     list: u64,
     links: u32,
     special: u32,
+    /// What others may not do with something that goes in, and so with the
+    /// zip: see [`shut`].
+    shut: u32,
+}
+
+/// What is kept of a file or folder until it is in the zip.
+#[derive(Debug, Clone, Copy)]
+struct Facts {
+    folder: bool,
+    len: u64,
+    mode: u32,
+    mtime: i64,
+}
+
+impl Facts {
+    fn of(of: &Metadata) -> Facts {
+        Facts {
+            folder: of.is_dir(),
+            len: of.len(),
+            mode: of.mode(),
+            mtime: of.mtime(),
+        }
+    }
+}
+
+/// Something whose name has to change in the zip, until all of its folder is
+/// seen: where its name on the disk is in `Load::disk_names`, and the facts.
+struct Odd {
+    name: Range<u32>,
+    of: Facts,
+}
+
+impl Odd {
+    fn name<'a>(&self, all: &'a [u8]) -> &'a [u8] {
+        &all[self.name.start as usize..self.name.end as usize]
+    }
+}
+
+/// What the things that wait will take in the list and in names: it counts
+/// toward the limits at once.
+#[derive(Debug, Default)]
+struct Waiting {
+    things: usize,
+    list: u64,
+    names: usize,
+}
+
+/// What others may not do with a zip that `of` goes in: read or change it,
+/// for the group and for everyone else. A folder they can't look into or
+/// open keeps all that is in it from them.
+fn shut(of: Facts) -> u32 {
+    let open = match of.folder {
+        false => of.mode & 0o066,
+        true => {
+            let group = if of.mode & 0o050 == 0o050 { 0o060 } else { 0 };
+            let others = if of.mode & 0o005 == 0o005 { 0o006 } else { 0 };
+            group | others
+        }
+    };
+    0o066 & !open
 }
 
 /// A folder in the zip, and what its own path takes.
@@ -147,10 +218,23 @@ impl Load {
     /// path.
     fn called(&self, node: u32) -> &Path {
         let node = self.node(node);
-        match self.on_disk.get(&node.start) {
-            Some(name) => name,
-            None => Path::new(name_in(&self.tree.names, node)),
+        match self
+            .on_disk
+            .binary_search_by_key(&node.start, |&(start, ..)| start)
+        {
+            Ok(i) => {
+                let (_, from, to) = self.on_disk[i];
+                let name = &self.disk_names[from as usize..to as usize];
+                Path::new(OsStr::from_bytes(name))
+            }
+            Err(_) => Path::new(name_in(&self.tree.names, node)),
         }
+    }
+
+    /// `node` is called what is at `name` in `disk_names` on the disk.
+    fn disk_name(&mut self, node: u32, name: Range<u32>) {
+        let start = self.node(node).start;
+        self.on_disk.push((start, name.start, name.end));
     }
 
     /// Where the folder `node` is.
@@ -198,29 +282,34 @@ impl Load {
     }
 
     /// Puts one thing in, called `name` there.
-    fn push(&mut self, to: Inside, name: &str, of: &Metadata) -> Result<u32, ZipError> {
-        let folder = of.is_dir();
+    fn push(&mut self, to: Inside, name: &str, of: Facts) -> Result<u32, ZipError> {
         // The limits a zip is read with.
         let bytes = to.bytes + name.len() + 1;
-        if to.depth + usize::from(folder) > MAX_DEPTH || bytes > MAX_PATH_BYTES {
+        if to.depth + usize::from(of.folder) > MAX_DEPTH || bytes > MAX_PATH_BYTES {
             return Err(ZipError::TooDeep);
         }
         self.list += (ENTRY_LEN + bytes + MOST_EXTRA) as u64;
-        if self.list > MAX_LIST_BYTES {
+        // With what waits to be put in.
+        let waiting = &self.waiting;
+        let names = self.tree.names.len() + name.len() + self.disk_names.len();
+        if self.list + waiting.list > MAX_LIST_BYTES
+            || self.tree.nodes.len() + waiting.things >= MAX_ENTRIES
+            || names + waiting.names > MAX_NAME_BYTES
+        {
             return Err(ZipError::TooMany);
         }
-        let what = if folder {
+        let what = if of.folder {
             What::Folder { at: 0 }
         } else {
             self.tree.files += 1;
-            self.tree.size = self.tree.size.saturating_add(of.len());
+            self.tree.size = self.tree.size.saturating_add(of.len);
             if squeezed(name) {
-                self.stored = self.stored.saturating_add(of.len());
+                self.stored = self.stored.saturating_add(of.len);
             }
             What::File(Packed {
                 at: 0,
                 packed: 0,
-                size: of.len(),
+                size: of.len,
                 crc: 0,
                 method: Method::Stored,
             })
@@ -230,11 +319,33 @@ impl Load {
         Ok(new)
     }
 
-    fn date(&mut self, node: u32, of: &Metadata) {
+    /// Keeps `called`, whose name in the zip is found once all of its folder
+    /// is seen: `name`, or that with a number. What it will take counts now.
+    fn wait(&mut self, to: Inside, called: &OsStr, name: &str, of: Facts) -> Result<Odd, ZipError> {
+        let raw = called.as_bytes();
+        let waiting = &mut self.waiting;
+        waiting.things += 1;
+        waiting.list += (ENTRY_LEN + to.bytes + name.len() + 1 + MOST_EXTRA) as u64;
+        waiting.names += name.len();
+        let names = self.tree.names.len() + waiting.names + self.disk_names.len() + raw.len();
+        if self.tree.nodes.len() + waiting.things > MAX_ENTRIES
+            || self.list + waiting.list > MAX_LIST_BYTES
+            || names > MAX_NAME_BYTES
+        {
+            return Err(ZipError::TooMany);
+        }
+        let from = self.disk_names.len() as u32;
+        self.disk_names.extend_from_slice(raw);
+        let name = from..self.disk_names.len() as u32;
+        Ok(Odd { name, of })
+    }
+
+    fn date(&mut self, node: u32, of: Facts) {
+        self.shut |= shut(of);
         let node = &mut self.tree.nodes[node as usize];
         // Without any right to run as someone else.
-        node.mode = (of.mode() & 0o170_777) as u16;
-        node.when = When::Unix(of.mtime());
+        node.mode = (of.mode & 0o170_777) as u16;
+        node.when = When::Unix(of.mtime);
     }
 
     /// Puts in everything that is in the folder `node`.
@@ -262,36 +373,48 @@ impl Load {
                 done = Err(ZipError::Stopped);
             } else if !self.leaves_out(&of) {
                 let name = in_zip(&called);
-                if called.to_str() == Some(name.as_str()) {
-                    done = self.push(to, &name, &of).map(|_| ());
+                done = if called.to_str() == Some(name.as_str()) {
+                    self.push(to, &name, Facts::of(&of)).map(|_| ())
                 } else {
-                    odd.push((called, name, of));
-                }
+                    // Only its name on the disk and a few facts are kept.
+                    let waits = self.wait(to, &called, &name, Facts::of(&of));
+                    waits.map(|one| odd.push(one))
+                };
             }
             done.is_ok()
         });
         done?;
         listed.map_err(|_| self.unreadable(node))?;
-        // A name that had to change must not be one that is there.
-        odd.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let (mut names, mut given) = (Names::default(), HashSet::new());
-        for (called, name, of) in odd {
+        self.waiting = Waiting::default();
+        // A name that had to change must not be one that is there, and the
+        // same names go to the same ones whatever order the disk has.
+        let all = &self.disk_names;
+        odd.sort_unstable_by(|a, b| a.name(all).cmp(b.name(all)));
+        let (mut names, mut given, hasher) = (Names::default(), HashSet::new(), RandomState::new());
+        for one in odd {
+            let name = in_zip(OsStr::from_bytes(one.name(&self.disk_names)));
             let ((), name) = names
-                .find(node, &name, of.is_dir(), &mut |name| {
+                .find(node, &name, one.of.folder, &mut |name| {
                     let there = from.facts(&place.join(name)).is_ok();
-                    if there || !given.insert(name.to_owned()) {
+                    if there || !given.insert(hasher.hash_one(name)) {
                         return Err(io::ErrorKind::AlreadyExists.into());
                     }
                     Ok(())
                 })
                 .map_err(ZipError::Io)?;
-            let new = self.push(to, &name, &of)?;
-            self.on_disk.insert(self.node(new).start, called.into());
+            let new = self.push(to, &name, one.of)?;
+            self.disk_name(new, one.name);
         }
         // The same folder makes the same zip, in whatever order the disk has
         // it.
         let (nodes, names) = (&mut self.tree.nodes, &self.tree.names);
         nodes[first..].sort_unstable_by(|a, b| name_in(names, a).cmp(name_in(names, b)));
+        // A file that went away between the list and the look for a free name
+        // leaves one name twice, which no zip may have.
+        let same = |w: &[Node]| name_in(names, &w[0]) == name_in(names, &w[1]);
+        if nodes[first..].windows(2).any(same) {
+            return Err(self.changed(node));
+        }
         Ok(())
     }
 }
@@ -332,8 +455,12 @@ pub fn gather(
                 }
             })
             .map_err(ZipError::Io)?;
-        let new = load.push(top, &name, &of)?;
-        load.on_disk.insert(load.node(new).start, item.clone());
+        let begin = load.disk_names.len() as u32;
+        load.disk_names
+            .extend_from_slice(item.as_os_str().as_bytes());
+        let path = begin..load.disk_names.len() as u32;
+        let new = load.push(top, &name, Facts::of(&of))?;
+        load.disk_name(new, path);
     }
     // What is in a folder comes after it, and is looked at in its turn.
     let mut at = 0;
@@ -356,7 +483,8 @@ pub fn gather(
 /// not be there yet. `tick` hears how far it is after every piece and says
 /// whether to go on. If a file can't be read, or changes while it is read,
 /// there is no zip: one with something missing would be worse. On any error,
-/// and when `tick` says stop, `part` is removed again.
+/// and when `tick` says stop, `part` is removed again. Nobody may read or
+/// change the zip who may not read or change all that is in it.
 pub fn compress(
     load: Load,
     from: &dyn Origin,
@@ -365,11 +493,14 @@ pub fn compress(
     disk: &dyn Disk,
     tick: &mut dyn FnMut(Progress) -> bool,
 ) -> Result<(), ZipError> {
-    let file = disk.make_file(part, 0o666).map_err(ZipError::Io)?;
+    let file = disk
+        .make_file(part, 0o666 & !load.shut)
+        .map_err(ZipError::Io)?;
     let done = Packer {
         watch: Watch {
             part,
-            rest: load.stored,
+            // The list comes last, and is never squeezed.
+            rest: load.stored.saturating_add(load.list),
             keep: 0,
             disk,
             tick,
@@ -463,6 +594,9 @@ impl Packer<'_> {
             }
             self.file(i, &place.1.join(self.load.called(i)))?;
         }
+        // The list can be long, and there has to be room for all of it.
+        self.keep();
+        self.watch.room()?;
         let start = self.out.at;
         for i in 0..count {
             let entry = self.head(i, true);
@@ -471,14 +605,28 @@ impl Packer<'_> {
         }
         let end = end(start, self.out.at - start, u64::from(count));
         self.out.write(&end).map_err(ZipError::Io)?;
-        self.out.file.flush().map_err(ZipError::Io)
+        self.out.file.flush().map_err(ZipError::Io)?;
+        // What was read can have been made more private meanwhile. (A drive
+        // without rights of its own says no to this, and that is all right.)
+        let zip = self.out.file.get_ref();
+        if let Ok(of) = zip.metadata()
+            && of.mode() & self.load.shut != 0
+        {
+            let mode = of.mode() & 0o7777 & !self.load.shut;
+            let _ = zip.set_permissions(Permissions::from_mode(mode));
+        }
+        Ok(())
     }
 
     fn step(&mut self, files: u32, bytes: u64) -> Result<(), ZipError> {
-        // How long the zip gets shows only now.
+        self.keep();
+        self.watch.add(files, bytes)
+    }
+
+    /// What has to stay free besides: how long the zip gets shows only now.
+    fn keep(&mut self) {
         let least = self.out.at.saturating_add(self.watch.rest);
         self.watch.keep = keep_free(least, self.own_disk);
-        self.watch.add(files, bytes)
     }
 
     fn file(&mut self, i: u32, at: &Path) -> Result<(), ZipError> {
@@ -489,7 +637,7 @@ impl Packer<'_> {
             return Err(self.load.unreadable(i));
         }
         // What it is now counts, not what it was when the job began.
-        self.load.date(i, &before);
+        self.load.date(i, Facts::of(&before));
         let name = name_in(&self.load.tree.names, self.load.node(i));
         let stored = before.len() == 0 || squeezed(name);
         let mut file = Packed {
@@ -535,9 +683,17 @@ impl Packer<'_> {
         if !stored {
             self.out.end_squeeze().map_err(ZipError::Io)?;
         }
-        let state = |of: &Metadata| (of.len(), of.mtime(), of.mtime_nsec());
+        // A file written over can keep its length, and a program can set its
+        // date back; not the time of the change. A name more or less for it
+        // changes that too, and not what is in it.
         let after = from.metadata().map_err(|_| self.load.unreadable(i))?;
-        if left != 0 || state(&after) != state(&before) {
+        let state = |of: &Metadata| (of.len(), of.mtime(), of.mtime_nsec());
+        let touched = |of: &Metadata| (of.ctime(), of.ctime_nsec());
+        let links = after.nlink() == before.nlink();
+        if left != 0
+            || state(&after) != state(&before)
+            || (links && touched(&after) != touched(&before))
+        {
             return Err(self.load.changed(i));
         }
         file.packed = self.out.at - start;

@@ -59,6 +59,9 @@ export const DRAG_MARK = "application/x-pikko-drag";
 export const STATUS_MS = 10_000;
 
 const LINK_OUTSIDE_WORDS = "That link leads outside your files.";
+/** The most things one zip is asked for: as many as one message to the host
+ * holds (`MAX_COMPRESS_ITEMS` in app-bridge). */
+const MOST_TO_COMPRESS = 1_800;
 const NOT_HERE = "That isn't one of the items shown here now. Use a files.item key from this window.";
 
 /** Why `name` can't name a file or folder, or null when it can (the host
@@ -635,8 +638,10 @@ function Files({ app }: { app: AppApi }) {
     const { selected: s, filter: f, renaming: r } = latest.current;
     // Nobody has chosen anything else since they pressed Compress.
     const untouched = s.length === 0 || s.join("|") === compressed.current;
-    // Not from under someone who is choosing several, or changing a name.
-    if ((s.length > 1 && !(end.rename && untouched)) || r !== null || !matches(end.made, f)) return;
+    // Not from under someone who chose something else meanwhile (or, for a
+    // folder that came out, several things), or who is changing a name.
+    const elsewhere = end.rename ? !untouched : s.length > 1;
+    if (elsewhere || r !== null || !matches(end.made, f)) return;
     showEntry(end.made);
     if (!untouched) return;
     compressed.current = end.made.token;
@@ -675,12 +680,17 @@ function Files({ app }: { app: AppApi }) {
     focusList();
     const named = await naming.current;
     const now = (token: string) => (token === named?.from ? named.to.token : token);
-    compressed.current = s.map(now).join("|");
     // What the filter hides is chosen too.
     const chosenNow = new Set(s);
     const inOrder = [...r.map((x) => x.token).filter((t) => chosenNow.has(t)), ...s];
+    const tokens = [...new Set(inOrder)].map(now);
+    if (tokens.length > MOST_TO_COMPRESS) {
+      say(`Choose at most ${MOST_TO_COMPRESS.toLocaleString("en")} things, or compress the folder they are in.`);
+      return;
+    }
+    compressed.current = s.map(now).join("|");
     try {
-      await appCall({ call: "files_compress", args: { tokens: [...new Set(inOrder)].map(now) } });
+      await appCall({ call: "files_compress", args: { tokens } });
     } catch (e) {
       fail(e);
     }

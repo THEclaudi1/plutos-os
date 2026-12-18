@@ -88,7 +88,7 @@ fn display_name_strips_bidi_and_controls() {
     assert_eq!(s, "a\u{fffd}b");
     for c in [
         '\u{202a}', '\u{202d}', '\u{2066}', '\u{2069}', '\u{7f}', '\u{85}', '\u{9f}', '\n',
-        '\u{1b}',
+        '\u{1b}', '\u{200e}', '\u{200f}', '\u{61c}',
     ] {
         let s = display_name(OsStr::new(&format!("x{c}y")));
         assert_eq!(s, "x\u{fffd}y", "{:?}", c);
@@ -277,6 +277,25 @@ fn what_is_gone_takes_its_steps_off_the_list() {
         paths: vec![at("/h/a"), at("/h/b")],
     };
     assert_eq!(left(&[copies], "/h/a"), [made("/h/b")]);
+    // What a job made goes the same way.
+    let id = FileId {
+        dev: 1,
+        ino: 2,
+        born: None,
+    };
+    let job = |p: &str| UndoStep::TrashMade {
+        path: at(p),
+        id,
+        folder: false,
+    };
+    let steps = [
+        job("/h/a.zip"),
+        moved("/h/a.zip", "/h/x.zip"),
+        folder.clone(),
+    ];
+    assert_eq!(left(&steps, "/h/x.zip"), [folder.clone()]);
+    assert_eq!(left(&steps, "/h/y.zip"), steps);
+    assert!(left(&steps[..1], "/h/a.zip").is_empty());
 }
 
 #[test]
@@ -308,8 +327,19 @@ fn what_was_done_on_a_drive_goes_with_it() {
         bin_uri: "trash:///a".into(),
     };
     let gone = UndoStep::DriveGone;
+    let job = |p: &str| UndoStep::TrashMade {
+        path: at(p),
+        id: FileId {
+            dev: 1,
+            ino: 2,
+            born: None,
+        },
+        folder: true,
+    };
     let mut s = UndoStack::default();
     for step in [
+        job("/media/me/STICK/Goa trip"),
+        job("/h/Goa trip"),
         binned.clone(),
         made("/media/me/STICK/new"),
         made("/media/me/STICK 2/new"),
@@ -333,8 +363,10 @@ fn what_was_done_on_a_drive_goes_with_it() {
         copied("/h/b"),
         gone.clone(),
         made("/media/me/STICK 2/new"),
-        gone,
+        gone.clone(),
         binned,
+        job("/h/Goa trip"),
+        gone,
     ];
     assert_eq!(left, want);
 }

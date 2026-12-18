@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use pikko_app_bridge::{
     Angle, AppAgentReply, AppCall, AppEnvelope, AppError, AppId, AppNs, CalcEvalReply, CalcState,
-    CalcTab, EvalMode, FileResultView, MAX_MESSAGE_BYTES, MAX_PAP_MESSAGE_BYTES, PasteMode,
-    allowed, decode,
+    CalcTab, EvalMode, FileResultView, MAX_COMPRESS_ITEMS, MAX_MESSAGE_BYTES,
+    MAX_PAP_MESSAGE_BYTES, PasteMode, allowed, decode,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 
@@ -167,9 +167,12 @@ fn zip_files_and_jobs_are_for_files_only() {
         let all = vec![format!("\"{}\"", token(of)); n].join(",");
         call("files_compress", &format!(r#"{{"tokens":[{all}]}}"#))
     };
-    assert!(decode(AppId::Files, &tokens(5_000, 9)).is_ok());
+    // As many tokens as one message holds: a token is 32 characters.
+    let most = MAX_COMPRESS_ITEMS;
+    assert!(tokens(most, 32).len() <= MAX_MESSAGE_BYTES);
+    assert!(decode(AppId::Files, &tokens(most, 32)).is_ok());
     assert!(decode(AppId::Files, &tokens(1, 255)).is_ok());
-    for raw in [tokens(5_001, 9), tokens(1, 256)] {
+    for raw in [tokens(most + 1, 32), tokens(1, 256)] {
         assert!(matches!(
             decode(AppId::Files, &raw),
             Err(AppError::Malformed(_))
