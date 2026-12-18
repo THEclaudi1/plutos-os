@@ -789,7 +789,12 @@ pub enum ShellTarget {
     BinWindow,
     WallpaperPicker,
     Overview,
+    /// The whole Apps grid (the launchpad): the command bar's "Apps", the
+    /// home's All apps.
     AppsGrid,
+    /// The Apps grid as a panel at the left of the screen, over the windows
+    /// (the dock's All apps): the same surface, opened its other way.
+    AppsSide,
     /// The Settings app (the Pikko menu's **Settings…**).
     Settings,
     /// The App store (the Pikko menu's **App store**).
