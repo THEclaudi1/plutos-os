@@ -210,7 +210,7 @@ The [Plutos Agent Protocol](#the-plutos-agent-protocol) is being built alongside
 
 ## Contributing
 
-Help is welcome, whether you write code, design, test on your laptop or translate. Knowledge of Wayland, GTK or Qt, Ubuntu packaging, local models and accessibility is especially useful. Start with [CONTRIBUTING.md](CONTRIBUTING.md), or [open an issue](https://github.com/plutos-operating-system/plutos-os/issues) to say what you'd like to work on.
+Help is welcome, whether you write code, design, test on your laptop or translate. Knowledge of Wayland, GTK or Qt, Ubuntu packaging, local models and accessibility is especially useful. Start with [CONTRIBUTING.md](CONTRIBUTING.md). The [good first issues](https://github.com/plutos-operating-system/plutos-os/labels/good%20first%20issue) are small and say where to look, or [open an issue](https://github.com/plutos-operating-system/plutos-os/issues) to say what you'd like to work on. Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 To try the core safely, with pretend tools and a pretend home folder:
 
