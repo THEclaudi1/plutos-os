@@ -239,7 +239,9 @@ export async function mountApp(page: Page, app: string, opts: MountAppOptions = 
             ? (opts.size ?? { width: 560, height: 664 })
             : app === "store"
               ? (opts.size ?? { width: 1000, height: 680 })
-              : { width: 380, height: 600 },
+              : app === "camera"
+                ? (opts.size ?? { width: 960, height: 220 })
+                : { width: 380, height: 600 },
   );
   await page.addInitScript({ content: appMockScript });
   await page.addInitScript(
