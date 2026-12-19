@@ -269,6 +269,15 @@ fn hung_app_window_is_hidden_whole() {
 }
 
 #[test]
+fn agentd_knows_the_name_of_a_window_that_didnt_answer() {
+    // agentd gives such a window a picture step (Task 8's slow list).
+    assert_eq!(
+        walk::UNANSWERED_NAME,
+        pikko_agent::computer::pap::UNANSWERED_WINDOW
+    );
+}
+
+#[test]
 fn ids_are_stable_across_reads_and_never_reused() {
     let mut ids = IdAlloc::new();
     let json = fixture("practice-mail.json");
@@ -378,6 +387,59 @@ fn a_never_show_title_inside_hides_the_window_whole() {
         "{:?}",
         out[0].1
     );
+}
+
+#[test]
+fn a_private_window_in_another_language_is_hidden_whole_and_an_ordinary_one_read() {
+    let mut ids = IdAlloc::new();
+    let named = |name: &str| {
+        let json = made_up(json!([])).replace(
+            "\"name\":\"Made up\",\"role\":\"frame\"",
+            &format!("\"name\":\"{name}\",\"role\":\"frame\""),
+        );
+        assert!(json.contains(name), "{json}");
+        json
+    };
+    let titled = |title: &str| CompWindow {
+        title: title.into(),
+        ..made_up_window()
+    };
+    // Firefox says it in the compositor's title; Chrome only in the
+    // window's accessible name.
+    for (title, name) in [
+        (
+            "Recettes — Navigation privée de Mozilla Firefox",
+            "Recettes — Navigation privée de Mozilla Firefox",
+        ),
+        (
+            "レシピ - Google Chrome",
+            "レシピ - Google Chrome（シークレット モード）",
+        ),
+    ] {
+        let out = bridge(&named(name), &[titled(title)], &mut ids);
+        assert!(
+            matches!(
+                out[0].1,
+                BridgeRead::HiddenWhole {
+                    reason: Hidden::NeverShow
+                }
+            ),
+            "{title}: {:?}",
+            out[0].1
+        );
+    }
+    for title in [
+        "Recettes — Mozilla Firefox",
+        "Navigation privée - Wikipédia - Google Chrome",
+        "レシピ - Google Chrome",
+    ] {
+        let out = bridge(&named(title), &[titled(title)], &mut ids);
+        assert!(
+            !matches!(out[0].1, BridgeRead::HiddenWhole { .. }),
+            "{title}: {:?}",
+            out[0].1
+        );
+    }
 }
 
 #[test]

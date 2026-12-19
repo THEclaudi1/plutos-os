@@ -679,12 +679,14 @@ impl Link {
         };
         let link = self.clone();
         let (out, name, shown) = (out_tx.clone(), phone.name.clone(), sess.shown.clone());
+        let phone_id = phone.id.clone();
         tokio::spawn(async move {
             let _permit = permit;
             debug_assert!(crate::allow::is_phone_request(&req));
             let wrapped = Request::OnBehalf {
                 from: name,
                 request: Box::new(req),
+                phone: Some(phone_id),
             };
             let v = match link.inner.agent.call(&wrapped).await {
                 Ok(r) => link.phone_reply(id, r, &shown),

@@ -21,10 +21,8 @@
   align-items: center;
   gap: 0.75rem;
   min-height: 2.75rem;
-  padding: 0.25rem 0.75rem;
-  border-radius: 0.5rem;
-  background: rgba(244, 230, 210, 0.06);
-  margin-bottom: 0.25rem;
+  padding: 0.375rem 0;
+  border-block-start: 1px solid var(--hairline);
 }
 .wifi-name {
   flex: 1;
@@ -48,7 +46,7 @@ button.wifi-name:focus-visible,
   outline-offset: 2px;
 }
 .wifi-note {
-  color: var(--grey);
+  color: var(--quiet);
   font-size: var(--fs-footnote);
   line-height: var(--lh-footnote);
   letter-spacing: var(--ls-footnote);
@@ -60,33 +58,7 @@ label.wifi-note {
   gap: 0.5rem;
 }
 .wifi-error {
-  color: var(--peach);
-}
-.wifi-switch {
-  width: 2.5rem;
-  height: 1.5rem;
-  border-radius: 0.75rem;
-  border: 0;
-  background: var(--grey);
-  position: relative;
-  flex: none;
-}
-.wifi-switch::after {
-  content: "";
-  position: absolute;
-  top: 0.125rem;
-  left: 0.125rem;
-  width: 1.25rem;
-  height: 1.25rem;
-  border-radius: 50%;
-  background: var(--ink);
-  transition: transform var(--dur-fast) var(--ease-standard);
-}
-.wifi-switch[aria-checked="true"] {
-  background: var(--coral);
-}
-.wifi-switch[aria-checked="true"]::after {
-  transform: translateX(1rem);
+  color: var(--ink);
 }
 .wifi-field {
   display: flex;
@@ -95,35 +67,29 @@ label.wifi-note {
   margin-bottom: 0.5rem;
 }
 .wifi input[type="text"] {
-  background: rgba(244, 230, 210, 0.1);
-  border: 1px solid var(--grey);
+  background: var(--soft-fill);
+  border: 1px solid var(--hairline);
   border-radius: 0.375rem;
-  color: var(--mist);
+  color: var(--ink);
   font: inherit;
   padding: 0.5rem;
 }
 .wifi .wifi-small {
-  background: none;
-  border: 1px solid var(--grey);
-  color: var(--mist);
+  background: var(--soft-fill);
+  border: 1px solid var(--hairline);
+  color: var(--ink);
   border-radius: 0.375rem;
   padding: 0.25rem 0.625rem;
   font: inherit;
 }
 .wifi select {
   max-width: 100%;
-  background: rgba(244, 230, 210, 0.1);
-  border: 1px solid var(--grey);
+  background: var(--soft-fill);
+  border: 1px solid var(--hairline);
   border-radius: 0.375rem;
-  color: var(--mist);
+  color: var(--ink);
   font: inherit;
   padding: 0.375rem 0.5rem;
-  /* The list that opens is the dark one, not a white box. */
-  color-scheme: dark;
-}
-.wifi select option {
-  background: var(--ink);
-  color: var(--mist);
 }
 .wifi select:focus-visible {
   outline: var(--focus-ring);

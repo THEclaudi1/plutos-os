@@ -2,6 +2,7 @@
 // event becomes one, and the words for a job's schedule. Pure functions
 // (no DOM), so tests can read them.
 import type { AgentCard } from "../../gen/AgentCard";
+import type { HomeClockRow } from "../../gen/HomeClockRow";
 import type { HomeFile } from "../../gen/HomeFile";
 import type { HomeJob } from "../../gen/HomeJob";
 import type { HomeJobSpec } from "../../gen/HomeJobSpec";
@@ -14,6 +15,10 @@ import type { Where } from "../../gen/Where";
  * newest 400 items within 512 KB, and swaps each file's token for its path. */
 export const THREAD_VERSION = 1;
 
+/** An alarm or a timer as it was said. `gone`: there is no such one any more. `stopped`: an alarm
+ * that rang was stopped from its row, and still counts for its next days. */
+export type ClockRow = HomeClockRow & { gone?: boolean; stopped?: boolean };
+
 type Base = { id: string; at: number };
 export type Item = Base &
   (
@@ -21,6 +26,7 @@ export type Item = Base &
     | { kind: "assistant"; text: string; place?: Where | null; change_id?: string | null; undone?: boolean }
     | { kind: "brief"; lines: string[]; made: string }
     | { kind: "file"; token: string; name: string; folder: string; size_kb: number | null; modified_unix: number | null }
+    | { kind: "clock"; text: string; rows: ClockRow[] }
     | {
         kind: "approval";
         approval: string;
@@ -112,6 +118,11 @@ export function fileItem(f: HomeFile): Item {
   };
 }
 
+/** "7:00, Weekdays" or "10 minute timer"; "Ready at 15:20" stands in the line below. */
+export function clockTitle(r: HomeClockRow): string {
+  return r.kind === "alarm" && r.when ? `${r.title}, ${r.when}` : r.title;
+}
+
 // ------------------------------------------------------------ jobs
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -160,13 +171,17 @@ function clock(text: string): string | null {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
+/** "Wake me at 7 every weekday", "7 am alarm every day": anything about an alarm, which the
+ * assistant sets or hands on. "An alarming report" is not one. */
+const AN_ALARM = /\b(?:alarms?|wake (?:me|us)|get (?:me|us) up)\b/i;
+
 /** A standing job drafted from what the person typed, when it reads as one
- * ("Every Sunday evening, check my assignments"; "Keep my Downloads tidy").
+ * ("Every Sunday evening, check my bills"; "Keep my Downloads tidy").
  * A local rule, not the model: the person reads and changes the card before
  * anything starts. `null` when the text is an ordinary ask. */
 export function draftFrom(text: string): HomeJobSpec | null {
   const t = text.trim().replace(/\s+/g, " ");
-  if (t.length < 8 || t.length > 400) return null;
+  if (t.length < 8 || t.length > 400 || AN_ALARM.test(t)) return null;
   const every = /\b(?:every|each)\s+(day|morning|evening|night|afternoon|weekday|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday)?|thu(?:r(?:s(?:day)?)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b(?:\s+(morning|evening|night|afternoon))?/i.exec(t);
   const keep = /^(?:please\s+|can you\s+|could you\s+)?keep\b/i.test(t);
   if (!every && !keep) return null;
@@ -192,7 +207,42 @@ export function draftFrom(text: string): HomeJobSpec | null {
   };
 }
 
-export const EXAMPLES = ["Find my physics notes", "Every Sunday evening, check my assignments", "Free up space on this computer"];
+/** Things to try, on an empty Home. The last is word for word what the
+ * assistant cleans up for without asking a model (pikko-agent's router). */
+export const EXAMPLES = ["Find my electricity bill", "Every Sunday evening, check my bills", "Free up space"];
+
+const NUMBERS = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten"];
+const count = (n: number) => NUMBERS[n] ?? String(n);
+
+/** The line under the greeting: what is happening now. A job that waits for
+ * an answer is still one of the jobs running. */
+export function statusLine(running: number, waiting: number): string {
+  const all = running + waiting;
+  if (all === 0) return "Nothing is running.";
+  if (running === 0) return waiting === 1 ? "One job needs your OK." : `${count(waiting)} jobs need your OK.`;
+  const first = all === 1 ? "One job is running." : `${count(all)} jobs are running.`;
+  if (waiting === 0) return first;
+  return `${first} ${count(waiting)} ${waiting === 1 ? "needs" : "need"} your OK.`;
+}
+
+/** The side panel's apps: the name, and the desktop ids to try, in order
+ * (the browser is one of two packages). */
+export const APPS: { name: string; ids: string[] }[] = [
+  { name: "Files", ids: ["org.pikkoos.Files.desktop"] },
+  { name: "Office", ids: ["org.pikkoos.Office.desktop"] },
+  { name: "Notes", ids: ["org.pikkoos.Notes.desktop"] },
+  { name: "Photos", ids: ["org.pikkoos.Photos.desktop"] },
+  { name: "Music", ids: ["org.pikkoos.Music.desktop"] },
+  { name: "Browser", ids: ["firefox_firefox.desktop", "firefox.desktop"] },
+  { name: "Calculator", ids: ["org.pikkoos.Calculator.desktop"] },
+  { name: "Settings", ids: ["org.pikkoos.Settings.desktop"] },
+];
+
+/** What the greeting is drawn for: dark text on the pale dawn, white on the
+ * other three, and a shade behind it on a person's own picture. */
+export function backdropOf(wallpaper: string | null): "light" | "dark" | "photo" {
+  return wallpaper === null ? "photo" : wallpaper === "dawn" ? "light" : "dark";
+}
 
 export function greeting(d: Date, name: string): string {
   const h = d.getHours();
@@ -228,7 +278,7 @@ export function changeCount(lines: HomeReviewLine[]): number {
   return lines.length;
 }
 
-/** A home-relative folder as words: "Documents › Physics"; the home itself is "Home". */
+/** A home-relative folder as words: "Documents › Bills"; the home itself is "Home". */
 export function dirWords(d: string | null): string {
   if (!d) return "Home";
   return d.split("/").filter(Boolean).join(" › ") || "Home";

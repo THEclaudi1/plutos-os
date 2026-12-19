@@ -5,29 +5,40 @@
   <img src="docs/images/logo-on-light.png" alt="Plutos" width="300">
 </picture>
 
-### The open-source desktop you can ask
+### The desktop that makes your apps
 
-Say what you need in plain words. Plutos OS shows you what it will do, asks before anything risky, and can undo it.
+Plutos is a free, open-source Linux desktop for people who'd rather ask than click through menus. Ask for what you need, see what it will do, and say yes. Its assistant uses apps by name, not by guessing from screenshots, and sending, deleting and spending always wait for you.
 
 [![CI](https://github.com/plutos-operating-system/plutos-os/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/plutos-operating-system/plutos-os/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/plutos-operating-system/plutos-os?label=release&color=8E3B22)](https://github.com/plutos-operating-system/plutos-os/releases/latest)
-[![License: Apache 2.0](https://img.shields.io/github/license/plutos-operating-system/plutos-os?color=2E2B33)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/plutos-operating-system/plutos-os?label=release&color=1F4FC4)](https://github.com/plutos-operating-system/plutos-os/releases/latest)
+[![License: Apache 2.0](https://img.shields.io/github/license/plutos-operating-system/plutos-os?color=0E1116)](LICENSE)
 [![Built with Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)](core/)
 [![Ubuntu 26.04](https://img.shields.io/badge/Ubuntu-26.04-E95420?logo=ubuntu&logoColor=white)](#ubuntu-2604)
 [![Pull requests welcome](https://img.shields.io/badge/PRs-welcome-3E7D5A)](CONTRIBUTING.md)
 
-[Website](https://plutos-operating-system.github.io) ·
+[Website](https://plutos-os.com) ·
 [Install](#install) ·
 [Agent Protocol](#the-plutos-agent-protocol) ·
 [Roadmap](#roadmap) ·
 [Contributing](#contributing)
 
-<img src="docs/images/home.png" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900">
+<img src="docs/images/demo.gif" alt="Making an app in Plutos: asked for an expense tracker, it says what the app could reach, waits for Make it, then adds 4.50 for coffee by pressing Add by name. An invoice window then shows the named list the assistant reads." width="800">
+
+<sub>Design preview of the first public image. Making apps and PAP are being tested and aren't in a release yet. [What works today](#what-works-today).</sub>
 
 </div>
 
 > [!NOTE]
 > **Plutos OS is an early preview (pre-1.0).** The assistant is released for Ubuntu and the Mac. The full desktop is being tested on real laptops, so try it on a spare computer first.
+
+## What works today
+
+| | Status |
+|---|---|
+| The assistant and the `pikko` command on Ubuntu 26.04 (and beside macOS) | **Released**, [0.4.1](https://github.com/plutos-operating-system/plutos-os/releases/latest) |
+| The whole desktop, making apps, and the [Plutos Agent Protocol](#the-plutos-agent-protocol) | **In testing.** All three come out together in the first public image |
+| Plutos Browser, where the assistant works on the websites you allow | **Being built** |
+| The phone app and jobs that run while you're away | **Next**, after an outside security review |
 
 ## What is Plutos OS?
 
@@ -38,7 +49,7 @@ Plutos OS is a free desktop operating system for everyone, built on Ubuntu. Its 
 | "Free up space" | It lists exactly what it would move, waits for your OK, and puts it all back if you change your mind. |
 | "Find the holiday budget" | The file appears in the conversation, ready to open. |
 | "Make 3 slides about my bakery" | A presentation is made for you, ready to export to PowerPoint or PDF. |
-| "Make an expense tracker" | A small working app is made on the spot, and you can keep it or change it. |
+| "Make an expense tracker" | A small working app is made on the spot, and you can keep it or change it. (In testing.) |
 
 "Free up space" works with no AI model at all. Finding files by asking needs a model, and making documents and apps needs a cloud one: see [Choose your model](#choose-your-model).
 
@@ -53,14 +64,16 @@ Plutos OS is a free desktop operating system for everyone, built on Ubuntu. Its 
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/review.png" alt="A review card listing five changes to files, each with Open and Undo"></td>
-    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen with a large clock over rust-coloured hills"></td>
+    <td width="50%"><img src="docs/images/review.jpg" alt="A review card listing five changes to files, each with Open and Undo"></td>
+    <td width="50%"><img src="docs/images/signin.png" alt="The Plutos sign-in screen: a large clock, a person’s name and the password field"></td>
   </tr>
   <tr>
     <td><b>Review</b>: check what a background job did, and undo one change or all of them. Part of agent mode, which is off by default while it is tested.</td>
     <td><b>Sign in</b>: the desktop has its own look from the first screen.</td>
   </tr>
 </table>
+
+<p align="center"><img src="docs/images/home.jpg" alt="The Plutos home screen: a morning brief, a spreadsheet that was asked for, a card asking before it deletes 14 old installers, and a list of running jobs on the left" width="900"></p>
 
 <sub>Screenshots are the real interface with sample data.</sub>
 
@@ -92,6 +105,8 @@ These figures are **calculated in the [specification](docs/design/2026-12-15-plu
 - Sending, deleting and paying never fall back to a guessed click.
 
 **Where it is today.** The schema, the tree and diff engine, and support in Plutos's own apps are in `main`, switched off by default. The Wayland protocol and shared-memory transport are being built now.
+
+**Make your app work with it.** The [developer documentation](docs/developers/README.md) starts with a small app, shows you what the assistant sees, and has the exact rules and limits. It works today, with any Linux app.
 
 **Build with us.** PAP is an open draft under Apache-2.0, and it isn't tied to Plutos's own apps. We're looking for people to own a [GTK, Qt or web provider, or the conformance tests](docs/design/2026-12-15-plutos-agent-protocol.md#projects-for-open-source-contributors). Start with the [specification](docs/design/2026-12-15-plutos-agent-protocol.md), the [wire format](docs/design/pap/pap-v1.proto) and [`core/pap-schema`](core/pap-schema/).
 
@@ -187,7 +202,7 @@ The model never gets a command line. It can only pick from a fixed list of typed
 | Version | What | Status |
 |---|---|---|
 | **0.3** | The assistant and the `pikko` command on Ubuntu and the Mac | Released |
-| **0.4** | The full desktop: conversation home, built-in apps, Office files, installer | In testing |
+| **0.4** | The whole desktop (conversation home, built-in apps, Office files, installer), making apps, and PAP, together in the first public image | 0.4.1 out, the disk image is in testing |
 | **0.5** | The phone app and agent mode for everyone, after an outside security review | Next |
 | **1.0** | Ready for everyday use | Planned |
 

@@ -32,6 +32,27 @@ async function animation(page: Page, selector: string) {
   });
 }
 
+/** The same for something that is leaving, noted the moment the page marks it: an exit is too short
+ * to find it first and read it after, and a busy computer can draw it in one frame or none. Await
+ * this before the thing is closed, and call what it gives back after. */
+async function watchLeaving(page: Page, selector: string) {
+  await page.evaluate((sel) => {
+    const w = window as unknown as { __leaving?: object };
+    delete w.__leaving;
+    new MutationObserver((_, seen) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      seen.disconnect();
+      const s = getComputedStyle(el);
+      w.__leaving = { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction, inert: el.hasAttribute("inert") };
+    }).observe(document.documentElement, { subtree: true, childList: true, attributes: true });
+  }, selector);
+  return async () => {
+    const h = await page.waitForFunction(() => (window as unknown as { __leaving?: object }).__leaving);
+    return (await h.jsonValue()) as { name: string; duration: string; easing: string; inert: boolean };
+  };
+}
+
 const exitsOnTokens = (a: { name: string; duration: string; easing: string }, name: string) => {
   expect(a.name).toBe(name);
   expect(a.duration).toBe(FAST);
@@ -54,11 +75,11 @@ test("an app's menu pops out when it closes, takes no clicks meanwhile, and is t
   await page.getByRole("button", { name: "File" }).click();
   const menu = page.getByRole("menu", { name: "File" });
   await expect(menu).toBeVisible();
+  const leaving = await watchLeaving(page, ".menu.app-menu.leaving");
   await page.keyboard.press("Escape");
-  const leaving = page.locator(".menu.app-menu.leaving");
-  await expect(leaving).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".menu.app-menu.leaving"), "m-pop-out");
-  expect(await leaving.evaluate((el) => el.hasAttribute("inert"))).toBe(true);
+  const seen = await leaving();
+  exitsOnTokens(seen, "m-pop-out");
+  expect(seen.inert).toBe(true);
   await expect(page.getByRole("menu", { name: "File" })).toHaveCount(0);
   await expect(page.locator(".menu")).toHaveCount(0);
 });
@@ -67,9 +88,9 @@ test("the keyboard layout picker pops out when it closes, and is then removed", 
   await mount(page, "menubar", [LAYOUTS], { motion: true });
   await page.locator('[data-part="layout"]').click();
   await expect(page.getByRole("menu", { name: "Keyboard layout" })).toBeVisible();
+  const leaving = await watchLeaving(page, ".menu.leaving");
   await page.keyboard.press("Escape");
-  await expect(page.locator(".menu.leaving")).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".menu.leaving"), "m-pop-out");
+  exitsOnTokens(await leaving(), "m-pop-out");
   await expect(page.locator(".menu")).toHaveCount(0);
 });
 
@@ -89,20 +110,34 @@ const GRID: Event = { event: "apps_grid", data: { builtin: [], made: [MADE], web
 
 test("the remove question fades and shrinks out, takes no clicks, and is then removed", async ({ page }) => {
   await mount(page, "appsgrid", [GRID], { motion: true });
+  // Remove shows on the tile's card while the tile is pointed at.
+  await page.locator(".open", { hasText: "Habits" }).hover();
   await page.locator('[data-remove="made-habits"]').click();
   const ask = page.getByRole("alertdialog");
   await expect(ask).toBeVisible();
+  // The exit is short, so everything is read in one go, in the first frame that has it.
+  const leaving = page.waitForFunction(() => {
+    const veil = document.querySelector(".veil.leaving");
+    const card = veil?.querySelector(".ask");
+    if (!veil || !card) return null;
+    const of = (el: Element) => {
+      const s = getComputedStyle(el);
+      return { name: s.animationName, duration: s.animationDuration, easing: s.animationTimingFunction };
+    };
+    return { veil: of(veil), card: of(card), clicks: getComputedStyle(veil).pointerEvents };
+  });
   await ask.getByRole("button", { name: "Not now" }).click();
-  await expect(page.locator(".veil.leaving")).toHaveCount(1);
-  exitsOnTokens(await animation(page, ".veil.leaving"), "m-fade-out");
-  exitsOnTokens(await animation(page, ".veil.leaving .ask"), "m-pop-out");
-  expect(await page.locator(".veil.leaving").evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+  const seen = (await (await leaving).jsonValue())!;
+  exitsOnTokens(seen.veil, "m-fade-out");
+  exitsOnTokens(seen.card, "m-pop-out");
+  expect(seen.clicks).toBe("none");
   await expect(page.locator(".veil")).toHaveCount(0);
   await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
 test("under reduced motion the remove question is dropped at once", async ({ page }) => {
   await mount(page, "appsgrid", [A11Y(true), GRID], { motion: true });
+  await page.locator(".open", { hasText: "Habits" }).hover();
   await page.locator('[data-remove="made-habits"]').click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Not now" }).click();
   await expect(page.locator(".veil")).toHaveCount(0);
@@ -117,11 +152,19 @@ const WINDOWS = [
   { name: "the first-plug card", events: [PLUG], query: "", el: ".card", exit: "m-pop-out" },
   { name: "the unplug toast", events: [{ event: "toast", data: { text: "3 windows moved" } } as Event], query: "?kind=toast", el: ".toast", exit: "m-lift-out" },
   { name: "the restart toast", events: [], query: "?kind=restart", el: ".toast.top", exit: "m-rise-out" },
+  {
+    name: "the card about what rings",
+    surface: "ringing",
+    events: [{ event: "ringing", data: { rings: [], missed: [{ id: 1, text: "You missed the 7:00 alarm." }] } } as Event],
+    query: "",
+    el: ".card",
+    exit: "m-rise-out",
+  },
 ];
 
 for (const w of WINDOWS) {
   test(`${w.name} plays an exit when the host asks, on the tokens`, async ({ page }) => {
-    await mount(page, "dialog", w.events, { motion: true, query: w.query });
+    await mount(page, w.surface ?? "dialog", w.events, { motion: true, query: w.query });
     await expect(page.locator(w.el)).toBeVisible();
     await page.evaluate(() => window.__pikkoMotion!("exit"));
     await expect(page.locator("html")).toHaveAttribute("data-motion", "exit");

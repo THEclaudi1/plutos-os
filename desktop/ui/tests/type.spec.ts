@@ -2,7 +2,7 @@
 // as drawn (computed styles), plus goldens of two pages whose type matters
 // most: Settings (the Wi-Fi page) and first run.
 //   - every text size is one of the seven steps (or the lock/greeter clock);
-//   - Unbounded only from 20px up;
+//   - Unbounded only in the logo;
 //   - weights are 300 (the clocks), 400, 500, 600 or 700 (800 only for the
 //     logo's wordmark);
 //   - IBM Plex Mono only where there is code or typed text to line up;
@@ -10,7 +10,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Event } from "../src/gen/Event";
 import type { FirstRunView } from "../src/gen/FirstRunView";
-import { mount, mountApp } from "./harness";
+import { clockWith } from "./clock-view";
+import { emitApp, mount, mountApp } from "./harness";
 
 const STEPS_PX = [12, 13, 14, 17, 20, 28, 34];
 const WEIGHTS = [300, 400, 500, 600, 700, 800];
@@ -22,8 +23,9 @@ interface Offender {
   why: string;
 }
 
-/** Every element that draws text, checked against the rules. */
-function audit(page: Page, scale = 1): Promise<Offender[]> {
+/** Every element that draws text, checked against the rules. `also` has the sizes a page has for a
+ * reason of its own. */
+function audit(page: Page, scale = 1, also: number[] = []): Promise<Offender[]> {
   return page.evaluate(
     ({ steps, weights, code, scale }) => {
       const out: { where: string; why: string }[] = [];
@@ -32,6 +34,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
         const own = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? "").trim() !== "");
         const field = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
         if (!own && !field) continue;
+        if (el.closest(".logo-word")) continue; // drawn to the mark's size
         const cs = getComputedStyle(el);
         const px = parseFloat(cs.fontSize) / scale;
         const first = cs.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
@@ -42,7 +45,7 @@ function audit(page: Page, scale = 1): Promise<Offender[]> {
       }
       return out;
     },
-    { steps: STEPS_PX, weights: WEIGHTS, code: CODE, scale },
+    { steps: [...STEPS_PX, ...also], weights: WEIGHTS, code: CODE, scale },
   );
 }
 
@@ -110,10 +113,33 @@ test("settings: sizes, weights, fonts", async ({ page }) => {
   expect(await audit(page)).toEqual([]);
 });
 
+test("clock: sizes, weights, fonts", async ({ page }) => {
+  await mountApp(page, "clock", { clock: clockWith() });
+  // The time itself, and the one that is being set.
+  const own = [72, 40];
+  expect(await audit(page, 1, own)).toEqual([]);
+  for (const item of ["file.new_alarm", "view.stopwatch", "view.world"]) {
+    await emitApp(page, { event: "menu", data: { item } });
+    await expect(page.getByRole(item === "file.new_alarm" ? "form" : "list").first()).toBeVisible();
+    expect(await audit(page, 1, own)).toEqual([]);
+  }
+});
+
 test("Apps grid and command bar: sizes, weights, fonts", async ({ page }) => {
   await mount(page, "appsgrid");
   expect(await audit(page)).toEqual([]);
   await mount(page, "cmdbar", [{ event: "results", data: { items: [], groups: [], selected: 0 } } as unknown as Event]);
+  expect(await audit(page)).toEqual([]);
+});
+
+test("Apps side panel and its card: sizes, weights, fonts", async ({ page }) => {
+  const app = (n: string) => ({ desktop_id: `org.pikkoos.${n}.desktop`, name: n, pinned: false, kind: "builtin" as const });
+  await mount(page, "appsgrid", [{ event: "apps_grid", data: { builtin: ["Files", "Calculator", "Clock"].map(app), made: [], web: [], can_make: false, store: true } }], { query: "?side=1" });
+  await page.locator(".side-row", { hasText: "Calculator" }).hover();
+  await expect(page.locator(".side-card")).toBeVisible();
+  expect(await audit(page)).toEqual([]);
+  await page.getByRole("searchbox", { name: "Find an app" }).fill("ca");
+  await expect(page.locator(".side-count")).toHaveText("1 app. Press Return to open Calculator.");
   expect(await audit(page)).toEqual([]);
 });
 
@@ -126,31 +152,33 @@ test("first run: sizes, weights, fonts, and the body keeps to a readable line", 
   expect((await note.boundingBox())!.width).toBeLessThanOrEqual(600);
 });
 
-test("headings are Unbounded, and its one variable file draws every weight (300, 600, 800)", async ({ page }) => {
+test("headings are Inter; Unbounded is only the logo's letters", async ({ page }) => {
   await mount(page, "firstrun", [firstRun()]);
   const title = page.getByRole("heading", { name: "Where may Plutos's AI run?" });
   await expect(title).toBeVisible();
-  const w = await title.evaluate((h) => {
-    const width = (family: string, weight: string) => {
+  const family = (l: typeof title) => l.evaluate((el) => getComputedStyle(el).fontFamily);
+  expect(await family(title)).toMatch(/^"?Inter/);
+  const word = page.locator(".logo-word");
+  expect(await family(word)).toMatch(/^"?Unbounded/);
+  const others = await page.evaluate(() =>
+    [...document.querySelectorAll("body *")].filter((el) => !el.closest(".logo-word") && getComputedStyle(el).fontFamily.includes("Unbounded")).length,
+  );
+  expect(others).toBe(0);
+  // The font is there, and its one file draws every weight.
+  const w = await word.evaluate((el) => {
+    const width = (f: string, weight: string) => {
       const span = document.createElement("span");
-      const cs = getComputedStyle(h);
-      span.textContent = h.textContent;
-      span.style.cssText = `position:absolute;white-space:nowrap;font-size:${cs.fontSize};letter-spacing:${cs.letterSpacing};font-family:${family};font-weight:${weight}`;
-      document.body.append(span);
-      const w = span.getBoundingClientRect().width;
+      span.textContent = "plutos";
+      span.style.cssText = `position:absolute;white-space:nowrap;font-size:40px;font-family:${f};font-weight:${weight}`;
+      el.ownerDocument.body.append(span);
+      const px = span.getBoundingClientRect().width;
       span.remove();
-      return w;
+      return px;
     };
-    const heading = getComputedStyle(h).fontFamily;
-    return { heading, w300: width("Unbounded", "300"), w600: width("Unbounded", "600"), w800: width("Unbounded", "800"), inter: width("Inter", "600"), used: width(heading, "600") };
+    return { w300: width("Unbounded", "300"), w500: width("Unbounded", "500"), inter: width("Inter", "500") };
   });
-  // The weights differ (Sora's static files drew ExtraBold at every weight).
-  expect(w.w300).toBeLessThan(w.w600 - 2);
-  expect(w.w600).toBeLessThan(w.w800 - 2);
-  // The heading token is Unbounded at 600, and Unbounded is not Inter.
-  expect(w.heading.startsWith('"Unbounded"') || w.heading.startsWith("Unbounded")).toBe(true);
-  expect(w.used).toBeCloseTo(w.w600, 0);
-  expect(w.w600).toBeGreaterThan(w.inter + 20);
+  expect(w.w300).toBeLessThan(w.w500 - 2);
+  expect(w.w500).toBeGreaterThan(w.inter + 10);
 });
 
 test("golden settings-wifi", async ({ page }) => {

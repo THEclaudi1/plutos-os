@@ -20,6 +20,7 @@ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 use pikko_shell_core::sharing::{
     CANCEL, CARD_TITLE, MAX_INPUT, Monitor, NAMESPACE, TIMEOUT, chosen_output, parse_monitors,
 };
+use pikko_shell_core::shellctl;
 
 fn main() -> glib::ExitCode {
     if std::env::args_os().len() > 1 {
@@ -119,6 +120,13 @@ fn build(app: &gtk4::Application, monitors: &[Monitor], chosen: &Rc<RefCell<Opti
     }
     window.add_controller(keys);
 
+    // While the card shows, the shell counts it as a system prompt, so no
+    // teaching mark is ever drawn over it. Said before the card maps (and
+    // waited for, briefly); its closing is said too, and the shell also
+    // sees this program's bus name go.
+    window.connect_map(|_| tell_shell(true));
+    window.connect_unmap(|_| tell_shell(false));
+
     // No answer in a minute is Cancel.
     {
         let window = window.clone();
@@ -130,6 +138,28 @@ fn build(app: &gtk4::Application, monitors: &[Monitor], chosen: &Rc<RefCell<Opti
     }
 }
 
+/// `SharePickerOpen(open)` on the shell. Best effort: no shell, no marks.
+fn tell_shell(open: bool) {
+    let Ok(conn) =
+        gtk4::gio::bus_get_sync(gtk4::gio::BusType::Session, None::<&gtk4::gio::Cancellable>)
+    else {
+        return;
+    };
+    if let Err(e) = conn.call_sync(
+        Some(shellctl::BUS_NAME),
+        shellctl::PATH,
+        shellctl::INTERFACE,
+        shellctl::SHARE_PICKER_OPEN,
+        Some(&(open,).to_variant()),
+        None,
+        gtk4::gio::DBusCallFlags::NO_AUTO_START,
+        500,
+        None::<&gtk4::gio::Cancellable>,
+    ) {
+        eprintln!("pikko-share-picker: the shell wasn't told: {e}");
+    }
+}
+
 fn add_css() {
     let Some(display) = gdk::Display::default() else {
         return;
@@ -137,12 +167,12 @@ fn add_css() {
     let css = gtk4::CssProvider::new();
     css.load_from_string(
         "window.pikko-picker-window { background: transparent; }\n\
-         .pikko-picker { background: rgba(46, 43, 51, 0.96); color: #F4E6D2; \
+         .pikko-picker { background: rgba(24, 28, 36, 0.96); color: #F2F4F8; \
            border-radius: 16px; padding: 24px; min-width: 380px; font-family: Inter; }\n\
-         .pikko-picker .words { font-family: Sora; font-size: 13.5pt; font-weight: 600; }\n\
+         .pikko-picker .words { font-family: \"Inter Display\", Inter; font-size: 13.5pt; font-weight: 600; }\n\
          .pikko-picker button { border-radius: 10px; padding: 8px 16px; }\n\
-         .pikko-picker button.suggested-action { background: #C98E62; color: #16141A; }\n\
-         .pikko-picker *:focus-visible { outline: 2px solid #8CCBEA; }",
+         .pikko-picker button.suggested-action { background: #8FB0FF; color: #12151C; }\n\
+         .pikko-picker *:focus-visible { outline: 2px solid #8FB0FF; }",
     );
     gtk4::style_context_add_provider_for_display(
         &display,

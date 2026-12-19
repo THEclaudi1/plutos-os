@@ -6,12 +6,21 @@
   inset: 0;
   display: flex;
   flex-direction: column;
-  background: var(--ink);
-  color: var(--mist);
+  background: var(--ground);
+  color: var(--on-dark);
   font-family: var(--font-ui);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   letter-spacing: var(--ls-body);
+}
+
+/* The white apps (step two of the blue look): a light page, ink text and the
+   focus ring in --brand. An app opts in with startApp(body, { look: "light" })
+   once its own stylesheet uses the light roles; until then it stays dark. */
+.app-frame[data-look="light"] {
+  background: var(--page);
+  color: var(--ink);
+  --focus-ring: 2px solid var(--brand);
 }
 
 /* Reduced motion: nothing in a built-in app moves or fades when the person

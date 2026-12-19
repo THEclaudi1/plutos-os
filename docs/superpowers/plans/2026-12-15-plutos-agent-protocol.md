@@ -101,9 +101,9 @@ Each of these changes what gets built. Until he answers, the plan takes the defa
 2. **Which cloud model and budget for the benchmark runs?** The runs are real paid calls on the 8 GB reference laptop with the founder present: 5 runs × 5 tasks × 2 paths, then again for stages 2-4. [Default: the model set in `cloud_vision_model` on that laptop. The cap is the existing monthly spend cap.]
 3. **Which on-device model does stage 7 use, and does this plan ship it?** No on-device model exists today. `pikko models set local_vision_model` answers "arrives in an update", and the SP6 image carries no model. [Default: stage 7 adds a `local_agent_model` setting for an OpenAI-compatible local server (the existing `DEFAULT_LOCAL_URL`). The founder installs the model on the reference laptop for the pass/fail run; packaging a model is left out.]
 4. **May the agent act on the dock, menu bar and app grid?** Today it never touches Plutos's own surfaces (`PIKKO_OWN`). [Default: the shell publishes see-only trees for dock, menu bar, app grid and home. Act stays off for every shell surface. Cards, banners, the bar and prompts are never published.]
-5. **Stage 8 GTK route.** GTK 4 has no loadable accessibility modules, so a GTK provider needs one of two things: a patched `gtk4` package (a second `os/` patch series like pikko-labwc, rebuilt on every Ubuntu GTK update), or waiting for upstream GTK. [Default: build the AccessKit-to-PAP adapter and test it on AccessKit's own test apps. The GTK packaging step waits for his pick.]
+5. **Stage 8 GTK route.** GTK 4 has no loadable accessibility modules, so a GTK provider needs one of two things: a patched `gtk4` package (a second `os/` patch series like pikko-labwc, rebuilt on every Ubuntu GTK update), or waiting for upstream GTK. [Default: build the AccessKit-to-PAP adapter and test it on AccessKit's own test apps. The GTK packaging step waits for his pick.] **Answered 17 December 2026: neither. Route C, better use of the AT-SPI tree apps already publish (Task 41).**
 6. **How does a student start "show me" mode (stage 5)?** [Default: a `show_me` flag on `Do`, so `pikko do --show-me "<goal>"` works. Any home or composer entry point is left to the conversation-home design.]
-7. **Does the stage 1-2 text-first loop reach users before stage 3?** [Default: a `[pap] text_loop` switch in agentd's `config.toml`, off by default and on in the rig and benchmark runs. The checkpoint (Task 18) asks him whether to turn it on by default.]
+7. **Does the stage 1-2 text-first loop reach users before stage 3?** [Default: a `[pap] text_loop` switch in agentd's `config.toml`, off by default and on in the rig and benchmark runs. The checkpoint (Task 18) asks him whether to turn it on by default.] **Founder, 2026-12-17: on by default on the PAP branch (pap-stage3) from now; in releases only once stage 3, with rights per app, merges to main. `text_loop = false` in a person's config turns it off.**
 
 ## Engineering calls made in this plan (mine)
 
@@ -988,14 +988,17 @@ The deliverable: providers bind `plutos_agent_v1` on the apps' socket and hand o
 
 **Files:**
 - Create: `core/pikko-input-helper/src/pap/consumer.rs`. It binds the consumer on the trusted display, subscribes to scenes, opens a `RingConsumer` per scene, wakes on eventfd (tokio `AsyncFd`), applies frames up to the latest `scene_committed`, resyncs on base mismatch or the resync flag, sends invokes through `consumer.invoke`, reads `invoke_result` frames, and sends `set_features("text_delta,wait_for,teach,canvas,snapshot_parts")`.
-- Delete: `core/pikko-input-helper/src/pap/interim.rs`, `desktop/web-host/src/pap/interim.rs`, the `pap_interim` flag, `[pap] interim` and its `PIKKO_PAP_INTERIM` env in `remote.rs`, and `t_pap_interim.sh` (its assertions move to `t_pap_consumer.sh`).
+- Delete (moved to Task 23's end, once rings carry everything): `core/pikko-input-helper/src/pap/interim.rs`, `desktop/web-host/src/pap/interim.rs`, the `pap_interim` flag, `[pap] interim` and its `PIKKO_PAP_INTERIM` env in `remote.rs`, and `t_pap_interim.sh` (its assertions move to `t_pap_consumer.sh`).
 - Modify: `core/pikko-agent/src/computer/remote.rs`. `ChildLauncher` passes a second socket pair as fd 4, and `RemoteHelper` reads `[u32 len][frame]` from it. `PapRead` over fd 3 stays as the path for a helper started without fd 4 (unit tests, older builds).
 - Modify: `core/pikko-input-helper/src/main.rs`: `--pap-fd 4`.
 - Test: `core/pikko-agent/tests/computer_service.rs` (fd 4 launch), `desktop/docker/cc-tests/t_pap_consumer.sh`.
 
 **Interfaces:**
-- Produces: `NativeSource` (Task 12's shape) now filled from rings: `window_id` from `scene_added`, `pending` resolved by `invoke_result` frames read from the ring (F46). agentd's mirror is fed by fd 4 pushes; `pap_read` returns at once from it.
-- fd 4 has one reader (agentd) and keeps one string table across frames, cleared on resync (F5). A `pikko pap dump` during a session reads agentd's mirror and sends nothing to the helper.
+- Produces: `NativeSource` (Task 12's shape) now also filled from rings: `window_id` from `scene_added`, `pending` resolved by `invoke_result` frames read from the ring (F46), `rights` kept up to date. A window with a tree from both its ring and the interim carrier is read from its ring.
+- fd 4 is the transport of a read's frames, nothing is pushed unasked. Every `pap_read` still asks over fd 3, where the helper checks the lock and sharing; its answer there, `pap_streamed { first, count }`, names the frames on fd 4 that belong to it. A late, missing or extra frame is a resync with a fresh table, never a wrong tree.
+- fd 4 has one reader (agentd) and one writer (the helper), as `[u32 len][frame]` records, and keeps one string table across answers, cleared on resync (F5). At most one answer waits to be written; a newer one replaces it.
+- A `pikko pap dump` asks the helper too (`keep: false`), self-contained over fd 3: it never touches the stream's table, during a session or not.
+- The scenes are subscribed to at the first read of a session or dump. agentd ends it with the request `pap_end` on the helper's line (not a pikko-ipc line); then the helper unsubscribes and keeps nothing of them.
 
 - [ ] **Step 1: Failing tests:** `fd4_frames_reach_agentd_mirror`, `fd4_string_table_persists_until_resync` (a name interned in frame 1 resolves in frame 5 without being resent; after a resync snapshot the table starts again), `helper_without_fd4_still_works_over_fd3`, `native_source_has_window_id_from_scene` (cc), `resync_after_overflow_restores_tree` (cc: a provider floods 2 MB of diffs; the helper's tree equals the provider's at the end), `frames_after_commit_seq_wait_for_commit`, `interim_socket_is_gone` (the path doesn't exist in a session).
 - [ ] **Step 2: Run:** `MAC pikko-agent computer_service`, then `CC pap_consumer`. Expected: FAIL.
@@ -1006,8 +1009,10 @@ The deliverable: providers bind `plutos_agent_v1` on the apps' socket and hand o
 ### Task 23: App host and shell as Wayland providers
 
 **Files:**
-- Create: `desktop/web-host/src/pap/wayland.rs` (`WaylandCarrier`), beside Task 11's `PapSurface`, shared by app host and shell. It gets `wl_display` and `wl_surface` from GDK (`gdk4-wayland`), binds the provider over a foreign display (`wayland-backend` `client_system`), sends `hello(features)` (F48), creates the ring per surface, sends `commit(seq)` from the GDK frame clock's `before-paint`, and queues a redraw when a tree change has no paint pending. Snapshot parts use `write_part` and are retried on `Full` at the next frame clock tick (F33).
+- Create: `desktop/web-host/src/pap/wayland.rs` (`WaylandCarrier`; what waits for room in the ring is in `outbox.rs`), beside Task 11's `PapSurface`, shared by app host and shell. It gets `wl_display` and `wl_surface` from GDK (`gdk4-wayland`), binds the provider over a foreign display (`wayland-backend` `client_system`), sends `hello(features)` (F48), creates the ring per surface, sends `commit(seq)` from the GDK frame clock once the page says its picture shows that seq (with the surface's next commit, so never before the picture), and queues a redraw when a tree change has no paint pending. Snapshot parts use `write_part` and are retried on `Full` at the next frame clock tick (F33).
 - Modify: `desktop/web-host/src/pap/mod.rs`, the app host's dispatch (`desktop/app-host/src/app.rs`) and `desktop/shell/src/pap.rs` to use `WaylandCarrier`. `observed` becomes the host event `pap_observed`. Shell source bounds now come from scene geometry, not from the shell's frames (F15).
+- Modify: `plutos_agent_v1` and patch 0012, in place: scenes for the shell's four layer surfaces (`shell_scene_added`, `shell_scene_geometry`; only `pikko-shell`, rights fixed at see and see text, mistakes make an inert scene).
+- Delete, last: the interim carrier on both sides, `[pap] interim` and `PIKKO_PAP_INTERIM`, `t_pap_interim.sh` (its assertions are in `pap_rings.rs`, `t_pap_consumer.sh` and `t_pap_apps.sh`). Until Task 24, `run_bench.sh --model cloud` stops on a laptop: nothing gives apps their rights there.
 - Test: `desktop/docker/cc-tests/t_pap_consumer.sh` (Notes, Sheets, the dock), `desktop/docker/cc-tests/t_pap_office.sh` (now over rings).
 
 - [ ] **Step 1: Failing tests:** `notes_tree_arrives_over_ring`, `no_tree_work_while_unobserved` (the page's provider is stopped: no frames, near-zero CPU), `tree_state_n_belongs_to_frame_n` (a test hook: the page changes a label and the consumer's applied seq equals the committed seq of the frame showing it), `ring_size_env_override_applies`.
@@ -1024,6 +1029,7 @@ The deliverable: providers bind `plutos_agent_v1` on the apps' socket and hand o
   - `pub fn load(path) -> RightsFile`, `pub fn save(path, &RightsFile) -> io::Result<()>` (atomic: temp file and rename), `pub fn defaults_for(app_id: &str, builtin: bool) -> Rights`. For other apps the default is `TEACH` alone; see, see text and act wait for the student's answer (F20).
   - The file is `~/.config/pikko/pap-rights.toml`: `[apps."<id>"] see = true …`. A damaged file means only the defaults for built-in apps and nothing for the rest (fail closed).
 - Create: `desktop/shell/src/services/pap_rights.rs`. It binds the admin global, pushes the saved rights plus NeverShow (`flags = never readable`) at start and on file change, and pushes session grants from agentd events. It is the only writer of `pap-rights.toml` (F39): "Always" grants from agentd, and Settings changes through D-Bus method `SetRights(s app_id, y rights)`, which admits only the installed `pikko-app` (Task 25).
+- Modify: `desktop/docker/rig/bench/run_bench.sh` and its README: take out the stop of `--model cloud` on a laptop, once the shell sends the apps' rights.
 - Modify: the rig setup under `desktop/docker/rig/` so each session starts with a `pap-rights.toml` that grants the practice app see, see text and act (F21).
 - Modify: `core/pikko-ipc/src/lib.rs`. Add the event `Response::PapGrant { app_id: String, rights: u8, until: GrantUntil /* session|always */ }` (additive; still protocol 5, since it ships in the same release as Task 6 — if Task 6 has already been released, bump to 6).
 - Modify: `core/pikko-agent/src/computer/service.rs`. When a session's tree contains a window of an app with no rights decision, raise a question:
@@ -1307,7 +1313,7 @@ The deliverable: with "This device only" on, a full task in a built-in app finis
 
 ## Stage 8: Outside toolkits
 
-The deliverable: an AccessKit-to-PAP adapter that passes the conformance app, a Qt 6 provider plugin that passes it, the GTK route per Question 5, and the spec, schema and conformance app published in the repo.
+The deliverable: an AccessKit-to-PAP adapter that passes the conformance app, a Qt 6 provider plugin that passes it, better use of the tree other apps already publish (Question 5, route C), and the spec, schema and conformance app published in the repo.
 
 ### Task 40: `pap-accesskit` adapter
 
@@ -1330,16 +1336,22 @@ The deliverable: an AccessKit-to-PAP adapter that passes the conformance app, a 
 - [ ] **Step 4: Run** it, then `CC pap_conformance`. Expected: PASS.
 - [ ] **Step 5: Commit:** "pap-accesskit: AccessKit adapter for PAP".
 
-### Task 41: GTK 4 provider (route per Question 5)
+### Task 41: Better use of the AT-SPI tree (Question 5: route C, approved 17 December 2026)
 
-**Files:** set by Step 1's answer.
-- Route A (patched GTK): `os/pikko-gtk4/{build.sh,build-run.sh,UPSTREAM,patches/series,patches/0001-accesskit-pap-adapter.patch}` in the pikko-labwc style. `GTK_A11Y=pap` selects the PAP adapter in GTK's AccessKit backend.
-- Route B (upstream only): no packaging. Upstream patch notes go in `docs/design/pap/gtk.md`.
+Why, and what GTK really offers: `docs/design/pap/gtk.md`. Read it first. It helps GTK 3 and 4, Qt, LibreOffice, Firefox and Chromium, as packages or Flatpaks.
 
-- [ ] **Step 1: Check.** In the resolute `gtk4` source (4.22), check whether the AccessKit backend exists and how it picks its platform adapter. Write the answer into the commit message. Then ask the founder Question 5 with that answer, and continue only on his pick.
-- [ ] **Step 2: Failing test** (Route A): `t_pap_gtk.sh`. The practice app runs with `GTK_A11Y=pap` and passes `pap-conformance --provider practice-gtk`. The practice `mail` task runs through PAP with no AT-SPI calls (count the zbus calls in the helper's test log).
-- [ ] **Step 3:** Build and run (`os/pikko-gtk4/build-run.sh`, then `CC pap_gtk`). Expected: FAIL, then implement, then PASS.
-- [ ] **Step 4: Commit:** "GTK 4 provider through the AccessKit adapter".
+**Files:**
+- Modify: `core/pikko-input-helper/src/pikko/atspi/proxies.rs` (`Action`, `EditableText`, `Value`, `Component.GrabFocus`, `Cache`, change signals).
+- Modify: `core/pikko-input-helper/src/pap/{bridge.rs,invoke.rs}`.
+- Create: a patch in `os/pikko-labwc/patches/` that takes in `gtk_shell1.set_a11y_properties`, so a window is matched to its own tree and not by title.
+- Test: the helper's unit tests, and `desktop/docker/cc-tests/t_pap_bridge_actions.sh`.
+
+**Rules:** the spec, "Calling an action", step 6. The helper is the only gate for these actions. A change that timed out is never repeated by input. Send, delete and spend never fall back.
+
+- [ ] **Step 1: Failing tests:** `bridge_press_calls_do_action_not_the_pointer`, `bridge_set_value_uses_editable_text`, `bridge_node_without_action_falls_back_as_today`, `bridge_invoke_needs_act_and_an_unlocked_session`, `bridge_action_renamed_since_judged_is_refused`, `bridge_change_that_timed_out_is_never_clicked`, `bridge_send_never_falls_back`, `second_read_follows_signals_and_walks_nothing`, `missed_signal_is_caught_by_a_fresh_walk`, `gtk_window_is_matched_by_its_own_tree_not_its_title`, `password_shown_as_text_stays_secure`, `password_removed_and_added_again_stays_secure`.
+- [ ] **Step 2: Run.** Expected: FAIL. **Step 3: Implement.** **Step 4: Run.** Expected: PASS.
+- [ ] **Step 5:** The practice `mail` task end to end with the pointer never moving, and the benchmark (Task 7) before and after. Write the numbers into `gtk.md`.
+- [ ] **Step 6: Commit:** "Named actions and change signals for apps on the AT-SPI bridge".
 
 ### Task 42: Qt 6 provider plugin
 
@@ -1366,6 +1378,20 @@ The deliverable: an AccessKit-to-PAP adapter that passes the conformance app, a 
 - [ ] **Step 1:** Write the docs, then run `core/docker/no-attribution.sh "origin/main..HEAD"`. Expected: no output, exit 0.
 - [ ] **Step 2:** Push a draft PR only when the controller asks. The CI `pap` job must pass.
 - [ ] **Step 3: Commit:** "PAP: published spec, schema and conformance app".
+
+---
+
+## Stage 9: Other people's websites
+
+Added 17 December 2026, approved by the founder. The design, the decisions and the nine parts with their files, interfaces and tests are in `docs/design/2026-12-17-pap-for-web-apps.md` (section 12). Each part is one task with its own review.
+
+### Task 44: PAP for outside web apps (44a to 44i)
+
+- [ ] **44a: Rights per site, for every browser.** Right after Task 25. It closes a gap that exists either way: one yes to a browser would be a yes to every site.
+- [ ] **44b to 44g:** after Task 26, in order.
+- [ ] **44h: Measure, then decide.** If the add-on isn't at least twice as fast per step as the bridge, or clearly better at finishing, stop here, keep the site rights, and tell the founder.
+- [ ] **44i: The page for web developers.**
+- Until Task 36, send, delete and spend on a website are handed to the person.
 
 ---
 

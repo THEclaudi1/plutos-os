@@ -168,10 +168,11 @@ async fn a_task_a_question_and_one_answer() {
     };
     assert_eq!(q["ev"]["data"]["id"], qid.as_str());
     assert_eq!(q["ev"]["data"]["details"][0], "old.iso");
-    // The request was made on behalf of the phone, by name.
+    // The request was made on behalf of the phone, by name and by its own id.
     let seen_by_agentd = rig.agentd.seen.lock().unwrap().clone();
     assert!(seen_by_agentd.iter().any(|r| matches!(r,
-        Request::OnBehalf { from, request } if from == "Pixel 8" && matches!(**request, Request::Ask { .. }))));
+        Request::OnBehalf { from, request, phone: Some(id) }
+            if from == "Pixel 8" && !id.is_empty() && matches!(**request, Request::Ask { .. }))));
     // Approve once.
     let (done, ev) = p.answer(3, &qid, true).await.unwrap();
     assert_eq!(done["res"]["type"], "done");

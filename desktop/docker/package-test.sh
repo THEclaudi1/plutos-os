@@ -44,8 +44,8 @@ done
 for f in \
   /usr/share/wayland-sessions/pikko-preview.desktop \
   /usr/share/pikko/labwc/rc.xml /usr/share/pikko/labwc/menu.xml /usr/share/pikko/labwc/environment \
-  /usr/share/pikko/wallpapers/sunrise.svg /usr/share/pikko/wallpapers/dawn.svg \
-  /usr/share/pikko/wallpapers/night.svg /usr/share/pikko/wallpapers/monsoon.svg \
+  /usr/share/pikko/wallpapers/sunrise.jpg /usr/share/pikko/wallpapers/dawn.jpg \
+  /usr/share/pikko/wallpapers/night.jpg /usr/share/pikko/wallpapers/monsoon.jpg \
   /usr/share/themes/Pikko/labwc/themerc /usr/share/themes/Pikko/labwc/close.svg \
   /usr/share/themes/Pikko/labwc/iconify.svg /usr/share/themes/Pikko/labwc/max.svg \
   /usr/share/themes/Pikko/labwc/max_toggled.svg \
@@ -59,6 +59,7 @@ for f in \
   /usr/lib/systemd/user/evolution-addressbook-factory.service.d/pikko-skip.conf \
   /usr/share/glib-2.0/schemas/org.pikkoos.shell.gschema.xml \
   /usr/share/glib-2.0/schemas/org.pikkoos.privacy.gschema.xml \
+  /usr/share/glib-2.0/schemas/org.pikkoos.settings.gschema.xml \
   /etc/fonts/conf.d/52-pikko-rendering.conf \
   /usr/share/xdg-desktop-portal/pikko-portals.conf; do
   [ -f "$f" ] || fail "$f is missing"
@@ -97,6 +98,12 @@ glib-compile-schemas --strict --dry-run /usr/share/glib-2.0/schemas || fail "the
 keys="$(GSETTINGS_BACKEND=memory gsettings list-keys org.pikkoos.shell 2>&1)" ||
   fail "org.pikkoos.shell is not compiled after install: $keys"
 grep -qx pinned-apps <<<"$keys" || fail "org.pikkoos.shell has no pinned-apps key: $keys"
+# The choices in Settings. One that isn't installed is greyed out there as
+# "Not available yet", and the shell keeps to its own default.
+for s in appearance power displays notifications input accessibility; do
+  out="$(GSETTINGS_BACKEND=memory gsettings list-keys "org.pikkoos.$s" 2>&1)" ||
+    fail "org.pikkoos.$s is not compiled after install: $out"
+done
 
 # The installed units, with their drop-ins, against the installed binaries.
 RUNTIME="$(mktemp -d)"
@@ -134,10 +141,10 @@ fi
 
 # No test hook in any shipped binary: the shell's ShellTest1 interface and
 # its switches (every PIKKO_TEST*, the sysfs root, the clipboard and command
-# bar timings, the PAP helper's path), the test page, the session's systemd
+# bar timings), the test page, the session's systemd
 # recorder, failure switch and labwc overrides. A pattern, not a list, so a new hook named
 # like the others is caught too. (PIKKO_WL_DIR is the session's own.)
-HOOKS='PIKKO_(TEST|IDLE_TEST|LOCKINFO_EXE|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S|PAP_HELPER_EXE)|ShellTest1|Plutos test page|PIKKO_PW_DUMP|cc_calls'
+HOOKS='PIKKO_(TEST|IDLE_TEST|LOCKINFO_EXE|SESSION_(NO_SYSTEMD|RECORD|LABWC|START|FAIL)|SYSFS_ROOT|CLIP_READ|CMDBAR_KEEP|HIDE_AFTER_S)|ShellTest1|Plutos test page|PIKKO_PW_DUMP|cc_calls'
 for b in /usr/bin/pikko-shell /usr/bin/pikko-shellctl /usr/bin/pikko-session /usr/bin/pikko-mem \
   /usr/libexec/pikko/pikko-session-start \
   /usr/libexec/pikko/pikko-safe /usr/libexec/pikko/pikko-not-in-pikko; do
@@ -150,7 +157,7 @@ for s in ShellTest1 PIKKO_TEST_NO_WALLPAPER PIKKO_TESTPAGE_PROBE PIKKO_TEST_AUDI
   PIKKO_CLIP_READ_TIMEOUT_MS PIKKO_CMDBAR_KEEP_S PIKKO_SYSFS_ROOT \
   PIKKO_SESSION_FAIL_IMPORT PIKKO_SESSION_NO_SYSTEMD PIKKO_SESSION_RECORD \
   PIKKO_SESSION_LABWC PIKKO_SESSION_LABWC_CONFIG PIKKO_SESSION_START PIKKO_HIDE_AFTER_S \
-  PIKKO_PAP_HELPER_EXE "Plutos test page"; do
+  "Plutos test page"; do
   grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
 done
 ! grep -qE -- "$HOOKS" <<<"PIKKO_WL_DIR" || fail "the hook pattern takes the session's PIKKO_WL_DIR"

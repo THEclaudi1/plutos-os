@@ -75,15 +75,15 @@ test("indicator labels follow events", async ({ page }) => {
   }
 });
 
-test("thinking is grey, cloud is coral", async ({ page }) => {
+test("thinking is grey, the cloud is red, this device is green", async ({ page }) => {
   await open(page);
   const bg = () => dot(page).evaluate((el) => getComputedStyle(el).backgroundColor);
   await emit(page, indicator("thinking"));
-  expect(await bg()).toBe(tokenRgb("grey"));
+  expect(await bg()).toBe(tokenRgb("quiet-on-glass"));
   await emit(page, indicator("using_cloud"));
-  expect(await bg()).toBe(tokenRgb("coral"));
+  expect(await bg()).toBe(tokenRgb("needs-you-on-dark"));
   await emit(page, indicator("working_device"));
-  expect(await bg()).toBe(tokenRgb("sky"));
+  expect(await bg()).toBe(tokenRgb("working-on-dark"));
   // Off is hollow: no fill at all.
   await emit(page, indicator("off"));
   expect(await bg()).toBe("rgba(0, 0, 0, 0)");
@@ -607,6 +607,47 @@ test("menubar_shows_the_looking_dot_only_when_looking", async ({ page }) => {
   await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
 });
 
+// The looking dot while Plutos reads apps (PAP Task 25): it opens the list
+// of them, each with "Stop reading <App>".
+const reading = (...apps: [string, string][]): Event => ({
+  event: "pap_reading",
+  data: { apps: apps.map(([app_id, name]) => ({ app_id, name })) },
+});
+
+test("looking_dot_lists_the_apps_read_and_stops_one", async ({ page }) => {
+  await open(page);
+  await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
+  await emit(page, reading(["org.example.Mail", "Mail"], ["org.pikkoos.Notes", "Notes <b>2</b>"]));
+  const dot = page.getByRole("button", { name: "Plutos is reading Mail, Notes <b>2</b>" });
+  await expect(dot).toBeVisible();
+  await expect(dot).toHaveAttribute("data-part", "looking");
+  await dot.click();
+  const card = page.getByRole("dialog", { name: "Plutos is reading" });
+  await expect(card).toBeVisible();
+  // Names are text, never markup.
+  await expect(card.getByRole("button", { name: /^Stop reading/ })).toHaveText(["Stop reading Mail", "Stop reading Notes <b>2</b>"]);
+  expect(await card.locator("b").count()).toBe(0);
+  await clearCalls(page);
+  await card.getByRole("button", { name: "Stop reading Mail" }).click();
+  expect(await calls(page)).toEqual([{ call: "shell_stop_reading", args: { app_id: "org.example.Mail" } }]);
+  // The host sends the list back without it; the card follows.
+  await emit(page, reading(["org.pikkoos.Notes", "Notes"]));
+  await expect(card.getByRole("button", { name: /^Stop reading/ })).toHaveText(["Stop reading Notes"]);
+  // Nothing read any more: the dot and its card go.
+  await emit(page, reading());
+  await expect(card).toHaveCount(0);
+  await expect(page.locator('[data-part="looking"]')).toHaveCount(0);
+});
+
+test("looking_dot_says_the_hosts_refusal", async ({ page }) => {
+  await mount(page, "menubar", [BAR, indicator("device"), reading(["org.example.Mail", "Mail"])], {
+    replies: { shell_stop_reading: { err: "Plutos isn't reading that app now." } },
+  });
+  await page.locator('[data-part="looking"]').click();
+  await page.getByRole("button", { name: "Stop reading Mail" }).click();
+  await expect(page.getByRole("alert")).toHaveText("Plutos isn't reading that app now.");
+});
+
 // Present (Task 26): offered while two screens extend the desktop; the
 // same item turns it off.
 const present = (available: boolean, on: boolean): Event => ({ event: "present", data: { available, on } });
@@ -927,23 +968,23 @@ test("no dot while nothing uses the camera or the microphone", async ({ page }) 
   await expect(page.locator("header button")).toHaveCount(5);
 });
 
-test("a dot for the camera (haze) and another for the microphone (light rust), each named for its apps", async ({ page }) => {
+test("a dot for the camera (green) and another for the microphone (light red), each named for its apps", async ({ page }) => {
   await open(page, privacy(["Camera"], ["Meet", "Firefox"]));
   await expect(pdot(page, "camera")).toHaveAccessibleName("Camera is in use by Camera");
   await expect(pdot(page, "microphone")).toHaveAccessibleName("Microphone is in use by Meet, Firefox");
   const colour = (which: "camera" | "microphone") =>
     pdot(page, which).locator(".privacy-dot").evaluate((e) => getComputedStyle(e).backgroundColor);
-  expect(await colour("camera")).toBe(tokenRgb("haze"));
-  expect(await colour("microphone")).toBe(tokenRgb("coral"));
+  expect(await colour("camera")).toBe(tokenRgb("working-on-dark"));
+  expect(await colour("microphone")).toBe(tokenRgb("needs-you-on-dark"));
   // Not colour alone: a circle and a rounded square.
   const radius = (which: "camera" | "microphone") =>
     pdot(page, which).locator(".privacy-dot").evaluate((e) => getComputedStyle(e).borderRadius);
   expect(await radius("camera")).toBe("50%");
   expect(await radius("microphone")).not.toBe("50%");
   // Both read well on the bar (AA is 3:1 for a graphic, 4.5:1 for text).
-  const ink = tokenRgb("ink");
-  expect(contrast(tokenRgb("haze"), ink)).toBeGreaterThan(4.5);
-  expect(contrast(tokenRgb("coral"), ink)).toBeGreaterThan(4.5);
+  const ground = tokenRgb("ground");
+  expect(contrast(tokenRgb("working-on-dark"), ground)).toBeGreaterThan(4.5);
+  expect(contrast(tokenRgb("needs-you-on-dark"), ground)).toBeGreaterThan(4.5);
   const axe = await new AxeBuilder({ page }).analyze();
   expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => v.id)).toEqual([]);
 });

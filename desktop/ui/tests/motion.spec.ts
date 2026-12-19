@@ -215,7 +215,11 @@ const MAY_ANIMATE = new Set([
   "background-color", "color", "border-color", "outline-color",
   // Keyframe bookkeeping that getKeyframes() lists next to the properties.
   "offset", "computedOffset", "easing", "composite", "none",
+  "animation-timing-function", "animationTimingFunction",
 ]);
+// The one exception: the logo is written by moving its stroke's dash, which
+// nothing else can do; it repaints one small picture (logo.css).
+const LOGO_STROKE = /^logo-(write|build)-(stem|bowl): (stroke-dashoffset|strokeDashoffset)$/;
 
 /** Every keyframe property and every transitioned property the page's
  * style sheets name, and what is computed on every element now. */
@@ -263,7 +267,7 @@ async function animated(page: Page) {
   });
 }
 
-const bad = (list: string[]) => list.filter((x) => !MAY_ANIMATE.has(x.split(": ").at(-1)!));
+const bad = (list: string[]) => list.filter((x) => !MAY_ANIMATE.has(x.split(": ").at(-1)!) && !LOGO_STROKE.test(x));
 
 const SURFACES: [string, Event[], string?][] = [
   ["banners", [{ event: "banners", data: [NOTE(1)] }]],
@@ -278,6 +282,23 @@ const SURFACES: [string, Event[], string?][] = [
   ["osd", [{ event: "osd", data: { kind: "volume", percent: 45 } }]],
   ["overview", []],
   ["shotbar", []],
+  [
+    "teach",
+    [
+      {
+        event: "teach_marks",
+        data: {
+          marks: [
+            { kind: "arrow", rect: { x: 600, y: 400, w: 80, h: 32 }, text: "", n: 0 },
+            { kind: "highlight", rect: { x: 100, y: 100, w: 80, h: 32 }, text: "", n: 0 },
+            { kind: "note", rect: { x: 600, y: 400, w: 80, h: 32 }, text: "Press Send", n: 0 },
+            { kind: "steps", rect: { x: 300, y: 300, w: 80, h: 32 }, text: "", n: 1 },
+          ],
+          keep_clear: [],
+        },
+      },
+    ],
+  ],
   ["wallpaper", []],
   ["appsgrid", []],
 ];
