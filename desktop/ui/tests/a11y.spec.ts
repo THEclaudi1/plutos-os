@@ -319,6 +319,16 @@ const FIXTURES: Fixture[] = [
     },
   },
   {
+    name: "launchpad, the side panel with a card",
+    surface: "appsgrid",
+    events: [LAUNCHPAD],
+    opts: { query: "?side=1" },
+    settle: async (page) => {
+      await page.locator(".side-row", { hasText: "Calculator" }).hover();
+      await expect(page.locator(".side-card .card-line")).toHaveText("Do sums and convert units");
+    },
+  },
+  {
     name: "teaching marks",
     surface: "teach",
     events: [

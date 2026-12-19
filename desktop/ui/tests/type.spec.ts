@@ -132,6 +132,17 @@ test("Apps grid and command bar: sizes, weights, fonts", async ({ page }) => {
   expect(await audit(page)).toEqual([]);
 });
 
+test("Apps side panel and its card: sizes, weights, fonts", async ({ page }) => {
+  const app = (n: string) => ({ desktop_id: `org.pikkoos.${n}.desktop`, name: n, pinned: false, kind: "builtin" as const });
+  await mount(page, "appsgrid", [{ event: "apps_grid", data: { builtin: ["Files", "Calculator", "Clock"].map(app), made: [], web: [], can_make: false, store: true } }], { query: "?side=1" });
+  await page.locator(".side-row", { hasText: "Calculator" }).hover();
+  await expect(page.locator(".side-card")).toBeVisible();
+  expect(await audit(page)).toEqual([]);
+  await page.getByRole("searchbox", { name: "Find an app" }).fill("ca");
+  await expect(page.locator(".side-count")).toHaveText("1 app. Press Return to open Calculator.");
+  expect(await audit(page)).toEqual([]);
+});
+
 test("first run: sizes, weights, fonts, and the body keeps to a readable line", async ({ page }) => {
   await mount(page, "firstrun", [firstRun()]);
   await expect(page.getByRole("heading", { name: "Where may Plutos's AI run?" })).toBeVisible();

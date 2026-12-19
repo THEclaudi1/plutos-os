@@ -1248,6 +1248,7 @@ fn shell_targets_and_power_actions_are_closed_sets() {
             "about",
             "app_store",
             "apps_grid",
+            "apps_side",
             "ask_bar",
             "bin_window",
             "command_bar",
@@ -1874,6 +1875,13 @@ fn every_call_decodes_and_names_its_namespace() {
             serde_json::json!({"call":"shell_open","args":{"target":"settings"}}),
             Call::ShellOpen {
                 target: ShellTarget::Settings,
+            },
+            Namespace::Shell,
+        ),
+        (
+            serde_json::json!({"call":"shell_open","args":{"target":"apps_side"}}),
+            Call::ShellOpen {
+                target: ShellTarget::AppsSide,
             },
             Namespace::Shell,
         ),
