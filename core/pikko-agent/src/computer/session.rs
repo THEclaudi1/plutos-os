@@ -18,11 +18,11 @@ use super::pap::ocr::{LabelCheck, LabelWords, label_words};
 use super::pap::read::{fence, read_window};
 use super::pap::rights::app_name;
 use super::pap::undo::{CANT_UNDO_THIS, NoChanges, ScreenChanges, ScreenStep, ScreenToken};
-use super::pap::wire::{CANT_WAIT_HERE, MAX_PRESS_WAIT_MS, MAX_WAIT_MS};
+use super::pap::wire::{CANT_WAIT_HERE, MAX_PRESS_WAIT_MS, MAX_WAIT_MS, NO_LESSON_HERE};
 use super::pap::{
-    CANT_CROP, CANT_INVOKE, CANT_READ_TREES, Mark, NO_CANVAS_PIXELS, PapFilesQuery, PapInvoke,
-    PapInvokeOutcome, PapRead, PapRights, PapScope, PapSettings, PapUpdate, TextContext, Turn,
-    canvas_elements, canvas_to_crop, focused_window, hidden_elements, is_thin,
+    CANT_CROP, CANT_INVOKE, CANT_READ_TREES, Mark, NO_CANVAS_PIXELS, PapConfig, PapFilesQuery,
+    PapInvoke, PapInvokeOutcome, PapRead, PapRights, PapScope, PapSettings, PapUpdate, TextContext,
+    Turn, canvas_elements, canvas_to_crop, focused_window, hidden_elements, is_thin,
     is_thin_without_canvas, is_unanswered, node_to_element, resolve_marks, tree_elements,
 };
 use super::redact::{card_png, crop_redacted, is_notification_owner, ocr_png, redact};
@@ -174,7 +174,11 @@ impl Budget for NoBudget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub max_steps: u32,
+    /// The assistant's own time. In a lesson, time spent waiting for the
+    /// person doesn't count (ADR-0040).
     pub max_time: Duration,
+    /// A whole lesson, on the wall clock (ADR-0040).
+    pub max_lesson_time: Duration,
 }
 
 impl Default for Limits {
@@ -182,6 +186,7 @@ impl Default for Limits {
         Self {
             max_steps: 40,
             max_time: Duration::from_secs(10 * 60),
+            max_lesson_time: Duration::from_secs(60 * 60),
         }
     }
 }
@@ -388,6 +393,14 @@ pub struct Session {
     /// Do-it-yourself mode (Task 33): the model only points, and each step
     /// waits for the person to do it. Nothing is ever done on screen.
     show_me: bool,
+    /// A lesson's time spent waiting for the person: its steps' waits, and
+    /// while it was paused or handed over (ADR-0040).
+    waited: Duration,
+    /// Since when a lesson has been waiting for the person to resume it.
+    idle_since: Option<Instant>,
+    /// A lesson's config went to the helper (ADR-0040): its flag must be
+    /// ended with the session, or the helper replaced.
+    lesson_flag_sent: bool,
     /// The open question's picture and lines (Task 36), if it has them.
     card: Option<ApprovalCard>,
 }
@@ -542,6 +555,9 @@ impl Session {
             fallback: None,
             task: None,
             show_me: false,
+            waited: Duration::ZERO,
+            idle_since: None,
+            lesson_flag_sent: false,
             card: None,
         }
     }
@@ -557,6 +573,32 @@ impl Session {
     /// True for a lesson.
     pub fn is_show_me(&self) -> bool {
         self.show_me
+    }
+
+    /// Whether a lesson's config was sent to the helper (ADR-0040): the
+    /// session's end must then end the lesson's flag in it, or replace it.
+    pub fn lesson_flag_sent(&self) -> bool {
+        self.lesson_flag_sent
+    }
+
+    /// A lesson past its wall-clock cap (ADR-0040) ends, whatever state it
+    /// is in: paused or handed over too. True when it ended it.
+    fn lesson_cap(&mut self, deps: &SessionDeps) -> bool {
+        if !self.show_me || !self.begun || self.is_over() {
+            return false;
+        }
+        let elapsed = deps.clock.now().saturating_duration_since(self.started);
+        if elapsed < deps.limits.max_lesson_time {
+            return false;
+        }
+        let mins = deps.limits.max_lesson_time.as_secs() / 60;
+        let _ = self.limit(
+            Limit::Time,
+            format!(
+                "I stopped because this lesson has gone on for {mins} minutes, the longest a lesson can take."
+            ),
+        );
+        true
     }
 
     /// The PAP tree the model is shown for its next action (the text loop,
@@ -693,6 +735,12 @@ impl Session {
     /// Only a running session looks or acts. Every action the model picks is
     /// treated as coming after untrusted screen content: risky clicks always ask.
     pub async fn step(&mut self, deps: &SessionDeps) -> SessionState {
+        // The lesson's hour holds while it is paused or handed over too:
+        // the driver calls this all along (ADR-0040).
+        if self.lesson_cap(deps) {
+            self.show_bar(deps).await;
+            return self.state.clone();
+        }
         if let Err(e) = self.run(deps).await {
             // The step's line is still the bench's, though the session ends
             // here (a read or an action the helper failed).
@@ -705,6 +753,15 @@ impl Session {
                 other => other.to_string(),
             };
             self.end(SessionState::GaveUp { reason });
+        }
+        // A lesson that waits for the person to resume it: their time.
+        if self.show_me
+            && self.begun
+            && !self.is_over()
+            && self.state != SessionState::Running
+            && self.idle_since.is_none()
+        {
+            self.idle_since = Some(deps.clock.now());
         }
         self.show_bar(deps).await;
         self.state.clone()
@@ -723,6 +780,9 @@ impl Session {
             // The clock starts at the yes, not while the question was open.
             self.begun = true;
             self.started = now;
+        }
+        if let Some(t) = self.idle_since.take() {
+            self.waited += now.saturating_duration_since(t);
         }
         if let Some(t) = self.since
             && deps.helper.user_active_since(t).await?
@@ -778,11 +838,16 @@ impl Session {
                 format!("I stopped after {n} steps, the most I take for one job."),
             );
         }
-        if now.duration_since(self.started) >= deps.limits.max_time {
+        let elapsed = now.duration_since(self.started);
+        if self.lesson_cap(deps) {
+            return Ok(());
+        }
+        // In a lesson the person's time doesn't count: only the assistant's.
+        if elapsed.saturating_sub(self.waited) >= deps.limits.max_time {
             let mins = deps.limits.max_time.as_secs() / 60;
             let note = if self.show_me {
                 format!(
-                    "I stopped because this lesson has gone on for {mins} minutes, the longest one can take for now."
+                    "I stopped because I'd spent {mins} minutes of my own time on this lesson, the longest I take."
                 )
             } else {
                 format!(
@@ -997,10 +1062,23 @@ impl Session {
         let t = Instant::now();
         if !self.text.config_sent {
             // Once, before the first read (F28).
-            match h.pap_config(deps.pap.helper_config()).await {
+            // A lesson says so: the helper then expects the person's input
+            // and refuses the assistant's own (ADR-0040).
+            let config = PapConfig {
+                lesson: self.show_me,
+                ..deps.pap.helper_config()
+            };
+            // Asked, so it must be ended, whatever the answer says.
+            self.lesson_flag_sent |= self.show_me;
+            match h.pap_config(config).await {
                 Ok(()) => self.text.config_sent = true,
                 Err(HelperError::Failed(w)) if w == CANT_READ_TREES => {
                     return Ok(TextStep::NoTrees);
+                }
+                // An older helper can't run a lesson: none starts.
+                Err(HelperError::Failed(w)) if w == NO_LESSON_HERE => {
+                    self.end(SessionState::GaveUp { reason: w });
+                    return Ok(TextStep::Done);
                 }
                 Err(e) => return Err(e),
             }
@@ -1678,9 +1756,9 @@ impl Session {
         let shown = self.steps[logged..]
             .iter()
             .any(|l| l.text.starts_with(TEACH_SHOWN));
-        // Input from here on is the person's: during the wait the helper
-        // excuses only their press, and any other input pauses the next
-        // step, as in any wait for them (Task 29).
+        // Input from here on is the person's: a lesson's helper expects
+        // all of it (ADR-0040), so it never pauses the lesson. A helper
+        // that can't tell keeps Task 29's rule: only the press is excused.
         self.since = Some(deps.clock.now());
         if self.state != SessionState::Running {
             return Ok(());
@@ -1705,21 +1783,34 @@ impl Session {
     /// - Anything else: the bar says it is their turn. The helper waits at
     ///   most `MAX_WAIT_MS` at a time for it, so it is asked again until
     ///   the step's time is up.
-    /// - Their own input that isn't the press pauses the lesson (Task 29);
-    ///   Resume goes on from what the screen shows then. Stop ends it.
+    /// - Their clicks and typing are expected all lesson (ADR-0040: the
+    ///   helper told so at session start): they end a step's wait, never
+    ///   pause it. The bar's Pause pauses it, and Resume goes on from what
+    ///   the screen shows then. Stop ends it.
+    /// - The wait is the person's time: it doesn't count toward the
+    ///   10-minute limit (a lesson has a 60-minute cap instead).
     /// - Nothing done in the step's time pauses it too.
     /// - A step the helper can't watch (an app the accessibility bridge
     ///   reads, an older helper) is handed over: they press Resume when
     ///   they have done it.
     async fn lesson_wait(&mut self, deps: &SessionDeps, cond: &str) -> Result<(), HelperError> {
         let theirs = pap_tree::parse(cond).is_ok_and(|c| c.waits_for_the_student());
+        let step_ms = deps.pap.show_me_step_ms;
+        // Never past the lesson's hour (ADR-0040), and no "Your turn" for
+        // a step there is no time left for.
+        let left = deps
+            .limits
+            .max_lesson_time
+            .saturating_sub(deps.clock.now().saturating_duration_since(self.started));
+        let step = Duration::from_millis(u64::from(step_ms)).min(left);
+        if step.is_zero() {
+            return Ok(()); // the next step ends the lesson at its hour
+        }
         if !theirs {
             let bar = BarState::NeedsYou(SHOW_ME_YOUR_TURN.into());
             let _ = deps.helper.bar(bar.clone()).await;
             self.bar = Some(bar);
         }
-        let step_ms = deps.pap.show_me_step_ms;
-        let step = Duration::from_millis(u64::from(step_ms));
         // How long the helper waits at most each time it is asked.
         let each = if theirs {
             MAX_PRESS_WAIT_MS
@@ -1745,6 +1836,8 @@ impl Session {
                 break;
             }
         }
+        // The person's time (ADR-0040): it doesn't count toward the limit.
+        self.waited += deps.clock.now().saturating_duration_since(began);
         // agentd's own bar goes up again after the wait.
         self.bar = None;
         match out {
