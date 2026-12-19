@@ -1,7 +1,5 @@
 # agentd core Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Build `agentd`, Pikko's AI core: a small daemon that turns a plain-words request into typed tool calls, enforces the permission tiers, makes every risky change undoable, and talks to a local or cloud model. It also includes a `pikko` command-line client to drive it.
 
 **Architecture:** One Rust workspace (`core/`) with a library crate `pikko-agent` holding all logic behind traits (tools, undo store, model client, secret store), plus two thin binaries:

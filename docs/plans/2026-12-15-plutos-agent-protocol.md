@@ -1,7 +1,5 @@
 # Plutos Agent Protocol (PAP), stages 1-8 Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** The agent reads every app as a live, named tree and acts on it by name. It reads a short text diff per step and uses pixels only for canvas regions. The work is built in the spec's eight stages, and each stage's benchmark rows are measured with one harness.
 
 **Architecture:**
@@ -23,7 +21,7 @@
 - `accesskit` (stage 8); Qt 6 `QAccessibleBridgePlugin` (stage 8).
 - Check every crate version on crates.io when its task starts, and pin it with `~`, like the rest of `core/`.
 
-**Spec:** `docs/design/2026-12-15-plutos-agent-protocol.md` (the authority; section names below are its headings). Code it builds on is read in the Interfaces blocks. Style follows `docs/superpowers/plans/2026-11-30-pikko-sp2-computer-control.md`.
+**Spec:** `docs/design/2026-12-15-plutos-agent-protocol.md` (the authority; section names below are its headings). Code it builds on is read in the Interfaces blocks. Style follows `docs/plans/2026-11-30-pikko-sp2-computer-control.md`.
 
 ## Order of work
 

@@ -1,7 +1,5 @@
 # Pikko core apps (sub-project 5) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Pikko ships its own Files, Terminal, Calculator, Notes and text/PDF viewer. All five match the boards and the Pikko title bars. Built-in apps publish their menus to the menu bar. The Bin lives in Files. Unsaved Notes text survives a crash or power cut.
 
 **Architecture:** One host, `pikko-app` (Rust + GTK4 + WebKitGTK 6), runs each web app as its own process: a UI bundle plus a Rust backend module that has its own permission list. The web-view code is extracted from sub-project 1's shell into a shared `pikko-webhost` library. The Terminal is a separate native binary, `pikko-terminal` (GTK4 + VTE). Pure logic (calculator, notes, drafts, Files rules, danger warnings, menu model) lives in a GTK-free crate, `pikko-apps-core`, which also tests on macOS.
@@ -16,7 +14,7 @@
 - **Already in sub-project 1's lists:** labwc, WebKitGTK 6.0 (2.52.6), gtk4-layer-shell, fonts-inter/-sora/-ibm-plex, python3-dbusmock, grim, wtype, wl-clipboard.
 - **Not verified, so not relied on:** whether libvte 0.84 is built with sixel (Task 17 checks at run time and says nothing if it is not). VTE's `shell-precmd`/`shell-preexec` signals are not used at all (ruling 12).
 
-**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md`: sections 2, 5, 7 (7.4, 7.7, 7.8), 8, 9.2.2, 9.2.3, 9.4, 9.5.4, 10.5, 11, 12, 13. Main design `docs/design/2026-11-27-pikko-os-design.md`: 5.5, 5.7, 7.9.1. Boards (design data only; never load their Google Fonts link): `prototype/interface/project/{AppFiles,AppTerminal,AppCalculator,AppNotes,Main}.dc.html`. Interfaces come from `docs/superpowers/plans/2026-11-30-pikko-shell-core.md` (called "SP1" below, with its task numbers).
+**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md`: sections 2, 5, 7 (7.4, 7.7, 7.8), 8, 9.2.2, 9.2.3, 9.4, 9.5.4, 10.5, 11, 12, 13. Main design `docs/design/2026-11-27-pikko-os-design.md`: 5.5, 5.7, 7.9.1. Boards (design data only; never load their Google Fonts link): `prototype/interface/project/{AppFiles,AppTerminal,AppCalculator,AppNotes,Main}.dc.html`. Interfaces come from `docs/plans/2026-11-30-pikko-shell-core.md` (called "SP1" below, with its task numbers).
 
 ## Decisions applied (30 Nov)
 

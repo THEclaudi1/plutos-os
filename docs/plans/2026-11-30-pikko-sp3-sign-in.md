@@ -1,7 +1,5 @@
 # Pikko sign-in and first impressions (sub-project 3) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A person meets Pikko from the first pixel: a Pikko boot menu and boot splash (with the disk-password prompt), a greetd greeter, a lock screen that can answer a few safe asks, per-user first-run setup, Pikko's own polkit and keyring prompts, and switching users.
 
 **Architecture:** `pikko-lock` and `pikko-greeter` are separate small Rust + GTK4 processes. Each shows a WebKitGTK page through the shared web host (extracted from SP1's shell) and takes every password in a native GTK field placed over the page. PAM, greetd, logind, polkit and gnome-keyring stay Ubuntu's. First-run, the polkit agent and the keyring prompter live inside `pikko-shell` and reuse its native prompt card. Pure logic (idle, lock reconciliation, user lists, first-run state) sits in a GTK-free crate that also tests on macOS. One small Linux crate, `pikko-login`, is the only reader of the logind session and of AccountsService; the lock, the greeter and the shell all use it.
@@ -17,7 +15,7 @@
   - Test rig: `qemu-system-x86` 10.2.1 (+ `qemu-system-arm` on arm64 hosts), `ovmf` and `qemu-efi-aarch64` 2025.11, `xorriso` 1.5.6, `xvfb` 21.1.22 (universe), `wayland-utils` 1.3.0 (universe), plus SP1's rig packages.
 - **Not in resolute:** `libgtk4-session-lock0`. Not needed (see ruling).
 
-**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md`: sections 2, 5, 6.4, 7, 8, 9.1 (all), 9.2.15, 10.3, 11, 12, 13. Main design `docs/design/2026-11-27-pikko-os-design.md`: 7.4, 8.6. Sub-project 1's plan `docs/superpowers/plans/2026-11-30-pikko-shell-core.md` supplies the names used here. Boards: `prototype/interface/project/{Lock,Main,Control}.dc.html` (design data only; never load their Google Fonts link). Brand: `brand/README.md` and `brand/png/`.
+**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md`: sections 2, 5, 6.4, 7, 8, 9.1 (all), 9.2.15, 10.3, 11, 12, 13. Main design `docs/design/2026-11-27-pikko-os-design.md`: 7.4, 8.6. Sub-project 1's plan `docs/plans/2026-11-30-pikko-shell-core.md` supplies the names used here. Boards: `prototype/interface/project/{Lock,Main,Control}.dc.html` (design data only; never load their Google Fonts link). Brand: `brand/README.md` and `brand/png/`.
 
 ## Decisions applied (30 Nov)
 

@@ -1,7 +1,5 @@
 # Pikko session and shell core (sub-project 1) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A tester signs in to "Pikko (preview)" on Ubuntu 26.04 and gets Pikko's own desktop on labwc: wallpaper and icons, Bin, menu bar with an honest AI indicator, dock with ask bar and reply/approval cards, control centre with a native Wi-Fi password prompt, notifications, command bar, multiple screens, shortcuts, title bars, shut-down dialog, restart toast and safe desktop. All of it is packaged as `pikko-desktop` and gated in Docker CI at ≤ 300 MB for shell + compositor.
 
 **Architecture:** One Rust + GTK4 host process, `pikko-shell`, owns every shell surface. Wallpaper, desktop icons and secret fields are native GTK. Everything else is a small WebKitGTK 6 view on a gtk4-layer-shell surface. All views share one web process and load embedded Preact bundles from `pikko://`. Views talk to the host through one typed bridge with per-surface permissions. The host talks to agentd over NDJSON (types moved into the new `core/pikko-ipc` crate, extended only in backward-compatible ways), to system services over D-Bus (zbus), and to labwc over a second Wayland connection (the "Wayland worker"). Pure logic (indicator, notifications, output profiles, Bin rules, calculator, ranking, power flow, memory summary) lives in a GTK-free crate that also tests on macOS.

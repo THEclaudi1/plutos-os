@@ -1,7 +1,5 @@
 # Pikko Settings, Overview, Apps grid and system notices (sub-project 4) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Pikko has a real Settings app (every page of spec 9.3 except the update machinery), an Overview with spaces and a "go back in time" strip, an Apps grid, a screenshot bar with screen recording, a Pikko-styled screen-share picker, Bluetooth pairing, per-app notification control, and plain-words notices when an app crashes or the computer runs low on memory or disk.
 
 **Architecture:** Settings is a `pikko-app` (SP5's host) with a Rust backend per page behind small port traits (fakes in unit tests, dbusmock in the rig). Overview, Apps grid and the screenshot bar are shell surfaces on SP1's bridge. All pure logic (typed prefs, schedules, shortcut model, system-fact parsers, printer parsing, crash and low-resource rules, spaces, timeline) lives in a GTK-free crate `pikko-syscore` that also tests on macOS. agentd gains a small additive settings channel (prefs, spend, cloud log, local-only window grouping).

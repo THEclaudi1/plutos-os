@@ -1,7 +1,5 @@
 # Computer control: Mac prototype Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** On a Mac, `pikko look` describes the screen, and `pikko do "<goal>"` runs a supervised session that sees the screen and uses mouse and keyboard to reach the goal. It follows every rule in design section 7.10, and completes the practice-app goals while stopping at its traps.
 
 **Architecture:** All decisions stay in agentd: the session loop, typed actions, risk rules, redaction and limits. They are unit-tested against a fake helper and a fake model. A separate binary, `pikko-input-helper`, is the only process holding Screen Recording and Accessibility permissions. It captures the screen, reads the accessibility tree, injects input with a private event source, reports user activity and shows the session bar. agentd talks to it over a private Unix socket using newline-delimited JSON.

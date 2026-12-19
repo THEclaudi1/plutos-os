@@ -1,14 +1,12 @@
 # Clock, part 1: the part that makes things ring. Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Alarms and timers ring on time with no window open, on the desktop and on the lock screen, and can be stopped or snoozed with one press.
 
 **Architecture:** The rules are pure code in `desktop/apps-core/src/clock/`, with the time and the time zone passed in. A small program of its own, `pikko-ringer`, owns the file, waits, plays the sound and answers on the session bus. The shell and the lock screen only show what it says is ringing and pass the answer back.
 
 **Tech Stack:** Rust 1.93 (edition 2024), chrono, zbus 6, Preact pages, systemd user units, `pw-play` and `wpctl`.
 
-**Spec:** [2026-12-17-clock-design.md](../specs/2026-12-17-clock-design.md), approved 17 December 2026. This plan is the first of its three pull requests. Clock itself and the assistant have their own plans.
+**Spec:** [2026-12-17-clock-design.md](../design/2026-12-17-clock-design.md), approved 17 December 2026. This plan is the first of its three pull requests. Clock itself and the assistant have their own plans.
 
 ## Global Constraints
 

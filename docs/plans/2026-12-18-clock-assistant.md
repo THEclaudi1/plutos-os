@@ -1,14 +1,12 @@
 # Clock, the assistant: implementation plan (part 3 of 3)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** "Set a timer for 10 minutes", "wake me at 7", "stop the alarm", "snooze", "what alarms do I have" and "cancel it" on the home screen, without a network and without a model.
 
 **Architecture:** agentd looks at each request after its other fixed phrases. A small, strict gate decides whether the sentence is for Clock at all. A sentence that sets something goes to `pikko-ringer`, the one place that knows those phrases; one it doesn't understand goes on as it does today. Everything that changes something is a `clock.*` tool, so the permissions, the history and "Asks first" hold for it too. The answer to a client that can draw it is rows; everybody else gets words, without names.
 
 **Tech stack:** Rust 2024 (tokio, zbus, regex, serde), GTK4 for the shell, Preact + TypeScript for the home screen.
 
-**Spec:** [2026-12-17-clock-design.md](../specs/2026-12-17-clock-design.md), "The assistant", approved. Parts 1 and 2: [ringer](2026-12-17-clock-ringer.md), [window](2026-12-17-clock-window.md).
+**Spec:** [2026-12-17-clock-design.md](../design/2026-12-17-clock-design.md), "The assistant", approved. Parts 1 and 2: [ringer](2026-12-17-clock-ringer.md), [window](2026-12-17-clock-window.md).
 
 ## Global constraints
 
