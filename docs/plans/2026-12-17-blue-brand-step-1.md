@@ -1,14 +1,12 @@
 # Clean Blue Look, Step 1: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Turn the Plutos desktop from rust to the clean blue look, with the simpler logo and the clean home screen, in one merge.
 
 **Architecture:** Colours are named by role in `desktop/ui/src/lib/tokens.css`, and every stylesheet uses them. Parts that can't read CSS (GTK, GRUB, Plymouth, Calamares, the browser theme) repeat the values. A repository check lists every old colour still in use and reaches zero before merge.
 
 **Tech Stack:** Preact and CSS, Playwright, Rust with GTK CSS strings, Node 24 scripts, `rsvg-convert`.
 
-**Spec:** [2026-12-17-blue-brand-design.md](../specs/2026-12-17-blue-brand-design.md), with its six drawings
+**Spec:** [2026-12-17-blue-brand-design.md](../design/2026-12-17-blue-brand-design.md), with its six drawings
 
 ## Global Constraints
 
@@ -193,7 +191,7 @@ Geometry, in a 100 by 100 box:
 
 ### Task 9: Plutos for Mac follows the Clean drawings
 
-**Files:** after pull request #85 merges, modify `docs/superpowers/specs/2026-12-17-plutos-for-mac-design.md`, its `screens.png`, and `docs/superpowers/plans/2026-12-17-plutos-for-mac.md`.
+**Files:** after pull request #85 merges, modify `docs/design/2026-12-17-plutos-for-mac-design.md`, its `screens.png`, and `docs/plans/2026-12-17-plutos-for-mac.md`.
 
 - [ ] **Step 1:** Redraw all eight Mac screens in the Clean look, since `mac.png` shows four. Keep every word the Mac design requires: where an answer comes from before anything is sent, the "See them" lists, Stop, Undo, and "Nothing is sent until you press Return".
 - [ ] **Step 2:** In the Mac plan, Task 6 uses this plan's tokens and mark, and the menu bar icon uses the new `plutos-mark-ink.svg`. Leave every behaviour as it is.

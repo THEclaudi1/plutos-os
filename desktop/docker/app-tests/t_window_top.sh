@@ -24,7 +24,7 @@
 #   page has stopped.
 # Every check runs, and the test fails at the end if one of them did. The
 # pictures ($RIG_OUT/top-*.png) are there to be looked at beside
-# docs/superpowers/specs/2026-12-17-clock/clock.png.
+# docs/design/2026-12-17-clock/clock.png.
 # Not shown here: touch, as the rig has no virtual touch screen.
 # Functions take commands and Python expressions in single quotes on purpose.
 # shellcheck disable=SC2016

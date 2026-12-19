@@ -1,7 +1,5 @@
 # Pikko OS image, conversion, installer, migration, updates and recovery (sub-project 6) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Everyone can get Pikko OS: convert an Ubuntu 26.04 install with a journalled, reversible step (M1, the first public path), or boot a Pikko install image (x86_64) to try it, check hardware, install beside or over Windows or another Linux with resume, migrate from Windows, get snapshot updates with automatic fallback, and recover from the boot menu.
 
 **Architecture:** Pure logic (journals, planners, checks, state machines, bundle formats) lives in Rust crates under `os/` and `windows/` that test on macOS. Everything that touches disks, dpkg, systemd, GRUB or QEMU sits behind small traits and fixed-argv tool wrappers, tested in Docker (`--privileged` loop devices where the spike allows) and in QEMU (TCG, no KVM). Conversion and the installer share one step library. The image is built by CI from a package list, signed, and attached to the GitHub release. Updates integrate with the existing release workflow, apt drop-in and `updates.rs`; nothing needs a Pikko server.
@@ -15,7 +13,7 @@
   - **Not in resolute:** `grub-btrfs` (so the GRUB snapshot entries are Pikko's own, Task 40), and Ubuntu's own desktop installer as a deb (`ubuntu-desktop-bootstrap` is a snap only; so the fallback in Task 4 is a founder decision, not a task).
   - Every name added later is checked by `packages_exist_in_resolute` (Task 17), which runs `apt-cache policy` for every name in every package list inside `ubuntu:26.04`.
 
-**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md` sections 2, 3 (conversion, journal, undo), 5, 6.5, 7, 8, 9.5.1, 9.5.4, 9.5.7, 9.6, 10.6, 11, 12, 13, 14 (risks 9-11); main design `docs/design/2026-11-27-pikko-os-design.md` section 8 (installer, migration, updates), 5.7 and 7.8. Builds on `docs/superpowers/plans/2026-11-30-pikko-shell-core.md` (sub-project 1) and the existing `.github/workflows/release.yml`, `core/pikko-agent/src/updates.rs`, `core/packaging/apt/52pikko-auto-updates` and `docs/design/2026-11-29-auto-updates.md`. Boards (design data only; never load their Google Fonts link): `prototype/interface/project/{Updates,Main}.dc.html`.
+**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md` sections 2, 3 (conversion, journal, undo), 5, 6.5, 7, 8, 9.5.1, 9.5.4, 9.5.7, 9.6, 10.6, 11, 12, 13, 14 (risks 9-11); main design `docs/design/2026-11-27-pikko-os-design.md` section 8 (installer, migration, updates), 5.7 and 7.8. Builds on `docs/plans/2026-11-30-pikko-shell-core.md` (sub-project 1) and the existing `.github/workflows/release.yml`, `core/pikko-agent/src/updates.rs`, `core/packaging/apt/52pikko-auto-updates` and `docs/design/2026-11-29-auto-updates.md`. Boards (design data only; never load their Google Fonts link): `prototype/interface/project/{Updates,Main}.dc.html`.
 
 **Where commands run:**
 - **macOS or any host:** `cargo test --manifest-path os/Cargo.toml --workspace` and `--manifest-path windows/Cargo.toml -p pikko-win-core` (pure logic only).

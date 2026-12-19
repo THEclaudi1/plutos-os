@@ -1,7 +1,5 @@
 # Plutos Browser Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Plutos's own web browser on Ubuntu's WebKitGTK, with tabs, history, downloads, private windows and saved passwords, where the assistant reads and uses allowed sites through PAP, under the same per-site rights and "asks first" rules as every other app.
 
 **Architecture:**
@@ -15,7 +13,7 @@
 - pikko-labwc patch 0012 (`plutos_agent_v1`), `pikko-input-helper`, `pikko-agent`, `pikko-ipc`, `pap-tree`, `pap-schema`, as on `pap-stage3`.
 - Check every new crate's version on crates.io when its task starts, and pin it with `~` like the rest of `desktop/`.
 
-**Spec:** `docs/design/2026-12-17-plutos-browser-design.md` (approved by the founder on 17 December 2026 with D1-D7 and the change to Task 44). It keeps the trust rules of `docs/design/2026-12-17-pap-for-web-apps.md` sections 6.1-6.7 (branch `pap-web-outside`), and builds on the PAP spec and plan (`docs/design/2026-12-15-plutos-agent-protocol.md`, `docs/superpowers/plans/2026-12-15-plutos-agent-protocol.md`, branch `pap-stage3`). Section names below are the browser design's unless another document is named. Tasks 45n-45q add the everyday features of a browser like Chrome, from the founder's request of 18 December 2026.
+**Spec:** `docs/design/2026-12-17-plutos-browser-design.md` (approved by the founder on 17 December 2026 with D1-D7 and the change to Task 44). It keeps the trust rules of `docs/design/2026-12-17-pap-for-web-apps.md` sections 6.1-6.7 (branch `pap-web-outside`), and builds on the PAP spec and plan (`docs/design/2026-12-15-plutos-agent-protocol.md`, `docs/plans/2026-12-15-plutos-agent-protocol.md`, branch `pap-stage3`). Section names below are the browser design's unless another document is named. Tasks 45n-45q add the everyday features of a browser like Chrome, from the founder's request of 18 December 2026.
 
 ## Order of work and what waits for PAP
 

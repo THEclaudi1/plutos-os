@@ -1,7 +1,5 @@
 # Computer control on the Pikko desktop + pikko-labwc (sub-project 2) Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** `pikko look` and `pikko do "<goal>"` work on the Pikko desktop under every rule in main design 7.10, on a `pikko-labwc` compositor package that gives Pikko's trusted processes window positions, hardware-only input activity and window actions.
 
 **Architecture:** The shared computer-control code (session loop, rules, redaction, vision, helper protocol, fail-closed `walk.rs`) from branch `computer-control-mac` is merged to main now (M0, founder-approved 30 Nov) and reused unchanged where it is platform-neutral. A new Linux backend of `pikko-input-helper` (agentd's child over fd 3) talks Wayland to `pikko-labwc` on the trusted socket (capture, virtual pointer and keyboard, window list, input activity), AT-SPI over zbus for elements, and `org.pikkoos.Shell.ComputerControl1` for the bar and for what only the shell knows (locked, shared, system prompt, protected surfaces). `pikko-labwc` is Ubuntu's labwc 0.9.3 source package plus a small patch set.
@@ -12,7 +10,7 @@
 - Ubuntu 26.04 "resolute", checked on packages.ubuntu.com, 30 Nov 2026: source package `labwc` 0.9.3-1 with Build-Depends `debhelper-compat (= 13), cmake, gettext, libcairo2-dev, libdrm-dev, libglib2.0-dev, libinput-dev, liblzma-dev, libpango1.0-dev, libpng-dev, librsvg2-dev, libsfdo-dev, libwlroots-0.19-dev (>= 0.19.0), libxkbcommon-dev, libxml2-dev, meson (>= 0.59), pkgconf, scdoc, wayland-protocols, xwayland`; `libwlroots-0.19-dev` 0.19.2-1 (universe); `quilt` 0.69-0.1 (universe); `wayland-utils` 1.3.0-1 (universe, gives `wayland-info`).
 - OpenRouter model listing: `GET https://openrouter.ai/api/v1/models?input_modalities=image` (the default output filter is `text`, which is what a screen-reading model returns).
 
-**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md` sections 2, 5, 6.3, 7.7, 8, 9.2.17, 10.2 (M0-M5), 11, 12, 13; main design `docs/design/2026-11-27-pikko-os-design.md` 7.10. Design data only: `docs/design/2026-11-30-computer-control-gnome-shelved.md` (AT-SPI proxies, D5-D9) and the boards in `prototype/interface/project/`. Interfaces from SP1: `docs/superpowers/plans/2026-11-30-pikko-shell-core.md` (names used as written there).
+**Spec:** `docs/design/2026-11-30-pikko-desktop-core.md` sections 2, 5, 6.3, 7.7, 8, 9.2.17, 10.2 (M0-M5), 11, 12, 13; main design `docs/design/2026-11-27-pikko-os-design.md` 7.10. Design data only: `docs/design/2026-11-30-computer-control-gnome-shelved.md` (AT-SPI proxies, D5-D9) and the boards in `prototype/interface/project/`. Interfaces from SP1: `docs/plans/2026-11-30-pikko-shell-core.md` (names used as written there).
 
 ## Decisions applied (30 Nov)
 

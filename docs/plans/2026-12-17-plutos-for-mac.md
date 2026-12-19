@@ -1,7 +1,5 @@
 # Plutos for Mac Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** A Mac app that opens with a hotkey and does three jobs from start to finish: find a file, tidy a folder, write a document. Every change is shown first or asked for, and can be undone, after a restart too.
 
 **Architecture:**
@@ -12,7 +10,7 @@
 
 **Tech Stack:** Rust 1.93 (edition 2024), tokio, `tao` 0.38, `wry` 0.58, `global-hotkey` 0.11, `tray-icon` 0.28, `objc2` 0.6 with the `objc2-*` 0.3 framework crates, TypeScript and Preact, Playwright (WebKit), GitHub's `macos-15` and `macos-15-intel` machines.
 
-**Spec:** `docs/superpowers/specs/2026-12-17-plutos-for-mac-design.md` is the authority. Drawings: `docs/superpowers/specs/2026-12-17-plutos-for-mac/screens.png`, called "drawing 1" to "drawing 8" here.
+**Spec:** `docs/design/2026-12-17-plutos-for-mac-design.md` is the authority. Drawings: `docs/design/2026-12-17-plutos-for-mac/screens.png`, called "drawing 1" to "drawing 8" here.
 
 ## Global Constraints
 

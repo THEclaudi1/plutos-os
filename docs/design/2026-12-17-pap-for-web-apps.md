@@ -2,7 +2,7 @@
 
 Status: **approved by the founder, with every pick in section 11** · 17 December 2026
 Builds on: `2026-12-15-plutos-agent-protocol.md` (the spec) and its plan,
-`docs/superpowers/plans/2026-12-15-plutos-agent-protocol.md`. This proposes a
+`docs/plans/2026-12-15-plutos-agent-protocol.md`. This proposes a
 new Task 44. Section 11 lists the decisions.
 
 Today `pap-web` (`desktop/ui/src/lib/pap`) serves Plutos's own pages. This is

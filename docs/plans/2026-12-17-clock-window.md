@@ -1,21 +1,19 @@
 # Clock, the window: implementation plan (part 2 of 3)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task by task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** `pikko-app clock`: one quiet white page with the time, the next alarm, timers, alarms, a line to type in, a stopwatch and a world clock.
 
 **Architecture:** `pikko-ringer` stays the only owner of alarms and timers and is the one place that understands typed sentences; the window asks it over the session bus and follows its `Changed` signal. The window's own file holds only the stopwatch and the cities. What can be decided without a disk, a clock or a window is in `pikko-apps-core` and tested with a pretend time. The white top of the window is a native part that every app can ask for; Clock is the first to use it.
 
 **Tech stack:** Rust 2024 (chrono, serde, zbus, glib for the system's time zones), GTK4 + WebKitGTK, Preact + TypeScript, labwc. Python for the city list, run once.
 
-**Spec:** [2026-12-17-clock-design.md](../specs/2026-12-17-clock-design.md), approved. Part 1 and its plan: [2026-12-17-clock-ringer.md](2026-12-17-clock-ringer.md).
+**Spec:** [2026-12-17-clock-design.md](../design/2026-12-17-clock-design.md), approved. Part 1 and its plan: [2026-12-17-clock-ringer.md](2026-12-17-clock-ringer.md).
 
 ## Global constraints
 
 Those of part 1's plan hold here too: no network from any app; no new Rust crate; fixed program arguments only; a page gets typed calls with integers and short text, never a path, a command or an address; unknown fields are refused; text from outside is only ever a text node; under 100 MB PSS for the window; plain words; type, colour and motion from the tokens, each exception with its reason; every build and test on the Ubuntu PC or GitHub, never on the Mac. And for this part:
 
 - A sentence is understood or refused, never guessed. What isn't understood stays in the line.
-- Clock uses the light tokens of the clean look from the start, and every part and size of the founder's design canvas, as drawn in `../specs/2026-12-17-clock/{clock,change,other-pages}.png`. One blue button at a time.
+- Clock uses the light tokens of the clean look from the start, and every part and size of the founder's design canvas, as drawn in `../design/2026-12-17-clock/{clock,change,other-pages}.png`. One blue button at a time.
 - The words about an alarm come from the ringer or from `clock::words`, not from the page.
 - Names: at most 60 characters. A sentence: at most 200. Cities: at most 30. Laps: at most 99.
 - The GeoNames list is downloaded by the one who runs the script, never by a test, a build or an installed computer.

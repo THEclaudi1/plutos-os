@@ -1,7 +1,7 @@
 # PAP for GTK apps: what GTK offers today, and which route to take
 
 Status: **route C approved by the founder** · 17 December 2026
-Answers: plan Question 5 and Task 41, step 1 (`docs/superpowers/plans/2026-12-15-plutos-agent-protocol.md`).
+Answers: plan Question 5 and Task 41, step 1 (`docs/plans/2026-12-15-plutos-agent-protocol.md`).
 
 ## The short answer
 

@@ -1,7 +1,5 @@
 # Ubuntu package Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
-
 **Goal:** Anyone on Ubuntu can run `sudo apt install pikko` and get `agentd` and the `pikko` command, with agentd starting automatically at login.
 
 **Architecture:** `cargo-deb` builds a `pikko` .deb from the workspace. A systemd **user** service runs agentd per user. GitHub Actions builds and tests on every push. On a `v*` tag it builds amd64 and arm64 packages inside `ubuntu:26.04`, installs them in a clean container, and publishes a signed static apt repository to GitHub Pages.
