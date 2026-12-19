@@ -17,6 +17,7 @@ mod decode;
 mod event;
 mod home;
 mod surface;
+mod teach;
 
 pub use call::{
     AccessSetting, AiPlaces, Call, CaptureMode, Envelope, GreeterPowerAction, NativeSlot,
@@ -29,11 +30,11 @@ pub use event::{
     ClipKind, ClipView, DEFAULT_APPROVE_LABEL, DockApp, Event, FirstPlugView, FirstRunStep,
     FirstRunView, GreeterAuth, GreeterState, IndicatorKind, IndicatorView, KeyboardLayoutView,
     LockAuthState, LockCard, MediaAction, MediaState, MediaView, MenuGroup, MenuItem, MissedView,
-    MovedItem, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind, PowerView,
-    Reply, ResultGroup, ResultItem, ResultKind, RingKind, RingView, RingingView, SleptCardView,
-    SleptKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow, TextScale, TierGroup, TierKind,
-    TimelineEntry, TrayMenuRow, TrayView, UserTile, WallpaperScreen, WhereTs, WifiNet, WifiView,
-    WindowView,
+    MovedItem, NetworkKind, NotificationAction, NotificationView, OpenWithApp, OsdKind,
+    PapReadingView, PowerView, Reply, ResultGroup, ResultItem, ResultKind, RingKind, RingView,
+    RingingView, SleptCardView, SleptKind, SnippetView, SoundOutput, SpaceTile, SpaceWindow,
+    TextScale, TierGroup, TierKind, TimelineEntry, TrayMenuRow, TrayView, UserTile,
+    WallpaperScreen, WhereTs, WifiNet, WifiView, WindowView,
 };
 pub use home::{
     HomeAssistantMode, HomeChange, HomeClockAct, HomeClockRow, HomeConflict, HomeDay, HomeFile,
@@ -42,3 +43,4 @@ pub use home::{
 };
 pub use pikko_syscore::canned::CannedAsk;
 pub use surface::{Namespace, Surface, allowed, pap_surface_name};
+pub use teach::{TeachKind, TeachMark, TeachRect};

@@ -46,6 +46,7 @@ pub fn surface_dir(s: Surface) -> &'static str {
         Surface::Greeter => "greeter",
         Surface::FirstRun => "firstrun",
         Surface::Home => "home",
+        Surface::Teach => "teach",
         Surface::Ringing => "ringing",
         Surface::TestPage => "testpage",
     }
@@ -351,6 +352,7 @@ mod tests {
             Surface::Greeter,
             Surface::FirstRun,
             Surface::Home,
+            Surface::Teach,
             Surface::Ringing,
             Surface::TestPage,
         ];

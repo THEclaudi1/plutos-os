@@ -10,11 +10,11 @@ use pikko_bridge::{
     FirstPlugView, GreeterPowerAction, GreeterState, HomeReview, IndicatorKind, IndicatorView,
     LockAuthState, LockCard, MAX_MESSAGE_BYTES, MediaAction, MediaState, MediaView, MissedView,
     MovedItem, Namespace, NativeSlot, NetworkKind, NotificationAction, NotificationView,
-    OpenWithApp, OsdKind, PlugChoice, PowerAction, PowerView, Rect, Reply, ResultAction,
-    ResultGroup, ResultItem, ResultKind, RingAnswer, RingKind, RingView, RingingView, SearchMode,
-    ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput, Surface, TextScale,
-    TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen, WifiNet, WifiView,
-    WindowAction, WindowView, allowed, decode, pap_surface_name,
+    OpenWithApp, OsdKind, PapReadingView, PlugChoice, PowerAction, PowerView, Rect, Reply,
+    ResultAction, ResultGroup, ResultItem, ResultKind, RingAnswer, RingKind, RingView, RingingView,
+    SearchMode, ShellTarget, Side, SleptCardView, SleptKind, SnippetView, SoundOutput, Surface,
+    TextScale, TierGroup, TierKind, ToastChoice, TrayMenuRow, UserTile, WallpaperScreen, WifiNet,
+    WifiView, WindowAction, WindowView, allowed, decode, pap_surface_name,
 };
 use ts_rs::{Config, TS, TypeVisitor};
 use uuid::Uuid;
@@ -229,6 +229,36 @@ fn the_menu_bar_can_ask_to_stop_all_jobs_with_no_arguments() {
     // Arguments are refused, not ignored.
     let with_args = body(serde_json::json!({"call":"shell_stop_jobs","args":{"id":"x"}}));
     assert!(decode(Surface::MenuBar, &with_args).is_err());
+}
+
+/// The looking dot's "Stop reading <App>": one app id, in the shell's
+/// namespace (the host answers only the menu bar), nothing else.
+#[test]
+fn the_menu_bar_can_ask_to_stop_reading_one_app() {
+    let stop =
+        body(serde_json::json!({"call":"shell_stop_reading","args":{"app_id":"org.example.Mail"}}));
+    let call = Call::ShellStopReading {
+        app_id: "org.example.Mail".into(),
+    };
+    assert_eq!(decode(Surface::MenuBar, &stop).unwrap().body, call);
+    assert_eq!(call.namespace(), Namespace::Shell);
+    // No other field, and the id is needed.
+    let extra =
+        body(serde_json::json!({"call":"shell_stop_reading","args":{"app_id":"a","all":true}}));
+    assert!(decode(Surface::MenuBar, &extra).is_err());
+    let none = body(serde_json::json!({"call":"shell_stop_reading"}));
+    assert!(decode(Surface::MenuBar, &none).is_err());
+    // The event it follows: the apps read, each by id and plain name.
+    assert_eq!(
+        serde_json::to_value(Event::PapReading {
+            apps: vec![PapReadingView {
+                app_id: "org.example.Mail".into(),
+                name: "Mail".into(),
+            }],
+        })
+        .unwrap(),
+        serde_json::json!({"event":"pap_reading","data":{"apps":[{"app_id":"org.example.Mail","name":"Mail"}]}})
+    );
 }
 
 /// The menu bar opens shell things and asks to log out; it never reaches
@@ -1593,7 +1623,7 @@ fn banners_cannot_touch_net() {
 #[test]
 fn permission_table_matches_spec_7_4() {
     use Namespace as N;
-    let table: [(Surface, &[Namespace]); 16] = [
+    let table: [(Surface, &[Namespace]); 17] = [
         (
             Surface::MenuBar,
             &[
@@ -1666,6 +1696,7 @@ fn permission_table_matches_spec_7_4() {
                 N::Pap,
             ],
         ),
+        (Surface::Teach, &[N::Surface]),
         (Surface::TestPage, &[N::Surface]),
     ];
     for (s, list) in table {
@@ -1789,6 +1820,11 @@ fn every_call_decodes_and_names_its_namespace() {
         (
             serde_json::json!({"call":"agent_approve","args":{"id":id}}),
             Call::AgentApprove { id },
+            Namespace::Agent,
+        ),
+        (
+            serde_json::json!({"call":"agent_approve_always","args":{"id":id}}),
+            Call::AgentApproveAlways { id },
             Namespace::Agent,
         ),
         (
@@ -2318,7 +2354,7 @@ fn no_call_takes_a_path_or_command() {
     // tag (a field may be a union too: `id: number | null`).
     let call_inline = &types[0].1;
     let variants = call_inline.matches("{ \"call\": ").count();
-    assert_eq!(variants, 115, "{call_inline}");
+    assert_eq!(variants, 117, "{call_inline}");
 
     let mut seen_fields = Vec::new();
     for (ty, inline) in &types {
@@ -2479,15 +2515,21 @@ fn no_call_takes_a_float() {
 }
 
 /// Host-to-UI floats are fine (JSON.parse keeps 1.25), but each one is
-/// deliberate: today only `A11y.text_scale`, which the brief defines as f32.
+/// deliberate: `A11y.text_scale`, which the brief defines as f32, and the
+/// teach layer's rectangles (PAP Task 31), in points that may be fractional,
+/// as the helper's are (f64).
 #[test]
 fn events_have_only_the_briefed_float() {
     assert!(floats_from::<AgentCard>().is_empty());
     assert!(floats_from::<IndicatorView>().is_empty());
     assert_eq!(
         floats_from::<Event>(),
-        BTreeSet::from(["f32"]),
+        BTreeSet::from(["f32", "f64"]),
         "update this test when adding a float to Event"
+    );
+    assert_eq!(
+        floats_from::<pikko_bridge::TeachMark>(),
+        BTreeSet::from(["f64"])
     );
 }
 
@@ -3099,6 +3141,8 @@ fn a_queued_chat_card_has_its_own_event() {
         not_run: vec![],
         approve_label: "Move them".into(),
         place: Some(pikko_ipc::Where::Device),
+        always_label: None,
+        decline_label: None,
     };
     let v = serde_json::to_value(Event::AgentCardQueued(card.clone())).unwrap();
     assert_eq!(v["event"], "agent_card_queued");
@@ -3491,7 +3535,7 @@ mod home {
 // ------------------------------------------------- PAP: see-only shell trees
 
 /// Every surface the shell hosts.
-const EVERY_SURFACE: [Surface; 18] = [
+const EVERY_SURFACE: [Surface; 19] = [
     Surface::MenuBar,
     Surface::Dock,
     Surface::ControlCentre,
@@ -3509,6 +3553,7 @@ const EVERY_SURFACE: [Surface; 18] = [
     Surface::Greeter,
     Surface::FirstRun,
     Surface::Home,
+    Surface::Teach,
     Surface::TestPage,
 ];
 
@@ -3566,6 +3611,7 @@ fn ccbar_banners_dialogs_and_the_lock_screen_never_start_a_provider() {
         Surface::ControlCentre,
         Surface::CommandBar,
         Surface::Osd,
+        Surface::Teach,
     ] {
         assert_eq!(pap_surface_name(s), None, "{s:?}");
         assert!(!allowed(s, Namespace::Pap), "{s:?}");
@@ -3695,6 +3741,48 @@ fn never_show_marks_are_sent_only_when_set() {
         serde_json::to_value(&bar).unwrap()["data"]["front_never_show"],
         serde_json::json!(true)
     );
+}
+
+/// PAP Task 31: the teach layer's marks, as the page reads them, and the
+/// surface asks for nothing but the surface namespace (no tree, no clicks
+/// of its own).
+#[test]
+fn teach_marks_have_the_documented_shape() {
+    use pikko_bridge::{TeachKind, TeachMark, TeachRect};
+    let ev = Event::TeachMarks {
+        marks: vec![TeachMark {
+            kind: TeachKind::Steps,
+            rect: TeachRect {
+                x: 10.0,
+                y: 20.5,
+                w: 30.0,
+                h: 40.0,
+            },
+            text: String::new(),
+            n: 2,
+        }],
+        keep_clear: vec![TeachRect {
+            x: 0.0,
+            y: 0.0,
+            w: 720.0,
+            h: 40.0,
+        }],
+    };
+    assert_eq!(
+        serde_json::to_value(&ev).unwrap(),
+        serde_json::json!({"event":"teach_marks","data":{"marks":[
+            {"kind":"steps","rect":{"x":10.0,"y":20.5,"w":30.0,"h":40.0},"text":"","n":2}
+        ],"keep_clear":[{"x":0.0,"y":0.0,"w":720.0,"h":40.0}]}})
+    );
+    assert_eq!(serde_json::to_value(Surface::Teach).unwrap(), "teach");
+    for ns in ALL_NAMESPACES {
+        assert_eq!(
+            allowed(Surface::Teach, ns),
+            ns == Namespace::Surface,
+            "{ns:?}"
+        );
+    }
+    assert_eq!(pap_surface_name(Surface::Teach), None);
 }
 
 /// An alarm is stopped on its card or on the lock screen, and nowhere else:

@@ -167,7 +167,7 @@ for b in /usr/bin/pikko-camera /usr/libexec/pikko/pikko-scan; do
   n="$(strings "$b" | grep -cE -- 'PIKKO_CAMERA_TEST_SOURCE|PIKKO_SCAN_BIN' || true)"
   [ "$n" = 0 ] || fail "$b contains camera test hook strings"
 done
-for s in AppTest1 TerminalTest1 PIKKO_APP_TEST_PAGE PIKKO_TERMINAL_DATA PIKKO_TEST_APPS_DIR PIKKO_HIDE_AFTER_S PIKKO_PAP_HELPER_EXE; do
+for s in AppTest1 TerminalTest1 PIKKO_APP_TEST_PAGE PIKKO_TERMINAL_DATA PIKKO_TEST_APPS_DIR PIKKO_HIDE_AFTER_S; do
   grep -qE -- "$HOOKS" <<<"$s" || fail "the hook pattern misses $s"
 done
 # The shell (pikko-desktop) never reads the hide wait from the environment.

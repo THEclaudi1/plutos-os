@@ -23,6 +23,7 @@ import type { MenuGroup } from "./MenuGroup";
 import type { NetworkKind } from "./NetworkKind";
 import type { NotificationView } from "./NotificationView";
 import type { OsdKind } from "./OsdKind";
+import type { PapReadingView } from "./PapReadingView";
 import type { PowerView } from "./PowerView";
 import type { ResultGroup } from "./ResultGroup";
 import type { RingingView } from "./RingingView";
@@ -30,6 +31,8 @@ import type { SleptCardView } from "./SleptCardView";
 import type { SnippetView } from "./SnippetView";
 import type { SoundOutput } from "./SoundOutput";
 import type { SpaceTile } from "./SpaceTile";
+import type { TeachMark } from "./TeachMark";
+import type { TeachRect } from "./TeachRect";
 import type { TimelineEntry } from "./TimelineEntry";
 import type { WallpaperScreen } from "./WallpaperScreen";
 import type { Where } from "./Where";
@@ -73,7 +76,7 @@ looking: boolean, } } | { "event": "app_menu", "data": { app_id: string, groups:
  * them, and the assistant's PAP tree calls each "an app". Left out
  * when there are none.
  */
-never_show?: Array<string>, } } | { "event": "phone", "data": { names: Array<string>, } } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, 
+never_show?: Array<string>, } } | { "event": "phone", "data": { names: Array<string>, } } | { "event": "pap_reading", "data": { apps: Array<PapReadingView>, } } | { "event": "wifi", "data": { enabled: boolean, networks: Array<WifiNet>, 
 /**
  * This computer has a Wi-Fi adapter.
  */
@@ -82,4 +85,4 @@ available: boolean,
  * A key or switch on the computer has Wi-Fi off; it can't be
  * turned on from here.
  */
-switched_off: boolean, } } | { "event": "control", "data": { opened: boolean, bluetooth: boolean | null, focus: boolean, night_light: boolean, brightness: number | null, volume: number | null, outputs: Array<SoundOutput>, device_only: boolean | null, } } | { "event": "banners", "data": Array<NotificationView> } | { "event": "history", "data": Array<AppGroup> } | { "event": "osd", "data": { kind: OsdKind, percent: number, } } | { "event": "cc_bar", "data": { kind: string, text: string, step: string, } } | { "event": "results", "data": { query_id: number, groups: Array<ResultGroup>, } } | { "event": "clip", "data": { items: Array<ClipView>, } } | { "event": "snippets", "data": { items: Array<SnippetView>, } } | { "event": "windows", "data": { windows: Array<WindowView>, place: boolean, } } | { "event": "first_plug", "data": FirstPlugView } | { "event": "present", "data": { available: boolean, on: boolean, } } | { "event": "background", "data": BackgroundView } | { "event": "keyboard_layout", "data": KeyboardLayoutView } | { "event": "toast", "data": { text: string, } } | { "event": "wallpaper", "data": { opened: boolean, choices: Array<string>, screens: Array<WallpaperScreen>, } } | { "event": "power", "data": PowerView } | { "event": "overview", "data": { spaces: Array<SpaceTile>, timeline: Array<TimelineEntry>, note: string | null, local_model: boolean, can_undo_sort: boolean, } } | { "event": "apps_grid", "data": { builtin: Array<AppGridItem>, made: Array<AppGridItem>, web: Array<AppGridItem>, can_make: boolean, store: boolean, } } | { "event": "shot_bar", "data": { recording: boolean, window: boolean, } } | { "event": "pap_observed", "data": { on: boolean, } } | { "event": "pap_resync" } | { "event": "ringing", "data": RingingView };
+switched_off: boolean, } } | { "event": "control", "data": { opened: boolean, bluetooth: boolean | null, focus: boolean, night_light: boolean, brightness: number | null, volume: number | null, outputs: Array<SoundOutput>, device_only: boolean | null, } } | { "event": "banners", "data": Array<NotificationView> } | { "event": "history", "data": Array<AppGroup> } | { "event": "osd", "data": { kind: OsdKind, percent: number, } } | { "event": "cc_bar", "data": { kind: string, text: string, step: string, } } | { "event": "teach_marks", "data": { marks: Array<TeachMark>, keep_clear: Array<TeachRect>, } } | { "event": "results", "data": { query_id: number, groups: Array<ResultGroup>, } } | { "event": "clip", "data": { items: Array<ClipView>, } } | { "event": "snippets", "data": { items: Array<SnippetView>, } } | { "event": "windows", "data": { windows: Array<WindowView>, place: boolean, } } | { "event": "first_plug", "data": FirstPlugView } | { "event": "present", "data": { available: boolean, on: boolean, } } | { "event": "background", "data": BackgroundView } | { "event": "keyboard_layout", "data": KeyboardLayoutView } | { "event": "toast", "data": { text: string, } } | { "event": "wallpaper", "data": { opened: boolean, choices: Array<string>, screens: Array<WallpaperScreen>, } } | { "event": "power", "data": PowerView } | { "event": "overview", "data": { spaces: Array<SpaceTile>, timeline: Array<TimelineEntry>, note: string | null, local_model: boolean, can_undo_sort: boolean, } } | { "event": "apps_grid", "data": { builtin: Array<AppGridItem>, made: Array<AppGridItem>, web: Array<AppGridItem>, can_make: boolean, store: boolean, } } | { "event": "shot_bar", "data": { recording: boolean, window: boolean, } } | { "event": "pap_observed", "data": { on: boolean, } } | { "event": "pap_resync" } | { "event": "ringing", "data": RingingView };

@@ -66,6 +66,7 @@ mod power;
 mod ring;
 mod sharedot;
 mod shotbar;
+pub(crate) mod teach;
 
 use crate::assistant::{self, Assistant};
 use crate::native::icons::DesktopIcons;
@@ -128,6 +129,8 @@ pub struct Host {
     hidden: RefCell<pikko_shell_core::hidden::HiddenTracker>,
     hidden_ticking: Cell<bool>,
     wl: RefCell<Option<WorkerHandle>>,
+    /// The apps' rights in the compositor and in `pap-rights.toml` (Task 24).
+    pap_rights: RefCell<Option<Rc<crate::services::pap_rights::PapRights>>>,
     /// Which kinds of per-screen surface [`Host::watch_outputs`] keeps.
     wallpapers_on: Cell<bool>,
     menubars_on: Cell<bool>,
@@ -301,6 +304,8 @@ pub struct Host {
     /// The helper's bus name being watched, and the watchdog timer (Task 36).
     cc_watch: RefCell<Option<(String, gio::WatcherId)>>,
     cc_dog: RefCell<Option<glib::SourceId>>,
+    /// The teach layer's marks and whether a picture hides it (PAP Task 31).
+    teach: RefCell<teach::TeachState>,
     /// Shut down, Restart and Log out under way, the restart toast, and
     /// "Pikko was updated".
     power: RefCell<power::PowerState>,
@@ -376,6 +381,7 @@ impl Host {
             hidden: RefCell::new(hidden::tracker()),
             hidden_ticking: Cell::new(false),
             wl: RefCell::new(None),
+            pap_rights: RefCell::new(None),
             wallpapers_on: Cell::new(false),
             menubars_on: Cell::new(false),
             docks_on: Cell::new(false),
@@ -455,6 +461,7 @@ impl Host {
             cc_share: RefCell::new(None),
             cc_watch: RefCell::new(None),
             cc_dog: RefCell::new(None),
+            teach: RefCell::new(teach::TeachState::default()),
             power: RefCell::new(power::PowerState::default()),
             ring: RefCell::new(ring::RingState::default()),
             a11y: Cell::new(A11yPrefs::default()),
@@ -1618,6 +1625,7 @@ impl Host {
         }
         self.sync_main_screen_surfaces(&current);
         self.cc_sync_bars(&current);
+        self.teach_sync(&current);
         self.sync_card(&current);
         self.sync_panels(&current);
         // First-run's overlay follows the screens (it is made at start).
@@ -2937,10 +2945,12 @@ impl Host {
         let background = Event::Background(crate::services::background::view());
         let privacy = self.privacy_event();
         let phone = self.phone_event();
+        let reading = self.menubar.borrow().reading_event();
         for o in self.open.borrow().iter().filter(|o| &o.window == window) {
             if let Some(v) = &o.view {
                 view::emit(v, &privacy);
                 view::emit(v, &phone);
+                view::emit(v, &reading);
                 view::emit(v, &ev);
                 view::emit(v, &app_menu);
                 view::emit(v, &background);
@@ -3148,6 +3158,36 @@ impl Host {
     /// approvals, safe mode, an agentd too old), which the dock queues
     /// behind the answer to the user's ask, and the latest change.
     fn on_agent_signal(&self, s: &AgentSignal) {
+        // Grants, a session's end, agentd gone: the apps' rights first.
+        let rights = self.pap_rights.borrow().clone();
+        if let Some(rights) = rights {
+            rights.on_agent(s);
+            // The looking dot stays on for the whole screen session.
+            let running = rights.running();
+            if self.menubar.borrow_mut().set_session(running) {
+                self.menubar_changed();
+            }
+        }
+        // The looking dot: what the screen session reads (Task 25).
+        match s {
+            AgentSignal::Event(Response::PapReading { apps }) => {
+                let never_show = self.menubar.borrow().never_show_now();
+                let list = pikko_shell_core::pap_rights::reading_list(
+                    apps.iter().map(|a| (a.app_id.as_str(), a.name.as_str())),
+                    &never_show,
+                );
+                self.set_reading(list);
+            }
+            AgentSignal::Event(Response::Session(view))
+                if crate::services::pap_rights::ended(view.phase) =>
+            {
+                self.set_reading(Vec::new());
+            }
+            AgentSignal::Up(_) | AgentSignal::Down | AgentSignal::TooOld => {
+                self.set_reading(Vec::new());
+            }
+            AgentSignal::Event(_) => {}
+        }
         let device_only = match s {
             AgentSignal::Up(status) => Some(Some(status.device_only)),
             AgentSignal::Down | AgentSignal::TooOld => Some(None),
@@ -3299,6 +3339,18 @@ impl Host {
             .approve(id)
             .map_err(str::to_owned)?;
         let r = self.agent_request(Request::Approve { id }).await;
+        Ok(self.dock_agent.borrow_mut().settle_answer(id, r))
+    }
+
+    /// "Always" on a card that offers it (an app's first-use question), as
+    /// for [`dock_approve`](Self::dock_approve). agentd refuses it while the
+    /// screen is locked, and a phone can't send it.
+    async fn dock_approve_always(self: Rc<Self>, id: uuid::Uuid) -> Result<AgentCard, String> {
+        self.dock_agent
+            .borrow_mut()
+            .approve_always(id)
+            .map_err(str::to_owned)?;
+        let r = self.agent_request(Request::ApproveAlways { id }).await;
         Ok(self.dock_agent.borrow_mut().settle_answer(id, r))
     }
 
@@ -4455,6 +4507,92 @@ impl Host {
         });
     }
 
+    /// Starts the apps' rights (Task 24), after the Wayland worker: the
+    /// saved rights, the built-in apps' defaults and the never-show apps go
+    /// to the compositor through it, and again whenever they change.
+    pub fn start_pap_rights(self: &Rc<Self>) {
+        let host = Rc::downgrade(self);
+        let rights = crate::services::pap_rights::PapRights::start(move |op| {
+            if let Some(host) = host.upgrade() {
+                host.window_command(WlCommand::PapRights(op));
+            }
+        });
+        *self.pap_rights.borrow_mut() = Some(rights);
+    }
+
+    /// The menu bar's looking dot lists `list` (Task 25).
+    fn set_reading(&self, list: Vec<pikko_shell_core::pap_rights::ReadingApp>) {
+        if !self.menubar.borrow_mut().set_reading(list) {
+            return;
+        }
+        let reading = self.menubar.borrow().reading_event();
+        self.emit_to(Surface::MenuBar, &reading);
+        self.menubar_changed();
+    }
+
+    /// Whether the menu bar's dot is on (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn menubar_dot(&self) -> bool {
+        matches!(
+            self.menubar.borrow().event(),
+            Event::MenuBar { looking: true, .. }
+        )
+    }
+
+    /// The apps the looking dot lists now, by id (test hooks).
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub fn reading_now(&self) -> Vec<String> {
+        self.menubar
+            .borrow()
+            .reading()
+            .iter()
+            .map(|a| a.app_id.clone())
+            .collect()
+    }
+
+    /// The looking dot's "Stop reading <App>", for an app it lists: the
+    /// app's `see` goes for the rest of the screen session, in the
+    /// compositor at once (its scenes leave the reader) and in agentd (its
+    /// windows are hidden whole from the next step). Nothing is saved.
+    pub fn stop_reading(self: &Rc<Self>, app_id: &str) -> Result<Value, String> {
+        if !self.menubar.borrow().reads(app_id) {
+            return Err(NOT_READ_NOW.to_owned());
+        }
+        let rights = self.pap_rights.borrow().clone();
+        if let Some(rights) = rights {
+            rights.stop_reading(app_id);
+        }
+        let left: Vec<_> = self
+            .menubar
+            .borrow()
+            .reading()
+            .iter()
+            .filter(|a| a.app_id != app_id)
+            .cloned()
+            .collect();
+        self.set_reading(left);
+        let host = self.clone();
+        let req = Request::PapStopReading {
+            app_id: app_id.to_owned(),
+        };
+        glib::MainContext::default().spawn_local(async move {
+            if host.agent_request(req).await.is_err() {
+                eprintln!("pikko-shell: agentd didn't hear Stop reading");
+            }
+        });
+        Ok(json!(true))
+    }
+
+    /// `Shell1.SetRights` from Settings (the caller was checked): saved in
+    /// `pap-rights.toml`, and given to the app at once.
+    pub fn set_pap_rights(&self, app_id: &str, rights: u8) -> Result<(), String> {
+        let service = self.pap_rights.borrow().clone();
+        match service {
+            Some(s) => s.set_rights(app_id, rights),
+            None => Err(pikko_shell_core::pap_rights::NOT_READY.into()),
+        }
+    }
+
     /// The worker ended: its windows can no longer be seen or acted on, so
     /// they are forgotten (no ghost windows) and commands go nowhere. The
     /// worker does not come back; the session restarts the shell with the
@@ -4770,8 +4908,12 @@ fn set_protected_rects(surface: Surface, window: &gtk4::Window, rects: &[pikko_b
 }
 
 const NOT_OPEN: &str = "This surface isn't open.";
+/// The teach layer's page asked for a clickable area.
+const TEACH_TAKES_NO_CLICKS: &str = "The teach layer takes no clicks.";
 /// An app's menu is chosen from in the menu bar only.
 const NOT_FROM_MENU_BAR: &str = "That choice is in the menu bar.";
+/// "Stop reading" for an app the looking dot doesn't list (any more).
+const NOT_READ_NOW: &str = "Plutos isn't reading that app now.";
 /// The screens' calls in a shell that doesn't arrange them (test builds).
 const NOT_ARRANGING: &str = "Plutos isn't arranging the screens here.";
 /// A Displays call from anything but the first-plug card that is open, or
@@ -4883,6 +5025,8 @@ fn agent_card_refusal(surface: Surface, call: &Call) -> Option<&'static str> {
         Call::AgentApprove { .. } | Call::AgentDecline { .. } => {
             (!matches!(surface, Surface::Dock | Surface::Home)).then_some(NOT_ON_DOCK)
         }
+        // A kept yes (an app's first-use question): the dock's card only.
+        Call::AgentApproveAlways { .. } => (surface != Surface::Dock).then_some(NOT_ON_DOCK),
         Call::AgentUndo { .. } => (!matches!(
             surface,
             Surface::Dock | Surface::Home | Surface::CommandBar | Surface::Overview
@@ -4932,12 +5076,18 @@ async fn handle(
                 }
                 (Some(host), Some(_), Surface::Osd) => host.osd_page_ready(),
                 (Some(host), Some(_), Surface::ComputerControlBar) => host.cc_bar_ready(),
+                (Some(host), Some(w), Surface::Teach) => host.teach_ready(w),
                 (Some(host), Some(w), Surface::Dialog) => host.dialog_ready(w),
                 (Some(host), Some(w), Surface::FirstRun) => host.first_run_ready(w),
                 (Some(host), Some(w), Surface::Ringing) => host.ring_ready(w),
                 _ => {}
             }
             Ok(json!(true))
+        }
+        // Clicks pass through the teach layer everywhere, whatever its page
+        // asks.
+        Call::SurfaceSetInputRects { .. } if surface == Surface::Teach => {
+            Err(TEACH_TAKES_NO_CLICKS.to_owned())
         }
         Call::SurfaceSetInputRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
@@ -4953,6 +5103,10 @@ async fn handle(
         Call::SurfaceSetProtectedRects { rects } => {
             let w = window.ok_or(NOT_OPEN)?;
             set_protected_rects(surface, &w, &rects);
+            // A mark never draws over a card or a banner that just came.
+            if let Some(host) = &host {
+                host.teach_refresh();
+            }
             Ok(json!(true))
         }
         Call::SurfaceRequestHeight { px } => {
@@ -5028,6 +5182,7 @@ async fn handle(
         }
         Call::AgentAsk { .. }
         | Call::AgentApprove { .. }
+        | Call::AgentApproveAlways { .. }
         | Call::AgentDecline { .. }
         | Call::AgentStartAssistant
         | Call::AgentSetDeviceOnly { .. }
@@ -5067,6 +5222,7 @@ async fn handle(
         // Approval cards are the dock's: only the dock answers them; Undo
         // and Start it come only from where a card shows those buttons.
         ref c @ (Call::AgentApprove { .. }
+        | Call::AgentApproveAlways { .. }
         | Call::AgentDecline { .. }
         | Call::AgentUndo { .. }
         | Call::AgentStartAssistant)
@@ -5079,6 +5235,11 @@ async fn handle(
         Call::AgentApprove { id } => {
             let host = host.ok_or(NOT_OPEN)?;
             let card = host.dock_approve(id).await?;
+            serde_json::to_value(card).map_err(|e| e.to_string())
+        }
+        Call::AgentApproveAlways { id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            let card = host.dock_approve_always(id).await?;
             serde_json::to_value(card).map_err(|e| e.to_string())
         }
         Call::AgentDecline { id } => {
@@ -5201,6 +5362,14 @@ async fn handle(
         Call::ShellStopJobs => {
             let host = host.ok_or(NOT_OPEN)?;
             host.stop_all_jobs().await
+        }
+        // The looking dot's "Stop reading <App>" is the menu bar's too.
+        Call::ShellStopReading { .. } if surface != Surface::MenuBar => {
+            Err(NOT_FROM_MENU_BAR.to_owned())
+        }
+        Call::ShellStopReading { app_id } => {
+            let host = host.ok_or(NOT_OPEN)?;
+            host.stop_reading(&app_id)
         }
         // The background items (now playing, tray icons) are the menu bar's.
         Call::BackgroundMedia { .. }

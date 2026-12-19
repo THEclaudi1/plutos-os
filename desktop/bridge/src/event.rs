@@ -6,6 +6,7 @@ use pikko_syscore::canned::CannedAsk;
 
 use crate::call::{AiPlaces, PowerAction, Side};
 use crate::home::{HomeAssistantMode, HomeClockRow, HomeFile, HomeJob, HomeJobEventKind};
+use crate::teach::{TeachMark, TeachRect};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use uuid::Uuid;
@@ -203,6 +204,14 @@ pub enum AgentCard {
         approve_label: String,
         #[ts(as = "Option<WhereTs>")]
         place: Option<Where>,
+        /// A third answer that is kept (an app's first-use question).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        always_label: Option<String>,
+        /// The decline button's words, when not "Not now".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        decline_label: Option<String>,
     },
     Refused {
         message: String,
@@ -588,6 +597,15 @@ pub struct SnippetView {
     pub text: String,
 }
 
+/// One app the looking dot lists: its id, which "Stop reading" names, and
+/// its name as shown (plain text).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../ui/src/gen/")]
+pub struct PapReadingView {
+    pub app_id: String,
+    pub name: String,
+}
+
 /// One app window, for the command bar's Windows mode. `title` and `app`
 /// are outside text, made plain and short by the host, shown as text
 /// nodes only and never sent to agentd.
@@ -832,6 +850,14 @@ pub enum Event {
     Phone {
         names: Vec<String>,
     },
+    /// The apps Plutos's screen session reads now, for the menu bar's
+    /// looking dot (Task 25): it shows while this isn't empty, and its card
+    /// offers "Stop reading <App>" for each (`ShellStopReading`). Names are
+    /// outside text, made plain and short by the host; at most 16. Sent to
+    /// the menu bar when its page is ready and on every change.
+    PapReading {
+        apps: Vec<PapReadingView>,
+    },
     /// Wi-Fi on or off, and the networks in range (strongest first, the
     /// one in use at the top). Joined with `NetWifiConnect` by token.
     Wifi {
@@ -879,6 +905,15 @@ pub enum Event {
         kind: String,
         text: String,
         step: String,
+    },
+    /// The teach layer's marks (PAP Task 31), in the surface's own points,
+    /// replacing any drawn before; an empty list clears them. Each screen's
+    /// layer gets the marks that touch it, and `keep_clear`: Plutos's own
+    /// surfaces on that screen (cards, the bar, banners), which no note may
+    /// cover where the page actually draws it.
+    TeachMarks {
+        marks: Vec<TeachMark>,
+        keep_clear: Vec<TeachRect>,
     },
     /// The command bar's results, replacing any shown before (their tokens
     /// stop working). `query_id` grows with each search; 0 means the bar

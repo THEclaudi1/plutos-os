@@ -14,7 +14,13 @@ use uuid::Uuid;
 /// `question_closed` events, and `by` on history items (phone control).
 ///
 /// 5: `pap_dump` (Plutos Agent Protocol).
-pub const PROTOCOL_VERSION: u32 = 5;
+///
+/// 6: `approve_always` and the `pap_grant` event (the rights of apps, PAP),
+/// with the `pap_reading` event and `pap_stop_reading` (the looking dot).
+pub const PROTOCOL_VERSION: u32 = 6;
+
+pub mod pap_rights;
+pub use pap_rights::GrantUntil;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -127,6 +133,12 @@ pub enum Request {
         accept: Vec<String>,
     },
     Approve {
+        id: Uuid,
+    },
+    /// A yes that is kept: the answer "Always" to a question that offers it
+    /// (an app's first-use question). Any other question is refused, and
+    /// stays waiting. An older agentd answers `Error` to this unknown type.
+    ApproveAlways {
         id: Uuid,
     },
     Decline {
@@ -255,6 +267,15 @@ pub enum Request {
     PapDump {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window: Option<String>,
+    },
+    /// The looking dot's "Stop reading <App>": the running screen session
+    /// stops reading and using that app until it ends, as if the person had
+    /// said no: see, see text, act and pixels are taken away, and only
+    /// teach stays. Nothing is saved. It only ever takes rights away.
+    /// Answered `Done` in plain words, also when no session runs. An older
+    /// agentd answers `Error` to this unknown type.
+    PapStopReading {
+        app_id: String,
     },
     /// The full text of one waiting question, as a one-item `Pending` reply
     /// (empty when it is not waiting). Covers every kind of question, which
@@ -726,6 +747,13 @@ pub struct StatusInfo {
     /// agentd, which has a fixed limit it doesn't report.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cap_usd_per_month: Option<f64>,
+    /// A screen session is running (or waiting for an answer), so a client
+    /// that connects mid-session knows (the shell keeps Settings from
+    /// changing the apps' rights until it ends). Left out when false; an
+    /// older agentd never says, and a client that must fail closed treats
+    /// that as unknown.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub screen_session: bool,
 }
 
 /// One piece of a suggested command and what it means, in plain words.
@@ -953,4 +981,38 @@ pub enum Response {
     PapDump {
         json: String,
     },
+    /// Event: the person let Plutos read and use an app (its first-use
+    /// question): `rights` is a bitmask of [`pap_rights::Rights`], for this
+    /// screen session or `always`. The shell, the only writer of the rights
+    /// table and of `pap-rights.toml`, passes it on.
+    PapGrant {
+        app_id: String,
+        rights: u8,
+        until: GrantUntil,
+    },
+    /// Event, just before the `NeedsApproval` of question `id`: it takes
+    /// a third answer, "Always" (`ApproveAlways`), and its decline is
+    /// called `decline_label` (an app's first-use question: "This time",
+    /// "Always", "No"). A client that doesn't know it shows two answers.
+    PapAsk {
+        id: Uuid,
+        always_label: String,
+        decline_label: String,
+    },
+    /// Event: the apps whose windows the running screen session reads now
+    /// (its trees, natively or through accessibility), sent each time the
+    /// list changes, and empty when it reads none or the session ends. The
+    /// shell's looking dot shows while it isn't empty, and offers "Stop
+    /// reading" for each (`PapStopReading`).
+    PapReading {
+        apps: Vec<PapReadingApp>,
+    },
+}
+
+/// One app a screen session reads (`Response::PapReading`): its id (as the
+/// rights name it) and its name for people (the desktop entry's).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PapReadingApp {
+    pub app_id: String,
+    pub name: String,
 }

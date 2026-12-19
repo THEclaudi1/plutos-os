@@ -121,6 +121,11 @@ pub enum Call {
     AgentApprove {
         id: Uuid,
     },
+    /// The third button of a card that offers it ("Always", an app's
+    /// first-use question): a yes that is kept. The dock's alone.
+    AgentApproveAlways {
+        id: Uuid,
+    },
     AgentDecline {
         id: Uuid,
     },
@@ -224,6 +229,13 @@ pub enum Call {
     /// only). It names no job; agentd pauses every job, stops every run and
     /// declines what jobs wait on, and the reply says how many.
     ShellStopJobs,
+    /// The looking dot's "Stop reading <App>" (menu bar only). `app_id` is
+    /// one from the `PapReading` event the page was given; the host takes
+    /// the app's `see` away for the rest of the screen session (agentd and
+    /// the compositor both), and nothing is saved.
+    ShellStopReading {
+        app_id: String,
+    },
 
     /// A button of the now-playing popover (menu bar only). The host acts
     /// on the player it chose for the bar; the call names no player.
@@ -840,6 +852,7 @@ impl Call {
             Call::PapOpen | Call::PapFrame { .. } => Namespace::Pap,
             Call::AgentAsk { .. }
             | Call::AgentApprove { .. }
+            | Call::AgentApproveAlways { .. }
             | Call::AgentDecline { .. }
             | Call::AgentUndo { .. }
             | Call::AgentStartAssistant
@@ -859,9 +872,10 @@ impl Call {
             | Call::ReviewUndo { .. }
             | Call::ReviewAccept { .. }
             | Call::HomeSidePanel { .. } => Namespace::Home,
-            Call::ShellOpen { .. } | Call::ShellAppMenuActivate { .. } | Call::ShellStopJobs => {
-                Namespace::Shell
-            }
+            Call::ShellOpen { .. }
+            | Call::ShellAppMenuActivate { .. }
+            | Call::ShellStopJobs
+            | Call::ShellStopReading { .. } => Namespace::Shell,
             Call::BackgroundMedia { .. }
             | Call::BackgroundTrayActivate { .. }
             | Call::BackgroundTrayMenu { .. }

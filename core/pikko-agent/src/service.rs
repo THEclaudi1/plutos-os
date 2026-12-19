@@ -547,6 +547,7 @@ impl Service {
             features: self.features(),
             cap_usd_per_month: Some(self.chooser.spend().cap())
                 .filter(|c| c.is_finite() && *c > 0.0),
+            screen_session: self.computer.as_ref().is_some_and(|c| c.session_active()),
         }
     }
 
@@ -704,6 +705,13 @@ impl Service {
                     },
                 }
             }
+            // Only a question that offers Always takes it (an app's first use).
+            Request::ApproveAlways { id } => match &self.computer {
+                Some(computer) => computer.approve_always(id).await,
+                None => Response::Error {
+                    message: crate::computer::service::NO_ALWAYS.into(),
+                },
+            },
             Request::Decline { id } => {
                 if let Some(computer) = &self.computer
                     && let Some(answer) = computer.decline(id)
@@ -823,6 +831,16 @@ impl Service {
                 None => Response::Refused {
                     message: NO_SCREEN.into(),
                     place: None,
+                },
+            },
+            // The looking dot's "Stop reading": it only takes rights away.
+            Request::PapStopReading { app_id } => match &self.computer {
+                Some(c) => c.stop_reading(&app_id),
+                None => Response::Done {
+                    message: crate::computer::service::NOT_READING.into(),
+                    place: None,
+                    change_id: None,
+                    result: None,
                 },
             },
             Request::QuestionDetails { id } => Response::Pending(
