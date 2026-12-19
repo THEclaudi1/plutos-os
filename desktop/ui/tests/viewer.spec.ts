@@ -51,6 +51,21 @@ test("the text is a white page in ink on a grey desk", async ({ page }) => {
   });
 });
 
+test("a page of prose (.txt, .md) is in the interface font", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".text")).toHaveAttribute("data-kind", "prose");
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".text")!).fontFamily)).toMatch(/^Inter,/);
+});
+
+test("code keeps the code font, so columns line up", async ({ page }) => {
+  await mountApp(page, "viewer", {
+    replies: { viewer_info: { ...INFO, name: "bake.rs" }, viewer_text: { text: "fn main() {}", next: null, lossy: false } },
+  });
+  await expect(page.getByRole("region", { name: "File text" })).toContainText("fn main");
+  await expect(page.locator(".text")).toHaveAttribute("data-kind", "code");
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".text")!).fontFamily)).toMatch(/IBM Plex Mono/);
+});
+
 test("find and Show more sit in white bars, Show more the one blue button", async ({ page }) => {
   await open(page, { next: 2 * 1024 * 1024, lossy: true });
   await page.getByRole("region", { name: "File text" }).focus();

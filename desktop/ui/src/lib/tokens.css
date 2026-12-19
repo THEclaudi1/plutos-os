@@ -47,7 +47,7 @@
      calculator. Unbounded (a wide, round display face, OFL, one variable
      file with weights 200 to 900) is for the logo's letters and nothing
      else, through --font-logo. IBM Plex Mono is for
-     code only (the terminal, code and text previews, formulas), never clocks,
+     code only (the terminal, code and data previews, formulas), never clocks,
      numbers or labels: those use Inter with tabular numbers. Scripts Inter
      does not have fall to Noto Sans for that script. Left to itself,
      fontconfig picks Lohit Tamil for Tamil and the decorative Noto Kufi for
