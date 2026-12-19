@@ -78,6 +78,13 @@ input:focus-visible {
   unicode-bidi: plaintext;
   text-align: start;
 }
+/* A page of prose (.txt, .md) is set in the interface font, as drawn in
+   PvViewer; code and data keep the code font so columns line up. */
+.text[data-kind="prose"] {
+  font-family: var(--font-ui);
+  line-height: var(--lh-body);
+  letter-spacing: var(--ls-body);
+}
 
 .notice {
   margin: 0;
