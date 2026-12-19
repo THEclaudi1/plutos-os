@@ -1933,4 +1933,8 @@ impl InputHelper for Tee {
         let _call = self.call();
         self.note(self.inner.pap_teach(marks).await)
     }
+    async fn pap_canvas(&self, node: u64) -> Result<Capture, HelperError> {
+        let _call = self.call();
+        self.note(self.inner.pap_canvas(node).await)
+    }
 }
