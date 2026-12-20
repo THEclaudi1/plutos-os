@@ -100,8 +100,9 @@ pap-conformance --provider CMD [--json] [--app-id ID] [--wait SECONDS]
 It exits 0 only when every scenario passes. `--dump SECONDS` prints what a
 provider sends without judging it.
 
-A conformance pack for web pages (`pap-conformance --web <url>`) is coming
-in Task 44g of [PAP for web apps](../2026-12-17-pap-for-web-apps.md#task-44g-conformance-for-web-pages).
+The pack for web pages is `pap-conformance --web <url>` (test builds; Task 44g of
+[PAP for web apps](../2026-12-17-pap-for-web-apps.md#task-44g-conformance-for-web-pages)); see
+`core/pap-conformance/README.md`, "Web pages".
 
 ### In CI
 
@@ -176,7 +177,7 @@ The last column says where each one stands on `main` on 20 December 2026.
 | Project | What it builds | Can start after | Where it stands |
 |---|---|---|---|
 | pap-schema | The Protocol Buffers schema, generated Rust and C bindings, and `pikko pap dump` | Draft spec is published | Can start now. The schema and the Rust code are in `core/pap-schema`, and `pikko pap dump` is in `core/pikko-cli`. The C bindings live in `desktop/pap-qt` for now. |
-| pap-conformance | A test app and checker that every provider must pass | pap-schema | Can start now. The checker is in `core/pap-conformance`, with 13 scenarios. A pack for web pages is coming in Task 44g. |
+| pap-conformance | A test app and checker that every provider must pass | pap-schema | Can start now. The checker is in `core/pap-conformance`, with 13 scenarios. The pack for web pages is `--web <url>` (Task 44g), run by `desktop/docker/cc-tests/t_pap_web.sh`. |
 | pap-gtk | A library a GTK app can link to add its own verbs, risks and undo | pap-conformance | Can start now. Not started. GTK apps are read today through the accessibility tree they already publish ([`gtk.md`](gtk.md)). Apps that use AccessKit directly can link `core/pap-accesskit`. |
 | pap-qt | Qt 6 provider | pap-schema | Can start now. A first plugin is in `desktop/pap-qt`, and it passes the conformance app in the rig (`pap_qt`). |
 | pap-web | Provider library for web apps, building nodes from the DOM and ARIA labels; also used by Plutos's own apps | pap-schema | Can start now. A first version is in `desktop/ui/src/lib/pap` and `core/pap-page`, and Plutos's own apps use it. Websites: [`web.md`](web.md). |
