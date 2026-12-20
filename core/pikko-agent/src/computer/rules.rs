@@ -150,6 +150,11 @@ pub struct NeverShow {
     /// A window whose title contains any of these (any capitals) is hidden,
     /// and so is a private browser window in any language (`private_titles`).
     pub title_words: Vec<String>,
+    /// Sites never read (Task 44a), as `pap_tree::Site` writes them: the
+    /// file's `sites` (exact). The built-in password managers' pages, and
+    /// every site under them, are always added (`hides_site`). Their pages
+    /// are closed whole and can't be granted anything.
+    pub sites: Vec<String>,
 }
 
 impl Default for NeverShow {
@@ -183,6 +188,8 @@ impl Default for NeverShow {
             .map(String::from)
             .to_vec(),
             title_words: vec!["Private".into(), "Incognito".into()],
+            // The person's own; the built-in ones are `pap_tree`'s.
+            sites: Vec::new(),
         }
     }
 }
@@ -197,6 +204,7 @@ impl NeverShow {
             bundle_ids: Vec<String>,
             app_names: Vec<String>,
             title_words: Vec<String>,
+            sites: Vec<String>,
         }
         fn merge(base: &mut Vec<String>, extra: Vec<String>) {
             for x in extra {
@@ -211,7 +219,21 @@ impl NeverShow {
         merge(&mut me.bundle_ids, raw.bundle_ids);
         merge(&mut me.app_names, raw.app_names);
         merge(&mut me.title_words, raw.title_words);
+        // A site as the person wrote it (an address will do); one that
+        // isn't a site can't be read anyway.
+        let sites: Vec<String> = raw
+            .sites
+            .iter()
+            .filter_map(|s| pap_tree::Site::from_url(s.trim()))
+            .map(|s| s.as_str().to_string())
+            .collect();
+        merge(&mut me.sites, sites);
         Ok(me)
+    }
+
+    /// Whether `site` (as `pap_tree::Site` writes it) is never read.
+    pub fn hides_site(&self, site: &str) -> bool {
+        pap_tree::never_shown_builtin(site) || self.sites.iter().any(|s| s == site)
     }
 
     pub fn hides_app_name(&self, name: &str) -> bool {
@@ -495,6 +517,9 @@ pub fn in_rights_section(e: &Element) -> bool {
 pub const SEE_ONLY_WORDS: &str = "I can only look at that, so I didn't touch it.";
 /// An app the person lets Plutos read but not use (its `act` right is off).
 pub const NO_ACT_WORDS: &str = "You haven't let me use that app, so I didn't touch it.";
+/// A browser's page whose site the person hasn't let Plutos use (Task
+/// 44a), or one it can't tell the site of.
+pub const NO_ACT_SITE_WORDS: &str = "You haven't let me use that site, so I didn't touch it.";
 /// A window whose app gives itself another app id than its unit's (Task 24).
 pub const UNPROVEN_WORDS: &str =
     "I can't tell which app that window belongs to, so I didn't touch it.";

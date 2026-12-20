@@ -489,6 +489,16 @@ struct TextLoop {
     rights_sent: Option<std::collections::BTreeMap<String, u8>>,
     /// Apps on screen whose first-use question has no answer yet.
     waiting: Vec<String>,
+    /// The sites' rights last sent to the helper (`pap_sites`, Task 44a).
+    sites_sent: Option<std::collections::BTreeMap<String, u8>>,
+    /// Sites on screen (as people read them) whose first-use question has
+    /// no answer yet.
+    waiting_sites: Vec<String>,
+    /// Browsers on screen whose page nobody can place (Task 44a).
+    unknown_sites: Vec<String>,
+    /// The last read had a browser's window: a picture step reads again
+    /// just before its capture.
+    browsers: bool,
 }
 
 /// What the text-first step did.
@@ -925,6 +935,14 @@ impl Session {
             });
             return Ok(());
         }
+        // A browser's page may have moved to another site since the read:
+        // read again, and black out what that read says (Task 44a).
+        if !unread {
+            self.refresh_picture_gate(deps).await?;
+            if self.state != SessionState::Running {
+                return Ok(());
+            }
+        }
         let never_show = self.never_show_now(deps);
         // Look. The picture stays in memory and is dropped at the end of the step.
         // A window the model asked for applies to this one look only.
@@ -1083,6 +1101,18 @@ impl Session {
                 Err(e) => return Err(e),
             }
         }
+        // The sites' rights (Task 44a), on their own line, before the read:
+        // the helper closes every page whose site it has no `see` for.
+        let sites = {
+            let r = deps.rights.lock().unwrap_or_else(|e| e.into_inner());
+            (!r.is_open()).then(|| r.helper_sites())
+        };
+        if let Some(sites) = sites
+            && self.text.sites_sent.as_ref() != Some(&sites)
+        {
+            h.pap_sites(sites.clone()).await?;
+            self.text.sites_sent = Some(sites);
+        }
         match self.read_tree(deps).await {
             Ok(true) => {}
             Ok(false) => return Ok(TextStep::NoTrees),
@@ -1113,6 +1143,9 @@ impl Session {
         self.text.blackout = gated.blackout;
         self.text.no_act = gated.no_act;
         self.text.waiting = gated.waiting;
+        self.text.waiting_sites = gated.waiting_sites;
+        self.text.unknown_sites = gated.unknown_sites;
+        self.text.browsers = gated.browsers;
         if gated.cant_hide {
             self.end(SessionState::GaveUp {
                 reason: CANT_HIDE.into(),
@@ -1223,7 +1256,19 @@ impl Session {
                     .iter()
                     .map(|app| waiting_hidden_words(&app_name(app))),
             );
+            notes.extend(
+                self.text
+                    .waiting_sites
+                    .iter()
+                    .map(|site| waiting_site_words(site.as_str())),
+            );
         }
+        notes.extend(
+            self.text
+                .unknown_sites
+                .iter()
+                .map(|app| unknown_site_words(&app_name(app))),
+        );
         let read = (!notes.is_empty()).then(|| notes.join("\n"));
         let with_read = |text: String| match &read {
             Some(r) if text.is_empty() => r.clone(),
@@ -1373,6 +1418,70 @@ impl Session {
             self.text.rights_sent = Some(none);
         }
         Ok(())
+    }
+
+    /// Before a picture step's capture in the text loop, when the last read
+    /// had a browser's window: the tree is read again and the rights gate
+    /// decides the black-out anew (a page may have moved to another site).
+    /// A read that fails leaves the last decision.
+    async fn refresh_picture_gate(&mut self, deps: &SessionDeps) -> Result<(), HelperError> {
+        if !self.text_on(deps) || !self.text.browsers {
+            return Ok(());
+        }
+        match self.read_tree(deps).await {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            // The read failed: nobody knows the browsers' pages now, so
+            // every browser window of the last read is blacked out (as the
+            // step after a failed first read hides every browser).
+            Err(HelperError::Failed(w)) if w == CANT_READ_SCREEN => {
+                self.black_out_browsers();
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        }
+        let gated = deps
+            .rights
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .gate_for(&self.text.mirror, deps.pictures && !self.show_me);
+        self.text.hidden_apps = gated.hidden;
+        self.text.blackout = gated.blackout;
+        self.text.no_act = gated.no_act;
+        self.text.browsers = gated.browsers;
+        if gated.cant_hide {
+            self.end(SessionState::GaveUp {
+                reason: CANT_HIDE.into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Every browser window of the last tree read: hidden and blacked out.
+    fn black_out_browsers(&mut self) {
+        let Some(root) = self.text.mirror.root() else {
+            return;
+        };
+        for w in root
+            .children
+            .iter()
+            .filter_map(|c| self.text.mirror.node(*c))
+        {
+            let Some(app) = w.key.as_deref().and_then(|k| k.strip_prefix("window.")) else {
+                continue;
+            };
+            if !pap_tree::is_browser(app) {
+                continue;
+            }
+            if !self.text.hidden_apps.iter().any(|a| a == app) {
+                self.text.hidden_apps.push(app.to_string());
+            }
+            if let Some(b) = w.bounds
+                && !self.text.blackout.contains(&b)
+            {
+                self.text.blackout.push(b);
+            }
+        }
     }
 
     /// True when the element's middle is in a window a picture blacks out.
@@ -2859,15 +2968,16 @@ fn card_target(m: &Mirror, p: &PapPlan) -> Option<CardTarget> {
 }
 
 /// True when this session's rights let `app` be seen (and its text read).
+/// A browser isn't, with a gate (Task 44a): without a read, nobody knows
+/// which site its page is.
 fn may_see(deps: &SessionDeps, app: &str) -> bool {
     use pikko_ipc::pap_rights::Rights;
-    match deps
-        .rights
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .decision(app)
-    {
-        super::pap::Decision::Decided(r) => r.contains(Rights::SEE | Rights::SEE_TEXT),
+    let rights = deps.rights.lock().unwrap_or_else(|e| e.into_inner());
+    match rights.decision(app) {
+        super::pap::Decision::Decided(r) => {
+            r.contains(Rights::SEE | Rights::SEE_TEXT)
+                && (rights.is_open() || !pap_tree::is_browser(app))
+        }
         super::pap::Decision::Undecided => false,
     }
 }
@@ -3415,4 +3525,14 @@ pub fn waiting_words(app: &str) -> String {
 /// the app's windows are left out of the tree until the person answers.
 pub fn waiting_hidden_words(app: &str) -> String {
     format!("Waiting for you to allow {app}: its windows are hidden until you answer.")
+}
+
+/// The same for a site (Task 44a), named as its browser reported it.
+pub fn waiting_site_words(site: &str) -> String {
+    format!("Waiting for you to allow {site}: its pages are hidden until you answer.")
+}
+
+/// A browser whose page can't be placed (Task 44a).
+pub fn unknown_site_words(app: &str) -> String {
+    format!("Plutos can't tell which website {app} shows, so its page is hidden.")
 }
