@@ -3,10 +3,12 @@
 
 pub mod appmenu;
 pub mod calc;
+pub mod calendar;
 pub mod clock;
 pub mod contacts;
 pub mod drafts;
 pub mod files;
+pub mod ical;
 pub mod notes;
 pub mod private;
 pub mod term;
