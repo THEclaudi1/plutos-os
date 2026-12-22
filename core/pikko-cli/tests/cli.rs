@@ -548,3 +548,37 @@ fn version_flag_prints_the_crate_version() {
         "unexpected output: {stdout}"
     );
 }
+
+#[test]
+fn completions_print_a_script_for_each_shell() {
+    // Each shell gets its own kind of script, and it knows the commands.
+    for (shell, marker) in [
+        ("bash", "complete -F _pikko"),
+        ("zsh", "#compdef pikko"),
+        ("fish", "complete -c pikko"),
+    ] {
+        let out = assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+            .args(["completions", shell])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{shell}: {out:?}");
+        let stdout = String::from_utf8(out.stdout).unwrap();
+        assert!(
+            stdout.contains(marker),
+            "{shell}: no `{marker}` in\n{stdout}"
+        );
+        assert!(
+            stdout.contains("device-only"),
+            "{shell}: no `device-only` in\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn completions_reject_an_unknown_shell() {
+    let out = assert_cmd::Command::new(env!("CARGO_BIN_EXE_pikko"))
+        .args(["completions", "tcsh"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+}
