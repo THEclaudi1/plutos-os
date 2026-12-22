@@ -296,12 +296,12 @@ jobs:
           dockerfile: desktop/docker/rig.Dockerfile
           tag: pikko-rig
           label: org.pikkoos.rig.dockerfile
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ui-cache
           key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
           restore-keys: npm-${{ runner.arch }}-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/rig-cache
           key: rig-lint-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
@@ -360,7 +360,7 @@ jobs:
           tag: pikko-ui
           label: org.pikkoos.ui.dockerfile
       - if: runner.environment == 'github-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ui-cache
           key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
@@ -444,13 +444,13 @@ jobs:
           tag: pikko-rig
           label: org.pikkoos.rig.dockerfile
       - if: runner.environment == 'github-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ui-cache
           key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
           restore-keys: npm-${{ runner.arch }}-
       - if: runner.environment == 'github-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/rig-cache
           key: rig-session-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
@@ -701,13 +701,13 @@ jobs:
           tag: pikko-rig
           label: org.pikkoos.rig.dockerfile
       - if: runner.environment == 'github-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ui-cache
           key: npm-${{ runner.arch }}-${{ hashFiles('desktop/ui/package-lock.json') }}
           restore-keys: npm-${{ runner.arch }}-
       - if: runner.environment == 'github-hosted'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/rig-cache
           key: rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-${{ github.sha }}
