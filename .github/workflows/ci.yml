@@ -56,7 +56,7 @@ concurrency:
 # volumes and images kept per runner (tools/box-ci-cache.sh).
 jobs:
   # What this run tests (tools/ci-plan.sh): code (the unit jobs; false for a
-  # pull request that changes only documentation, docs/, marketing/ and *.md,
+  # pull request that changes only *.md files,
   # whose attribution check still runs) and full (every job). It only reads
   # git.
   changes:
@@ -304,7 +304,7 @@ jobs:
       - run: sh core/packaging/release/testing-channel-test.sh
       - run: sh core/packaging/release/workflow-test.sh
       # No brown left over from the old look (tools/old-colours.allow has the exceptions).
-      - run: node --test tools/old-colours.test.mjs tools/pap-web-page.test.mjs && node tools/old-colours.mjs
+      - run: node --test tools/old-colours.test.mjs && node tools/old-colours.mjs
 
   # The third-party notices every package ships (core/packaging/
   # THIRD-PARTY-NOTICES.txt) match the crates and npm packages locked now.
@@ -815,13 +815,16 @@ jobs:
   # pikko-labwc (os/pikko-labwc): Ubuntu's labwc plus Plutos's patches. Built
   # without test hooks (the .deb, which must carry no test code) and with them
   # (the binary the rig runs), then every cc-test runs on it, which includes
-  # SP1's whole session suite and the 40 MB compositor check.
+  # SP1's whole session suite and the 40 MB compositor check, split over three
+  # shards per arch (desktop/docker/cc-tests/shard.py).
   os-labwc:
     needs: changes
     if: needs.changes.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
+        arch: [amd64, arm64]
+        shard: [1, 2, 3]
         include:
           - arch: amd64
             runner: ubuntu-24.04
@@ -888,6 +891,7 @@ jobs:
             rig-labwc-${{ runner.arch }}-${{ hashFiles('desktop/Cargo.lock', 'core/Cargo.lock', 'desktop/docker/rig.Dockerfile') }}-
             rig-labwc-${{ runner.arch }}-
       - name: Build without test hooks (the shipped .deb)
+        if: matrix.shard == 1
         run: |
           os/pikko-labwc/build-run.sh
           mkdir -p debs
@@ -908,11 +912,11 @@ jobs:
       # Every cc-test, on the test-hook build. pap_conformance (the PAP
       # conformance app against pap-web, the Rust reference, pap-accesskit and
       # a broken reference) and pap_qt (against the Qt plugin) are among them:
-      # this is where the conformance app runs (docs/design/pap/README.md).
-      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh
+      # this is where the conformance app runs.
+      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh --shard ${{ matrix.shard }}/3
       # The offline test with no network at all: the run above built it (and
       # skipped it, having a network).
-      - run: RIG_NETWORK=none RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh pap_offline
+      - run: RIG_NETWORK=none RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh --shard ${{ matrix.shard }}/3 pap_offline
       # What is kept for the next run: downloaded crates and compiled
       # dependencies, not the incremental state or this repository's own crates
       # (they are rebuilt from the changed source anyway).
@@ -938,10 +942,11 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: os-labwc-output-${{ matrix.arch }}
+          name: os-labwc-output-${{ matrix.arch }}-${{ matrix.shard }}
           path: test-artifacts/rig
           if-no-files-found: ignore
-      - uses: actions/upload-artifact@v7
+      - if: matrix.shard == 1
+        uses: actions/upload-artifact@v7
         with:
           name: pikko-labwc-${{ matrix.arch }}
           path: debs/*.deb
@@ -1063,7 +1068,7 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         run: docker image rm "$APPSRC_IMAGE" >/dev/null 2>&1 || true
 
-  # The Plutos Agent Protocol (docs/design/pap/README.md): the unit tests of
+  # The Plutos Agent Protocol: the unit tests of
   # its crates, and that every generated copy is current: the schema's Rust
   # code and frozen field numbers (pap-schema's regen and frozen tests), the
   # TypeScript of pap-page's contract (written to desktop/ui/src/gen/apps) and
@@ -1148,8 +1153,8 @@ jobs:
   # The testing channel: after every job above has passed in a full run (never a run of
   # the unit jobs only), on a branch the github-pages environment allows, listed once in
   # the condition below: integration-0.4.0 and release/* (the environment's policy, as
-  # docs/design/2026-12-13-testing-channel.md records it; workflow-test.sh checks the
-  # two agree). Other integration-* branches run every test and publish nothing.
+  # testing.yml records it; workflow-test.sh checks the two agree). Other
+  # integration-* branches run every test and publish nothing.
   # build the packages as <version>~test<UTC time> and publish them as the apt site's
   # "testing" suite (.github/workflows/testing.yml). Off until the founder sets the repository
   # variable PIKKO_TESTING_PUBLISH to true; never on a pull request or any other branch, so

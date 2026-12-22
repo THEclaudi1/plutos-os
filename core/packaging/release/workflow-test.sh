@@ -124,7 +124,7 @@ grep -q "^  pull_request:" "$imgwf" || fail "image.yml does not run on pull requ
 grep -q "'os/image/\*\*'" "$imgwf" || fail "image.yml is not limited to os/image/** changes"
 grep -q 't_boot.sh' "$imgwf" || fail "image.yml does not run t_boot.sh"
 if grep -Eq 'upload-artifact|gh release|sign\.sh|secrets\.' "$imgwf"; then fail "image.yml uploads or signs something"; fi
-# 9. The testing channel (docs/design/2026-12-13-testing-channel.md): testing.yml is only called, by
+# 9. The testing channel: testing.yml is only called, by
 #    ci.yml's testing-channel job, which waits for every test job and runs in a full run on integration-0.4.0 or release/*
 #    pushes only, once the founder turned PIKKO_TESTING_PUBLISH on. The signing key and the
 #    deploy are in one job, in the same environment and Pages group as a release.
@@ -149,11 +149,11 @@ if grep -q 'apt-ftparchive' "$tw"; then fail "testing.yml builds the repository 
 cj=$(awk '$0 == "  testing-channel:" { f = 1; print; next } f && /^  [a-z]/ { exit } f { print }' "$ci")
 [ -n "$cj" ] || fail "ci.yml has no testing-channel job"
 # Only the branches the github-pages environment allows, listed once: the list in
-# testing-channel's condition must stay within the policy the testing-channel doc
-# records (this test cannot read the environment itself).
-echo "$cj" | grep -qF "(contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref) || startsWith(github.ref, 'refs/heads/release/'))" || fail "testing-channel's branch list changed: update it, the doc's policy line and this check together"
-policy=$(sed -n 's/^- github-pages deployment policy ([^)]*): branches \(.*\); tags .*/\1/p' "$root/docs/design/2026-12-13-testing-channel.md")
-[ -n "$policy" ] || fail "the testing-channel doc does not record the github-pages deployment policy"
+# testing-channel's condition must stay within the policy testing.yml records
+# (this test cannot read the environment itself).
+echo "$cj" | grep -qF "(contains(fromJSON('[\"refs/heads/integration-0.4.0\"]'), github.ref) || startsWith(github.ref, 'refs/heads/release/'))" || fail "testing-channel's branch list changed: update it, testing.yml's policy line and this check together"
+policy=$(sed -n 's/^# github-pages deployment policy: branches \(.*\); tags .*/\1/p' "$tw")
+[ -n "$policy" ] || fail "testing.yml does not record the github-pages deployment policy"
 # shellcheck disable=SC2016 # literal Markdown code spans
 for b in '`integration-0.4.0`' '`release/*`'; do
     case ", $policy," in *", $b,"*) ;; *) fail "testing-channel publishes from $b, which the github-pages policy ($policy) does not allow" ;; esac
@@ -298,10 +298,17 @@ awk '/^  [a-z][a-z0-9-]*:[ \t]*$/ { job = $1 } /^    if: / { cond[job] = $0 } /^
 for job in test packaging-scripts notices desktop-logic desktop-lint core-office core-appsrc pap; do
     job_text "$job" | grep -q "^    if: needs.changes.outputs.code == 'true'" || fail "ci.yml: $job is not a unit job"
 done
-# The PAP conformance app runs in the full run: os-labwc runs every cc-test,
-# t_pap_conformance.sh among them (docs/design/pap/README.md).
-job_text os-labwc | grep -qx '      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh' \
+# The PAP conformance app runs in the full run: os-labwc's three shards
+# together run every cc-test and every SP1 session test once,
+# t_pap_conformance.sh among them.
+job_text os-labwc | grep -qx '        shard: \[1, 2, 3\]' || fail "ci.yml: os-labwc is not split into shards 1, 2 and 3"
+job_text os-labwc | grep -qx "      - run: RIG_OUT=/src/test-artifacts/rig desktop/docker/rig-run.sh desktop/docker/cc-tests/run.sh --shard \${{ matrix.shard }}/3" \
     || fail "ci.yml: os-labwc no longer runs every cc-test (pap_conformance among them)"
+cc="$root/desktop/docker/cc-tests"
+want=$( { for f in "$cc"/t_*.sh; do n=${f##*/t_}; n=${n%.sh}; [ "$n" = sp1_on_pikko_labwc ] || echo "cc $n"; done
+          for f in "$root"/desktop/docker/session-tests/t_*.sh; do n=${f##*/t_}; echo "session ${n%.sh}"; done; } | sort)
+got=$(for k in 1 2 3; do python3 "$cc/shard.py" "$k" 3 || echo "shard.py failed"; done | sort)
+[ "$got" = "$want" ] || fail "the three shards of shard.py do not run every test exactly once"
 [ -f "$root/desktop/docker/cc-tests/t_pap_conformance.sh" ] || fail "the PAP conformance cc-test is gone"
 grep -q "^    branches: \[main, 'release/\*\*', 'integration-\*'\]$" "$ci" || fail "ci.yml does not run on pushes to main, release/** and integration-*"
 if grep -E "^    - cron: " "$ci" | grep -vq "'17 6 \* \* 1'"; then fail "ci.yml has a schedule other than Monday's labwc-upstream"; fi
