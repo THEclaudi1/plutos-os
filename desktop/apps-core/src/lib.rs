@@ -10,6 +10,7 @@ pub mod drafts;
 pub mod files;
 pub mod ical;
 pub mod notes;
+pub mod podcasts;
 pub mod private;
 pub mod term;
 pub mod vcard;
