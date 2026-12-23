@@ -74,14 +74,45 @@ impl From<PageError> for AppError {
 /// key whose value is `null` may be left out (JSON.stringify drops
 /// `undefined`).
 pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
-    // Two messages may go over the usual cap: a made app's one value of up to
-    // 256 KB (`made_data_set`, a made app only), and a PAP frame, a full
-    // 64 KiB part with room for its envelope (`pap_frame`).
-    let cap = if a == AppId::MadeApp {
+    let cap = max_message_bytes(a);
+    let tabs = |t: u8| a == AppId::Office && t < crate::call::MAX_OFFICE_TABS;
+    decode_as(raw, cap, tabs, |ns| allowed(a, ns))
+}
+
+/// The most bytes a message from app `a` may take before anything reads it.
+/// Two messages may go over the usual cap ([`MAX_MESSAGE_BYTES`], which
+/// every other call is held to once decoded): a made app's one value of up
+/// to 256 KB (`made_data_set`, a made app only), and a PAP frame, a full
+/// 64 KiB part with room for its envelope (`pap_frame`).
+pub fn max_message_bytes(a: AppId) -> usize {
+    if a == AppId::MadeApp {
         MAX_MADE_MESSAGE_BYTES
     } else {
         MAX_PAP_MESSAGE_BYTES
-    };
+    }
+}
+
+/// [`decode`] for an app in its own folder (a framework app), whose own calls
+/// its backend decodes: only the host's calls, `App` and `Pap`, are allowed
+/// here, and no `tab` (that is Office's). `pap`: whether the app's page may
+/// publish its tree; without it every `Pap` call is refused.
+pub fn decode_shared(raw: &str, pap: bool) -> Result<AppEnvelope, AppError> {
+    decode_as(
+        raw,
+        MAX_PAP_MESSAGE_BYTES,
+        |_| false,
+        |ns| ns == AppNs::App || (pap && ns == AppNs::Pap),
+    )
+}
+
+/// The checks of [`decode`]: at most `cap` bytes, a `tab` only where `tab_ok`
+/// says, a namespace only where `allowed` says.
+fn decode_as(
+    raw: &str,
+    cap: usize,
+    tab_ok: impl Fn(u8) -> bool,
+    allowed: impl Fn(AppNs) -> bool,
+) -> Result<AppEnvelope, AppError> {
     if raw.len() > cap {
         return Err(AppError::TooLarge);
     }
@@ -95,7 +126,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
         return Err(AppError::TooLarge);
     }
     if let Some(t) = env.tab
-        && (a != AppId::Office || t >= crate::call::MAX_OFFICE_TABS)
+        && !tab_ok(t)
     {
         return Err(AppError::Malformed("no such tab".into()));
     }
@@ -110,7 +141,7 @@ pub fn decode(a: AppId, raw: &str) -> Result<AppEnvelope, AppError> {
         return Err(AppError::Malformed("no such tab".into()));
     }
     let ns = env.body.namespace();
-    if !allowed(a, ns) {
+    if !allowed(ns) {
         return Err(AppError::NotAllowed(ns));
     }
     if let AppCall::AppSetTitle { title } = &env.body

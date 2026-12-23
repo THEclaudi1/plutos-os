@@ -2443,6 +2443,7 @@ dependencies = [
  "pikko-appmenu",
  "pikko-apps-common",
  "pikko-apps-core",
+ "pikko-apps-registry",
  "pikko-appsrc",
  "pikko-bridge",
  "pikko-convert",
@@ -2461,6 +2462,7 @@ dependencies = [
  "pikko-shell-core",
  "pikko-store",
  "pikko-web-host",
+ "plutos-app",
  "rustix",
  "serde",
  "serde_json",
@@ -2517,6 +2519,27 @@ dependencies = [
  "tempfile",
  "unicode-normalization",
  "uuid",
+]
+
+[[package]]
+name = "pikko-apps-gen"
+version = "0.1.0"
+dependencies = [
+ "pikko-app-bridge",
+ "pikko-ipc",
+ "plutos-app",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "pikko-apps-registry"
+version = "0.1.0"
+dependencies = [
+ "pikko-monitor",
+ "plutos-app",
 ]
 
 [[package]]
@@ -2764,6 +2787,19 @@ dependencies = [
  "pikko-genapp",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "pikko-monitor"
+version = "0.1.0"
+dependencies = [
+ "gio",
+ "pikko-shell-core",
+ "plutos-app",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3106,6 +3142,17 @@ name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
+
+[[package]]
+name = "plutos-app"
+version = "0.4.1"
+dependencies = [
+ "pap-page",
+ "serde",
+ "serde_json",
+ "toml",
+ "ts-rs",
+]
 
 [[package]]
 name = "png"

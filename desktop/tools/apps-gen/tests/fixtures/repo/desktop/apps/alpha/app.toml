@@ -1,0 +1,8 @@
+id = "org.example.Alpha"
+name = "Alpha"
+command = "alpha"
+comment = "Opens what it is given"
+window = { width = 640, height = 480 }
+categories = ["Utility", "Viewer"]
+keywords = ["first", "letter"]
+aliases = ["al"]

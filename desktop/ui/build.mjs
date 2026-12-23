@@ -1,8 +1,10 @@
 // Bundles each surface in src/surfaces/<name>/index.tsx into
 // dist/<name>/{index.html,index.js,index.css}, and each built-in app in
-// src/apps/<name>/index.tsx into dist/apps/<name>/{…} (pikko-app embeds only
-// dist/apps, pikko-shell only the surfaces; src/apps/_shell is the apps'
-// shared frame, imported, never an entry point). The HTML has no inline script
+// src/apps/<name>/index.tsx into dist/apps/<name>/{…}, and each app in its own
+// folder (desktop/apps/<dir>, listed in ../apps/apps.gen.json with a `page`)
+// into dist/apps/<command>/ (pikko-app embeds only
+// dist/apps, pikko-shell only the surfaces; the apps' shared frame is
+// packages/app (@plutos/app), imported, never an entry point). The HTML has no inline script
 // or style (the CSP forbids them): it links index.css and index.js only.
 // dist/inputs.sha256 records what the build was made from (see inputsHash),
 // so the rig, which has no npm, can tell a stale dist/ (session-tests/shell.sh).
@@ -43,7 +45,6 @@ const TITLES = {
   calculator: "Calculator",
   camera: "Camera",
   clock: "Clock",
-  monitor: "System monitor",
   docs: "Docs",
   files: "Files",
   music: "Music",
@@ -66,11 +67,14 @@ const TITLES = {
 };
 
 // The Firefox add-on's PAP scripts (Task 44d): desktop/browser/extension/pap/
-// {background,page}.ts, bundled with lib/pap into dist-addon/pap/, outside
+// {background,page}.ts, bundled with @plutos/app's pap into dist-addon/pap/, outside
 // dist/ (the shell embeds dist/ and must never serve them). Not minified:
 // Mozilla reviews what ships, and wants to read it. desktop/browser/
 // stage-extension.sh puts them into the add-on. PIKKO_UI_ONLY=addon builds
 // these alone (the Firefox test image, the signing job).
+// @plutos/app (packages/app) is found by name: tsconfig.json's paths say the
+// same for tsc and Playwright.
+const ALIAS = { "@plutos/app": resolve("packages/app/src") };
 const ADDON_SRC = "../browser/extension/pap";
 const ADDON_OUT = "dist-addon/pap";
 async function buildAddon() {
@@ -83,6 +87,7 @@ async function buildAddon() {
     format: "iife",
     target: "firefox140",
     minify: false,
+    alias: ALIAS,
     nodePaths: [resolve("node_modules")],
     legalComments: "inline",
     charset: "utf8",
@@ -104,19 +109,30 @@ const folders = (dir, keep) =>
         .sort()
     : [];
 const surfaces = folders("src/surfaces", (name) => withTestPage || name !== "testpage");
-// An app is a folder with an index.tsx; _shell (the frame) is not one.
+// An app is a folder with an index.tsx; the frame is in packages/app, not here.
 const apps = folders(
   "src/apps",
   (name) => !name.startsWith("_") && (withTestPage || name !== "testapp") && existsSync(`src/apps/${name}/index.tsx`),
 );
 
-// Apps whose page lives with their feature, outside src/apps (read by
-// inputsHash too): "Make Pikko your desktop" (dist/apps/convert) and the hardware
-// check (dist/apps/hwcheck).
+// Apps whose page lives with their feature, outside src/apps: "Make Pikko your
+// desktop" (dist/apps/convert) and the hardware check (dist/apps/hwcheck).
 const EXTERNAL_APPS = [
   { name: "convert", dir: "../apps/convert/ui" },
   { name: "hwcheck", dir: "../apps/hwcheck/ui" },
 ].filter((a) => existsSync(`${a.dir}/index.tsx`));
+
+// The apps in their own folders (desktop/apps/<dir>/app.toml), as apps-gen
+// lists them: each one with a page is served from dist/apps/<command>, the
+// word pikko-app runs it by, and titled with its name.
+const APPS_GEN = "../apps/apps.gen.json";
+const FRAMEWORK_APPS = JSON.parse(readFileSync(APPS_GEN, "utf8"))
+  .apps.filter((a) => a.page)
+  .map((a) => ({ name: a.command, entry: a.page, title: a.name }));
+
+// Every app's own UI folder (desktop/apps/*/ui: the external apps' and the
+// framework apps', with their generated types), which inputsHash reads.
+const APP_UI_DIRS = folders("../apps", (name) => existsSync(`../apps/${name}/ui`)).map((name) => `../apps/${name}/ui`);
 
 rmSync("dist", { recursive: true, force: true });
 
@@ -146,9 +162,15 @@ const pages = [
   })),
   ...subpages.map((name) => ({ name, entry: `src/apps/${name}/index.tsx`, outdir: `dist/apps/${name}`, extra: {} })),
   ...EXTERNAL_APPS.map(({ name, dir }) => ({ name, entry: `${dir}/index.tsx`, outdir: `dist/apps/${name}`, extra: {} })),
+  ...FRAMEWORK_APPS.map(({ name, entry, title }) => ({ name, entry, outdir: `dist/apps/${name}`, extra: {}, title })),
 ];
+const taken = new Set();
+for (const { outdir } of pages) {
+  if (taken.has(outdir)) throw new Error(`build.mjs: two pages are built into ${outdir}`);
+  taken.add(outdir);
+}
 
-for (const { name, entry, outdir, extra } of pages) {
+for (const { name, entry, outdir, extra, title } of pages) {
   mkdirSync(outdir, { recursive: true });
   await esbuild.build({
     entryPoints: { index: entry, ...extra },
@@ -161,6 +183,7 @@ for (const { name, entry, outdir, extra } of pages) {
     jsxImportSource: "preact",
     // The convert page lives outside this folder: its bare imports (preact)
     // resolve here too.
+    alias: ALIAS,
     nodePaths: [resolve("node_modules")],
     legalComments: "none",
     charset: "utf8",
@@ -172,7 +195,7 @@ for (const { name, entry, outdir, extra } of pages) {
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
-    `<title>${TITLES[name] ?? name}</title>`,
+    `<title>${title ?? TITLES[name] ?? name}</title>`,
     ...(css ? ['<link rel="stylesheet" href="index.css">'] : []),
     '<script defer src="index.js"></script>',
     "</head>",
@@ -206,11 +229,13 @@ if (subpages.includes("viewer/pdf")) {
   take("iccs", "iccs");
 }
 writeFileSync("dist/inputs.sha256", `${inputsHash()}\n`);
-console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${apps.length + EXTERNAL_APPS.length} app(s): ${[...apps, ...EXTERNAL_APPS.map((a) => a.name)].join(", ")}`);
+const allApps = [...apps, ...EXTERNAL_APPS.map((a) => a.name), ...FRAMEWORK_APPS.map((a) => a.name)];
+console.log(`built ${surfaces.length} surface(s): ${surfaces.join(", ")}; ${allApps.length} app(s): ${allApps.join(", ")}`);
 
 // sha256 of `sha256sum` over the inputs in C-locale path order, the same as
-// `find src ../apps/convert/ui ../apps/hwcheck/ui build.mjs package-lock.json tsconfig.json -type f
-//  | LC_ALL=C sort | xargs sha256sum | sha256sum` (those folders only when they exist).
+// `find src packages ../apps/*/ui ../apps/apps.gen.json build.mjs package-lock.json tsconfig.json -type f
+//  | LC_ALL=C sort | xargs sha256sum | sha256sum` (every desktop/apps/<dir>/ui
+// folder that exists; session-tests/shell.sh runs exactly that).
 function inputsHash() {
   const files = [];
   const walk = (dir) => {
@@ -221,8 +246,9 @@ function inputsHash() {
     }
   };
   walk("src");
-  for (const { dir } of EXTERNAL_APPS) walk(dir);
-  files.push("build.mjs", "package-lock.json", "tsconfig.json");
+  walk("packages");
+  for (const dir of APP_UI_DIRS) walk(dir);
+  files.push(APPS_GEN, "build.mjs", "package-lock.json", "tsconfig.json");
   files.sort((a, b) => (Buffer.from(a) < Buffer.from(b) ? -1 : 1));
   const lines = files
     .map((f) => `${createHash("sha256").update(readFileSync(f)).digest("hex")}  ${f}\n`)

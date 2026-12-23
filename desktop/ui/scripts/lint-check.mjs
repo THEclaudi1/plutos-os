@@ -1,8 +1,9 @@
 // Checks the lint rule that keeps outside text out of markup: every line of
 // lint-fixtures/banned.tsx marked `// banned` is flagged, no other line is,
-// and src/ is clean. Run by `npm run lint`.
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+// and src/, packages/ and every app's own ui folder (desktop/apps/*/ui) are
+// clean. Run by `npm run lint`.
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { ESLint } from "eslint";
 import { motionProblems } from "./motion-lint.mjs";
 
@@ -26,25 +27,45 @@ if (want.length === 0 || JSON.stringify(got) !== JSON.stringify(want)) {
   failed = true;
 }
 
-const src = await eslint.lintFiles(["src"]);
+// Every app's own ui folder (desktop/apps/<dir>/ui) is outside this one:
+// ESLint lints those from desktop/, with this folder's config.
+const appUis = readdirSync("../apps")
+  .filter((n) => existsSync(`../apps/${n}/ui`) && statSync(`../apps/${n}/ui`).isDirectory())
+  .sort()
+  .map((n) => `apps/${n}/ui`);
+const outside = new ESLint({ cwd: resolve(".."), overrideConfigFile: resolve("eslint.config.js") });
+const src = [
+  ...(await eslint.lintFiles(["src", "packages"])),
+  ...(appUis.length > 0 ? await outside.lintFiles(appUis) : []),
+];
 const problems = src.reduce((n, r) => n + r.errorCount + r.warningCount, 0);
 if (problems !== 0) {
   console.error((await eslint.loadFormatter("stylish")).format(src));
   failed = true;
 }
+if (!src.some((r) => r.filePath.includes("/desktop/apps/"))) {
+  console.error("lint-check: no file under desktop/apps/*/ui was linted");
+  failed = true;
+}
 
-// The type scale (src/lib/tokens.css): a font size in a stylesheet is one of
+// The type scale (packages/app/src/tokens.css): a font size in a stylesheet is one of
 // the scale's tokens, or carries "type-exception: why" on its line or the line
 // above. No `font:` shorthand either (it resets Inter's features and optical
 // sizing); `font: inherit` is fine.
-// Every stylesheet except tokens.css is held to the scale.
+// Every stylesheet except tokens.css is held to the scale, the apps in their
+// own folders (../apps/apps.gen.json) included. (The convert and hardware
+// check pages, in desktop/apps too, are not held to it yet.)
 const cssFiles = (dir) =>
   readdirSync(dir).flatMap((n) => {
     const p = join(dir, n);
     return statSync(p).isDirectory() ? cssFiles(p) : p.endsWith(".css") ? [p] : [];
   });
-for (const file of cssFiles("src")) {
-  if (file === "src/lib/tokens.css") continue;
+const frameworkUis = JSON.parse(readFileSync("../apps/apps.gen.json", "utf8"))
+  .apps.map((a) => `../apps/${a.dir}/ui`)
+  .filter((d) => existsSync(d));
+const styled = [...cssFiles("src"), ...cssFiles("packages"), ...frameworkUis.flatMap(cssFiles)];
+for (const file of styled) {
+  if (file === "packages/app/src/tokens.css") continue;
   const lines = readFileSync(file, "utf8").split("\n");
   lines.forEach((line, i) => {
     const decl = /^\s*(font-size|font)\s*:\s*([^;]*);?/.exec(line);
@@ -59,7 +80,7 @@ for (const file of cssFiles("src")) {
     }
   });
 }
-// The motion system (src/lib/tokens.css, motion.css): a duration or an easing
+// The motion system (packages/app/src/tokens.css, motion.css): a duration or an easing
 // in a stylesheet is one of the tokens (var(--dur-*), var(--ease-*), or a
 // ready-made var(--anim-*)), or carries "motion-exception: why" on its line or
 // the line above (a loop that pulses a dot, say). Only compositor properties
@@ -68,8 +89,8 @@ for (const file of cssFiles("src")) {
 // on a small control, never a size, a position or `all`. The `animation` and
 // `transition` shorthands and their -duration, -timing-function and -delay
 // longhands are all read.
-for (const file of cssFiles("src")) {
-  if (file === "src/lib/tokens.css") continue;
+for (const file of styled) {
+  if (file === "packages/app/src/tokens.css") continue;
   for (const problem of motionProblems(file, readFileSync(file, "utf8"))) {
     console.error(problem);
     failed = true;
@@ -89,4 +110,6 @@ for (const file of cssFiles("src")) {
 if (failed) {
   process.exit(1);
 }
-console.log(`lint rule flags all ${want.length} banned lines of ${fixture}, the motion rule flags its fixture, and src/ is clean`);
+console.log(
+  `lint rule flags all ${want.length} banned lines of ${fixture}, the motion rule flags its fixture, and src/, packages/ and ${appUis.length} app ui folder(s) are clean`,
+);
