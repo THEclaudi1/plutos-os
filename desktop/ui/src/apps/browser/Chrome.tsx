@@ -81,6 +81,8 @@ export interface Asks {
   onResendDone: () => void;
   saveOffer: string | null;
   keyOffered: boolean;
+  /** The tracker list couldn't be put on: the browser's one line about it. */
+  listNotice: string | null;
 }
 
 export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAsk: number; asks: Asks }) {
@@ -122,6 +124,11 @@ export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAs
 
   return (
     <div class={priv ? "browser browser-private" : "browser"}>
+      {asks.listNotice ? (
+        <div class="browser-notice" role="status">
+          <p class="browser-notice-text">{asks.listNotice}</p>
+        </div>
+      ) : null}
       {asks.restart && !refused ? <RestartBar note={asks.restartNote} /> : null}
       {refused ? null : <Tabs tabs={state.tabs} front={state.front} webApp={webApp !== null} />}
       <div class="br-bar" role="toolbar" aria-label={webApp ? webApp.name : "Browser"}>
@@ -130,6 +137,7 @@ export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAs
           type="button"
           class="br-key"
           aria-label="Back"
+          data-pap-key="browser.back"
           title="Back"
           disabled={refused || !tab?.can_back}
           onClick={() => send({ call: "browser_back" })}
@@ -140,6 +148,7 @@ export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAs
           type="button"
           class="br-key"
           aria-label="Forward"
+          data-pap-key="browser.forward"
           title="Forward"
           disabled={refused || !tab?.can_forward}
           onClick={() => send({ call: "browser_forward" })}
@@ -147,7 +156,7 @@ export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAs
           <Icon d={FORWARD} />
         </button>
         {tab?.loading ? (
-          <button type="button" class="br-key" aria-label="Stop" title="Stop" onClick={() => send({ call: "browser_stop" })}>
+          <button type="button" class="br-key" aria-label="Stop" data-pap-key="browser.stop" title="Stop" onClick={() => send({ call: "browser_stop" })}>
             <Icon d={STOP} />
           </button>
         ) : (
@@ -155,6 +164,7 @@ export function Chrome({ state, focusAsk, asks }: { state: BrowserState; focusAs
             type="button"
             class="br-key"
             aria-label="Reload"
+            data-pap-key="browser.reload"
             title="Reload"
             disabled={refused || empty}
             onClick={() => send({ call: "browser_reload" })}
