@@ -429,6 +429,10 @@ jobs:
       # pikko-bridge: tests, clippy and the generated TypeScript check.
       - if: needs.changes.outputs.code == 'true'
         run: tools/ci-run.sh bash desktop/bridge/run-tests.sh
+      # The rig tests' runner (no Docker, no display): deadlines, stray
+      # processes, an app's own tests, and the no-name form desktop-session uses.
+      - if: needs.changes.outputs.code == 'true' && matrix.os == 'ubuntu-24.04'
+        run: tools/ci-run.sh bash desktop/docker/app-tests/run-selftest.sh
       # The rig has no git, so run-tests.sh skipped its committed-copy check there.
       # The framework apps' backends write theirs into desktop/apps/<name>/ui/gen
       # when their tests run (above).
